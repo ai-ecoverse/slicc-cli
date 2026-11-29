@@ -25,20 +25,40 @@ import (
 )
 
 const (
-	pageFlagChildEnv  = "SLICC_PAGEFLAG_CHILD"
-	pageFlagRootEnv   = "SLICC_PAGEFLAG_ROOT"
-	pageFlagNoCtlDir  = 8
-	pageFlagTermBound = 10 * time.Second
+	pageFlagChildEnv   = "SLICC_PAGEFLAG_CHILD"
+	pageFlagRootEnv    = "SLICC_PAGEFLAG_ROOT"
+	pageFlagNoCtlDir   = 8
+	pageFlagTermBound  = 10 * time.Second
+	pageFlagPortWindow = 16
 )
 
 type pageFlagChildResult struct {
 	code    int
 	pid     int
-	port    string
+	first   int
+	last    int
 	ended   string
 	stderr  string
 	home    []string
 	runtime []string
+}
+
+func pageFlagListening(stderr string, first, last int) bool {
+	for _, line := range strings.Split(stderr, "\n") {
+		rest, ok := strings.CutPrefix(line, "slicc: listening on 127.0.0.1:")
+		if !ok {
+			continue
+		}
+		four, six, dual := strings.Cut(rest, " and [::1]:")
+		p, err := strconv.Atoi(four)
+		if err != nil || strconv.Itoa(p) != four || p < first || p > last {
+			continue
+		}
+		if !dual || six == four {
+			return true
+		}
+	}
+	return false
 }
 
 func pageFlagRanUntilEnded(t *testing.T, r pageFlagChildResult, args []string) {
@@ -46,10 +66,8 @@ func pageFlagRanUntilEnded(t *testing.T, r pageFlagChildResult, args []string) {
 	if strings.Contains(r.stderr, "is on a protected host and is not a seven page") {
 		t.Fatalf("slicc %q refused: exit %d, ended %q, stderr %q", args, r.code, r.ended, r.stderr)
 	}
-	four := "slicc: listening on 127.0.0.1:" + r.port
-	lines := strings.Split(r.stderr, "\n")
-	if !slices.Contains(lines, four) && !slices.Contains(lines, four+" and [::1]:"+r.port) {
-		t.Fatalf("slicc %q: exit %d, ended %q, stderr %q; want %q", args, r.code, r.ended, r.stderr, four+" and [::1]:"+r.port)
+	if !pageFlagListening(r.stderr, r.first, r.last) {
+		t.Fatalf("slicc %q: exit %d, ended %q, stderr %q; want \"slicc: listening on 127.0.0.1:<port>\" with an optional \" and [::1]:<port>\", one port in %d-%d", args, r.code, r.ended, r.stderr, r.first, r.last)
 	}
 	if r.ended == "" || (r.code != 0 && r.code != -1) {
 		t.Fatalf("slicc %q: exit %d, ended %q, stderr %q; want it to run until the fixture ended it, then exit 0 on SIGTERM", args, r.code, r.ended, r.stderr)
@@ -106,7 +124,7 @@ func pageFlagOwnControlFiles(r pageFlagChildResult) bool {
 	return true
 }
 
-func pageFlagClosedPorts(t *testing.T) (loopback, cdp string, release func()) {
+func pageFlagClosedPorts(t *testing.T) (listen, cdp string, release func()) {
 	t.Helper()
 	a, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -117,13 +135,37 @@ func pageFlagClosedPorts(t *testing.T) (loopback, cdp string, release func()) {
 		_ = a.Close()
 		t.Fatal(err)
 	}
-	loopback = strconv.Itoa(a.Addr().(*net.TCPAddr).Port)
+	listen = strconv.Itoa(a.Addr().(*net.TCPAddr).Port)
 	cdp = strconv.Itoa(b.Addr().(*net.TCPAddr).Port)
 	release = func() {
 		_ = a.Close()
 		_ = b.Close()
 	}
-	return loopback, cdp, release
+	return listen, cdp, release
+}
+
+func pageFlagLoopbackRange(t *testing.T) (first, last int) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first = ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	first = min(first, 65536-pageFlagPortWindow)
+	if first <= 9229 && first+pageFlagPortWindow-1 >= 9222 {
+		first = 9230
+	}
+	last = first + pageFlagPortWindow - 1
+	free := 0
+	for p := first; p <= last; p++ {
+		if l, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(p))); err == nil {
+			free++
+			_ = l.Close()
+		}
+	}
+	t.Logf("loopback ports %d-%d: %d of %d free on 127.0.0.1 at start", first, last, free, pageFlagPortWindow)
+	return first, last
 }
 
 func pageFlagChild(t *testing.T, args ...string) pageFlagChildResult {
@@ -142,7 +184,8 @@ func pageFlagSpawn(t *testing.T, opts pageFlagSpawnOptions, args ...string) page
 		release := originFlagEnsurePickFallback(t)
 		t.Cleanup(release)
 	}
-	loopback, cdpPort, releasePorts := pageFlagClosedPorts(t)
+	listen, cdpPort, releasePorts := pageFlagClosedPorts(t)
+	first, last := pageFlagLoopbackRange(t)
 	cdp := "http://127.0.0.1:" + cdpPort
 	args = append([]string(nil), args...)
 	for i := range args {
@@ -152,7 +195,7 @@ func pageFlagSpawn(t *testing.T, opts pageFlagSpawnOptions, args ...string) page
 	}
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "--port" && args[i+1] == "0" {
-			args[i+1] = loopback
+			args[i+1] = listen
 		}
 	}
 	root := pageFlagRoot(t)
@@ -181,7 +224,7 @@ func pageFlagSpawn(t *testing.T, opts pageFlagSpawnOptions, args ...string) page
 		"TMP="+run,
 		"TEMP="+run,
 		"SLICC_DISCOVERY=isolated",
-		loopbackPortsEnv+"="+loopback+"-"+loopback,
+		loopbackPortsEnv+"="+strconv.Itoa(first)+"-"+strconv.Itoa(last),
 		openCommandEnv+"="+filepath.Join(home, "no-browser"),
 		"SLICC_DEBUG=",
 	)
@@ -193,7 +236,7 @@ func pageFlagSpawn(t *testing.T, opts pageFlagSpawnOptions, args ...string) page
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
-	r := pageFlagChildResult{pid: cmd.Process.Pid, port: loopback}
+	r := pageFlagChildResult{pid: cmd.Process.Pid, first: first, last: last}
 	limit := 2 * time.Minute
 	deadline := time.After(limit)
 	var kill <-chan time.Time
