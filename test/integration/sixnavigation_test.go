@@ -66,6 +66,9 @@ func testSixNavigation(t *testing.T, method string) {
 					return
 				}
 				if err := s.Call(ctx, "Fetch.fulfillRequest", map[string]any{"requestId": p.ID, "responseCode": 200, "responseHeaders": []map[string]string{{"name": "Content-Type", "value": "text/html"}}, "body": body}, nil); err != nil {
+					if ctx.Err() != nil {
+						err = nil
+					}
 					done <- err
 					return
 				}
