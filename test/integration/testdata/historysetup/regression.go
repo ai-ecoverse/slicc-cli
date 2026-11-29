@@ -44,6 +44,7 @@ type hsChrome struct {
 	hold       bool
 	holdInfo   bool
 	skipInfo   bool
+	emptyInfo  bool
 	asked      bool
 	kids       map[string]map[string]any
 	held       [][]byte
@@ -163,7 +164,11 @@ func (c *hsChrome) outbound(send [][]byte) {
 			if c.skipInfo && c.asked {
 				continue
 			}
-			c.feed(hsReply(id, session, map[string]any{"targetInfo": c.info()}))
+			info := c.info()
+			if c.emptyInfo && c.asked {
+				info["url"] = ""
+			}
+			c.feed(hsReply(id, session, map[string]any{"targetInfo": info}))
 		case "Page.getFrameTree":
 			if c.hold && target == hsTarget {
 				c.held = append(c.held, raw)
@@ -1839,17 +1844,17 @@ func TestHistorySetupInitialLatchDirections(t *testing.T) {
 			t.Fatal("clean bios frame must admit without latch")
 		}
 	})
-	t.Run("clean-about-blank-settles-without-frame", func(t *testing.T) {
+	t.Run("clean-about-blank-reads-frame", func(t *testing.T) {
 		c := hsNewChrome(t)
 		c.url = "about:blank"
 		c.origin = "://"
 		c.attach()
 		nt := c.nt()
 		if nt == nil || !nt.done || nt.historyLocked || nt.setupProtectedSeen {
-			t.Fatalf("clean about:blank must settle unlocked at once: %+v", nt)
+			t.Fatalf("clean about:blank must settle unlocked: %+v", nt)
 		}
-		if c.sawOutbound("Page.getFrameTree") {
-			t.Fatal("clean about:blank must not send Page.getFrameTree")
+		if n := c.countOutbound("Page.getFrameTree"); n != 1 {
+			t.Fatalf("clean about:blank setup must read one frame, got %d reads", n)
 		}
 		c.requireForwarded(hsSetup[0])
 	})
@@ -1969,7 +1974,7 @@ func TestHistorySetupInitialLatchDirections(t *testing.T) {
 	})
 	t.Run("no-scheduler-unknown-locks", func(t *testing.T) {
 		c := hsNewChrome(t)
-		c.url = ""
+		c.emptyInfo = true
 		c.origin = ""
 		c.history = []map[string]any{
 			{"id": 1, "url": hsOrdinary, "userTypedURL": hsOrdinary, "title": "page", "transitionType": "typed"},
@@ -2005,7 +2010,7 @@ func TestHistorySetupInitialLatchDirections(t *testing.T) {
 	})
 	t.Run("unknown-history-chrome-error-frame-locks", func(t *testing.T) {
 		c := hsNewChrome(t)
-		c.url = ""
+		c.emptyInfo = true
 		c.origin = ""
 		c.history = []map[string]any{}
 		c.current = 0
@@ -2145,7 +2150,7 @@ func TestHistorySetupInitialLatchDirections(t *testing.T) {
 	})
 	t.Run("clean-incomplete-chrome-error-frame-admits", func(t *testing.T) {
 		c := hsNewChrome(t)
-		c.url = ""
+		c.emptyInfo = true
 		c.origin = ""
 		c.frameURL = hsChromeErr
 		c.frameOrig = "://"

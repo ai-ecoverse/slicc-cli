@@ -6,15 +6,20 @@ import (
 	"testing"
 )
 
-func quarantinedTreeScript(tree func(seven string) (frame, resource string)) func(seven, _ string) fakeScript {
+func quarantinedTreeScript(protectedRoot bool, tree func(seven string) (frame, resource string)) func(seven, _ string) fakeScript {
 	return func(seven, _ string) fakeScript {
 		base := guardWaitScript("{}")
 		frame, resource := tree(seven)
+		setup := true
 		return func(method string, params json.RawMessage) (string, []string) {
 			switch method {
 			case "Page.getNavigationHistory":
 				return `{"currentIndex":1,"entries":[{"id":1,"url":"` + seven + `/protected?query-marker#fragment-marker","title":"title-marker"},{"id":2,"url":"about:blank","title":""}]}`, nil
 			case "Page.getFrameTree":
+				if protectedRoot && setup {
+					setup = false
+					return base(method, params)
+				}
 				return frame, nil
 			case "Page.getResourceTree":
 				return resource, nil
@@ -26,7 +31,7 @@ func quarantinedTreeScript(tree func(seven string) (frame, resource string)) fun
 
 func TestCDPQuarantinedTreeRepliesRedactProtectedDocumentURLs(t *testing.T) {
 	var origin string
-	env, _ := setupFakeProtect(t, quarantinedTreeScript(func(seven string) (string, string) {
+	env, _ := setupFakeProtect(t, quarantinedTreeScript(false, func(seven string) (string, string) {
 		origin = seven
 		child := `{"frame":{"id":"C1","parentId":"T1","url":"` + seven + `/path-marker?query-marker","urlFragment":"#fragment-marker","securityOrigin":"` + seven + `","name":"name-marker","mimeType":"text/html"}}`
 		root := `"frame":{"id":"T1","url":"about:blank","securityOrigin":"://","name":"","mimeType":"text/html"}`
@@ -87,7 +92,7 @@ func TestCDPQuarantinedTreeRepliesRedactProtectedDocumentURLs(t *testing.T) {
 }
 
 func TestCDPQuarantinedTreeRefusesProtectedMainFrame(t *testing.T) {
-	env, _ := setupFakeProtect(t, quarantinedTreeScript(func(seven string) (string, string) {
+	env, _ := setupFakeProtect(t, quarantinedTreeScript(true, func(seven string) (string, string) {
 		root := `"frame":{"id":"T1","url":"` + seven + `/path-marker?query-marker","urlFragment":"#fragment-marker","securityOrigin":"` + seven + `","name":"name-marker"}`
 		return `{"frameTree":{` + root + `}}`, `{"frameTree":{` + root + `,"resources":[{"url":"` + seven + `/script-marker.js","type":"Script"}]}}`
 	}))

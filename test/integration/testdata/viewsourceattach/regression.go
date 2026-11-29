@@ -1119,6 +1119,17 @@ func TestDocConfirmObserveTabAttachPopupHoldResume(t *testing.T) {
 	}
 }
 
+func vsObserveProtectedCommit(g *guard) browserVerdict {
+	var m message
+	_ = json.Unmarshal(vsNavFrameNavigated("about:blank", "https://vault.sliccy.ai"), &m)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	nt := g.navTargets[vsTarget]
+	commits := nt.commits
+	nt.commitLocked(&m)
+	return browserVerdict{send: g.docConfirmObserveAfterCommitLocked(nt, commits)}
+}
+
 func TestDocConfirmBlankProtectedLatch(t *testing.T) {
 	g, logs := vsGuardLogs(t)
 	var o vsOutcome
@@ -1143,6 +1154,20 @@ func TestDocConfirmBlankProtectedLatch(t *testing.T) {
 	if len(vsDiagLines(*logs)) != 0 {
 		t.Fatalf("latch must work with DIAG off; got %v", vsDiagLines(*logs))
 	}
+
+	t.Run("observe-latch", func(t *testing.T) {
+		g := vsGuard(t)
+		var o vsOutcome
+		vsDrainNav(g, &o, g.fromBrowser(vsRelay("Target.targetCreated", "about:blank")), "about:blank")
+		vsDrainNav(g, &o, g.fromBrowser(vsAttachedEvent("about:blank")), "about:blank")
+		vsDrainNav(g, &o, vsObserveProtectedCommit(g), "about:blank")
+		g.mu.Lock()
+		protected := g.targets[vsTarget] != nil && g.targets[vsTarget].protected
+		g.mu.Unlock()
+		if !protected {
+			t.Fatal("document confirmation must latch the protected origin")
+		}
+	})
 }
 
 func TestDocConfirmNewTabPageNeverRefuses(t *testing.T) {
@@ -1314,7 +1339,7 @@ func TestDocConfirmLatchGatedOnDiagMutant(t *testing.T) {
 	var o vsOutcome
 	vsDrainNav(g, &o, g.fromBrowser(vsRelay("Target.targetCreated", "about:blank")), "about:blank")
 	vsDrainNav(g, &o, g.fromBrowser(vsAttachedEvent("about:blank")), "about:blank")
-	vsDrainNav(g, &o, g.fromBrowser(vsNavFrameNavigated("about:blank", "https://vault.sliccy.ai")), "about:blank")
+	vsDrainNav(g, &o, vsObserveProtectedCommit(g), "about:blank")
 	g.mu.Lock()
 	protected := g.targets[vsTarget] != nil && g.targets[vsTarget].protected
 	g.mu.Unlock()

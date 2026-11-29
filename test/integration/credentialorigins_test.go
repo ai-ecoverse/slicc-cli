@@ -130,7 +130,7 @@ func withPage(script fakeScript) fakeScript {
 	page := guardWaitScript("{}")
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
-		case "Target.createTarget", "Target.attachToTarget", "Browser.getVersion":
+		case "Target.createTarget", "Target.attachToTarget", "Browser.getVersion", "Page.getFrameTree":
 			return page(method, params)
 		}
 		return script(method, params)
@@ -421,6 +421,8 @@ func TestCDPKeepsSignInPagesDrivable(t *testing.T) {
 			switch method {
 			case "Target.createTarget":
 				return `{"targetId":"T1"}`, []string{`{"method":"Target.targetCreated","sessionId":"RELAY","params":{"targetInfo":` + info + `}}`}
+			case "Page.getFrameTree":
+				return `{"frameTree":{"frame":{"id":"T1","loaderId":"L0","url":"` + page + `","securityOrigin":"` + idpOrigin + `","mimeType":"text/html"}}}`, nil
 			case "Target.getTargets":
 				return `{"targetInfos":[` + info + `]}`, nil
 			case "Target.attachToTarget":

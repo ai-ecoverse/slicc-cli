@@ -62,6 +62,7 @@ func TestCDPInheritedOpenerLifecycle(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			env, fake := setupFakeProtect(t, func(seven, ordinary string) fakeScript {
 				base := guardWaitScript("{}")
+				popupAttached := false
 				return func(method string, params json.RawMessage) (string, []string) {
 					switch method {
 					case "Page.getNavigationHistory":
@@ -103,6 +104,7 @@ func TestCDPInheritedOpenerLifecycle(t *testing.T) {
 						}
 						_ = json.Unmarshal(params, &p)
 						if p.ID == "T3" {
+							popupAttached = true
 							return `{"sessionId":"GUARD_POPUP"}`, nil
 						}
 					case "Browser.getWindowBounds":
@@ -116,6 +118,9 @@ func TestCDPInheritedOpenerLifecycle(t *testing.T) {
 						}
 						return "{}", events
 					case "Page.getFrameTree":
+						if !popupAttached {
+							return base(method, params)
+						}
 						return `{"frameTree":{"frame":{"id":"T3","url":"about:blank","securityOrigin":"://"}}}`, nil
 					case "Runtime.evaluate":
 						return `{"result":{"type":"string","value":"fixture"}}`, nil

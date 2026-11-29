@@ -13,6 +13,7 @@ func TestCDPCallBookkeeping(t *testing.T) {
 			var value any
 			env.p.eval("window.callWork = linkTest.protect.callBookkeeping('chrome-2'); true", &value)
 			env.p.waitFor("window.callReady === true", 10*time.Second)
+			setupCalls := len(fake.received())
 			fake.gate("Page.getNavigationHistory", "Browser.getVersion")
 			env.p.eval("window.callStart(); true", &value)
 			env.p.waitFor("window.callHistory !== undefined", 20*time.Second)
@@ -20,7 +21,7 @@ func TestCDPCallBookkeeping(t *testing.T) {
 				ID        int64  `json:"id"`
 				SessionID string `json:"sessionId"`
 			}
-			for _, raw := range fake.received() {
+			for _, raw := range fake.received()[setupCalls:] {
 				var m struct {
 					ID        int64  `json:"id"`
 					Method    string `json:"method"`

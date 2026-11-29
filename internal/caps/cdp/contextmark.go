@@ -110,6 +110,9 @@ func (g *guard) contextMarkNavLocked(nt *navTarget, m *message) [][]byte {
 		return nil
 	}
 	origin, created := defaultOriginNavLocked(nt, t, m)
+	if created && nt.blankAnnounced && origin != "" && !chromeErrorDocument(origin) && !contextOriginProtected(g.o, origin) {
+		nt.originProof = true
+	}
 	if t.contextMark == nil {
 		if created && contextOriginProtected(g.o, origin) && !g.targetLoadedLocked(t) {
 			return g.markContextLocked(t)

@@ -342,6 +342,33 @@ func TestAttachReplyReplyBeforeProtectThenConfirmProtected(t *testing.T) {
 	}
 }
 
+func (w *arWire) answerBlankSetup() {
+	const nav = "AR-NAV"
+	for i := 0; i < len(w.chrome); i++ {
+		id, hasID, method, session, params := arFields(w.chrome[i])
+		if !hasID {
+			continue
+		}
+		var result any
+		switch {
+		case session == "RELAY" && method == "Target.attachToTarget" && params["targetId"] == arTarget:
+			result = map[string]any{"sessionId": nav}
+		case session == "RELAY" && method == "Target.getTargetInfo" && params["targetId"] == arTarget:
+			w.browser(arInfoAnswer(id, arTarget, "page", "about:blank"))
+			continue
+		case session != nav:
+			continue
+		case method == "Page.getNavigationHistory":
+			result = map[string]any{"currentIndex": 0, "entries": []any{map[string]any{"id": 1, "url": "about:blank"}}}
+		case method == "Page.getFrameTree":
+			result = map[string]any{"frameTree": map[string]any{"frame": map[string]any{"id": arTarget, "loaderId": "L0", "url": "about:blank", "securityOrigin": "://"}}}
+		default:
+			result = map[string]any{}
+		}
+		w.browser(encode(map[string]any{"id": id, "sessionId": session, "result": result}))
+	}
+}
+
 func TestAttachReplyCommitOnOtherSession(t *testing.T) {
 	for _, u := range arProtectedURLs()[4:] {
 		live := u.url
@@ -352,6 +379,7 @@ func TestAttachReplyCommitOnOtherSession(t *testing.T) {
 			w.browser(arAttached("", arSession, arTarget, "page", "about:blank", false))
 			w.browser(arReply(arAttach, arSession))
 			w.answerAsks("about:blank")
+			w.answerBlankSetup()
 			if got := w.answersFor(arAttach); len(got) != 1 || !strings.Contains(got[0], arSession) {
 				t.Fatalf("the first attach to a blank page must be answered with its session: %q", got)
 			}

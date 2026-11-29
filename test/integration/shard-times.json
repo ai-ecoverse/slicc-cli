@@ -95,6 +95,7 @@
     "TestCDPAnswersLookupsOfAURLLessIframeOnceItsHoldSettles": 2,
     "TestCDPAttachReplyEdges": 3.5,
     "TestCDPAttachReplyMutants": 19.3,
+    "TestCDPBlankOriginRowsAndMutants": 115,
     "TestCDPBiosGuardIDs": 0.7,
     "TestCDPBoundsDistinctUnicodeTitleAndConsoleMetadata": 1.2,
     "TestCDPBoundsFakeDiscoveryAndConsoleScrubbing": 0.9,

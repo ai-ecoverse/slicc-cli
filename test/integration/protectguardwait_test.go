@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -9,26 +10,151 @@ import (
 	"time"
 )
 
+const guardTimingURL = "https://ordinary.test/"
+
+func blankFrameTree(target string) string {
+	return fmt.Sprintf(`{"frameTree":{"frame":{"id":%q,"loaderId":"L0","url":"about:blank","securityOrigin":"://","mimeType":"text/html"}}}`, target)
+}
+
 func guardWaitScript(networkEnable string) fakeScript {
+	return guardWaitScriptAt(networkEnable, "about:blank")
+}
+
+func guardWaitScriptAt(networkEnable, url string) fakeScript {
 	var sessions atomic.Int32
-	return func(method string, _ json.RawMessage) (string, []string) {
+	var navTarget atomic.Value
+	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
 		case "Target.createTarget":
-			return `{"targetId":"T1"}`, []string{`{"method":"Target.targetCreated","sessionId":"RELAY","params":{"targetInfo":{"targetId":"T1","type":"page","url":"about:blank","title":"","attached":false}}}`}
+			result := `{"targetId":"T1"}`
+			events := []string{fmt.Sprintf(`{"method":"Target.targetCreated","sessionId":"RELAY","params":{"targetInfo":{"targetId":"T1","type":"page","url":%q,"title":"","attached":false}}}`, url)}
+			if url != "about:blank" {
+				ahead, _ := json.Marshal(events)
+				return "#ahead:" + string(ahead) + "|" + result, nil
+			}
+			return result, events
 		case "Target.attachToTarget":
+			var p struct {
+				TargetID string `json:"targetId"`
+			}
+			_ = json.Unmarshal(params, &p)
+			if p.TargetID == "" {
+				p.TargetID = "T1"
+			}
 			n := sessions.Add(1)
 			parent := ""
 			if n == 1 {
+				navTarget.Store(p.TargetID)
 				parent = `"sessionId":"RELAY",`
 			}
 			id := "S" + strconv.Itoa(int(n))
-			return `{"sessionId":"` + id + `"}`, []string{`{"method":"Target.attachedToTarget",` + parent + `"params":{"sessionId":"` + id + `","targetInfo":{"targetId":"T1","type":"page","url":"about:blank","title":"","attached":true},"waitingForDebugger":false}}`}
+			return `{"sessionId":"` + id + `"}`, []string{fmt.Sprintf(`{"method":"Target.attachedToTarget",%s"params":{"sessionId":%q,"targetInfo":{"targetId":%q,"type":"page","url":%q,"title":"","attached":true},"waitingForDebugger":false}}`, parent, id, p.TargetID, url)}
+		case "Page.getNavigationHistory":
+			if url != "about:blank" {
+				return fmt.Sprintf(`{"currentIndex":0,"entries":[{"id":1,"url":%q}]}`, url), nil
+			}
+		case "Target.getTargetInfo":
+			if url != "about:blank" {
+				return fmt.Sprintf(`{"targetInfo":{"targetId":"T1","type":"page","url":%q}}`, url), nil
+			}
+		case "Page.getFrameTree":
+			target, _ := navTarget.Load().(string)
+			if target == "" {
+				target = "T1"
+			}
+			return blankFrameTree(target), nil
 		case "Network.enable":
 			return networkEnable, nil
 		case "Browser.getVersion":
 			return `{"product":"Chrome/154.0.8037.98","protocolVersion":"1.3"}`, nil
 		}
 		return "{}", nil
+	}
+}
+
+func withoutFrameTree(script fakeScript) fakeScript {
+	return func(method string, params json.RawMessage) (string, []string) {
+		if method == "Page.getFrameTree" {
+			return "{}", nil
+		}
+		return script(method, params)
+	}
+}
+
+func TestCDPBlankPageRequiresFrameEvidence(t *testing.T) {
+	browser := launchBrowser(t)
+	for _, tc := range []struct {
+		name, method string
+		params       map[string]any
+	}{
+		{"guard-timing", "Page.enable", nil},
+		{"credentials", "Network.getCookies", nil},
+		{"document-state", "Runtime.evaluate", map[string]any{"expression": "document.title"}},
+		{"document-lifecycle", "Page.enable", nil},
+		{"document-opener", "Runtime.evaluate", map[string]any{"expression": "document.title"}},
+		{"document-confirmation", "DOM.getDocument", nil},
+		{"document-inheritance", "Runtime.evaluate", map[string]any{"expression": "document.title"}},
+		{"error-state", "Page.reload", nil},
+		{"history-cache", "Page.navigateToHistoryEntry", map[string]any{"entryId": 8}},
+		{"held-child", "Target.setAutoAttach", map[string]any{"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}},
+		{"capture-lifetime", "Page.captureScreenshot", nil},
+		{"quarantined-tree", "Page.getResourceTree", nil},
+		{"extension-frame", "Page.getLayoutMetrics", nil},
+		{"view-source", "Page.getFrameTree", nil},
+		{"call-bookkeeping", "Page.navigateToHistoryEntry", map[string]any{"entryId": 8}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, fake := setupFakeProtectEnvOn(t, browser, nil, func(seven, _ string) fakeScript {
+				base := guardWaitScript("{}")
+				switch tc.name {
+				case "credentials":
+					base = withPage(scriptedAnswers(nil, nil))
+				case "capture-lifetime":
+					base = outlivedScript(seven)
+				}
+				return withoutFrameTree(func(method string, params json.RawMessage) (string, []string) {
+					if method == "Browser.getBrowserCommandLine" {
+						return "{}", []string{`{"method":"Target.attachedToTarget","params":{"sessionId":"UNCONFIRMED","targetInfo":{"targetId":"T1","type":"page","url":"about:blank"},"waitingForDebugger":false}}`}
+					}
+					return base(method, params)
+				})
+			})
+			var result struct {
+				Command cdpOutcome
+				Attach  cdpOutcome
+			}
+			params := tc.params
+			if params == nil {
+				params = map[string]any{}
+			}
+			env.evalJSON(t, "linkTest.protect.unconfirmedPage("+jsArgs("chrome-2", tc.method, params, "about:blank")+")", &result)
+			for _, answer := range []cdpOutcome{result.Command, result.Attach} {
+				const want = "slicc: refused: slicc can't keep seven's origin out of this target: its origin isn't confirmed yet"
+				if !answer.refused() || answer.Error.Message != want {
+					t.Fatalf("%s: got %+v, want %q", tc.method, answer, want)
+				}
+			}
+			reads, attaches := 0, 0
+			for _, raw := range fake.received() {
+				var m struct {
+					Method  string `json:"method"`
+					Session string `json:"sessionId"`
+				}
+				_ = json.Unmarshal([]byte(raw), &m)
+				if m.Session == "UNCONFIRMED" {
+					t.Fatalf("command on unconfirmed session reached Chrome: %s", m.Method)
+				}
+				if m.Method == "Page.getFrameTree" && m.Session == "S1" {
+					reads++
+				}
+				if m.Method == "Target.attachToTarget" && m.Session == "" {
+					attaches++
+				}
+			}
+			if reads == 0 || attaches != 0 {
+				t.Fatalf("commands at Chrome: %d setup frame reads, %d browser attaches", reads, attaches)
+			}
+		})
 	}
 }
 
@@ -46,7 +172,7 @@ type guardWaitResult struct {
 const guardSessionEvent = `{"method":"Network.dataReceived","sessionId":"S1","params":{"requestId":"r1","timestamp":1,"dataLength":1,"encodedDataLength":1}}`
 
 func TestCDPHoldsATargetsCommandsPastAMinuteWhileItsGuardIsLive(t *testing.T) {
-	env, fake := setupFakeProtect(t, func(string, string) fakeScript { return guardWaitScript("{}") })
+	env, fake := setupFakeProtect(t, func(string, string) fakeScript { return guardWaitScriptAt("{}", guardTimingURL) })
 	fake.delay("Network.enable", 90*time.Second)
 	fake.every(guardSessionEvent)
 	var r guardWaitResult
@@ -71,7 +197,7 @@ func guardBounds(idle, limit string) []string {
 }
 
 func TestCDPRefusesASilentGuardAtTheIdleBoundWhileChromeAnswersOtherCommands(t *testing.T) {
-	env, fake := setupFakeProtectEnv(t, guardBounds("2s", "60s"), func(string, string) fakeScript { return guardWaitScript("{}") })
+	env, fake := setupFakeProtectEnv(t, guardBounds("2s", "60s"), func(string, string) fakeScript { return guardWaitScriptAt("{}", guardTimingURL) })
 	fake.delay("Network.enable", 10*time.Minute)
 	var r guardWaitResult
 	env.evalJSON(t, "linkTest.protect.guardWait('chrome-2')", &r)
@@ -84,7 +210,7 @@ func TestCDPRefusesASilentGuardAtTheIdleBoundWhileChromeAnswersOtherCommands(t *
 }
 
 func TestCDPRefusesAHeldTargetAtTheIdleBoundWhenChromeIsSilent(t *testing.T) {
-	env, fake := setupFakeProtectEnv(t, guardBounds("2s", "60s"), func(string, string) fakeScript { return guardWaitScript("{}") })
+	env, fake := setupFakeProtectEnv(t, guardBounds("2s", "60s"), func(string, string) fakeScript { return guardWaitScriptAt("{}", guardTimingURL) })
 	fake.delay("Network.enable", 10*time.Minute)
 	fake.delay("Browser.getVersion", 10*time.Minute)
 	var r guardHoldResult
@@ -95,7 +221,7 @@ func TestCDPRefusesAHeldTargetAtTheIdleBoundWhenChromeIsSilent(t *testing.T) {
 }
 
 func TestCDPGuardBoundsFromTheEnvironmentNeverWidenTheGuard(t *testing.T) {
-	env, fake := setupFakeProtectEnv(t, guardBounds("1h", "1h"), func(string, string) fakeScript { return guardWaitScript("{}") })
+	env, fake := setupFakeProtectEnv(t, guardBounds("1h", "1h"), func(string, string) fakeScript { return guardWaitScriptAt("{}", guardTimingURL) })
 	fake.delay("Network.enable", 10*time.Minute)
 	fake.delay("Browser.getVersion", 10*time.Minute)
 	var r guardHoldResult
@@ -116,7 +242,7 @@ func unannounced(script fakeScript, sessionID string) fakeScript {
 }
 
 func TestCDPHoldsATargetsCommandsBeforeChromeAnnouncesTheirSession(t *testing.T) {
-	env, fake := setupFakeProtectEnv(t, guardBounds("2s", "60s"), func(string, string) fakeScript { return unannounced(guardWaitScript("{}"), "S2") })
+	env, fake := setupFakeProtectEnv(t, guardBounds("2s", "60s"), func(string, string) fakeScript { return unannounced(guardWaitScriptAt("{}", guardTimingURL), "S2") })
 	fake.delay("Network.enable", 10*time.Minute)
 	fake.delay("Browser.getVersion", 10*time.Minute)
 	var r guardHoldResult
@@ -227,6 +353,8 @@ func lateAttachScript(url string) fakeScript {
 				return `{"sessionId":"LATE"}`, []string{`{"method":"Target.attachedToTarget","params":{"sessionId":"LATE","targetInfo":{"targetId":"T9","type":"page","url":"` + url + `/doc","title":"","attached":true},"waitingForDebugger":false}}`}
 			}
 			return `{"sessionId":"NAV9"}`, nil
+		case "Page.getFrameTree":
+			return fmt.Sprintf(`{"frameTree":{"frame":{"id":"T9","loaderId":"L0","url":%q,"securityOrigin":%q,"mimeType":"text/html"}}}`, url+"/doc", url), nil
 		case "Browser.getVersion":
 			return `{"product":"Chrome/154.0.8037.98","protocolVersion":"1.3"}`, nil
 		}
@@ -273,7 +401,7 @@ func TestCDPDecidesAHeldSessionsCommandsOnceItRegisters(t *testing.T) {
 }
 
 func TestCDPRefusesAHeldTargetAtTheOuterBoundWhileItsGuardIsLive(t *testing.T) {
-	env, fake := setupFakeProtectEnv(t, guardBounds("2s", "8s"), func(string, string) fakeScript { return guardWaitScript("{}") })
+	env, fake := setupFakeProtectEnv(t, guardBounds("2s", "8s"), func(string, string) fakeScript { return guardWaitScriptAt("{}", guardTimingURL) })
 	fake.delay("Network.enable", 10*time.Minute)
 	fake.every(guardSessionEvent)
 	var r guardHoldResult
@@ -285,7 +413,7 @@ func TestCDPRefusesAHeldTargetAtTheOuterBoundWhileItsGuardIsLive(t *testing.T) {
 
 func TestCDPCountsOnlyItsGuardSessionAsAGuardsProgress(t *testing.T) {
 	targetEvent := func(id string) string {
-		return `{"method":"Target.targetInfoChanged","sessionId":"RELAY","params":{"targetInfo":{"targetId":"` + id + `","type":"page","url":"about:blank","title":"","attached":true}}}`
+		return `{"method":"Target.targetInfoChanged","sessionId":"RELAY","params":{"targetInfo":{"targetId":"` + id + `","type":"page","url":"` + guardTimingURL + `","title":"","attached":true}}}`
 	}
 	for _, tc := range []struct {
 		name, event, want string
@@ -295,7 +423,7 @@ func TestCDPCountsOnlyItsGuardSessionAsAGuardsProgress(t *testing.T) {
 		{"a Target event for another target", targetEvent("T9"), "its guard made no progress in 2s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, fake := setupFakeProtectEnv(t, guardBounds("2s", "8s"), func(string, string) fakeScript { return guardWaitScript("{}") })
+			env, fake := setupFakeProtectEnv(t, guardBounds("2s", "8s"), func(string, string) fakeScript { return guardWaitScriptAt("{}", guardTimingURL) })
 			fake.delay("Network.enable", 10*time.Minute)
 			fake.delay("Browser.getVersion", 10*time.Minute)
 			fake.every(tc.event)
@@ -317,7 +445,7 @@ func TestCDPResetsAStreamWhoseHeldCommandsPassTheCaps(t *testing.T) {
 		{"over 64 MiB", 17, 4 << 20},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, fake := setupFakeProtect(t, func(string, string) fakeScript { return guardWaitScript("{}") })
+			env, fake := setupFakeProtect(t, func(string, string) fakeScript { return guardWaitScriptAt("{}", guardTimingURL) })
 			fake.delay("Network.enable", 10*time.Minute)
 			var r struct {
 				Stream struct {
@@ -337,7 +465,7 @@ func TestCDPResetsAStreamWhoseHeldCommandsPassTheCaps(t *testing.T) {
 func TestCDPRefusesATargetsCommandsAtOnceWhenItsGuardFails(t *testing.T) {
 	env, _ := setupFakeProtect(t, func(string, string) fakeScript { return guardWaitScript("!Network.enable failed") })
 	var r guardWaitResult
-	env.evalJSON(t, "linkTest.protect.guardWait('chrome-2')", &r)
+	env.evalJSON(t, "linkTest.protect.guardWait('chrome-2', 'about:blank')", &r)
 	if r.Enable.OK || !strings.Contains(r.Enable.Error.Message, "slicc can't keep seven's origin out of this target") || r.Enable.MS > 5000 {
 		t.Errorf("Page.enable on the target: %+v, want slicc's refusal at once", r.Enable)
 	}
@@ -400,7 +528,7 @@ func TestCDPLetsAPausedServiceWorkerStartBeforeItsGuard(t *testing.T) {
 }
 
 func slowPageScript() fakeScript {
-	script := guardWaitScript("{}")
+	script := guardWaitScriptAt("{}", guardTimingURL)
 	pad := strings.Repeat("x", 64<<10)
 	var flood []string
 	for range 8 {

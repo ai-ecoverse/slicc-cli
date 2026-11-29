@@ -49,18 +49,24 @@ func TestCDPInheritedDocumentSequencing(t *testing.T) {
 	if !result.Blank.OK || !result.Title.OK || !result.DOM.OK || !result.Shot.OK || result.MS >= 5000 || result.Scripts != 0 || result.Styles != 1 {
 		t.Fatalf("inherited document sequence: %+v", result)
 	}
-	confirmed := 0
+	setupReads, confirmed := 0, 0
+	committed := false
 	for _, raw := range fake.received() {
 		var m struct {
 			Method  string `json:"method"`
 			Session string `json:"sessionId"`
 		}
 		_ = json.Unmarshal([]byte(raw), &m)
+		committed = committed || m.Method == "Browser.getBrowserCommandLine"
 		if m.Method == "Page.getFrameTree" && m.Session == "S1" {
-			confirmed++
+			if committed {
+				confirmed++
+			} else {
+				setupReads++
+			}
 		}
 	}
-	if confirmed != 1 {
-		t.Fatalf("frame confirmation count: %d, want one for the inherited commit only", confirmed)
+	if setupReads != 1 || confirmed != 1 {
+		t.Fatalf("frame reads: setup=%d inherited=%d, want one each", setupReads, confirmed)
 	}
 }

@@ -116,6 +116,9 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		}
 		return browserVerdict{}
 	}
+	if v, handled := g.unprovenSessionEventLocked(&m, data); handled {
+		return v
+	}
 	if !errorPageEvent(m.Method) && (g.errorPageSessionLocked(m.SessionID) || g.sessionUnconfirmedLocked(m.SessionID)) {
 		switch m.Method {
 		case "Debugger.scriptParsed", "Debugger.scriptFailedToParse":
@@ -902,12 +905,22 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 	return browserVerdict{send: send, page: append(page, g.takePendingPageLocked()...)}
 }
 
+func (g *guard) unprovenSessionEventLocked(m *message, data []byte) (browserVerdict, bool) {
+	if !g.sessionOriginUnprovenLocked(m.SessionID) || m.Method == "Target.detachedFromTarget" {
+		return browserVerdict{}, false
+	}
+	if m.Method == "Target.attachedToTarget" {
+		return g.attachedUnderHeldLocked(m, data), true
+	}
+	return browserVerdict{}, true
+}
+
 func (g *guard) innerMessageEvent(m *message, data []byte) browserVerdict {
 	var p struct {
 		SessionID string `json:"sessionId"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	if g.sessionRefusedLocked(p.SessionID) {
+	if g.sessionRefusedLocked(p.SessionID) || g.sessionOriginUnprovenLocked(p.SessionID) {
 		return browserVerdict{}
 	}
 	return browserVerdict{forward: data}
