@@ -321,6 +321,8 @@ func TestShardTimesReadsGoTestLogs(t *testing.T) {
 	}
 }
 
+const shardHeadroom = 60.0
+
 func TestEachCIShardFitsItsTimeout(t *testing.T) {
 	node := requireNode(t)
 	declared := declaredTests(t)
@@ -364,8 +366,8 @@ func TestEachCIShardFitsItsTimeout(t *testing.T) {
 			}
 		}
 		t.Logf("shard %s: %.0f s of its -timeout %dm", spec, load, minutes)
-		if budget := float64(minutes*60) * 3 / 4; load > budget {
-			t.Errorf("shard %s: its tests took %.0f s by shard-times.json, more than three quarters of its -timeout %dm (%.0f s); add a shard", spec, load, minutes, budget)
+		if budget := float64(minutes*60)*3/4 - shardHeadroom; load > budget {
+			t.Errorf("shard %s: its tests took %.0f s by shard-times.json, more than three quarters of its -timeout %dm less %.0f s of headroom (%.0f s); add a shard", spec, load, minutes, shardHeadroom, budget)
 		}
 	}
 }
