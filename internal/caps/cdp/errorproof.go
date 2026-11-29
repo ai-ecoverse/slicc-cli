@@ -43,6 +43,9 @@ func (g *guard) setErrorProofLocked(id string, st errorProofState) {
 		delete(g.errorTitles, id)
 		return
 	}
+	if nt := g.navTargets[id]; st == errorProofOrdinary && nt != nil && nt.blankAnnounced {
+		nt.originProof = true
+	}
 	g.errorProof[id] = st
 }
 

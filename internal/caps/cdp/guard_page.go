@@ -802,7 +802,13 @@ func (g *guard) idReasonLocked(k, s string, c *command) string {
 	if c.method == "Target.closeTarget" && k == "targetId" {
 		return g.closeTargetReasonLocked(s)
 	}
-	return g.targetReasonLocked(s)
+	if reason := g.targetReasonLocked(s); reason != "" {
+		return reason
+	}
+	if c.method == "Target.attachToTarget" && k == "targetId" && g.originUnprovenLocked(g.navTargets[s]) {
+		return refusedGuard + ": " + refusedUnproven
+	}
+	return ""
 }
 
 func (g *guard) requestRule(id string, c *command) string {

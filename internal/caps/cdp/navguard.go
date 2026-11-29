@@ -40,10 +40,10 @@ func (g *guard) startsUnheldLocked(c *command) bool {
 	if !ok || c.method != "Runtime.runIfWaitingForDebugger" {
 		return false
 	}
-	if unheldStart[s.typ] {
+	if unheldStart[s.typ] || g.resumeBeforeDecideLocked(s) {
 		return true
 	}
-	return g.resumeBeforeDecideLocked(s)
+	return g.held[s.id] == nil && g.originUnprovenLocked(g.navTargets[s.target])
 }
 
 func (g *guard) resumeBeforeDecideLocked(s *session) bool {
@@ -118,6 +118,9 @@ type navTarget struct {
 	framesGate         chan struct{}
 	framesReads        int
 	wake               *time.Timer
+	blankAnnounced     bool
+	originProof        bool
+	originReads        int
 }
 
 func (nt *navTarget) settle(failed bool) {
@@ -166,6 +169,9 @@ func (g *guard) touchLocked(targetID, typ string) [][]byte {
 		return nil
 	}
 	nt := &navTarget{target: targetID, ready: make(chan struct{}), start: time.Now(), worker: workerTypes[typ], shared: typ == "shared_worker", iframe: typ == "iframe"}
+	if t := g.targets[targetID]; typ == "page" && (t == nil || docConfirmAnnounceBlank(docConfirmURLClass(t.url))) {
+		nt.blankAnnounced = true
+	}
 	if t := g.targets[targetID]; t != nil && navTypes[typ] && strings.HasPrefix(t.url, "chrome-error:") {
 		g.beginConfirmLocked(nt)
 	}
@@ -293,6 +299,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 		nt.failCommit = nt.commits
 	}
 	send = append(send, g.docConfirmObserveAfterCommitLocked(nt, before)...)
+	send = append(send, g.judgeBlankCommitLocked(nt, m, before)...)
 	send = append(send, g.commitFramesLocked(nt, m)...)
 	if g.o.Loaded(nt.errorURL) && !slices.Contains(nt.failedURLs, nt.errorURL) {
 		nt.failedURLs = append(nt.failedURLs, nt.errorURL)
@@ -380,6 +387,44 @@ func (g *guard) navForgetLocked(targetID string) {
 	}
 }
 
+const refusedUnproven = "its origin isn't confirmed yet"
+
+func (g *guard) frameProtected(url, origin, unreachable string) bool {
+	return g.o.Loaded(url) || g.o.Loaded(origin) || g.o.Loaded(unreachable)
+}
+
+func (g *guard) originUnprovenLocked(nt *navTarget) bool {
+	return nt != nil && nt.blankAnnounced && !nt.originProof && !nt.failed
+}
+
+func (g *guard) sessionOriginUnprovenLocked(sessionID string) bool {
+	s, ok := g.sessions[sessionID]
+	return ok && g.originUnprovenLocked(g.navTargets[s.target])
+}
+
+func (g *guard) judgeBlankCommitLocked(nt *navTarget, m *message, before int) [][]byte {
+	if nt == nil || !nt.blankAnnounced || nt.commits == before || m.Method != "Page.frameNavigated" || nt.session == "" || m.SessionID != nt.session {
+		return nil
+	}
+	var p navCommitParams
+	if json.Unmarshal(m.Params, &p) != nil || p.Frame.ID != nt.target || p.Frame.ParentID != "" {
+		return nil
+	}
+	if chromeErrorDocument(p.Frame.URL) {
+		return nil
+	}
+	if g.o.Loaded(p.Frame.URL) || g.o.Loaded(p.Frame.SecurityOrigin) {
+		if t := g.targets[nt.target]; t != nil {
+			return g.markLocked(t)
+		}
+		return nil
+	}
+	if p.Frame.URL != "" && p.Frame.SecurityOrigin != "" {
+		nt.originProof = true
+	}
+	return nil
+}
+
 func (g *guard) navWaitLocked(sessionID string) <-chan struct{} {
 	s, ok := g.sessions[sessionID]
 	if !ok || !guarded(s.typ) {
@@ -412,6 +457,9 @@ func (g *guard) navCheckLocked(sessionID string) string {
 	}
 	switch {
 	case ok && nt.done && !nt.failed:
+		if g.originUnprovenLocked(nt) {
+			return refusedGuard + ": " + refusedUnproven
+		}
 		return ""
 	case !ok:
 		g.logf("cdp: refused a command on a target whose navigations aren't guarded")
