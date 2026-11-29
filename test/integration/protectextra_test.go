@@ -37,7 +37,7 @@ type fakeCDPBrowser struct {
 	got         []string
 	slow        map[string]time.Duration
 	pulse       []string
-	gates       map[string]string
+	gates       map[string]fakeGate
 	parked      []parkedReply
 	captures    int
 	overlapHold bool
@@ -45,13 +45,22 @@ type fakeCDPBrowser struct {
 	overlap     map[string]*overlapSession
 }
 
+type fakeGate struct {
+	until string
+	skip  int
+}
+
 func (f *fakeCDPBrowser) gate(method, until string) {
+	f.gateCalls(method, until, 0)
+}
+
+func (f *fakeCDPBrowser) gateCalls(method, until string, skip int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.gates == nil {
-		f.gates = map[string]string{}
+		f.gates = map[string]fakeGate{}
 	}
-	f.gates[method] = until
+	f.gates[method] = fakeGate{until: until, skip: skip}
 }
 
 func (f *fakeCDPBrowser) every(event string) {
@@ -205,7 +214,8 @@ func (f *fakeCDPBrowser) serve(w http.ResponseWriter, r *http.Request) {
 	pulse := append([]string(nil), f.pulse...)
 	f.mu.Unlock()
 	held := map[string][]string{}
-	seen := map[string]bool{}
+	seen := map[string]int{}
+	attachedTargets := map[string]string{}
 	if len(pulse) > 0 {
 		go func() {
 			t := time.NewTicker(time.Second)
@@ -280,6 +290,22 @@ func (f *fakeCDPBrowser) serve(w http.ResponseWriter, r *http.Request) {
 				_ = json.Unmarshal(m.Params, &params)
 				result = fmt.Sprintf(`{"targetInfo":{"targetId":%q,"type":"page","url":"about:blank"}}`, params.TargetID)
 			}
+		}
+		if m.Method == "Target.attachToTarget" && strings.HasPrefix(result, "{") {
+			var target struct {
+				ID string `json:"targetId"`
+			}
+			var attached struct {
+				ID string `json:"sessionId"`
+			}
+			_ = json.Unmarshal(m.Params, &target)
+			_ = json.Unmarshal([]byte(result), &attached)
+			if attached.ID != "" && target.ID != "" {
+				attachedTargets[attached.ID] = target.ID
+			}
+		}
+		if m.Method == "Page.getFrameTree" && attachedTargets[m.SessionID] != "" {
+			result = strings.ReplaceAll(result, `"$TARGET"`, fmt.Sprintf("%q", attachedTargets[m.SessionID]))
 		}
 		ahead = replaceSessionToken(ahead, m.SessionID)
 		after = replaceSessionToken(after, m.SessionID)
@@ -385,13 +411,13 @@ func (f *fakeCDPBrowser) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		seen[m.Method] = true
+		seen[m.Method]++
 		f.mu.Lock()
 		d := f.slow[m.Method]
-		until := f.gates[m.Method]
+		gate := f.gates[m.Method]
 		f.mu.Unlock()
-		if until != "" && !seen[until] {
-			held[until] = append(held[until], reply)
+		if gate.until != "" && seen[m.Method] > gate.skip && seen[gate.until] == 0 {
+			held[gate.until] = append(held[gate.until], reply)
 			continue
 		}
 		if d > 0 {

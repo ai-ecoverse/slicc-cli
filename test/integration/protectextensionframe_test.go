@@ -380,7 +380,7 @@ func extensionTwoTabScript(hangHoldProbe bool) fakeScript {
 			}
 			return "{}", []string{`{"method":"Target.detachedFromTarget","params":{"sessionId":` + strconv.Quote(p.SessionID) + `}}`}
 		case "Page.getFrameTree":
-			return `{"frameTree":{"frame":{"loaderId":"L1","url":"https://ordinary.test/","securityOrigin":"https://ordinary.test"}}}`, nil
+			return `{"frameTree":{"frame":{"id":"$TARGET","loaderId":"L1","url":"https://ordinary.test/","securityOrigin":"https://ordinary.test"}}}`, nil
 		case "Page.getNavigationHistory":
 			return `{"currentIndex":0,"entries":[{"id":1,"url":"https://ordinary.test/"}]}`, nil
 		case "Page.getLayoutMetrics":
@@ -668,7 +668,7 @@ func extensionFrameMarkerScript(foreignURL, ownURL string) fakeScript {
 			_ = json.Unmarshal(params, &p)
 			return `{"targetInfo":` + infoOf(p.TargetID) + `}`, nil
 		case "Page.getFrameTree":
-			return `{"frameTree":{"frame":{"id":"PAGE","loaderId":"L1","url":"https://ordinary.test/","securityOrigin":"https://ordinary.test"},"childFrames":[{"frame":{"id":"FRAME","loaderId":"L2","url":` + strconv.Quote(foreignURL) + `,"securityOrigin":` + strconv.Quote("chrome-extension://"+harnessExtensionID) + `}},{"frame":{"id":"FRAMEEL","loaderId":"L3","url":` + strconv.Quote(foreignURL) + `,"securityOrigin":` + strconv.Quote("chrome-extension://"+harnessExtensionID) + `}},{"frame":{"id":"ORDINARY","loaderId":"L4","url":"https://embed.test/","securityOrigin":"https://embed.test"}}]}}`, nil
+			return `{"frameTree":{"frame":{"id":"$TARGET","loaderId":"L1","url":"https://ordinary.test/","securityOrigin":"https://ordinary.test"},"childFrames":[{"frame":{"id":"FRAME","loaderId":"L2","url":` + strconv.Quote(foreignURL) + `,"securityOrigin":` + strconv.Quote("chrome-extension://"+harnessExtensionID) + `}},{"frame":{"id":"FRAMEEL","loaderId":"L3","url":` + strconv.Quote(foreignURL) + `,"securityOrigin":` + strconv.Quote("chrome-extension://"+harnessExtensionID) + `}},{"frame":{"id":"ORDINARY","loaderId":"L4","url":"https://embed.test/","securityOrigin":"https://embed.test"}}]}}`, nil
 		case "Page.getNavigationHistory":
 			return `{"currentIndex":0,"entries":[{"id":1,"url":"https://ordinary.test/"}]}`, nil
 		case "DOM.getDocument":

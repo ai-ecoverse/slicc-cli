@@ -147,6 +147,9 @@ func TestCDPProtectedErrorTargetUsesFreshBrowserState(t *testing.T) {
 							return "{}", []string{event(protectedFrame)}
 						}
 					case "Page.getFrameTree":
+						if !triggered.Load() {
+							return base(method, params)
+						}
 						reads.Add(1)
 						frame := errorFrame
 						switch tc.state {
@@ -179,7 +182,7 @@ func TestCDPProtectedErrorTargetUsesFreshBrowserState(t *testing.T) {
 				fake.delay("Target.detachFromTarget", 500*time.Millisecond)
 			}
 			if tc.held {
-				fake.gate("Page.getFrameTree", "Browser.getWindowBounds")
+				fake.gateCalls("Page.getFrameTree", "Browser.getWindowBounds", 1)
 			}
 			var value any
 			env.p.eval("window.targetRaceWork = linkTest.protect.errorTargetRace("+jsArgs("chrome-2", env.allowed+"/blank", env.plain.URL+"/protected", tc.held, tc.browser, detach)+"); true", &value)

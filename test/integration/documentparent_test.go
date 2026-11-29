@@ -9,6 +9,7 @@ import (
 func TestCDPInheritedParentSequencing(t *testing.T) {
 	env, fake := setupFakeProtect(t, func(_, ordinary string) fakeScript {
 		base := guardWaitScript("{}")
+		parentReleased := false
 		return func(method string, params json.RawMessage) (string, []string) {
 			switch method {
 			case "Browser.getBrowserCommandLine":
@@ -23,7 +24,12 @@ func TestCDPInheritedParentSequencing(t *testing.T) {
 				}
 			case "Browser.getWindowBounds":
 				return "{}", []string{`{"method":"Page.frameNavigated","sessionId":"CHILD","params":{"type":"Navigation","frame":{"id":"T2","parentId":"T1","url":"about:blank","securityOrigin":"://"}}}`}
+			case "Browser.getWindowForTarget":
+				parentReleased = true
 			case "Page.getFrameTree":
+				if parentReleased {
+					return base(method, params)
+				}
 				return `{"frameTree":{"frame":{"id":"T2","parentId":"T1","url":"about:blank","securityOrigin":"://"}}}`, nil
 			case "Runtime.evaluate":
 				return `{"result":{"type":"string","value":"fixture"}}`, nil

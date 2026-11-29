@@ -12,6 +12,7 @@ func TestCDPOrdinaryDocumentConfirmation(t *testing.T) {
 			reload := mode != "error"
 			env, fake := setupFakeProtect(t, func(_, ordinary string) fakeScript {
 				base := guardWaitScript("{}")
+				committed := false
 				frame := fmt.Sprintf(`{"id":"T1","url":"chrome-error://chromewebdata/","securityOrigin":"://","unreachableUrl":%q}`, ordinary+"/fixture")
 				if reload {
 					frame = fmt.Sprintf(`{"id":"T1","url":%q,"securityOrigin":%q}`, ordinary+"/fixture", ordinary)
@@ -19,6 +20,7 @@ func TestCDPOrdinaryDocumentConfirmation(t *testing.T) {
 				return func(method string, params json.RawMessage) (string, []string) {
 					switch method {
 					case "Browser.getBrowserCommandLine":
+						committed = true
 						navType := "Navigation"
 						if mode == "restore" {
 							navType = "BackForwardCacheRestore"
@@ -35,6 +37,9 @@ func TestCDPOrdinaryDocumentConfirmation(t *testing.T) {
 						}
 						return "{}", events
 					case "Page.getFrameTree":
+						if !committed {
+							return base(method, params)
+						}
 						return `{"frameTree":{"frame":` + frame + `}}`, nil
 					case "Runtime.evaluate":
 						return `{"result":{"type":"string","value":"fixture"}}`, nil
@@ -47,7 +52,7 @@ func TestCDPOrdinaryDocumentConfirmation(t *testing.T) {
 				}
 			})
 			if mode == "restore" {
-				fake.gate("Page.getFrameTree", "Browser.getWindowBounds")
+				fake.gateCalls("Page.getFrameTree", "Browser.getWindowBounds", 1)
 			}
 			var result struct {
 				Title   cdpOutcome `json:"title"`
@@ -63,15 +68,26 @@ func TestCDPOrdinaryDocumentConfirmation(t *testing.T) {
 			if !result.Title.OK || !result.DOM.OK || !result.Shot.OK || result.MS >= 5000 || result.Loaded != reload {
 				t.Fatalf("ordinary document confirmation: %+v", result)
 			}
-			confirmed, resumed := false, false
+			committed, confirmed, resumed := false, false, false
+			setupReads := 0
 			for _, raw := range fake.received() {
 				var m struct {
 					Method  string `json:"method"`
 					Session string `json:"sessionId"`
 				}
 				_ = json.Unmarshal([]byte(raw), &m)
-				confirmed = confirmed || (m.Method == "Page.getFrameTree" && m.Session == "S1")
+				committed = committed || m.Method == "Browser.getBrowserCommandLine"
+				if m.Method == "Page.getFrameTree" && m.Session == "S1" {
+					if committed {
+						confirmed = true
+					} else {
+						setupReads++
+					}
+				}
 				resumed = resumed || (m.Method == "Debugger.resume" && m.Session == "S2")
+			}
+			if setupReads != 1 {
+				t.Fatalf("setup frame reads: %d, want 1", setupReads)
 			}
 			if mode == "reload" {
 				if confirmed || !resumed || result.Scripts != 0 || result.Styles != 1 || result.Pauses != 0 {

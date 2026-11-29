@@ -161,11 +161,23 @@ export function protectTest(getLink, describe) {
         const events = c.events.slice(start).filter((e) => JSON.stringify(e).includes(to)).map((e) => e.method);
         return { targetId, events, tree: tree.ok ? JSON.stringify(tree.result).includes(to) : null };
       }),
-    guardWait: (browser) =>
+    unconfirmedPage: (browser, method, params, url) =>
       run(browser, async (c) => {
-        const { targetId } = await c.send('Target.createTarget', { url: 'about:blank' });
-        const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
+        const { targetId } = await c.send('Target.createTarget', { url });
+        const attached = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'UNCONFIRMED');
+        await c.send('Browser.getBrowserCommandLine');
+        const { params: { sessionId } } = await attached;
+        const [command, attach] = await Promise.all([
+          outcome(c.send(method, params, sessionId)),
+          outcome(c.send('Target.attachToTarget', { targetId, flatten: true })),
+        ]);
+        return { command, attach };
+      }),
+    guardWait: (browser, url = 'https://ordinary.test/') =>
+      run(browser, async (c) => {
+        const { targetId } = await c.send('Target.createTarget', { url });
         const start = Date.now();
+        const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
         const enable = outcome(c.send('Page.enable', {}, sessionId)).then((r) => ({ ...r, ms: Date.now() - start }));
         await sleep(500);
         const other = await outcome(c.send('Browser.getVersion')).then((r) => ({ ...r, ms: Date.now() - start }));
@@ -202,7 +214,7 @@ export function protectTest(getLink, describe) {
       }),
     guardHold: (browser) =>
       run(browser, async (c) => {
-        const { targetId } = await c.send('Target.createTarget', { url: 'about:blank' });
+        const { targetId } = await c.send('Target.createTarget', { url: 'https://ordinary.test/' });
         const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
         const start = Date.now();
         const enable = await outcome(c.send('Page.enable', {}, sessionId));
@@ -210,7 +222,7 @@ export function protectTest(getLink, describe) {
       }),
     guardBehindSlowPage: (browser, ms) =>
       run(browser, async (c) => {
-        const { targetId } = await c.send('Target.createTarget', { url: 'about:blank' });
+        const { targetId } = await c.send('Target.createTarget', { url: 'https://ordinary.test/' });
         const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
         c.pause();
         const start = Date.now();
@@ -416,7 +428,7 @@ export function protectTest(getLink, describe) {
     guardFlood: async (browser, count, size) => {
       try {
         const c = await CdpClient.open(getLink(), browser);
-        const { targetId } = await c.send('Target.createTarget', { url: 'about:blank' });
+        const { targetId } = await c.send('Target.createTarget', { url: 'https://ordinary.test/' });
         const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
         const params = size ? { pad: 'x'.repeat(size) } : {};
         for (let i = 0; i < count; i += 1) c.send('Page.enable', params, sessionId).catch(() => {});
