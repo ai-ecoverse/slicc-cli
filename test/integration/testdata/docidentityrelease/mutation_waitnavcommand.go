@@ -27,8 +27,6 @@ type docIdentityAdmit struct {
 }
 
 type docIdentityHold struct {
-	mixed           bool
-	parentView      *parentDOMView
 	taint           uint64
 	seq             uint64
 	data            []byte
@@ -660,13 +658,9 @@ func (g *guard) deliverDocIdentityDataLocked(h *docIdentityHold) [][]byte {
 	if h == nil {
 		return nil
 	}
-	if h.parentView != nil && !g.parentViewCurrentLocked(h.session, h.parentView) {
-		g.pendingPage = append(g.pendingPage, retriableContextDestroyed(h.id, h.session))
-		return nil
-	}
-	if framePaintMethods[h.method] && (h.mixed || g.framesProtectedLocked(h.target)) {
+	if framePaintMethods[h.method] && g.framesProtectedLocked(h.target) {
 		g.dropDeferredExtensionPaintLocked(callKey{h.session, h.id})
-		g.pendingPage = append(g.pendingPage, refusal(h.id, h.session, refusedFrameComposite))
+		g.pendingPage = append(g.pendingPage, refusal(h.id, h.session, refusedTarget))
 		var m message
 		if h.method == "Page.printToPDF" && json.Unmarshal(h.data, &m) == nil {
 			return g.dropProtectedPrintLocked(&m)

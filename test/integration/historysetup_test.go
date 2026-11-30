@@ -138,8 +138,8 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "initial-frame-latch-removed",
-			from:    "\tcase historyProtected:\n\t\tg.settleInitialProtectedLocked(nt)\n\t\tif f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {\n\t\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n\t\t}\n\t\treturn nil\n",
-			to:      "\tcase historyProtected:\n\t\tnt.historyLocked = true\n\t\tnt.settle(false)\n\t\tif f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {\n\t\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n\t\t}\n\t\treturn nil\n",
+			from:    "\tcase historyProtected:\n\t\tg.settleInitialProtectedLocked(nt)\n",
+			to:      "\tcase historyProtected:\n\t\tnt.historyLocked = true\n\t\tnt.settle(false)\n",
 			run:     "^TestHistorySetupInitialLatchDirections$/^protected-current-frame$",
 			failing: "TestHistorySetupInitialLatchDirections/protected-current-frame",
 		},
