@@ -99,6 +99,13 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 	}
 	delete(g.frames, owner)
 	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
+	if chromeErrorDocument(f.URL) && g.o.Loaded(f.SecurityOrigin) {
+		if nt := g.navTargets[t.id]; nt != nil && nt.blankAnnounced {
+			g.noteErrorPageSnapshotLocked(nt, f.URL, f.SecurityOrigin, f.UnreachableURL)
+		} else {
+			return append(send, g.markLocked(t)...)
+		}
+	}
 	if t.typ != "iframe" && g.mainFrameLoaded(f.URL, f.SecurityOrigin) {
 		send = append(send, g.markLocked(t)...)
 	}
