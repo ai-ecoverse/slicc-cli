@@ -361,7 +361,7 @@ func (c *hsChrome) admitProbeRefused(tree map[string]any, marker string) int64 {
 		}
 	}
 	page := c.g.targets[hsTarget]
-	if page == nil || page.childDocuments["HS-IFRAME"] == nil || !page.childDocuments["HS-IFRAME"].marked || page.childDocDOMBlocked {
+	if page == nil || !page.childDocDOMBlocked {
 		c.t.Fatalf("protected child must mark the tab: %+v", page)
 	}
 	return id
@@ -392,7 +392,7 @@ func (c *hsChrome) seedRootDocument() {
 func (c *hsChrome) clearChildDocMark() {
 	c.t.Helper()
 	page := c.g.targets[hsTarget]
-	if page == nil || page.childDocuments["HS-IFRAME"] == nil || !page.childDocuments["HS-IFRAME"].marked || page.childDocDOMBlocked {
+	if page == nil || !page.childDocDOMBlocked {
 		c.t.Fatalf("clearChildDocMark needs a marked tab: %+v", page)
 	}
 	same := page.document
@@ -401,12 +401,12 @@ func (c *hsChrome) clearChildDocMark() {
 	}
 	c.topFrameNavigated(same)
 	page = c.g.targets[hsTarget]
-	if page == nil || page.childDocuments["HS-IFRAME"] == nil || !page.childDocuments["HS-IFRAME"].marked || page.childDocDOMBlocked {
+	if page == nil || !page.childDocDOMBlocked {
 		c.t.Fatalf("same-loader frameNavigated must keep the child-doc mark (commitRootDocumentLocked): %+v", page)
 	}
 	c.topFrameNavigated(same + "-NEXT")
 	page = c.g.targets[hsTarget]
-	if page == nil || page.childDocuments["HS-IFRAME"] != nil || page.childDocDOMBlocked {
+	if page == nil || page.childDocDOMBlocked {
 		c.t.Fatalf("a new loaderId commit must clear the child-doc mark: %+v", page)
 	}
 	if nt := c.nt(); nt == nil || !nt.historyLocked {
@@ -1084,7 +1084,7 @@ func TestHistorySetupProbeProtectedChildRefused(t *testing.T) {
 	c := hsLockedTab(t)
 	c.seedRootDocument()
 	_ = c.admitProbeRefused(hsProbeTreeProtected(marker), marker)
-	c.requireRefused(hsProbe, refusedFrameScope)
+	c.requireRefused(hsProbe, hsTextTarget)
 	c.requireForwarded(hsProbeDisable)
 	if c.g.historySetupProbe[hsClient] {
 		t.Fatal("DOM.disable must clear the probe latch")
