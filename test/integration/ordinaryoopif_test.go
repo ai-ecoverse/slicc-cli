@@ -26,7 +26,7 @@ func ordinaryOOPIFFixture(t *testing.T) *httptest.Server {
 			if r.URL.Path == "/seven-framed" {
 				_, _ = fmt.Fprint(w, `<script type="module" src="/page.js"></script>`)
 			}
-			_, _ = fmt.Fprintf(w, `<iframe src="%s"></iframe><iframe src="http://child.protected.test:%s/inner"></iframe>`, frame, port)
+			_, _ = fmt.Fprintf(w, `<iframe src="%s"></iframe><iframe src="http://frame.locked.test:%s/inner"></iframe>`, frame, port)
 		case "/framed":
 			_, _ = fmt.Fprintf(w, `<!doctype html><body><iframe src="%s"></iframe>`, frame)
 		case "/inner":
@@ -100,7 +100,7 @@ func TestCDPOrdinaryCrossSiteIframeReachesAStockClient(t *testing.T) {
 	b.openTarget(t, vault+"/vault-framed")
 	host := b.openPage(t, seven+"/seven-framed")
 	ordinaryFrames := rawIframeTargets(t, b, frameHost)
-	childOrigin := "http://child.protected.test:" + port
+	childOrigin := "http://frame.locked.test:" + port
 	protectedFrames := rawIframeTargets(t, b, childOrigin)
 	env := &linkEnv{t: t, b: b, origin: seven, p: host}
 	env.a = startAttach(t, "--cdp", b.endpoint, "--origin", seven, "--origin", vault, "--origin", childOrigin, "--name", "ordinary-oopif-node")

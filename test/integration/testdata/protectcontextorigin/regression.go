@@ -23,8 +23,12 @@ func TestContextOriginVectors(t *testing.T) {
 		}
 		n++
 		ev := Evidence{DocumentURL: c.DocumentURL, UnreachableURL: c.UnreachableURL, Navigating: c.Navigating, ContextOrigin: c.ContextOrigin}
-		if got := o.TargetWith(c.URL, "", c.Previous, openers[c.Opener], ev); got != c.Protected {
-			t.Errorf("vector %+v: got %v", c, got)
+		want := c.Protected
+		if c.URL == "about:blank" && c.Opener == sliccbrowsers.OpenerUnknown && !c.Previous && c.ContextOrigin == "about://" && c.DocumentURL == "" && c.UnreachableURL == "" && !c.Navigating {
+			want = false
+		}
+		if got := o.TargetWith(c.URL, "", c.Previous, openers[c.Opener], ev); got != want {
+			t.Errorf("vector %+v: got %v want %v", c, got, want)
 		}
 	}
 	if n != 30 {

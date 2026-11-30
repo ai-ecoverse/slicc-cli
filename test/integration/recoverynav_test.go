@@ -97,13 +97,13 @@ func rnMutations() []rnMutation {
 		},
 		{
 			name:    "lookup-drops-session-check",
-			edits:   []rnEdit{{"navguard.go", "\ts, ok := g.sessions[sessionID]\n\tif !ok {\n\t\treturn nil\n\t}\n\tnt, ok := g.navTargets[s.target]\n\tif !ok || nt.errorURL == \"\"", "\ts := g.sessions[sessionID]\n\tnt, ok := g.navTargets[s.target]\n\tif !ok || nt.errorURL == \"\""}},
+			edits:   []rnEdit{{"navguard.go", "func (g *guard) errorPageNavLocked(sessionID string) *navTarget {\n\ts, ok := g.sessions[sessionID]\n\tif !ok {\n\t\treturn nil\n\t}\n\tnt, ok := g.navTargets[s.target]", "func (g *guard) errorPageNavLocked(sessionID string) *navTarget {\n\ts, ok := g.sessions[sessionID]\n\tif !ok { return &navTarget{} }\n\tnt, ok := g.navTargets[s.target]"}},
 			run:     "^TestRecoveryNavUnknownLookup$/^unknown-session$/^navigate-away$",
 			failing: "TestRecoveryNavUnknownLookup/unknown-session/navigate-away",
 		},
 		{
 			name:    "lookup-drops-target-check",
-			edits:   []rnEdit{{"navguard.go", "\tif !ok || nt.errorURL == \"\" || !g.o.Loaded(nt.errorURL) {\n", "\tif nt.errorURL == \"\" || !g.o.Loaded(nt.errorURL) || !ok {\n"}},
+			edits:   []rnEdit{{"navguard.go", "if !ok || (!g.o.Loaded(nt.errorURL) && !g.blankProtectedRecoveryLocked(nt)) {", "if !ok { return &navTarget{} }; if !g.o.Loaded(nt.errorURL) && !g.blankProtectedRecoveryLocked(nt) {"}},
 			run:     "^TestRecoveryNavUnknownLookup$/^target-without-nav-guard$/^reload$",
 			failing: "TestRecoveryNavUnknownLookup/target-without-nav-guard/reload",
 		},

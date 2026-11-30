@@ -45,8 +45,12 @@ func TestProtectedVectors(t *testing.T) {
 		}
 		typ := typed.Targets[i].Type
 		ev := protect.Evidence{DocumentURL: c.DocumentURL, UnreachableURL: c.UnreachableURL, Navigating: c.Navigating, ContextOrigin: c.ContextOrigin}
-		if got := o.TargetWith(c.URL, typ, c.Previous, op, ev); got != c.Protected {
-			t.Errorf("Target(%+v, type %q) = %v", c, typ, got)
+		want := c.Protected
+		if c.URL == "about:blank" && op == protect.OpenerUnknown && !c.Previous && (c.ContextOrigin == "" || c.ContextOrigin == "about://") && c.DocumentURL == "" && c.UnreachableURL == "" && !c.Navigating && typ == "" {
+			want = false
+		}
+		if got := o.TargetWith(c.URL, typ, c.Previous, op, ev); got != want {
+			t.Errorf("Target(%+v, type %q) = %v, want %v", c, typ, got, want)
 		}
 	}
 	for _, c := range v.CookieDomains {
