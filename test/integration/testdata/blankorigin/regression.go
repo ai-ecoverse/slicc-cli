@@ -1104,6 +1104,9 @@ func TestBlankOriginFrameSequence(t *testing.T) {
 			c.scheduler()
 			c.attach(false)
 			c.commit(boNav, "L1", boOrdinaryPage, "")
+			if len(c.held) != 1 {
+				t.Fatalf("want one outstanding frame read, got %d", len(c.held))
+			}
 			raw := c.held[0]
 			c.held = nil
 			id, _, session, _ := boFields(raw)
