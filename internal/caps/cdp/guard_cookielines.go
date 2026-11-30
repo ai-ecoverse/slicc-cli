@@ -1,0 +1,114 @@
+package cdp
+
+import (
+	"strings"
+
+	"github.com/ai-ecoverse/slicc-cli/internal/protect"
+)
+
+func (g *guard) auditIssueEvent(m *message, data []byte) browserVerdict {
+	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
+		issue, _ := p["issue"].(map[string]any)
+		return !g.issueNamesLocked(m.SessionID, "", issue["details"], 0), false, nil
+	})
+}
+
+func cookieIssueKnown(c map[string]any) bool {
+	cookie, _ := c["cookie"].(map[string]any)
+	d, _ := cookie["domain"].(string)
+	req, _ := c["request"].(map[string]any)
+	u, _ := req["url"].(string)
+	cu, _ := c["cookieUrl"].(string)
+	return d != "" || u != "" || cu != ""
+}
+
+func (g *guard) issueNamesLocked(session, key string, v any, depth int) bool {
+	if depth > maxScanDepth {
+		return true
+	}
+	switch t := v.(type) {
+	case map[string]any:
+		if c, ok := t["cookieIssueDetails"].(map[string]any); ok && !cookieIssueKnown(c) {
+			return true
+		}
+		for k, val := range t {
+			if g.issueNamesLocked(session, k, val, depth+1) {
+				return true
+			}
+		}
+	case []any:
+		for _, val := range t {
+			if g.issueNamesLocked(session, key, val, depth+1) {
+				return true
+			}
+		}
+	case string:
+		return g.issueStringLocked(session, key, t)
+	}
+	return false
+}
+
+func cookieLineDomains(line string) ([]string, bool) {
+	for i := range len(line) {
+		if c := line[i]; c < 0x20 && c != '\t' || c == 0x7f {
+			return nil, false
+		}
+	}
+	var out []string
+	for _, attr := range strings.Split(line, ";")[1:] {
+		name, v, _ := strings.Cut(attr, "=")
+		if !strings.EqualFold(strings.TrimSpace(name), "domain") {
+			continue
+		}
+		d := strings.Trim(strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(v), `"`))), ".")
+		if d == "" {
+			continue
+		}
+		if !cookieHost(d) {
+			return nil, false
+		}
+		out = append(out, d)
+	}
+	return out, true
+}
+
+func cookieHost(d string) bool {
+	for i := range len(d) {
+		c := d[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && !strings.ContainsRune("-._:[]", rune(c)) {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *guard) sevenCookieLine(line string) bool {
+	domains, ok := cookieLineDomains(line)
+	if !ok {
+		return false
+	}
+	for _, d := range domains {
+		if g.o.CookieDomain(d) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *guard) issueStringLocked(session, key, s string) bool {
+	k := strings.ToLower(key)
+	switch {
+	case k == "rawcookieline":
+		return g.sevenCookieLine(s)
+	case k == "domain":
+		return g.o.CookieDomain(s)
+	case k == "requestid":
+		return g.requestMarkedLocked(session, s)
+	case strings.HasSuffix(k, "url") || strings.HasSuffix(k, "urls") || strings.Contains(k, "origin") || strings.Contains(k, "site"):
+		if g.o.Loaded(s) {
+			return true
+		}
+		return strings.Contains(k, "site") && g.o.CookieDomain(protect.Host(s))
+	}
+	return false
+}
