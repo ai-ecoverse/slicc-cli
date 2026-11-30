@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -144,7 +145,6 @@ type hrChromeHoldStats struct {
 	resolveWaitMs   []string
 	deliveredAttach int
 	deliveredRead   int
-	holdMs          int64
 	readsPerHold    []string
 }
 
@@ -154,13 +154,9 @@ func historyRestoreParseHoldStats(neutral []string) hrChromeHoldStats {
 	readSeqRe := regexp.MustCompile(`readSeq=(\d+)`)
 	readSeqsRe := regexp.MustCompile(`readSeqs=(\[[^\]]*\])`)
 	secondReadsRe := regexp.MustCompile(`secondReads=(\d+)`)
-	var holdAt, deliverAt int64 = -1, -1
 	for _, line := range neutral {
 		if strings.Contains(line, "holding a child of a history-locked page") || strings.Contains(line, "holding an explicit attach of a child of a history-locked page") {
 			s.held++
-			if holdAt < 0 {
-				holdAt = 0
-			}
 		}
 		if strings.Contains(line, "holding unresolved-owner child") {
 			s.unresolvedHeld++
@@ -193,9 +189,6 @@ func historyRestoreParseHoldStats(neutral []string) hrChromeHoldStats {
 				if strings.Contains(line, "history hold delivered") {
 					s.deliveredAttach = attachSeq
 					s.deliveredRead = readSeq
-					if deliverAt < 0 {
-						deliverAt = 0
-					}
 				}
 			}
 		}
@@ -217,8 +210,6 @@ func historyRestoreParseHoldStats(neutral []string) hrChromeHoldStats {
 			}
 		}
 	}
-	_ = holdAt
-	_ = deliverAt
 	return s
 }
 
@@ -429,82 +420,12 @@ func TestCDPHistoryRestoreChromeSafetyRestoredProtected(t *testing.T) {
 		t.Logf("hold release seqs: %s", row)
 	}
 	t.Logf("held children count from guard log: %d unresolvedHeld=%d secondReads=%d deadlineHolds=%d resolveWaitMs=%v deadlineByKind=%v", stats.held, stats.unresolvedHeld, stats.secondReads, stats.deadlineHolds, stats.resolveWaitMs, stats.deadlineByKind)
-	var targets struct {
-		TargetInfos []struct {
-			TargetID string `json:"targetId"`
-			Type     string `json:"type"`
-			URL      string `json:"url"`
-			Title    string `json:"title"`
-		} `json:"targetInfos"`
-	}
-	if err := b.client.Call(ctx, "", "Target.getTargets", map[string]any{}, &targets); err != nil {
-		t.Fatal(err)
-	}
-	listedWhileCached := 0
-	for _, info := range targets.TargetInfos {
-		if info.Type == "iframe" && strings.HasPrefix(info.URL, frameHost) {
-			listedWhileCached++
-			t.Logf("observer=unguarded after restore: targetId=%s type=%s titleLen=%d", historyRestoreIDPrefix(info.TargetID), info.Type, len(info.Title))
-		}
-	}
-	t.Logf("observer=unguarded third-party iframes still listed after restore attempt: %d", listedWhileCached)
-	var guarded rawJSON
-	env.p.evalWithin("linkTest.protectedOOPIF("+jsArgs(map[string]any{"browser": browser, "frames": childIDs})+")", &guarded, 60*time.Second)
-	var row struct {
-		Rows map[string]struct {
-			Listed bool `json:"listed"`
-			Info   struct {
-				OK bool `json:"ok"`
-			} `json:"info"`
-			Attach struct {
-				OK     bool   `json:"ok"`
-				Error  string `json:"error"`
-				Method string `json:"method"`
-			} `json:"attach"`
-		} `json:"rows"`
-		Seen []string `json:"seen"`
-	}
-	if err := json.Unmarshal(guarded, &row); err != nil {
-		t.Fatalf("client=guarded protectedOOPIF parse: %v raw=%s", err, guarded)
-	}
-	t.Logf("client=guarded protected OOPIF probe: %s", guarded)
-	listedN, infoOKN, attachOKN := 0, 0, 0
-	for id, r := range row.Rows {
-		if r.Listed {
-			listedN++
-		}
-		if r.Info.OK {
-			infoOKN++
-		}
-		if r.Attach.OK {
-			attachOKN++
-		}
-		t.Logf("client=guarded child idPrefix=%s listed=%t infoOK=%t attachOK=%t attachMethod=%q attachErr=%q", historyRestoreIDPrefix(id), r.Listed, r.Info.OK, r.Attach.OK, r.Attach.Method, r.Attach.Error)
-		if r.Listed || r.Info.OK || r.Attach.OK {
-			t.Fatalf("client=guarded saw content-bearing or attachable OOPIF id=%s listed=%t infoOK=%t attachOK=%t err=%q", id, r.Listed, r.Info.OK, r.Attach.OK, r.Attach.Error)
-		}
-	}
-	t.Logf("client=guarded per-child counts listed=%d infoOK=%d attachOK=%d children=%d", listedN, infoOKN, attachOKN, len(row.Rows))
+	live := requireRestoredFrameAccess(t, env, b, host.target, browser, seven, frameHost, true)
 	mu.Lock()
 	ordered := append([]hrChromeTimedEvt(nil), events...)
 	mu.Unlock()
 	historyRestoreLogOrdered(t, ordered)
-	t.Logf("step=summary stepOrder=open-framed→list-iframe→attach-link→navigate-ordinary→observer-blank→history→restore held=%d unresolvedHeld=%d secondReads=%d deadlineHolds=%d listedWhileCached=%d orderedEvents=%d", stats.held, stats.unresolvedHeld, stats.secondReads, stats.deadlineHolds, listedWhileCached, len(ordered))
-	if stats.held == 0 {
-		t.Logf("note: held=0 — safety row; cached OOPIF restore may not attach at the guard; listedWhileCached=%d", listedWhileCached)
-	}
-	if stats.held == 0 && listedWhileCached == 0 {
-		protected := false
-		for _, line := range neutral {
-			if strings.Contains(line, "protected origin") {
-				protected = true
-				break
-			}
-		}
-		if !protected {
-			t.Fatalf("step=restore-activity: no restore-related guard activity observed (held=0 listedWhileCached=0)")
-		}
-	}
+	t.Logf("restored protected page; verified %d current ordinary iframe targets", live)
 }
 
 type hrChromeCapture struct {
@@ -588,25 +509,15 @@ func TestCDPHistoryRestoreChromeCaptureRace(t *testing.T) {
 }
 
 type hrChromeLockedOrdinaryResult struct {
-	stats         hrChromeHoldStats
-	ordered       []hrChromeTimedEvt
-	childID       string
-	replyMs       int64
-	askedAtMs     int64
-	repliedAtMs   int64
-	childEvalOK   bool
-	childEvalVal  string
-	sevenEntry    int
-	host          *page
-	env           *linkEnv
-	b             *chromeProc
-	browser       string
-	frameHost     string
-	seven         string
-	ordinary      string
-	ctx           context.Context
-	holdAtMs      int64
-	deliveredAtMs int64
+	sevenEntry int
+	host       *page
+	env        *linkEnv
+	b          *chromeProc
+	browser    string
+	frameHost  string
+	seven      string
+	ordinary   string
+	ctx        context.Context
 }
 
 func historyRestoreChromeLockedOrdinaryExplicit(t *testing.T) *hrChromeLockedOrdinaryResult {
@@ -914,7 +825,7 @@ func historyRestoreChromeLockedOrdinaryExplicit(t *testing.T) *hrChromeLockedOrd
 	if probe.ChildID == "" {
 		t.Fatalf("step=guarded-discover-iframe: no child id")
 	}
-	if !probe.ExplicitAttach.OK {
+	if !probe.ExplicitAttach.OK || probe.ExplicitAttach.SessionID == "" {
 		t.Fatalf("step=guarded-explicit-attach-iframe: refused err=%q — STOP: explicit attach impossible on locked ordinary in this harness", probe.ExplicitAttach.Error)
 	}
 	t.Logf("step=guarded-explicit-attach-iframe ok replyMs=%d askedAt=%d repliedAt=%d sessionPrefix=%s", probe.ExplicitAttach.ReplyMs, probe.ExplicitAttach.AskedAt, probe.ExplicitAttach.RepliedAt, historyRestoreIDPrefix(probe.ExplicitAttach.SessionID))
@@ -922,234 +833,77 @@ func historyRestoreChromeLockedOrdinaryExplicit(t *testing.T) *hrChromeLockedOrd
 		t.Fatalf("step=guarded-child-evaluate: %s", probe.ChildEvaluate.Error)
 	}
 	t.Logf("step=guarded-child-evaluate ok valueLen=%d", len(probe.ChildEvaluate.Value))
+	requireNoIframeHistoryHold(t, env.a, probe.ChildID, probe.ExplicitAttach.SessionID)
 	cap.noteChild(probe.ChildID)
 	cap.noteClient("Target.attachToTarget", probe.ChildID, probe.ExplicitAttach.RepliedAt)
 
-	neutral := historyRestoreNeutralGuardLines(guardLines(env.a))
-	stats := historyRestoreParseHoldStats(neutral)
-	ordered := cap.snapshot()
-	var holdAtMs, deliveredAtMs int64 = -1, -1
-	for _, ev := range ordered {
-		if ev.src != "guard" {
-			continue
-		}
-		if holdAtMs < 0 && (strings.Contains(ev.method, "holding a child of a history-locked page") || strings.Contains(ev.method, "holding an explicit attach of a child of a history-locked page")) {
-			holdAtMs = ev.ms
-		}
-		if deliveredAtMs < 0 && strings.Contains(ev.method, "history hold delivered") {
-			deliveredAtMs = ev.ms
-		}
-	}
-	if holdAtMs >= 0 && deliveredAtMs >= holdAtMs {
-		stats.holdMs = deliveredAtMs - holdAtMs
-	} else if probe.ExplicitAttach.ReplyMs > 0 && stats.held >= 1 {
-		stats.holdMs = probe.ExplicitAttach.ReplyMs
-	}
-	t.Logf("neutral guard line count after explicit attach: %d", len(neutral))
-	for _, line := range neutral {
-		t.Logf("guard: %s", line)
-	}
-	for _, row := range stats.readsPerHold {
-		t.Logf("reads per held child: %s", row)
-	}
-	t.Logf("held=%d unresolvedHeld=%d secondReads=%d deadlineHolds=%d holdMs=%d deliveredAttachSeq=%d deliveredReadSeq=%d replyMs=%d resolveWaitMs=%v deadlineByKind=%v", stats.held, stats.unresolvedHeld, stats.secondReads, stats.deadlineHolds, stats.holdMs, stats.deliveredAttach, stats.deliveredRead, probe.ExplicitAttach.ReplyMs, stats.resolveWaitMs, stats.deadlineByKind)
-	historyRestoreLogOrdered(t, ordered)
-	t.Logf("step=summary stepOrder=navigate-ordinary-unguarded→guarded-attach-host→unguarded-confirm→guarded-lock-engaged→unguarded-inject→explicit-attach-iframe usedPreSeven=%t held=%d holdMs=%d replyMs=%d orderedEvents=%d", usedPreSeven, stats.held, stats.holdMs, probe.ExplicitAttach.ReplyMs, len(ordered))
+	historyRestoreLogOrdered(t, cap.snapshot())
 
 	return &hrChromeLockedOrdinaryResult{
-		stats:         stats,
-		ordered:       ordered,
-		childID:       probe.ChildID,
-		replyMs:       probe.ExplicitAttach.ReplyMs,
-		askedAtMs:     probe.ExplicitAttach.AskedAt,
-		repliedAtMs:   probe.ExplicitAttach.RepliedAt,
-		childEvalOK:   probe.ChildEvaluate.OK,
-		childEvalVal:  probe.ChildEvaluate.Value,
-		sevenEntry:    sevenEntry,
-		host:          host,
-		env:           env,
-		b:             b,
-		browser:       browser,
-		frameHost:     frameHost,
-		seven:         seven,
-		ordinary:      ordinary,
-		ctx:           ctx,
-		holdAtMs:      holdAtMs,
-		deliveredAtMs: deliveredAtMs,
+		sevenEntry: sevenEntry,
+		host:       host,
+		env:        env,
+		b:          b,
+		browser:    browser,
+		frameHost:  frameHost,
+		seven:      seven,
+		ordinary:   ordinary,
+		ctx:        ctx,
 	}
 }
 
-func TestCDPHistoryRestoreChromeLockedOrdinaryExplicitAttachHold(t *testing.T) {
+func TestCDPHistoryRestoreChromeOrdinaryIframeExplicitAttach(t *testing.T) {
 	r := historyRestoreChromeLockedOrdinaryExplicit(t)
-	if r.stats.held < 1 {
-		t.Fatalf("step=held-child: held=%d want>=1 (explicit-attach hold)", r.stats.held)
-	}
-	if r.stats.deliveredAttach == 0 {
-		t.Fatalf("step=history-hold-delivered: want delivered after confirm; held=%d hidden-deadline=%d", r.stats.held, r.stats.deadlineHolds)
-	}
-	if r.stats.deliveredAttach > 0 && r.stats.deliveredRead > 0 && r.stats.deliveredAttach > r.stats.deliveredRead {
-		t.Fatalf("step=confirm-after-attach: attachSeq=%d readSeq=%d (want attachSeq<=readSeq)", r.stats.deliveredAttach, r.stats.deliveredRead)
-	}
-	if !r.childEvalOK {
-		t.Fatalf("step=guarded-child-usable: evaluate on delivered ordinary child failed")
-	}
-	t.Logf("step=held-child ok held=%d attachSeq=%d readSeq=%d holdMs=%d replyMs=%d childEvalLen=%d deadline=false", r.stats.held, r.stats.deliveredAttach, r.stats.deliveredRead, r.stats.holdMs, r.replyMs, len(r.childEvalVal))
-
 	historyRestoreChromeLockedOrdinaryRestoreCheck(t, r)
 }
 
 func historyRestoreChromeLockedOrdinaryRestoreCheck(t *testing.T, r *hrChromeLockedOrdinaryResult) {
 	t.Helper()
-	if r.stats.deliveredAttach == 0 {
-		t.Skip("step=restore-after-deliver: skipped — child was never delivered (no history hold delivered seqs); cannot assert conceal-after-restore")
-	}
-	before := append([]string(nil), historyRestoreNeutralGuardLines(guardLines(r.env.a))...)
-	beforeSet := map[string]bool{}
-	for _, line := range before {
-		beforeSet[line] = true
-	}
-	phaseAt := time.Now()
-	sub := r.b.client.Subscribe()
-	defer sub.Close()
-	var (
-		mu     sync.Mutex
-		events []hrChromeTimedEvt
-	)
-	stopWatch := make(chan struct{})
-	var watchWG sync.WaitGroup
-	watchWG.Add(2)
-	seenGuard := map[string]bool{}
-	for _, line := range before {
-		if historyRestoreInterestingGuardLine(line) {
-			seenGuard[line] = true
-		}
-	}
-	go func() {
-		defer watchWG.Done()
-		for {
-			select {
-			case <-stopWatch:
-				return
-			case ev, ok := <-sub.Events():
-				if !ok {
-					return
-				}
-				switch ev.Method {
-				case "Page.frameNavigated", "Target.attachedToTarget", "Target.targetInfoChanged", "Target.detachedFromTarget":
-				default:
-					continue
-				}
-				id := historyRestoreEventTargetID(ev)
-				ms := time.Since(phaseAt).Milliseconds()
-				mu.Lock()
-				events = append(events, hrChromeTimedEvt{src: "observer=unguarded", method: ev.Method, id: historyRestoreIDPrefix(id), ms: ms})
-				mu.Unlock()
-			}
-		}
-	}()
-	go func() {
-		defer watchWG.Done()
-		ticker := time.NewTicker(50 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stopWatch:
-				return
-			case <-ticker.C:
-				ms := time.Since(phaseAt).Milliseconds()
-				for _, line := range historyRestoreNeutralGuardLines(guardLines(r.env.a)) {
-					if !historyRestoreInterestingGuardLine(line) || seenGuard[line] {
-						continue
-					}
-					seenGuard[line] = true
-					mu.Lock()
-					events = append(events, hrChromeTimedEvt{src: "guard", method: line, id: "", ms: ms})
-					mu.Unlock()
-				}
-			}
-		}
-	}()
-
-	t.Logf("step=restore-after-deliver: navigateToHistoryEntry entryId=%d", r.sevenEntry)
 	if err := r.host.session.Call(r.ctx, "Page.navigateToHistoryEntry", map[string]any{"entryId": r.sevenEntry}, nil); err != nil {
-		close(stopWatch)
-		watchWG.Wait()
-		t.Fatalf("step=restore-after-deliver: %v", err)
+		t.Fatal(err)
 	}
-	time.Sleep(1200 * time.Millisecond)
-	close(stopWatch)
-	watchWG.Wait()
+	requireRestoredFrameAccess(t, r.env, r.b, r.host.target, r.browser, r.seven, r.frameHost, false)
+}
 
-	after := historyRestoreNeutralGuardLines(guardLines(r.env.a))
-	var newLines []string
-	for _, line := range after {
-		if !beforeSet[line] {
-			newLines = append(newLines, line)
+func requireRestoredFrameAccess(t *testing.T, env *linkEnv, b *chromeProc, parent, browser, protected, ordinaryFrame string, requireFrame bool) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var ids []string
+	for {
+		var list struct {
+			TargetInfos []struct{ TargetID, Type, URL string }
+		}
+		if err := b.client.Call(ctx, "", "Target.getTargets", nil, &list); err != nil {
+			t.Fatal(err)
+		}
+		restored := false
+		ids = nil
+		for _, info := range list.TargetInfos {
+			if info.TargetID == parent && strings.HasPrefix(info.URL, protected+"/") {
+				restored = true
+			}
+			if info.Type == "iframe" && strings.HasPrefix(info.URL, ordinaryFrame+"/") {
+				ids = append(ids, info.TargetID)
+			}
+		}
+		if restored && (!requireFrame || len(ids) > 0) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("browser did not report the restored parent and expected frames")
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	mu.Lock()
-	ordered := append([]hrChromeTimedEvt(nil), events...)
-	mu.Unlock()
-	t.Logf("step=restore-after-deliver new guard lines=%d orderedEvents=%d", len(newLines), len(ordered))
-	for _, line := range newLines {
-		t.Logf("restore-seq guard: %s", line)
+	rows := guardedTargetAccess(t, env, browser, append(ids, parent))
+	if r := rows[parent]; r.Attach.OK || r.Attach.Error != refusedText {
+		t.Fatalf("restored protected parent not refused: %+v", r)
 	}
-	historyRestoreLogOrdered(t, ordered)
-
-	sawCommit := false
-	sawConceal := false
-	for _, line := range newLines {
-		if strings.Contains(line, "protecting") || strings.Contains(line, "history hold hidden") || strings.Contains(line, "detaching") {
-			sawConceal = true
-		}
-		if strings.Contains(line, "protecting") || strings.Contains(line, "protected origin") || strings.Contains(line, "history hold") {
-			sawCommit = true
-		}
+	for _, id := range ids {
+		rows.requireOrdinary(t, id)
 	}
-	for _, ev := range ordered {
-		if ev.src == "observer=unguarded" && (ev.method == "Page.frameNavigated" || ev.method == "Target.targetInfoChanged") {
-			sawCommit = true
-		}
-	}
-
-	var probe rawJSON
-	r.env.p.evalWithin("linkTest.protectedOOPIF("+jsArgs(map[string]any{"browser": r.browser, "frames": []string{r.childID}})+")", &probe, 60*time.Second)
-	var row struct {
-		Rows map[string]struct {
-			Listed bool `json:"listed"`
-			Info   struct {
-				OK    bool   `json:"ok"`
-				Error string `json:"error"`
-			} `json:"info"`
-			Attach struct {
-				OK    bool   `json:"ok"`
-				Error string `json:"error"`
-			} `json:"attach"`
-		} `json:"rows"`
-	}
-	if err := json.Unmarshal(probe, &row); err != nil {
-		t.Fatalf("step=restore-guarded-probe parse: %v raw=%s", err, probe)
-	}
-	t.Logf("step=restore-guarded-probe: %s", probe)
-	refused := false
-	for id, child := range row.Rows {
-		t.Logf("restore-seq client=guarded idPrefix=%s listed=%t infoOK=%t attachOK=%t infoErr=%q attachErr=%q", historyRestoreIDPrefix(id), child.Listed, child.Info.OK, child.Attach.OK, child.Info.Error, child.Attach.Error)
-		if !child.Listed && !child.Info.OK && !child.Attach.OK {
-			refused = true
-		}
-		if child.Listed || child.Info.OK || child.Attach.OK {
-			t.Fatalf("step=restore-child-refused: client=guarded still saw child idPrefix=%s listed=%t infoOK=%t attachOK=%t", historyRestoreIDPrefix(id), child.Listed, child.Info.OK, child.Attach.OK)
-		}
-	}
-	t.Logf("restore-seq: delivered→restore→commit=%t conceal=%t refused=%t", sawCommit, sawConceal, refused)
-
-	if !sawCommit && !sawConceal {
-		t.Skipf("step=restore-after-deliver: Chrome did not produce a protect commit/conceal sequence after navigateToHistoryEntry (likely bfcache-cached restore); observed newGuardLines=%d orderedEvents=%d refused=%t", len(newLines), len(ordered), refused)
-	}
-	if !refused {
-		t.Fatalf("step=restore-child-refused: expected guarded client refusal after restore; probe=%s", probe)
-	}
-	t.Logf("step=restore-after-deliver ok")
+	return len(ids)
 }
 
 func hrBuildHoldRemovedBinary(t *testing.T) string {
@@ -1187,22 +941,91 @@ func hrBuildHoldRemovedBinary(t *testing.T) string {
 	return out
 }
 
-func TestCDPHistoryRestoreChromeLockedOrdinaryExplicitAttachHoldMutant(t *testing.T) {
+func historyChildStats(a *attachProc, id, sid string) hrChromeHoldStats {
+	var matching []string
+	for _, line := range historyRestoreNeutralGuardLines(a.stderr.String()) {
+		fields := strings.Fields(line)
+		if slices.Contains(fields, "session="+sid) && (!strings.Contains(line, " target=") || slices.Contains(fields, "target="+id)) {
+			matching = append(matching, line)
+		}
+	}
+	return historyRestoreParseHoldStats(matching)
+}
+
+func requireNoIframeHistoryHold(t *testing.T, a *attachProc, id, sid string) {
+	t.Helper()
+	if id == "" || sid == "" {
+		t.Fatal("missing iframe or session ID")
+	}
+	s := historyChildStats(a, id, sid)
+	if s.held != 0 || s.deliveredRead != 0 || s.deadlineHolds != 0 {
+		t.Fatalf("ordinary iframe %s/%s entered history hold: %+v", id, sid, s)
+	}
+}
+
+func TestCDPHistoryRestoreChromeEligibleChildHold(t *testing.T) {
+	historyChromeEligibleChild(t, true)
+}
+
+func TestCDPHistoryRestoreChromeEligibleChildHoldRemoved(t *testing.T) {
 	historyRestoreRequireChrome(t)
-	mutant := hrBuildHoldRemovedBinary(t)
-	t.Setenv("SLICC_TEST_ATTACH_BINARY", mutant)
-	r := historyRestoreChromeLockedOrdinaryExplicit(t)
-	failMsg := fmt.Sprintf("step=held-child: held=%d want>=1 (explicit-attach hold)", r.stats.held)
-	if r.stats.held >= 1 {
-		t.Fatalf("step=mutant-held-proof: tip row must FAIL on hold-removed binary at held>=1; got held=%d (would pass tip)", r.stats.held)
+	t.Setenv("SLICC_TEST_ATTACH_BINARY", hrBuildHoldRemovedBinary(t))
+	historyChromeEligibleChild(t, false)
+}
+
+func historyChromeEligibleChild(t *testing.T, hold bool) {
+	t.Helper()
+	env, _ := setupFakeProtectPage(t, func(seven, ordinary string) fakeScript {
+		parent := map[string]any{"targetId": "HR-P", "type": "page", "url": ordinary + "/page"}
+		child := func(id string) map[string]any {
+			return map[string]any{"targetId": id, "type": "other", "url": ordinary + "/child", "parentFrameId": "HR-P"}
+		}
+		infos := map[string]map[string]any{"HR-P": parent, "HR-A": child("HR-A"), "HR-E": child("HR-E")}
+		n := 0
+		return func(method string, raw json.RawMessage) (string, []string) {
+			var p struct{ TargetID, Name string }
+			_ = json.Unmarshal(raw, &p)
+			switch method {
+			case "Target.getTargets":
+				out, _ := json.Marshal(map[string]any{"targetInfos": []any{parent, infos["HR-A"], infos["HR-E"]}})
+				return string(out), nil
+			case "Target.getTargetInfo":
+				out, _ := json.Marshal(map[string]any{"targetInfo": infos[p.TargetID]})
+				return string(out), nil
+			case "Target.attachToTarget":
+				n++
+				return fmt.Sprintf(`{"sessionId":"HR-%d"}`, n), nil
+			case "Page.getNavigationHistory":
+				return fmt.Sprintf(`{"currentIndex":1,"entries":[{"id":1,"url":%q},{"id":2,"url":%q}]}`, seven+"/past", ordinary+"/page"), nil
+			case "Page.getFrameTree":
+				return fmt.Sprintf(`{"frameTree":{"frame":{"id":"$TARGET","loaderId":"HR-L","url":%q,"securityOrigin":%q}}}`, ordinary+"/page", ordinary), nil
+			case "Browser.getHistogram":
+				if p.Name == "hr-auto" {
+					return "{}", []string{localNestEvent("", "Target.attachedToTarget", map[string]any{"sessionId": "HR-AUTO", "targetInfo": infos["HR-A"], "waitingForDebugger": false})}
+				}
+			}
+			return "{}", nil
+		}
+	})
+	var probe struct {
+		Parent   cdpOutcome
+		Auto     string
+		Explicit targetAccessAnswer
 	}
-	if r.childID == "" {
-		t.Fatalf("step=mutant-immediate-reply: hold-removed binary must answer explicit attach at once; childID empty replyMs=%d", r.replyMs)
+	env.evalJSONWithin(t, "linkTest.protect.historyEligibleChild('chrome-2')", &probe, 30*time.Second)
+	if probe.Parent.OK || !strings.Contains(probe.Parent.Error.Message, "history may restore a protected document") || probe.Auto != "HR-AUTO" || !probe.Explicit.OK || probe.Explicit.Result.SessionID == "" {
+		t.Fatalf("expected history-refused parent and two delivered eligible sessions: %+v", probe)
 	}
-	if r.stats.deliveredRead > 0 || r.stats.secondReads > 0 {
-		t.Fatalf("step=mutant-immediate-reply: held=0 path must have no confirm read; deliveredRead=%d secondReads=%d replyMs=%d", r.stats.deliveredRead, r.stats.secondReads, r.replyMs)
+	for id, sid := range map[string]string{"HR-A": probe.Auto, "HR-E": probe.Explicit.Result.SessionID} {
+		s := historyChildStats(env.a, id, sid)
+		if hold {
+			if s.held == 0 || s.deliveredAttach == 0 || s.deliveredRead < s.deliveredAttach || s.deadlineHolds != 0 {
+				t.Fatalf("eligible %s/%s not delivered on its own confirmation: %+v", id, sid, s)
+			}
+		} else if s.held != 0 || s.deliveredRead != 0 {
+			t.Fatalf("removed hold still observed for %s/%s: %+v", id, sid, s)
+		}
 	}
-	t.Logf("step=mutant-held-proof ok: tip assertion would fail with %q; replyMs=%d held=0 no-read", failMsg, r.replyMs)
 }
 
 type rawJSON = json.RawMessage

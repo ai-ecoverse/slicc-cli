@@ -279,7 +279,14 @@ func TestCDPDeliversOrdinaryIframeUnderTabAndPageAttachParents(t *testing.T) {
 	if !listed["F-plain"] {
 		t.Fatalf("the ordinary dual-parent iframe is missing from the listing: %s", raw)
 	}
-	for _, id := range frames[1:] {
+	for _, id := range frames[2:] {
+		row := result.Rows[id]
+		if !listed[id] || !row.Info.OK || !strings.HasPrefix(row.Info.URL, env.allowed+"/") || !row.Attach.OK {
+			t.Fatalf("ordinary iframe %s not listed and attachable: %+v", id, row)
+		}
+	}
+	{
+		id := "F-to-seven"
 		row := result.Rows[id]
 		if row.Info.OK || row.Info.Error.Code != -32602 || row.Info.Error.Message != "No target with given id found" {
 			t.Fatalf("Target.getTargetInfo on %s: %+v", id, row.Info)
@@ -295,7 +302,7 @@ func TestCDPDeliversOrdinaryIframeUnderTabAndPageAttachParents(t *testing.T) {
 			if !announced && (e.TargetID == id || strings.HasPrefix(e.Child, "S-"+id) || e.SessionID == "S-"+id) {
 				t.Fatalf("%s reached the client: %+v", id, e)
 			}
-			if strings.Contains(e.URL, "/embed") || strings.Contains(e.URL, "/inner-") {
+			if strings.Contains(e.URL, "/embed") {
 				t.Fatalf("a protected iframe's URL reached the client: %+v", e)
 			}
 		}
