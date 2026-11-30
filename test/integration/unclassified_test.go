@@ -1,0 +1,369 @@
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	unclassifiedFixture = "test/integration/testdata/unclassified/regression.go"
+	unclassifiedTest    = "internal/caps/cdp/unclassified_test.go"
+	unclassifiedRun     = "^TestUnclassified"
+	unclassifiedRows    = 34
+)
+
+type unclassifiedEdit struct {
+	file, anchor, replacement string
+}
+
+type unclassifiedMutation struct {
+	name              string
+	edits             []unclassifiedEdit
+	named, incidental []string
+}
+
+func unclassifiedMutations() []unclassifiedMutation {
+	const (
+		cdp      = "internal/caps/cdp/"
+		protectG = "internal/protect/protect.go"
+	)
+	edit := func(file, anchor, replacement string) []unclassifiedEdit {
+		return []unclassifiedEdit{{cdp + file, anchor, replacement}}
+	}
+	return []unclassifiedMutation{
+		{
+			name: "EarlierOrdinaryReadWidensRecovery",
+			edits: []unclassifiedEdit{
+				{cdp + "navguard.go", "\tblankAnnounced     bool\n", "\tblankAnnounced     bool\n\tearlierOrdinaryRead bool\n"},
+				{cdp + "conformance.go", "\tstatus := g.initialFrameStatus(frame, nt.target)\n", "\tstatus := g.initialFrameStatus(frame, nt.target)\n\tif f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && f.id == nt.target && status == historyClean && !carrierOpaqueOrigin(f.origin) {\n\t\tnt.earlierOrdinaryRead = true\n\t}\n"},
+				{cdp + "navguard.go", "if g.blankProtectedRecoveryLocked(nt) {", "if !nt.earlierOrdinaryRead && g.blankProtectedRecoveryLocked(nt) {"},
+			},
+			named: []string{"Protected/protected-failure-after-ordinary-blank-read"},
+		},
+		{
+			name:  "WidenProtectedErrorRecovery",
+			edits: edit("navguard.go", "if g.blankProtectedRecoveryLocked(nt) {", "if !nt.blankAnnounced && g.blankProtectedRecoveryLocked(nt) {"),
+			named: []string{"Protected/protected-error-recovery", "Protected/protected-failure-after-ordinary-blank-read"},
+		},
+		{
+			name:       "BlankPageCommandRefusal",
+			edits:      edit("navguard.go", "\tcase ok && nt.done && !nt.failed:\n", "\tcase ok && nt.done && !nt.failed:\n\t\tif nt.blankAnnounced {\n\t\t\treturn refusedGuard\n\t\t}\n"),
+			named:      []string{"Ordinary/blank-page-opaque-frame", "Ordinary/blank-page-unreadable-frame", "Ordinary/blank-page-unreadable-target-info"},
+			incidental: []string{"Protected/blank-page-protected-commit", "Protected/blank-page-protected-history", "Protected/protected-error-recovery", "Protected/protected-failure-after-ordinary-blank-read"},
+		},
+		{
+			name:  "BlankPageAttachRefusal",
+			edits: edit("guard_page.go", "\tif c.method == \"Target.closeTarget\" && k == \"targetId\" {\n\t\treturn g.closeTargetReasonLocked(s)\n\t}\n", "\tif c.method == \"Target.closeTarget\" && k == \"targetId\" {\n\t\treturn g.closeTargetReasonLocked(s)\n\t}\n\tif nt := g.navTargets[s]; c.method == \"Target.attachToTarget\" && nt != nil && nt.blankAnnounced {\n\t\treturn refusedGuard\n\t}\n"),
+			named: []string{"Ordinary/blank-page-unreadable-frame"},
+		},
+		{
+			name:  "BlankPageAttachWait",
+			edits: edit("unknown.go", "\tnt := g.navTargets[id]\n\tif nt == nil || g.targetProtectedLocked(id) || nt.confirm == nil || nt.confirm.done {\n", "\tnt := g.navTargets[id]\n\tif c.method == \"Target.attachToTarget\" && nt != nil && nt.blankAnnounced && !nt.done {\n\t\treturn nt.ready\n\t}\n\tif nt == nil || g.targetProtectedLocked(id) || nt.confirm == nil || nt.confirm.done {\n"),
+			named: []string{"Ordinary/blank-page-no-wait"},
+		},
+		{
+			name:  "BlankPageEventDrop",
+			edits: edit("guard_browser.go", "\tif !errorPageEvent(m.Method) && (g.errorPageSessionLocked(m.SessionID) || g.sessionUnconfirmedLocked(m.SessionID)) {\n", "\tif s := g.sessions[m.SessionID]; s != nil && g.navTargets[s.target] != nil && g.navTargets[s.target].blankAnnounced && m.Method == \"Runtime.consoleAPICalled\" {\n\t\treturn browserVerdict{}\n\t}\n\tif !errorPageEvent(m.Method) && (g.errorPageSessionLocked(m.SessionID) || g.sessionUnconfirmedLocked(m.SessionID)) {\n"),
+			named: []string{"Ordinary/blank-page-no-wait", "Ordinary/blank-page-unreadable-frame"},
+		},
+		{
+			name:       "BlankPageFrameRetry",
+			edits:      edit("conformance.go", "\t\tif !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {\n", "\t\tif !chromeErrFresh {\n"),
+			named:      []string{"Ordinary/blank-page-unreadable-frame"},
+			incidental: []string{"Protected/protected-error-recovery"},
+		},
+		{
+			name:  "BlankPageTargetInfoLock",
+			edits: edit("conformance.go", "\tif infoBad && nt.blankAnnounced && !nt.historyLocked {\n", "\tif infoBad && nt.blankAnnounced && nt.historyLocked {\n"),
+			named: []string{"Ordinary/blank-page-unreadable-target-info"},
+		},
+		{
+			name:       "UnknownOpenerProtects",
+			edits:      []unclassifiedEdit{{protectG, "\t\treturn previous || opener == OpenerProtected\n", "\t\treturn previous || opener == OpenerProtected || opener == OpenerUnknown\n"}},
+			named:      []string{"Ordinary/blank-target-unknown-opener"},
+			incidental: []string{"Ordinary/inherited-unknown-opener"},
+		},
+		{
+			name:  "ErrorFrameWithoutUnreachable",
+			edits: edit("framecarrier.go", "\tif !chromeErrorDocument(u) {\n\t\treturn false\n\t}\n\tid, _ := f[\"id\"].(string)\n", "\tif !chromeErrorDocument(u) {\n\t\treturn false\n\t}\n\tif unreachable, _ := f[\"unreachableUrl\"].(string); unreachable == \"\" {\n\t\treturn true\n\t}\n\tid, _ := f[\"id\"].(string)\n"),
+			named: []string{"Ordinary/error-frame-without-unreachable"},
+		},
+		{
+			name:  "BlankChildOfProtectedFrame",
+			edits: edit("framecarrier.go", "|| root && carrierInherits(f) && g.targetProtectedLocked(sc.target)\n", "|| carrierInherits(f) && (!root || g.targetProtectedLocked(sc.target))\n"),
+			named: []string{"Ordinary/blank-child-of-protected-frame"},
+		},
+		{
+			name:  "BlankChildEventParent",
+			edits: edit("framecarrier.go", "\treturn parent == \"\" && carrierInherits(f) && g.targetProtectedLocked(sc.target)\n", "\treturn carrierInherits(f) && (parent != \"\" || g.targetProtectedLocked(sc.target))\n"),
+			named: []string{"Ordinary/blank-child-unknown-parent-event"},
+		},
+		{
+			name:  "FailedLoadNonHTTPHidden",
+			edits: edit("errorproof.go", "\tif g.o.Loaded(frame.UnreachableURL) || (nt != nil && (g.o.Loaded(nt.errorURL) || len(nt.protectedHistory) != 0)) {\n\t\tg.setErrorProofLocked(t.id, errorProofProtected)\n", "\tif g.o.Loaded(frame.UnreachableURL) || (nt != nil && (g.o.Loaded(nt.errorURL) || len(nt.protectedHistory) != 0)) || len(frame.UnreachableURL) < 4 || frame.UnreachableURL[:4] != \"http\" {\n\t\tg.setErrorProofLocked(t.id, errorProofProtected)\n"),
+			named: []string{"Ordinary/failed-load-unreachable-about-blank", "Ordinary/failed-load-unreachable-data", "Ordinary/failed-load-unreachable-empty"},
+		},
+		{
+			name:  "UnclassifiedConfirmFails",
+			edits: edit("targetguard.go", "func (g *guard) confirmUnclassifiedLocked(nt *navTarget, t *target) bool {\n", "func (g *guard) confirmUnclassifiedLocked(nt *navTarget, t *target) bool {\n\tif nt != nil {\n\t\treturn false\n\t}\n"),
+			named: []string{"Ordinary/failed-load-unreadable-read"},
+		},
+		{
+			name:  "ConfirmEmptyOriginFails",
+			edits: edit("targetguard.go", "\tif errorPage {\n\t\tcheck.settle(false)\n", "\tif frame.SecurityOrigin == \"\" {\n\t\tcheck.settle(true)\n\t\treturn nil\n\t}\n\tif errorPage {\n\t\tcheck.settle(false)\n"),
+			named: []string{"Ordinary/confirm-empty-origin"},
+		},
+		{
+			name:  "InheritedUnknownParentRefused",
+			edits: edit("targetguard.go", "\tparent := g.inheritedParentLocked(t, parentID)\n\tif parent == nil {\n\t\treturn false\n\t}\n", "\tparent := g.inheritedParentLocked(t, parentID)\n\tif parent == nil {\n\t\treturn true\n\t}\n"),
+			named: []string{"Ordinary/inherited-unknown-opener"},
+		},
+		{
+			name:  "HoldExpiryHides",
+			edits: edit("hold.go", "func (g *guard) expiryDeliversLocked(h *heldSession, t *target) bool {\n\tif t == nil || t.gone {\n", "func (g *guard) expiryDeliversLocked(h *heldSession, t *target) bool {\n\tif h != nil || t == nil || t.gone {\n"),
+			named: []string{"Ordinary/url-less-hold-expiry"},
+		},
+		{
+			name:  "EmptyURLChildDocumentRefused",
+			edits: edit("childdoc.go", "\t\tanyPresent = true\n\t\tif protect.Inheriting(f.u) {\n", "\t\tanyPresent = true\n\t\tif f.u == \"\" {\n\t\t\treturn false\n\t\t}\n\t\tif protect.Inheriting(f.u) {\n"),
+			named: []string{"Ordinary/empty-url-child-document"},
+		},
+		{
+			name:  "BlankChildWorldLatch",
+			edits: edit("worlds.go", "\tif _, ok := g.frameParents[frame]; ok {\n\t\treturn true\n\t}\n", ""),
+			named: []string{"Ordinary/extension-world-in-blank-child"},
+		},
+		{
+			name:  "IframeParentProtects",
+			edits: edit("guard.go", "\tif g.workerFromProtectedCreatorLocked(t) {\n\t\treturn true, \"worker-creator-protected\"\n\t}\n", "\tif g.workerFromProtectedCreatorLocked(t) {\n\t\treturn true, \"worker-creator-protected\"\n\t}\n\tif p := g.targets[t.parentFrame]; t.typ == \"iframe\" && p != nil && p.protected {\n\t\treturn true, \"parent\"\n\t}\n"),
+			named: []string{"Ordinary/iframe-of-protected-page"},
+		},
+		{
+			name:  "HistoryLockedIframeHold",
+			edits: edit("historyrestore.go", "\tcase \"webview\", \"other\", \"background_page\":\n", "\tcase \"iframe\", \"webview\", \"other\", \"background_page\":\n"),
+			named: []string{"Ordinary/iframe-of-history-locked-page"},
+		},
+		{
+			name:  "WorldUnderProtectedParent",
+			edits: edit("worlds.go", "\tif g.creatorProtectedLocked(frame) {\n\t\treturn true\n\t}\n\tt := g.targets[frame]\n", "\tif g.creatorProtectedLocked(frame) || g.creatorProtectedLocked(g.frameParentOfLocked(frame)) {\n\t\treturn true\n\t}\n\tt := g.targets[frame]\n"),
+			named: []string{"Ordinary/isolated-world-under-protected-frame"},
+		},
+		{
+			name:  "ExplicitAttachUnreadableFails",
+			edits: edit("documentconfirm.go", "\t\tif t := g.targets[dc.target]; t != nil && g.unclassifiedTargetLocked(t)", "\t\tif t := g.targets[dc.target]; t == nil && g.unclassifiedTargetLocked(t)"),
+			named: []string{"Ordinary/explicit-attach-unreadable-info"},
+		},
+		{
+			name:  "DropSetupFrameReadMark",
+			edits: edit("conformance.go", "if f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {", "if f, ok := parseInitialFrame(frame); ok && !nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {"),
+			named: []string{"Protected/blank-page-protected-frame-read"},
+		},
+		{
+			name:  "DropBlankCommitMark",
+			edits: edit("navguard.go", "\tif g.o.Loaded(p.Frame.URL) || g.o.Loaded(p.Frame.SecurityOrigin) {\n\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\treturn g.markLocked(t)\n\t\t}\n", "\tif g.o.Loaded(p.Frame.URL) || g.o.Loaded(p.Frame.SecurityOrigin) {\n\t\tif t := g.targets[nt.target]; t == nil {\n\t\t\treturn g.markLocked(t)\n\t\t}\n"),
+			named: []string{"Protected/blank-page-protected-commit"},
+		},
+		{
+			name: "DropProtectedHistory",
+			edits: []unclassifiedEdit{
+				{cdp + "conformance.go", "\t\tnt.protectedHistory[entry.ID.String()] = g.destinationReason(entry.URL, entry.UserTypedURL)\n\t\tnt.historyLocked = true\n", "\t\tnt.protectedHistory[entry.ID.String()] = g.destinationReason(entry.URL, entry.UserTypedURL)\n"},
+				{cdp + "conformance.go", "\t\tif (e.URL != nil && g.o.Loaded(*e.URL)) || g.o.Loaded(e.UserTypedURL) {\n\t\t\treturn historyProtected\n\t\t}\n", ""},
+			},
+			named: []string{"Protected/blank-page-protected-history"},
+		},
+		{
+			name:  "DropConfirmOwnOrigin",
+			edits: edit("targetguard.go", "\tif g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {\n\t\tcheck.settle(false)\n\t\tsend := g.markLocked(t)\n", "\tif g.o.Loaded(frame.URL) {\n\t\tcheck.settle(false)\n\t\tsend := g.markLocked(t)\n"),
+			named: []string{"Protected/blank-iframe-own-protected-origin"},
+		},
+		{
+			name:  "DropProtectedFrameText",
+			edits: edit("framecarrier.go", "func (g *guard) carrierOwnProtected(f map[string]any) bool {\n", "func (g *guard) carrierOwnProtected(f map[string]any) bool {\n\tif f != nil {\n\t\treturn false\n\t}\n"),
+			named: []string{"Protected/protected-frame-text"},
+		},
+		{
+			name:  "DropProtectedFailedLoad",
+			edits: edit("errorproof.go", "\tif g.o.Loaded(frame.UnreachableURL) || (nt != nil && (g.o.Loaded(nt.errorURL) || len(nt.protectedHistory) != 0)) {\n\t\tg.setErrorProofLocked(t.id, errorProofProtected)\n", "\tif nt != nil && len(nt.protectedHistory) != 0 {\n\t\tg.setErrorProofLocked(t.id, errorProofProtected)\n"),
+			named: []string{"Protected/protected-failed-load"},
+		},
+		{
+			name:  "DropProtectedOpener",
+			edits: []unclassifiedEdit{{protectG, "\t\treturn previous || opener == OpenerProtected\n", "\t\treturn previous\n"}},
+			named: []string{"Protected/protected-opener-hold-expiry", "Protected/protected-opener-inherited"},
+		},
+		{
+			name:  "DropProtectedChildDocument",
+			edits: edit("childdoc.go", "\t\tif o.Loaded(f.u) || protect.Unparseable(f.u) {\n", "\t\tif protect.Unparseable(f.u) {\n"),
+			named: []string{"Protected/protected-child-document"},
+		},
+		{
+			name:  "DropIframeOwnURL",
+			edits: edit("guard.go", "\tif g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n", "\tif t.typ != \"iframe\" && g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n"),
+			named: []string{"Protected/protected-iframe-own-url"},
+		},
+		{
+			name:  "DropExpiryProtectedHide",
+			edits: edit("hold.go", "\tif g.targetProtectedLocked(h.target) {\n\t\treturn g.hideHeldPageAndTabsLocked(h, true, \"protected hide\")\n\t}\n\twaiting := false\n", "\twaiting := false\n"),
+			named: []string{"Protected/protected-opener-hold-expiry"},
+		},
+	}
+}
+
+func unclassifiedSources(root string, mutation unclassifiedMutation) (map[string]string, error) {
+	out := map[string]string{}
+	for _, e := range mutation.edits {
+		path := filepath.Join(root, e.file)
+		source, ok := out[path]
+		if !ok {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			source = string(data)
+		}
+		if e.anchor == "" || strings.Count(source, e.anchor) != 1 {
+			return nil, fmt.Errorf("%s: anchor in %s must occur exactly once", mutation.name, e.file)
+		}
+		out[path] = strings.Replace(source, e.anchor, e.replacement, 1)
+	}
+	return out, nil
+}
+
+func unclassifiedTempFile(t *testing.T, dir, pattern string, data []byte) string {
+	t.Helper()
+	file, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return file.Name()
+}
+
+func unclassifiedOverlay(t *testing.T, root, scratch string, sources map[string]string) string {
+	t.Helper()
+	replace := map[string]string{filepath.Join(root, unclassifiedTest): filepath.Join(root, unclassifiedFixture)}
+	for path, source := range sources {
+		replace[path] = unclassifiedTempFile(t, scratch, "source-*.go", []byte(source))
+	}
+	data, err := json.Marshal(map[string]any{"Replace": replace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return unclassifiedTempFile(t, scratch, "overlay-*.json", data)
+}
+
+func unclassifiedChild(t *testing.T, root, cache, overlay string) (string, int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-overlay", overlay, "-v", "-run", unclassifiedRun, "./internal/caps/cdp")
+	command.Dir = root
+	command.Env = append(os.Environ(), "GOCACHE="+cache)
+	output, err := command.CombinedOutput()
+	if err == nil {
+		return string(output), 0
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || ctx.Err() != nil {
+		t.Fatalf("guard test: %v, context: %v\n%s", err, ctx.Err(), output)
+	}
+	return string(output), exit.ExitCode()
+}
+
+var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): TestUnclassified(\S+) \(`)
+
+func unclassifiedRowsOf(output string) map[string]string {
+	results := map[string]string{}
+	parents := map[string]bool{}
+	for _, match := range unclassifiedResult.FindAllStringSubmatch(output, -1) {
+		name := match[2]
+		results[name] = match[1]
+		if cut := strings.LastIndexByte(name, '/'); cut >= 0 {
+			parents[name[:cut]] = true
+		}
+	}
+	for name := range parents {
+		delete(results, name)
+	}
+	return results
+}
+
+func unclassifiedCheck(t *testing.T, mutation unclassifiedMutation, baseline, results map[string]string) {
+	t.Helper()
+	expected := slices.Concat(mutation.named, mutation.incidental)
+	seen := map[string]bool{}
+	for _, row := range expected {
+		if baseline[row] != "PASS" || seen[row] {
+			t.Errorf("invalid failing row %q", row)
+		}
+		seen[row] = true
+	}
+	for row := range baseline {
+		want := "PASS"
+		if seen[row] {
+			want = "FAIL"
+		}
+		if got := results[row]; got != want {
+			t.Errorf("%s: got %q, want %s", row, got, want)
+		}
+	}
+	for row, status := range results {
+		if baseline[row] != "PASS" || status == "SKIP" {
+			t.Errorf("unexpected row %q (%s)", row, status)
+		}
+	}
+}
+
+func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutations := unclassifiedMutations()
+	sources := make([]map[string]string, len(mutations))
+	for i, mutation := range mutations {
+		sources[i], err = unclassifiedSources(root, mutation)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("checked %d mutation anchors", len(mutations))
+	scratch := t.TempDir()
+	cache := t.TempDir()
+	output, code := unclassifiedChild(t, root, cache, unclassifiedOverlay(t, root, scratch, nil))
+	baseline := unclassifiedRowsOf(output)
+	if code != 0 || len(baseline) != unclassifiedRows {
+		t.Fatalf("guard rows: exit %d, %d rows, want %d\n%s", code, len(baseline), unclassifiedRows, output)
+	}
+	for row, status := range baseline {
+		if status != "PASS" {
+			t.Fatalf("%s: got %s, want PASS\n%s", row, status, output)
+		}
+	}
+	for i, mutation := range mutations {
+		t.Run(mutation.name, func(t *testing.T) {
+			t.Parallel()
+			output, code := unclassifiedChild(t, root, cache, unclassifiedOverlay(t, root, scratch, sources[i]))
+			if code != 1 {
+				t.Errorf("guard rows: exit %d, want 1", code)
+			}
+			unclassifiedCheck(t, mutation, baseline, unclassifiedRowsOf(output))
+			if t.Failed() {
+				t.Log(output)
+			}
+		})
+	}
+}
