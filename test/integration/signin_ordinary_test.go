@@ -93,8 +93,18 @@ func TestCDPSignInCookiesAreOrdinaryOnRead(t *testing.T) {
 	credentialLogClean(t, env)
 }
 
+func transcriptCount(msgs []string, method string) int {
+	n := 0
+	for _, m := range msgs {
+		if strings.Contains(m, `"method":"`+method+`"`) {
+			n++
+		}
+	}
+	return n
+}
+
 func TestCDPSignInWritesAndStorageAreOrdinary(t *testing.T) {
-	env, _ := setupFakeProtect(t, func(string, string) fakeScript { return withPage(scriptedAnswers(nil, nil)) })
+	env, fake := setupFakeProtect(t, func(string, string) fakeScript { return withPage(scriptedAnswers(nil, nil)) })
 	partition := map[string]any{"topLevelSite": "https://adobelogin.com", "hasCrossSiteAncestor": false}
 	calls := [][]any{
 		{"Network.setCookie", map[string]any{"name": "w", "value": "1", "url": idpOrigin + "/"}},
@@ -104,23 +114,72 @@ func TestCDPSignInWritesAndStorageAreOrdinary(t *testing.T) {
 		{"Network.deleteCookies", map[string]any{"name": "w", "url": idpOrigin + "/"}},
 		{"Page.deleteCookie", map[string]any{"cookieName": "w", "url": idpOrigin + "/ims"}, "page"},
 		{"Storage.setCookies", map[string]any{"cookies": []any{map[string]any{"name": "w", "value": "5", "domain": "ims-na1-stg1.adobelogin.com", "path": "/"}}}},
-		{"DOMStorage.getDOMStorageItems", map[string]any{"storageId": map[string]any{"securityOrigin": idpOrigin, "isLocalStorage": true}}},
-		{"IndexedDB.requestDatabaseNames", map[string]any{"securityOrigin": stgOrigin}},
-		{"CacheStorage.requestCacheNames", map[string]any{"securityOrigin": idpOrigin}},
+		{"DOMStorage.getDOMStorageItems", map[string]any{"storageId": map[string]any{"securityOrigin": idpOrigin, "isLocalStorage": true}}, "page"},
+		{"IndexedDB.requestDatabaseNames", map[string]any{"securityOrigin": stgOrigin}, "page"},
+		{"CacheStorage.requestCacheNames", map[string]any{"securityOrigin": idpOrigin}, "page"},
 		{"Storage.getUsageAndQuota", map[string]any{"origin": idpOrigin}},
-		{"Storage.getTrustTokens", map[string]any{}},
 	}
 	out, b := outcomesOf(t, env, calls)
+	want := map[string]int{}
 	for i, o := range out {
+		want[o.Method]++
 		if !o.OK {
 			t.Errorf("call %d %s: a sign-in origin is ordinary, but it was refused: %s", i, o.Method, b)
+		}
+	}
+	got := fake.received()
+	for method, n := range want {
+		if c := transcriptCount(got, method); c != n {
+			t.Errorf("%s reached the browser %d times, want %d", method, c, n)
 		}
 	}
 	credentialLogClean(t, env)
 }
 
+func TestCDPAnswersDropOnlyProtectedEntries(t *testing.T) {
+	var sevenOrigin string
+	env, _ := setupFakeProtect(t, func(seven, _ string) fakeScript {
+		sevenOrigin = seven
+		return withPage(scriptedAnswers(map[string]string{
+			"Storage.getTrustTokens":                             `{"tokens":[{"issuerOrigin":"` + idpOrigin + `","count":1},{"issuerOrigin":"` + seven + `","count":2},{"issuerOrigin":"https://example.test","count":3}]}`,
+			"Storage.getAffectedUrlsForThirdPartyCookieMetadata": `{"matchedUrls":["` + idpOrigin + `/a","` + seven + `/b","https://example.test/c"]}`,
+		}, nil))
+	})
+	out, b := outcomesOf(t, env, [][]any{
+		{"Storage.getTrustTokens", map[string]any{}},
+		{"Storage.getAffectedUrlsForThirdPartyCookieMetadata", map[string]any{"contexts": []any{}}},
+	})
+	for i, o := range out {
+		text := string(o.Result)
+		if !o.OK || strings.Contains(text, strings.TrimPrefix(sevenOrigin, "http://")) || !strings.Contains(text, "adobelogin.com") || !strings.Contains(text, "example.test") {
+			t.Errorf("call %d %s: want the sign-in and ordinary entries kept and the protected one dropped, got %s", i, o.Method, b)
+		}
+	}
+}
+
+func TestCDPStorageParametersNestedTooDeeplyAreRefused(t *testing.T) {
+	env, fake := setupFakeProtect(t, func(string, string) fakeScript { return withPage(scriptedAnswers(nil, nil)) })
+	var deep any = "leaf"
+	for range 40 {
+		deep = map[string]any{"k": deep}
+	}
+	out, b := outcomesOf(t, env, [][]any{
+		{"DOMStorage.getDOMStorageItems", map[string]any{"storageId": deep}, "page"},
+		{"DOMStorage.getDOMStorageItems", map[string]any{"storageId": map[string]any{"securityOrigin": env.allowed, "isLocalStorage": true}}, "page"},
+	})
+	if out[0].OK || !strings.Contains(out[0].Error.Message, "nested too deeply") {
+		t.Errorf("a deeply nested storage command: %s", b)
+	}
+	if !out[1].OK {
+		t.Errorf("the control storage command was refused: %s", b)
+	}
+	if n := transcriptCount(fake.received(), "DOMStorage.getDOMStorageItems"); n != 1 {
+		t.Errorf("DOMStorage.getDOMStorageItems reached the browser %d times, want 1", n)
+	}
+}
+
 func TestCDPProtectedCookieWritesStayRefused(t *testing.T) {
-	env, _ := setupFakeProtect(t, func(string, string) fakeScript { return withPage(scriptedAnswers(nil, nil)) })
+	env, fake := setupFakeProtect(t, func(string, string) fakeScript { return withPage(scriptedAnswers(nil, nil)) })
 	calls := [][]any{
 		{"Network.setCookie", map[string]any{"name": "w", "value": "secret-w1", "domain": ".sliccy.ai", "path": "/"}},
 		{"Network.setCookie", map[string]any{"name": "w", "value": "secret-w2", "url": "https://vault.sliccy.ai/"}},
@@ -136,6 +195,18 @@ func TestCDPProtectedCookieWritesStayRefused(t *testing.T) {
 			t.Errorf("call %d %s: the control was refused: %s", i, o.Method, b)
 		}
 	}
+	got := fake.received()
+	if n := transcriptCount(got, "Network.setCookie"); n != 1 {
+		t.Errorf("Network.setCookie reached the browser %d times, want only the control", n)
+	}
+	if n := transcriptCount(got, "Network.deleteCookies"); n != 0 {
+		t.Errorf("a protected Network.deleteCookies reached the browser %d times", n)
+	}
+	for _, m := range got {
+		if strings.Contains(m, "secret-w") {
+			t.Errorf("the browser got %s", m)
+		}
+	}
 }
 
 func eventScript(seven, allowed string) []string {
@@ -145,10 +216,10 @@ func eventScript(seven, allowed string) []string {
 	return []string{
 		netEvent("requestWillBeSent", `{"requestId":"idp","request":{"url":"`+idpOrigin+`/ims/token","headers":{"Cookie":"s=open-rq","Authorization":"Bearer kept-auth"}}}`),
 		netEvent("requestWillBeSentExtraInfo", `{"requestId":"idp","associatedCookies":[{"blockedReasons":[],"cookie":{"name":"s","value":"open-assoc","domain":"ims-na1.adobelogin.com","path":"/"}}],"headers":{"Cookie":"s=open-xrq"}}`),
-		netEvent("responseReceived", `{"requestId":"idp","response":{"url":"`+idpOrigin+`/ims/token","headers":{"Set-Cookie":"s=open-rs"},"requestHeaders":{"Cookie":"s=open-rsrq"},"headersText":"HTTP/1.1 200 OK\r\nSet-Cookie: s=open-rstxt\r\n\r\n"}}`),
+		netEvent("responseReceived", `{"requestId":"idp","response":{"url":"`+idpOrigin+`/ims/token","headers":{"Set-Cookie":"s=open-resp-hdr"},"requestHeaders":{"Cookie":"s=open-resp-reqhdr"},"headersText":"HTTP/1.1 200 OK\r\nSet-Cookie: s=open-resp-text\r\n\r\n"}}`),
 		netEvent("responseReceivedExtraInfo", `{"requestId":"idp","statusCode":200,"headers":{"Set-Cookie":"s=open-xrs"},"blockedCookies":[{"blockedReasons":["SecureOnly"],"cookieLine":"s=open-line; Domain=.adobelogin.com"}]}`),
 		netEvent("loadingFinished", `{"requestId":"idp","timestamp":1,"encodedDataLength":1}`),
-		ev("Fetch.requestPaused", `{"requestId":"fidp","request":{"url":"`+idpOrigin+`/ims/authorize","headers":{"Cookie":"s=open-fetch"}},"resourceType":"XHR","responseStatusCode":200,"responseHeaders":[{"name":"Set-Cookie","value":"s=open-fetchset"}]}`),
+		ev("Fetch.requestPaused", `{"requestId":"fidp","request":{"url":"`+idpOrigin+`/ims/authorize","headers":{"Cookie":"s=open-fetch-req"}},"resourceType":"XHR","responseStatusCode":200,"responseHeaders":[{"name":"Set-Cookie","value":"s=open-fetch-set"}]}`),
 		netEvent("webSocketCreated", `{"requestId":"ws","url":"wss://ims-na1.adobelogin.com/socket"}`),
 		netEvent("webSocketWillSendHandshakeRequest", `{"requestId":"ws","timestamp":1,"wallTime":1,"request":{"headers":{"Cookie":"s=open-ws"}}}`),
 		ev("DOMStorage.domStorageItemAdded", `{"storageId":{"securityOrigin":"`+idpOrigin+`","isLocalStorage":true},"key":"k","newValue":"open-dom"}`),
@@ -173,12 +244,19 @@ func TestCDPSignInEventsAreOrdinary(t *testing.T) {
 	}
 	env.evalJSON(t, "linkTest.protect.eventsAfter("+jsArgs("chrome-2", [][]any{{"Network.enable", map[string]any{}}}, "Network.loadingFinished", "end")+")", &r)
 	b, _ := json.Marshal(r)
+	sevenEvents := 0
 	for _, e := range r.Events {
 		if strings.Contains(e.Text, "secret") {
 			t.Errorf("%s carried a protected cookie: %s", e.Method, e.Text)
 		}
+		if strings.Contains(e.Text, `"requestId":"sev"`) && (e.Method == "Network.requestWillBeSent" || e.Method == "Network.responseReceived") {
+			sevenEvents++
+		}
 	}
-	for _, kept := range []string{"kept-auth", "kept-cookie", "open-rq", "open-xrq", "open-assoc", "open-rs", "open-rsrq", "open-xrs", "open-line", "open-fetch", "open-fetchset", "open-ws", "open-dom", "open-idb", "/ims/token", "/ims/authorize", "wss://ims-na1.adobelogin.com/socket"} {
+	if sevenEvents != 2 {
+		t.Errorf("the protected request's two events must arrive without their cookie fields, got %d: %s", sevenEvents, b)
+	}
+	for _, kept := range []string{"kept-auth", "kept-cookie", "open-rq", "open-xrq", "open-assoc", "open-resp-hdr", "open-resp-reqhdr", "open-resp-text", "open-xrs", "open-line", "open-fetch-req", "open-fetch-set", "open-ws", "open-dom", "open-idb", "/ims/token", "/ims/authorize", "wss://ims-na1.adobelogin.com/socket"} {
 		if !strings.Contains(string(b), kept) {
 			t.Errorf("an event lost %s: %s", kept, b)
 		}
