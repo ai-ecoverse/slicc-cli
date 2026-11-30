@@ -58,7 +58,7 @@ func blankOriginMutations() []blankOriginMutation {
 		{
 			name:        "FrameReplyLiveness",
 			file:        "conformance.go",
-			anchor:      "\tif !g.acceptsInitialFrameLocked(nt) {\n\t\treturn nil\n\t}\n",
+			anchor:      "\tif !g.acceptsInitialFrameLocked(nt) || nt.awaitingFrame && nt.observationAt != issued {\n\t\treturn nil\n\t}\n",
 			replacement: "",
 			named:       []string{"Destroyed/pending-frame", "Destroyed/protected-frame"},
 		},
@@ -72,8 +72,8 @@ func blankOriginMutations() []blankOriginMutation {
 		{
 			name:        "ErrorFrameMark",
 			file:        "conformance.go",
-			anchor:      "if f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {",
-			replacement: "if f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {",
+			anchor:      "nt.commits == issued && g.mainFrameLoaded(f.url, f.origin)",
+			replacement: "nt.commits == issued && !chromeErrorDocument(f.url) && g.mainFrameLoaded(f.url, f.origin)",
 			named:       []string{"ErrorDocument/frame-protected-origin"},
 		},
 		{
@@ -103,7 +103,7 @@ func blankOriginMutations() []blankOriginMutation {
 			anchor:      "var errorPageRecovery = map[string]bool{\"Page.navigate\": true, \"Page.reload\": true, \"Page.navigateToHistoryEntry\": true, \"Page.close\": true}\n",
 			replacement: "var errorPageRecovery = map[string]bool{\"Page.navigate\": true, \"Page.reload\": true, \"Page.navigateToHistoryEntry\": true, \"Page.close\": true, \"Page.enable\": true}\n",
 			named:       []string{"ErrorRecovery/blank"},
-			incidental:  []string{"ErrorDocument/frame-protected-origin", "ErrorDocument/protected-unreachable"},
+			incidental:  []string{"ErrorDocument/protected-unreachable"},
 		},
 	}
 }
@@ -173,6 +173,9 @@ func blankOriginRows(output string) map[string]string {
 	parents := map[string]bool{}
 	for _, match := range blankOriginResult.FindAllStringSubmatch(output, -1) {
 		name := match[2]
+		if results[name] != "" {
+			return nil
+		}
 		results[name] = match[1]
 		if cut := strings.LastIndexByte(name, '/'); cut >= 0 {
 			parents[name[:cut]] = true
@@ -241,7 +244,7 @@ func TestCDPBlankOriginRowsAndMutants(t *testing.T) {
 		t.Run(mutation.name, func(t *testing.T) {
 			overlay := blankOriginOverlay(t, root, scratch, mutation, sources[i])
 			output, code := blankOriginChild(t, root, cache, overlay)
-			if code != 1 {
+			if code != 1 || strings.Contains(output, "panic:") {
 				t.Errorf("guard rows: exit %d, want 1", code)
 			}
 			blankOriginCheck(t, mutation, baseline, blankOriginRows(output))
