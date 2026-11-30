@@ -280,6 +280,62 @@ func serveDualFrontDoor(c net.Conn, httpSrv *http.Server, tlsCfg *tls.Config) {
 	_ = httpSrv.Serve(&onceListener{addr: c.LocalAddr(), c: conn})
 }
 
+func stageControlDump(t *testing.T, src string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(src)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "guard-runner.mjs")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	anchor := "    if (c.event) return events.some((e) => e.method === c.event && matches(e, c.where ?? {}));\n"
+	open := "  async check(check) {\n"
+	if strings.Count(text, anchor) != 1 || strings.Count(text, open) != 1 {
+		t.Fatal("guard-runner.mjs event check shape changed")
+	}
+	text = strings.Replace(text, anchor, `    if (c.event) {
+      const hit = events.some((e) => e.method === c.event && matches(e, c.where ?? {}));
+      if (!hit && c.event === 'Network.requestWillBeSentExtraInfo') await this.dumpExtraInfo(events, c);
+      return hit;
+    }
+`, 1)
+	text = strings.Replace(text, open, `  async dumpExtraInfo(events, c) {
+    try {
+      const tag = /response-([A-Za-z0-9_-]+)=/.exec(JSON.stringify(c))?.[1] ?? '';
+      const ver = await outcome((this.reader ?? this.client).send('Browser.getVersion', {}));
+      const rows = events
+        .filter((e) => e.method === 'Network.requestWillBeSentExtraInfo')
+        .slice(-12)
+        .map((e) => ({
+          names: Object.keys(e.params?.headers ?? {}),
+          cookieHeaders: Object.entries(e.params?.headers ?? {})
+            .filter(([k]) => k.toLowerCase() === 'cookie')
+            .map(([k, v]) => ({ k, hasResponse: String(v).includes('response-' + tag), len: String(v).length })),
+          assoc: (e.params?.associatedCookies ?? []).map((a) => ({
+            n: a.cookie?.name,
+            b: a.blockedReasons,
+            domain: a.cookie?.domain,
+            secure: a.cookie?.secure,
+            sameSite: a.cookie?.sameSite,
+          })),
+        }));
+      this.note('diag.extraInfo ' + JSON.stringify({ tag, product: ver.result?.product, rows }));
+    } catch (error) {
+      this.note('diag.extraInfo error ' + String(error?.message ?? error));
+    }
+  }
+
+`+open, 1)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 func startGuardFixture(t *testing.T) guardFixture {
 	t.Helper()
 	cmd := exec.Command("node", filepath.Join("testdata", "guard", "fixture.mjs"))
@@ -589,7 +645,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	if len(guardSkips) > 0 {
 		t.Logf("skipping %d C9 vectors: %s", len(guardSkips), guardC9MacReason)
 	}
-	pkg := guardPackage(t)
+	pkg := stageControlDump(t, guardPackage(t))
 	ext := filepath.Join("..", "..", "node_modules", "@ai-ecoverse", "slicc-shared-web", "harness", "extension")
 	if _, err := os.Stat(filepath.Join(ext, "manifest.json")); err != nil {
 		t.Fatalf("slicc-shared-web's harness extension is missing; run npm ci: %v", err)
