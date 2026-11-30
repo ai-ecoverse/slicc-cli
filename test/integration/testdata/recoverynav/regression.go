@@ -700,10 +700,16 @@ func TestRecoveryNavOrdinaryTwin(t *testing.T) {
 				want   string
 			}{
 				{"confirm-open", rnSettle, 5, "refused: " + refusedGuard},
-				{"confirm-failed", rnFail, 8, "refused: " + refusedGuard},
+				{"confirm-unreadable", rnFail, 8, ""},
 			} {
 				cc := rnSettledErrorPage(t, rnOrdinaryErr)
 				res := cc.run(st.script, st.at, "direct", cmd.method, cmd.params)
+				if st.want == "" {
+					if res.confirmAt || !rnAdmitted(res.outcome) {
+						t.Errorf("%s on an ordinary error page whose confirm read was unreadable: want admitted, got %q (confirm-open-or-failed=%t)", cmd.method, res.outcome, res.confirmAt)
+					}
+					continue
+				}
 				if !res.confirmAt || res.outcome != st.want {
 					t.Errorf("%s on an ordinary error page with the confirm %s: want %q, got %q (confirm-open-or-failed=%t)", cmd.method, st.name, st.want, res.outcome, res.confirmAt)
 				}
@@ -725,12 +731,15 @@ func TestRecoveryNavOrdinaryTwin(t *testing.T) {
 				if fail {
 					c.answerHeld(true)
 				}
-				if !c.confirmOpenOrFailed() {
-					t.Fatalf("ordinary page: no confirm open (fail=%t)", fail)
+				if c.confirmOpenOrFailed() == fail {
+					t.Fatalf("ordinary page: confirm open=%t after an unreadable read=%t", !fail, fail)
 				}
 				got := c.verdict(c.command(cmd.method, cmd.params))
-				if got != "refused: "+refusedGuard {
-					t.Errorf("%s on an ordinary page with an unsettled confirm (fail=%t) must keep its refusal: %s", cmd.method, fail, got)
+				if fail && !rnAdmitted(got) {
+					t.Errorf("%s on a blank page whose confirm read was unreadable is ordinary: %s", cmd.method, got)
+				}
+				if !fail && got != "refused: "+refusedGuard {
+					t.Errorf("%s on an ordinary page with an open confirm must keep its refusal: %s", cmd.method, got)
 				}
 			}
 		})

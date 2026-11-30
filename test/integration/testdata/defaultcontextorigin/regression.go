@@ -80,7 +80,7 @@ func TestDefaultContextOrigin(t *testing.T) {
 		{"non-default", "about:blank", "about:blank", "P", false, false, true},
 		{"non-default-upper", "about:blank", "ABOUT://", "P", false, false, false},
 		{"empty-frame", "about:blank", "about:blank", "", true, false, true},
-		{"child-frame", "about:blank", "about:blank", "C", true, false, false},
+		{"child-frame", "about:blank", "about:blank", "C", true, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := contextOriginGuard(t, c.url)

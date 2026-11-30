@@ -279,7 +279,7 @@ func (c *boChrome) drain(limit int) int {
 
 func (c *boChrome) settleUnreadable() {
 	c.t.Helper()
-	c.drain(maxOriginReads + 5)
+	c.drain(5)
 	nt := c.nt()
 	if nt == nil || !nt.done || nt.failed || len(c.scheduled) != 0 {
 		c.t.Fatalf("setup did not settle with unreadable frame reads: %+v scheduled=%d", nt, len(c.scheduled))
@@ -460,8 +460,8 @@ func (c *boChrome) releaseAttach(cmd *command, wait <-chan struct{}) {
 
 func (c *boChrome) requireUnproven() {
 	c.t.Helper()
-	if !c.g.originUnprovenLocked(c.nt()) {
-		c.t.Fatalf("want the target unproven: %+v", c.nt())
+	if nt := c.nt(); nt == nil || !nt.done || nt.failed {
+		c.t.Fatalf("want the blank target's setup settled: %+v", nt)
 	}
 }
 
@@ -538,8 +538,8 @@ func TestBlankOriginCommand(t *testing.T) {
 	t.Run("unconfirmed", func(t *testing.T) {
 		c := boUnreadable(t, "about:blank", false)
 		c.settleUnreadable()
-		for _, method := range []string{"Runtime.evaluate", "Page.enable", "Network.enable"} {
-			c.requireRefused(boClient, method, boUnproven)
+		for _, method := range []string{"Page.enable", "Network.enable", "Runtime.enable"} {
+			c.requireForwarded(boClient, method)
 		}
 		if _, out, _ := c.send("", "Target.detachFromTarget", map[string]any{"sessionId": boClient}); !strings.HasPrefix(out, "forward ") {
 			t.Fatalf("detach: want forwarded, got %s", out)
@@ -574,10 +574,10 @@ func TestBlankOriginSetupOutcome(t *testing.T) {
 	t.Run("unreadable-frame", func(t *testing.T) {
 		c := boUnreadable(t, "about:blank", false)
 		c.settleUnreadable()
-		c.requireRefused(boClient, "Page.enable", boUnproven)
-		id, out := c.browserAttach()
-		if want := boRefusal(id, "", boUnproven); out != want {
-			t.Fatalf("browser attach: got %s; want %s", out, want)
+		c.requireForwarded(boClient, "Page.enable")
+		_, out := c.browserAttach()
+		if !strings.HasPrefix(out, "forward ") {
+			t.Fatalf("browser attach: want forwarded, got %s", out)
 		}
 	})
 }
@@ -588,8 +588,8 @@ func TestBlankOriginSecondSession(t *testing.T) {
 		c := boUnreadable(t, "about:blank", false)
 		c.settleUnreadable()
 		c.autoAttach(boSecond, false)
-		c.requireRefused(boSecond, "Page.enable", boUnproven)
-		c.requireEventDropped(boSecond)
+		c.requireForwarded(boSecond, "Page.enable")
+		c.requireEventForwarded(boSecond)
 	})
 }
 
@@ -598,9 +598,9 @@ func TestBlankOriginAttach(t *testing.T) {
 	t.Run("unconfirmed", func(t *testing.T) {
 		c := boUnreadable(t, "about:blank", false)
 		c.settleUnreadable()
-		id, out := c.browserAttach()
-		if want := boRefusal(id, "", boUnproven); out != want {
-			t.Fatalf("browser attach: got %s; want %s", out, want)
+		_, out := c.browserAttach()
+		if !strings.HasPrefix(out, "forward ") {
+			t.Fatalf("browser attach: want forwarded, got %s", out)
 		}
 	})
 }
@@ -611,9 +611,11 @@ func TestBlankOriginAttachWait(t *testing.T) {
 		c := boNew(t, "about:blank")
 		c.frameMode = "hold"
 		c.attach(false)
-		cmd, wait := c.parkedAttach()
+		cmd := c.command("", "Target.attachToTarget", map[string]any{"targetId": boTarget, "flatten": true})
+		if wait := c.g.commandWait(cmd); wait != nil {
+			t.Fatal("a browser attach waited for a blank page's setup")
+		}
 		c.releaseHeld("answer", "about:blank", boOrdinaryOrigin)
-		c.releaseAttach(cmd, wait)
 	})
 }
 
@@ -622,7 +624,7 @@ func TestBlankOriginEvents(t *testing.T) {
 	t.Run("unconfirmed", func(t *testing.T) {
 		c := boUnreadable(t, "about:blank", false)
 		c.settleUnreadable()
-		c.requireEventDropped(boClient)
+		c.requireEventForwarded(boClient)
 	})
 }
 
@@ -639,8 +641,8 @@ func TestBlankOriginClientCommit(t *testing.T) {
 				"id": boTarget, "loaderId": "L1", "url": boOrdinaryPage, "securityOrigin": boOrdinaryOrigin,
 			}}
 			if tc.session == boClient {
-				if got := c.feed(boEvent(tc.session, "Page.frameNavigated", params)); len(got) != 0 {
-					t.Fatalf("client commit reached the client: %q", got)
+				if got := c.feed(boEvent(tc.session, "Page.frameNavigated", params)); len(got) != 1 {
+					t.Fatalf("a client commit on an ordinary blank page did not reach the client: %q", got)
 				}
 			}
 			nt := c.nt()
@@ -653,7 +655,7 @@ func TestBlankOriginClientCommit(t *testing.T) {
 				t.Fatal("frame did not reach the navigation ledger")
 			}
 			c.requireUnproven()
-			c.requireRefused(boClient, "Page.enable", boUnproven)
+			c.requireForwarded(boClient, "Page.enable")
 			c.commit(boNav, "L2", boOrdinaryPage, boOrdinaryOrigin)
 			c.requireForwarded(boClient, "Page.enable")
 		})
@@ -715,7 +717,7 @@ func TestBlankOriginProtectedFrame(t *testing.T) {
 			switch stage {
 			case "target-info-with-new-commit":
 				c.commit(boNav, "L1", boOrdinaryPage, boOrdinaryOrigin)
-				if nt.commits != 1 || !nt.originProof {
+				if nt.commits != 1 {
 					t.Fatal("ordinary document did not commit")
 				}
 			case "target-info-for-destroyed-target":
@@ -766,6 +768,9 @@ func TestBlankOriginProtectedCommit(t *testing.T) {
 					t.Fatalf("resume on %s: want an owned pending command, got %s", sid, out)
 				}
 				pending[sid] = id
+			}
+			if tc.name == "protected-origin" {
+				c.commit(boNav, "L0", boOrdinaryPage, boOrdinaryOrigin)
 			}
 			if len(c.detached) != 0 {
 				t.Fatalf("sessions detached during setup: %v", c.detached)
@@ -832,14 +837,13 @@ func TestBlankOriginDestroyed(t *testing.T) {
 			c := boNew(t, "about:blank")
 			c.frameMode = "hold"
 			c.attach(false)
-			nt := c.nt()
 			c.feed(boEvent("RELAY", "Target.targetDestroyed", map[string]any{"targetId": boTarget}))
 			historyReads, detaches := c.historyReads, len(c.detached)
 			if got := c.releaseHeld("answer", tc.url, tc.origin); len(got) != 0 {
 				t.Fatalf("late frame reply reached the client: %q", got)
 			}
-			if nt.originProof || c.historyReads != historyReads || len(c.detached) != detaches {
-				t.Fatalf("late reply changed proof, history reads, or detaches: %t, %d, %v", nt.originProof, c.historyReads, c.detached)
+			if c.historyReads != historyReads || len(c.detached) != detaches {
+				t.Fatalf("late reply changed history reads or detaches: %d, %v", c.historyReads, c.detached)
 			}
 			if target := c.target(); target == nil || !target.gone || target.protected || c.nt() != nil || c.g.navSessions[boNav] != nil {
 				t.Fatal("late frame reply left target or session state")
@@ -852,9 +856,8 @@ func TestBlankOriginWaitingForDebugger(t *testing.T) {
 	t.Run("ordinary", boControl)
 	t.Run("resume", func(t *testing.T) {
 		c := boUnreadable(t, "about:blank", true)
-		c.requireWait(boClient, "Page.enable")
 		c.settleUnreadable()
-		c.requireRefused(boClient, "Page.enable", boUnproven)
+		c.requireForwarded(boClient, "Page.enable")
 		c.requireForwarded(boClient, "Runtime.runIfWaitingForDebugger")
 		c.feed(c.contextEvent(boOrdinaryOrigin))
 		if origin := c.nt().defaultOrigin; origin != boOrdinaryOrigin {
@@ -867,41 +870,10 @@ func TestBlankOriginWaitingForDebugger(t *testing.T) {
 		c.settleUnreadable()
 		c.requireUnproven()
 		c.requireForwarded(boClient, "Runtime.runIfWaitingForDebugger")
-		for _, method := range []string{"Page.enable", "Runtime.enable", "Network.enable", "Runtime.evaluate"} {
-			c.requireRefused(boClient, method, boUnproven)
+		for _, method := range []string{"Page.enable", "Runtime.enable", "Network.enable"} {
+			c.requireForwarded(boClient, method)
 		}
 	})
-}
-
-func TestBlankOriginReadBound(t *testing.T) {
-	t.Run("ordinary", boControl)
-	for _, tc := range []struct{ name, url string }{{"blank-url", "about:blank"}, {"empty-url", ""}} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := boNew(t, tc.url)
-			c.frameMode = "error"
-			c.scheduler()
-			if tc.url == "" {
-				c.announce()
-				c.startSetup()
-			} else {
-				c.attach(false)
-			}
-			if got := c.drain(maxOriginReads + 1); got != maxOriginReads-1 || c.frameReads != maxOriginReads || len(c.scheduled) != 0 {
-				t.Fatalf("got %d retries, %d frame reads, %d scheduled; want %d frame reads in total", got, c.frameReads, len(c.scheduled), maxOriginReads)
-			}
-			if nt := c.nt(); nt == nil || !nt.done || nt.failed {
-				t.Fatalf("target setup did not settle: %+v", nt)
-			}
-			if tc.url == "" {
-				id, out := c.browserAttach()
-				if want := boRefusal(id, "", boUnproven); out != want {
-					t.Fatalf("browser attach: got %s; want %s", out, want)
-				}
-			} else {
-				c.requireRefused(boClient, "Page.enable", boUnproven)
-			}
-		})
-	}
 }
 
 func TestBlankOriginProtectedTarget(t *testing.T) {
@@ -940,7 +912,7 @@ func TestBlankOriginCommitScope(t *testing.T) {
 			c.settleUnreadable()
 			c.commitFrame(boNav, tc.frame, tc.parent, "L1", boOrdinaryPage, tc.origin, "")
 			c.requireUnproven()
-			c.requireRefused(boClient, "Page.enable", boUnproven)
+			c.requireForwarded(boClient, "Page.enable")
 			c.commit(boNav, "L2", boOrdinaryPage, boOrdinaryOrigin)
 			c.requireForwarded(boClient, "Page.enable")
 		})
@@ -968,7 +940,7 @@ func TestBlankOriginFrameEvidence(t *testing.T) {
 		c.attach(false)
 		c.settleUnreadable()
 		c.requireUnproven()
-		c.requireRefused(boClient, "Page.enable", boUnproven)
+		c.requireForwarded(boClient, "Page.enable")
 	})
 }
 
@@ -980,9 +952,9 @@ func TestBlankOriginErrorDocument(t *testing.T) {
 		c.announce()
 		c.startSetup()
 		c.requireUnproven()
-		id, out := c.browserAttach()
-		if want := boRefusal(id, "", boUnproven); out != want {
-			t.Fatalf("browser attach: got %s; want %s", out, want)
+		_, out := c.browserAttach()
+		if !strings.HasPrefix(out, "forward ") {
+			t.Fatalf("browser attach: want forwarded, got %s", out)
 		}
 	})
 	t.Run("commit", func(t *testing.T) {
@@ -990,14 +962,14 @@ func TestBlankOriginErrorDocument(t *testing.T) {
 		c.settleUnreadable()
 		c.commitFrame(boNav, boTarget, "", "L1", boErrorDocument, "://", boOrdinaryPage)
 		c.requireUnproven()
-		c.requireRefused(boClient, "Page.enable", boUnproven)
+		c.requireForwarded(boClient, "Page.enable")
 	})
 	t.Run("context", func(t *testing.T) {
 		c := boUnreadable(t, "about:blank", false)
 		c.settleUnreadable()
 		c.feed(c.contextEvent(boErrorDocument))
 		c.requireUnproven()
-		c.requireRefused(boClient, "Page.enable", boUnproven)
+		c.requireForwarded(boClient, "Page.enable")
 	})
 	t.Run("frame-protected-origin", func(t *testing.T) {
 		c := boNew(t, "about:blank")
@@ -1018,29 +990,6 @@ func TestBlankOriginErrorDocument(t *testing.T) {
 			t.Fatalf("unreachable URL marked or detached the target: %v", c.detached)
 		}
 		c.requireRefused(boClient, "Page.enable", boUnproven)
-	})
-	t.Run("ordinary-proof", func(t *testing.T) {
-		c := boUnreadable(t, "about:blank", false)
-		c.settleUnreadable()
-		c.commitFrame(boNav, boTarget, "", "L1", boErrorDocument, "://", boOrdinaryPage)
-		c.requireRefused(boClient, "Page.enable", boUnproven)
-		c.g.setErrorProofLocked(boTarget, errorProofOrdinary)
-		if !c.nt().originProof {
-			t.Fatal("ordinary error proof did not record origin proof")
-		}
-		id, out, _ := c.send(boClient, "Page.enable", nil)
-		if _, owned := c.g.pending[callKey{boClient, id}]; !owned || !strings.HasPrefix(out, "forward ") {
-			t.Fatalf("ordinary error proof: want an owned pending command, got %s", out)
-		}
-		c.g.resetFailedLoadProofLocked(boTarget)
-		if c.g.errorProofOfLocked(boTarget) != errorProofNone || c.g.originUnprovenLocked(c.nt()) {
-			t.Fatal("origin proof did not survive the error proof reset")
-		}
-		answer := boReply(id, boClient, map[string]any{})
-		if got := c.feed(answer); len(got) != 1 || got[0] != string(answer) {
-			t.Fatalf("reply with reset error proof: %q", got)
-		}
-		c.requireForwarded(boClient, "Page.enable")
 	})
 }
 
@@ -1080,45 +1029,22 @@ func TestBlankOriginSessionEvents(t *testing.T) {
 		c := boUnreadable(t, "about:blank", false)
 		c.settleUnreadable()
 		raw := boEvent("", "Target.receivedMessageFromTarget", map[string]any{"sessionId": boClient, "targetId": boTarget, "message": "{}"})
-		if got := c.feed(raw); len(got) != 0 {
-			t.Fatalf("received message reached the client: %q", got)
-		}
-		c.commit(boNav, "L1", boOrdinaryPage, boOrdinaryOrigin)
 		if got := c.feed(raw); len(got) != 1 || got[0] != string(raw) {
-			t.Fatalf("confirmed received message did not forward: %q", got)
+			t.Fatalf("a received message on an ordinary blank page did not forward: %q", got)
 		}
 	})
 	t.Run("nested-attach-and-detach", func(t *testing.T) {
 		c := boUnreadable(t, "about:blank", false)
 		c.settleUnreadable()
 		got := c.feed(boEvent(boClient, "Target.attachedToTarget", map[string]any{"sessionId": boSecond, "targetInfo": c.info()}))
-		if s := c.g.sessions[boSecond]; len(got) != 0 || s == nil || s.parent != boClient {
+		if s := c.g.sessions[boSecond]; len(got) != 1 || s == nil || s.parent != boClient {
 			t.Fatalf("nested session registration: delivered=%q session=%+v", got, s)
 		}
-		c.requireRefused(boSecond, "Page.enable", boUnproven)
+		c.requireForwarded(boSecond, "Page.enable")
 		c.feed(boEvent(boClient, "Target.detachedFromTarget", map[string]any{"sessionId": boSecond, "targetId": boTarget}))
 		if c.g.sessions[boSecond] != nil || !c.g.gone[boSecond] {
 			t.Fatal("nested detach did not retire the session")
 		}
-	})
-}
-
-func TestBlankOriginProvenReadBudget(t *testing.T) {
-	t.Run("ordinary", boControl)
-	t.Run("context-during-read", func(t *testing.T) {
-		c := boNew(t, "about:blank")
-		c.frameMode = "hold"
-		c.scheduler()
-		c.attach(false)
-		c.feed(c.contextEvent(boOrdinaryOrigin))
-		c.releaseHeld("error", "", "")
-		if nt := c.nt(); nt.originReads != 0 || len(c.scheduled) != 1 {
-			t.Fatalf("proof during frame read: count=%d scheduled=%d", nt.originReads, len(c.scheduled))
-		}
-		if got := c.drain(1); got != 1 || len(c.scheduled) != 0 {
-			t.Fatalf("proof during frame read: ran %d retries, %d remain", got, len(c.scheduled))
-		}
-		c.requireForwarded(boClient, "Page.enable")
 	})
 }
 
@@ -1136,15 +1062,19 @@ func TestBlankOriginLeaseOrder(t *testing.T) {
 		if got := c.feed(boReply(id, "", map[string]any{"targetId": boTarget})); len(got) != 1 {
 			t.Fatalf("create reply: got %q", got)
 		}
-		cmd, wait := c.parkedAttach()
+		cmd := c.command("", "Target.attachToTarget", map[string]any{"targetId": boTarget, "flatten": true})
+		wait := c.g.commandWait(cmd)
+		if wait != nil {
+			t.Fatal("a browser attach waited for a blank page's setup")
+		}
 		navID, method, session, _ := boFields(c.navAttach)
 		if method != "Target.attachToTarget" || session != "RELAY" {
 			t.Fatalf("navigation attach: %s", c.navAttach)
 		}
 		c.holdNavAttach = false
 		c.feed(boReply(navID, session, map[string]any{"sessionId": boNav}))
-		if c.frameReads != 0 {
-			t.Fatalf("context during Runtime.enable: got %d setup frame reads", c.frameReads)
+		if c.frameReads != 1 {
+			t.Fatalf("context during Runtime.enable: got %d setup frame reads, want the one setup read", c.frameReads)
 		}
 		c.releaseAttach(cmd, wait)
 		c.autoAttach(boClient, false)
@@ -1174,14 +1104,18 @@ func TestBlankOriginFrameSequence(t *testing.T) {
 			c.scheduler()
 			c.attach(false)
 			c.commit(boNav, "L1", boOrdinaryPage, "")
-			c.releaseHeld("answer", "about:blank", tc.firstOrigin)
-			if nt := c.nt(); nt.done || nt.originProof || c.target().protected || len(c.detached) != 0 || len(c.scheduled) != 1 {
-				t.Fatalf("stale frame read changed setup: done=%t proof=%t protected=%t detaches=%v retries=%d", nt.done, nt.originProof, c.target().protected, c.detached, len(c.scheduled))
+			raw := c.held[0]
+			c.held = nil
+			id, _, session, _ := boFields(raw)
+			c.frameMode, c.frameURL, c.frameOrigin = "answer", "about:blank", tc.firstOrigin
+			answer := c.answerFrame(id, session)
+			c.frameMode = "hold"
+			c.feed(answer)
+			if !c.nt().done || c.target().protected || c.frameReads != 2 || len(c.scheduled) != 0 {
+				t.Fatal("a stale read was applied, or setup waited for the replacement read")
 			}
-			c.frameOrigin = tc.nextOrigin
-			if c.drain(1) != 1 || c.frameReads != 2 || !c.nt().done {
-				t.Fatalf("fresh frame read: reads=%d settled=%t", c.frameReads, c.nt().done)
-			}
+			c.requireForwarded(boClient, "Page.enable")
+			c.releaseHeld("answer", "about:blank", tc.nextOrigin)
 			if tc.protected {
 				c.requireProtected(boClient)
 			} else {
