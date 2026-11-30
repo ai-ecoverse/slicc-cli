@@ -567,30 +567,39 @@ func (g *guard) frameContentCheckLocked(c *command, target string) string {
 	if !g.framesProtectedLocked(target) {
 		return ""
 	}
-	if w := g.worlds[target]; w != nil {
-		for _, context := range w.contexts {
-			if c.str("frameId") != "" && c.str("frameId") == context.protectedFrame && !g.extensionFrameIDLocked(context.protectedFrame) {
-				return refusedTarget
-			}
-		}
-	}
-	if frame := c.str("frameId"); frame != "" {
-		if t := g.targets[frame]; t != nil && !t.gone && t.typ == "iframe" && (t.protected || g.targetLoadedLocked(t)) && !g.extensionFrameTargetLocked(t) {
-			return refusedTarget
-		}
+	if g.namesProtectedFrameLocked(target, c.str("frameId")) {
+		return refusedTarget
 	}
 	domain, verb, _ := strings.Cut(c.method, ".")
-	if (domain == "DOM" || domain == "DOMSnapshot" || domain == "Accessibility" || domain == "Input") && verb != "enable" && verb != "disable" {
-		return refusedTarget
+	if framePaintMethods[c.method] || c.method == "Page.printToPDF" || domain == "Input" && verb != "enable" && verb != "disable" {
+		return refusedFrameComposite
+	}
+	if (domain == "DOM" || domain == "DOMSnapshot" || domain == "Accessibility") && verb != "enable" && verb != "disable" {
+		if g.parentDOMAdmittedLocked(c) {
+			return ""
+		}
+		return refusedFrameScope
 	}
 	switch c.method {
-	case "Page.getFrameTree", "Page.getResourceTree", "Page.getResourceContent", "Page.captureSnapshot", "Page.printToPDF":
-		return refusedTarget
-	}
-	if framePaintMethods[c.method] {
+	case "Page.getResourceContent", "Page.captureSnapshot":
 		return refusedTarget
 	}
 	return ""
+}
+
+func (g *guard) namesProtectedFrameLocked(target, frame string) bool {
+	if frame == "" {
+		return false
+	}
+	if w := g.worlds[target]; w != nil {
+		for _, context := range w.contexts {
+			if frame == context.protectedFrame && !g.extensionFrameIDLocked(frame) {
+				return true
+			}
+		}
+	}
+	t := g.targets[frame]
+	return t != nil && !t.gone && t.typ == "iframe" && (t.protected || g.targetLoadedLocked(t)) && !g.extensionFrameTargetLocked(t)
 }
 
 func (g *guard) logChildDocAdmitMeasureLocked(target string, refused bool, reason string) {
