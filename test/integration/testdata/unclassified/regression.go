@@ -432,7 +432,225 @@ func (c *ucChrome) requireProtectedRecovery() {
 	}
 }
 
+func (c *ucChrome) startProjectedRead(child, url string) (int64, browserVerdict) {
+	c.t.Helper()
+	id, out := c.send(ucClient, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
+	if !strings.HasPrefix(out, "forward ") {
+		c.t.Fatalf("parent document was not requested: %s", out)
+	}
+	root := map[string]any{"nodeName": "#document", "nodeId": 1, "documentURL": ucOrdinary, "children": []any{map[string]any{"nodeName": "BUTTON", "nodeId": 2}, map[string]any{"nodeName": "IFRAME", "nodeId": 3, "frameId": child, "contentDocument": map[string]any{"nodeName": "#document", "documentURL": url, "nodeId": 4}}}}
+	return id, c.g.fromBrowser(ucReply(id, ucClient, map[string]any{"root": root}))
+}
+
+func (c *ucChrome) deliveredDOM(id int64, v browserVerdict, child bool) {
+	c.t.Helper()
+	before := len(c.client)
+	c.take(v)
+	n := 0
+	for _, raw := range c.client[before:] {
+		var reply message
+		if json.Unmarshal([]byte(raw), &reply) != nil || reply.ID == nil || *reply.ID != id || reply.SessionID != ucClient {
+			continue
+		}
+		n++
+		if messageHasError(&reply) || !strings.Contains(string(reply.Result), `"documentURL":"`+ucOrdinary+`"`) || !strings.Contains(string(reply.Result), `"nodeName":"BUTTON"`) || strings.Contains(string(reply.Result), `"contentDocument"`) != child {
+			c.t.Fatalf("wrong parent DOM result: %s", raw)
+		}
+	}
+	if n != 1 {
+		c.t.Fatalf("expected one completed parent DOM result, got %d", n)
+	}
+}
+
 func TestUnclassifiedProtected(t *testing.T) {
+	for _, session := range []string{ucClient, ucNav(ucPage)} {
+		t.Run("document-open-"+session, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			c.attach("SECOND", ucPage, "")
+			f := ucFrame(ucPage, "", ucOrdinary, ucOrigin, "")
+			c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": f}))
+			page := c.g.targets[ucPage]
+			nt := c.g.navTargets[ucPage]
+			rev := page.documentRevision
+			commits, revision := nt.commits, nt.revision
+			c.feed(ucEvent(ucNav(ucPage), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 41, "uniqueId": "old-default", "origin": ucOrigin, "auxData": map[string]any{"isDefault": true, "frameId": ucPage}}}))
+			if nt.defaultUnique != "old-default" || !page.ordinaryDocument.current(nt) {
+				t.Fatal("ordinary document proof missing before replacement")
+			}
+			id, held := c.startProjectedRead("OK", ucOrdinary)
+			h := c.g.docIdentityHolds[callKey{ucClient, id}]
+			if h == nil || h.parentView == nil || !c.g.parentViewCurrentLocked(ucClient, h.parentView) {
+				t.Fatal("no valid publication pending")
+			}
+			f["securityOrigin"] = ucSevenOrig
+			v := c.g.fromBrowser(ucEvent(session, "Page.documentOpened", map[string]any{"frame": f}))
+			if v.forward != nil || !page.protected || !c.g.sessionRefusedLocked(ucClient) || !c.g.sessionRefusedLocked("SECOND") || page.documentRevision <= rev || nt.commits <= commits || nt.revision <= revision || nt.defaultUnique != "" || page.ordinaryDocument.current(nt) || c.g.parentViewCurrentLocked(ucClient, h.parentView) {
+				t.Fatal("root replacement did not revoke the target, both sessions and prior-document evidence")
+			}
+			c.take(v)
+			before := len(c.client)
+			c.take(held)
+			if !slices.Contains(c.client[before:], string(refusal(id, ucClient, refusedTarget))) {
+				t.Fatal("held reply did not resolve with a refusal")
+			}
+		})
+	}
+	t.Run("error-document-own-origin", func(t *testing.T) {
+		for _, session := range []string{ucClient, ucNav(ucPage)} {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			c.feed(ucEvent(session, "Page.documentOpened", map[string]any{"frame": ucFrame(ucPage, "", ucErrorDoc, ucSevenOrig, "")}))
+			if !c.g.targets[ucPage].protected || !c.g.sessionRefusedLocked(ucClient) {
+				t.Fatalf("own protected error-document origin was lost on %s", session)
+			}
+		}
+	})
+	t.Run("world-only-frame-scope", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		for i := 0; i < 4096; i++ {
+			c.g.childFrames[itoa(int64(i))] = ucOrdinary
+		}
+		ctx := map[string]any{"context": map[string]any{"id": 81, "uniqueId": "LOCAL-U", "origin": ucSevenOrig, "auxData": map[string]any{"frameId": "LOCAL", "isDefault": true}}}
+		c.feed(ucEvent(ucNav(ucPage), "Runtime.executionContextCreated", ctx))
+		if c.g.targets["LOCAL"] != nil || c.g.childFrames["LOCAL"] != "" || c.g.worlds[ucPage].contexts[81].protectedFrame != "LOCAL" {
+			t.Fatal("expected only a world-sourced classification")
+		}
+		c.refused(ucClient, "Page.captureScreenshot", refusedFrameComposite)
+		if _, out := c.send(ucClient, "Page.createIsolatedWorld", map[string]any{"frameId": "LOCAL"}); !strings.Contains(out, refusedTarget) {
+			t.Fatal("world-only frame not recognized on admission")
+		}
+		tree := ucNode(ucFrame(ucPage, "", ucOrdinary, ucOrigin, "parent"), ucNode(ucFrame("LOCAL", ucPage, "about:blank", "null", "omit")), ucNode(ucFrame("OK", ucPage, ucOrdinary, ucOrigin, "sibling")))
+		if out := c.treeReply(ucClient, tree); strings.Contains(out, `"id":"LOCAL"`) || !strings.Contains(out, `"name":"sibling"`) || !strings.Contains(out, `"name":"parent"`) {
+			t.Fatal("tree projection disagreed with command admission")
+		}
+		id, v := c.startProjectedRead("LOCAL", ucOrdinary)
+		c.deliveredDOM(id, v, false)
+	})
+	t.Run("world-only-held-projection", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		for i := 0; i < 4096; i++ {
+			c.g.childFrames[itoa(int64(i))] = ucOrdinary
+		}
+		id, v := c.startProjectedRead("LOCAL", ucOrdinary)
+		h := c.g.docIdentityHolds[callKey{ucClient, id}]
+		if h == nil || h.parentView == nil || !c.g.parentViewCurrentLocked(ucClient, h.parentView) {
+			t.Fatal("expected a releasable projection before learning the world")
+		}
+		c.feed(ucEvent(ucNav(ucPage), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 82, "uniqueId": "WORLD", "origin": ucSevenOrig, "auxData": map[string]any{"isDefault": true, "frameId": "LOCAL"}}}))
+		if c.g.childFrames["LOCAL"] != "" || c.g.parentViewCurrentLocked(ucClient, h.parentView) {
+			t.Fatal("world-only evidence did not revoke the buffered projection")
+		}
+		before := len(c.client)
+		c.take(v)
+		if !slices.Contains(c.client[before:], string(retriableContextDestroyed(id, ucClient))) {
+			t.Fatal("identity check published a superseded projection")
+		}
+	})
+	t.Run("child-document-turnover", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		c.target("MIXED", "iframe", ucSeven, map[string]any{"parentFrameId": ucPage})
+		page := c.g.targets[ucPage]
+		rev := page.documentRevision
+		f := ucFrame("K", ucPage, "about:blank", ucOrigin, "")
+		c.feed(ucEvent(ucClient, "Page.frameNavigated", map[string]any{"frame": f}))
+		id, v := c.startProjectedRead("K", "about:blank")
+		c.deliveredDOM(id, v, true)
+		id, held := c.startProjectedRead("K", "about:blank")
+		h := c.g.docIdentityHolds[callKey{ucClient, id}]
+		if h == nil || h.parentView == nil || !c.g.parentViewCurrentLocked(ucClient, h.parentView) {
+			t.Fatal("no buffered positive control")
+		}
+		f["securityOrigin"] = "null"
+		c.feed(ucEvent(ucClient, "Page.documentOpened", map[string]any{"frame": f}))
+		if page.documentRevision != rev || c.g.parentViewCurrentLocked(ucClient, h.parentView) {
+			t.Fatal("child-only replacement retained a publication right")
+		}
+		before := len(c.client)
+		c.take(held)
+		if !slices.Contains(c.client[before:], string(retriableContextDestroyed(id, ucClient))) {
+			t.Fatal("stale held parent projection was not retired")
+		}
+		id, v = c.startProjectedRead("K", "about:blank")
+		c.deliveredDOM(id, v, false)
+	})
+	t.Run("attributed-frame-removal", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		id, v := c.startProjectedRead("NAMED", ucSeven)
+		c.deliveredDOM(id, v, false)
+		if c.g.targets[ucPage].childDocDOMBlocked {
+			t.Fatal("named evidence became a page-lifetime mark")
+		}
+		c.refused(ucClient, "Page.captureScreenshot", refusedFrameComposite)
+		c.feed(ucEvent(ucClient, "Page.frameDetached", map[string]any{"frameId": "NAMED", "reason": "swap"}))
+		c.refused(ucClient, "Page.captureScreenshot", refusedFrameComposite)
+		c.feed(ucEvent(ucClient, "Page.frameDetached", map[string]any{"frameId": "NAMED", "reason": "remove"}))
+		c.forwarded(ucClient, "Page.captureScreenshot", nil)
+	})
+	t.Run("removal-does-not-release-earlier-paint", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		id, sent := c.send(ucClient, "Page.captureScreenshot", nil)
+		if !strings.HasPrefix(sent, "forward ") {
+			t.Fatal("ordinary control did not start capture")
+		}
+		dom, v := c.startProjectedRead("NAMED", ucSeven)
+		c.deliveredDOM(dom, v, false)
+		c.feed(ucEvent(ucClient, "Page.frameDetached", map[string]any{"frameId": "NAMED", "reason": "remove"}))
+		c.forwarded(ucClient, "Page.captureScreenshot", nil)
+		got := c.feed(ucReply(id, ucClient, map[string]any{"data": "fixture"}))
+		if !slices.Contains(got, string(refusal(id, ucClient, refusedFrameComposite))) {
+			t.Fatal("capture overlapping a protected child was not refused")
+		}
+	})
+	t.Run("frame-removal-keeps-other-marks", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		for _, child := range []string{"A", "B"} {
+			id, v := c.startProjectedRead(child, ucSeven)
+			c.deliveredDOM(id, v, false)
+		}
+		c.feed(ucEvent(ucClient, "Page.frameDetached", map[string]any{"frameId": "A", "reason": "remove"}))
+		c.refused(ucClient, "Page.captureScreenshot", refusedFrameComposite)
+		c.feed(ucEvent(ucClient, "Page.frameDetached", map[string]any{"frameId": "B", "reason": "remove"}))
+		c.forwarded(ucClient, "Page.captureScreenshot", nil)
+	})
+	for _, loss := range []string{"destroy", "clear", "guard-detach", "guard-release"} {
+		t.Run("worker-witness-"+loss, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			typ := "worker"
+			if loss == "guard-release" {
+				typ = "shared_worker"
+			}
+			c.target("W", typ, ucOrdinary+"/w", map[string]any{"openerId": ucPage})
+			c.attach("S-W", "W", ucClient)
+			w := c.g.targets["W"]
+			c.feed(ucEvent(ucNav("W"), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 71, "origin": ucOrigin, "uniqueId": "W-71", "auxData": map[string]any{"isDefault": true}}}))
+			c.feed(ucEvent(ucNav("W"), "Runtime.executionContextDestroyed", map[string]any{"executionContextId": 71, "executionContextUniqueId": "NOT-W"}))
+			if !c.g.verifiedOwnOrdinaryLocked(w) {
+				t.Fatal("unrelated context retired a live witness")
+			}
+			switch loss {
+			case "destroy":
+				c.feed(ucEvent(ucNav("W"), "Runtime.executionContextDestroyed", map[string]any{"executionContextId": 71, "executionContextUniqueId": "W-71"}))
+			case "clear":
+				c.feed(ucEvent(ucNav("W"), "Runtime.executionContextsCleared", nil))
+			case "guard-release":
+				c.feed(ucEvent(ucNav("W"), "Inspector.targetCrashed", nil))
+			case "guard-detach":
+				c.feed(ucEvent("RELAY", "Target.detachedFromTarget", map[string]any{"sessionId": ucNav("W"), "targetId": "W"}))
+			}
+			if c.g.verifiedOwnOrdinaryLocked(w) || w.workerWitness != nil {
+				t.Fatal("worker witness outlived its context or guard generation")
+			}
+		})
+	}
+
 	t.Run("protected-error-recovery", func(t *testing.T) {
 		c := ucNew(t)
 		c.frameErr[ucPage] = true
@@ -514,6 +732,10 @@ func TestUnclassifiedProtected(t *testing.T) {
 			c := ucNew(t)
 			c.page(ucOrdinary)
 			c.target("IF", "iframe", ucSeven, map[string]any{"parentFrameId": ucPage})
+			c.target("IF", "iframe", ucOrdinary, map[string]any{"parentFrameId": ucPage})
+			if tIF := c.g.targets["IF"]; tIF.url != ucOrdinary || !tIF.protected {
+				t.Fatal("expected a sticky own-origin verdict independent of the current target URL")
+			}
 			c.target("OK", "iframe", ucOrdinary, map[string]any{"parentFrameId": ucPage})
 			for _, id := range []string{"IF", "OK"} {
 				frame := ucFrame(id, ucPage, "about:blank", "null", ucMarker)
@@ -762,6 +984,23 @@ func TestUnclassifiedOrdinary(t *testing.T) {
 			t.Fatalf("an event during a blank page's setup did not reach the client: %q", got)
 		}
 	})
+	t.Run("positive-successor-settles-initial-observation", func(t *testing.T) {
+		c := ucNew(t)
+		c.holdFrame[ucPage] = true
+		c.page("about:blank")
+		nt := c.g.navTargets[ucPage]
+		if nt == nil || !nt.awaitingFrame || c.heldFrame[ucPage] == nil {
+			t.Fatal("no initial observation pending")
+		}
+		c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": ucFrame(ucPage, "", ucOrdinary, ucOrigin, "")}))
+		if nt.awaitingFrame || !c.g.targets[ucPage].ordinaryDocument.current(nt) {
+			t.Fatal("current positive successor did not displace pending observation")
+		}
+		c.releaseFrame(ucPage, ucFrame(ucPage, "", "about:blank", ucSevenOrig, ""))
+		if c.g.targets[ucPage].protected || !c.g.targets[ucPage].ordinaryDocument.current(nt) {
+			t.Fatal("late initial answer changed the verified successor")
+		}
+	})
 	t.Run("blank-page-unreadable-target-info", func(t *testing.T) {
 		c := ucNew(t)
 		c.infoErr[ucPage] = true
@@ -971,7 +1210,7 @@ func TestUnclassifiedOrdinary(t *testing.T) {
 		c.attach("S-W", "W", ucClient)
 		c.feed(ucEvent(ucNav("W"), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 31, "origin": ucOrigin, "uniqueId": "W-C", "auxData": map[string]any{"isDefault": true}}}))
 		c.target(ucPage, "page", ucSeven, nil)
-		if !c.g.targets["W"].workerOrdinary || c.g.decide(c.g.targets["W"], false) || c.g.sessions["S-W"].refused {
+		if !c.g.currentWorkerWitnessLocked(c.g.targets["W"]) || c.g.decide(c.g.targets["W"], false) || c.g.sessions["S-W"].refused {
 			t.Fatal("worker with its own current ordinary origin inherited its creator's verdict")
 		}
 	})

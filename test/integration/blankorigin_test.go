@@ -43,17 +43,17 @@ func blankOriginMutations() []blankOriginMutation {
 			incidental:  []string{"ErrorDocument/frame-protected-origin", "FrameSequence/ordinary-then-protected"},
 		},
 		{
-			name: "CommitOriginClassification", file: "navguard.go",
-			anchor:      "\tif g.o.Loaded(p.Frame.URL) || g.o.Loaded(p.Frame.SecurityOrigin) {\n\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\treturn g.markLocked(t)\n\t\t}\n\t\treturn nil\n\t}\n",
-			replacement: "\tif g.o.Loaded(p.Frame.URL) {\n\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\treturn g.markLocked(t)\n\t\t}\n\t\treturn nil\n\t}\n",
+			name: "CommitOriginClassification", file: "frameparents.go",
+			anchor:      "t.typ != \"iframe\" && g.mainFrameLoaded(f.URL, f.SecurityOrigin)",
+			replacement: "t.typ != \"iframe\" && g.mainFrameLoaded(f.URL, \"\")",
 			named:       []string{"ProtectedCommit/protected-origin"},
 		},
 		{
-			name: "CommitProtection", file: "navguard.go",
-			anchor:      "\tif g.o.Loaded(p.Frame.URL) || g.o.Loaded(p.Frame.SecurityOrigin) {\n\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\treturn g.markLocked(t)\n\t\t}\n\t\treturn nil\n\t}\n",
+			name: "CommitProtection", file: "frameparents.go",
+			anchor:      "t.typ != \"iframe\" && g.mainFrameLoaded(f.URL, f.SecurityOrigin)",
 			named:       []string{"InFlight/protected-document", "ProtectedCommit/protected-url"},
 			incidental:  []string{"ProtectedCommit/protected-origin"},
-			replacement: "\tif g.o.Loaded(p.Frame.URL) || g.o.Loaded(p.Frame.SecurityOrigin) {\n\t\treturn nil\n\t}\n",
+			replacement: "false",
 		},
 		{
 			name:        "FrameReplyLiveness",

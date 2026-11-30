@@ -187,8 +187,8 @@ func esWindowTaintThenOrdinaryPostRead(t *testing.T, g *guard, learn func(*esOut
 	if after == before {
 		t.Fatalf("learn must bump docIdentityTaint (before=%d after=%d)", before, after)
 	}
-	if esSessionCut(g) {
-		t.Fatalf("learn during the hold must not cut before identity settle (payloads=%v)", o.payloads)
+	if !esSessionCut(g) {
+		t.Fatalf("own protected document must revoke its session before the held reply settles (payloads=%v)", o.payloads)
 	}
 	esDrain(g, &o, g.fromBrowser(esTargetInfoAnswer(infoID, esOrdinaryB)), esOrdinaryB)
 	o.notePayloadsFor(esOrdinaryB)
@@ -2856,7 +2856,7 @@ func TestExistingSessionExpiredDeferredPaintProbeUnderLockReturns(t *testing.T) 
 	_ = esAdmit(t, g)
 	id := int64(esReadID)
 	k := callKey{esSession, id}
-	finished := make(chan struct{})
+	finished := make(chan bool, 1)
 	g.mu.Lock()
 	if g.heldExtensionPaints == nil {
 		g.heldExtensionPaints = map[callKey]*heldExtensionPaint{}
@@ -2870,19 +2870,21 @@ func TestExistingSessionExpiredDeferredPaintProbeUnderLockReturns(t *testing.T) 
 		probeDeferred: true,
 		m:             message{ID: &id, SessionID: esSession},
 	}
-	go func() {
-		select {
-		case <-finished:
-		case <-time.After(2 * time.Second):
-			panic("#881: startDeferredExtensionPaintProbeLocked under g.mu deadlocked (called locking expireExtensionPaint)")
-		}
-	}()
-	_ = g.startDeferredExtensionPaintProbeLocked(k)
-	close(finished)
-	_, left := g.heldExtensionPaints[k]
 	g.mu.Unlock()
-	if left {
-		t.Fatal("#881: expired deferred paint must be cleared by the Locked expire helper")
+	go func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		_ = g.startDeferredExtensionPaintProbeLocked(k)
+		_, left := g.heldExtensionPaints[k]
+		finished <- left
+	}()
+	select {
+	case left := <-finished:
+		if left {
+			t.Fatal("#881: expired deferred paint must be cleared by the Locked expire helper")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("#881: expired paint did not finish under the guard lock")
 	}
 }
 
