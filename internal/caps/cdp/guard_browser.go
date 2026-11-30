@@ -116,9 +116,6 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		}
 		return browserVerdict{}
 	}
-	if v, handled := g.unprovenSessionEventLocked(&m, data); handled {
-		return v
-	}
 	if !errorPageEvent(m.Method) && (g.errorPageSessionLocked(m.SessionID) || g.sessionUnconfirmedLocked(m.SessionID)) {
 		switch m.Method {
 		case "Debugger.scriptParsed", "Debugger.scriptFailedToParse":
@@ -642,10 +639,6 @@ func (g *guard) protectedWorkerLocked(info targetInfo) bool {
 	return workerTypes[info.Type] && (g.targetProtectedLocked(info.TargetID) || g.infoVerdictLocked(info).loaded() || g.workerConcealedLocked(info.TargetID))
 }
 
-func (g *guard) iframeHiddenForParentLocked(t *target) bool {
-	return t != nil && g.iframeFromProtectedAncestorLocked(t)
-}
-
 func (g *guard) protectedIframeLocked(info targetInfo) bool {
 	if info.Type != "iframe" {
 		return false
@@ -653,7 +646,7 @@ func (g *guard) protectedIframeLocked(info targetInfo) bool {
 	t := g.targets[info.TargetID]
 	v := g.infoVerdictLocked(info)
 	if g.extensionFrameTargetLocked(t) || v.extensionFrame {
-		return g.iframeHiddenForParentLocked(t)
+		return false
 	}
 	return g.targetProtectedLocked(info.TargetID) || v.loaded() || g.iframeConcealedLocked(info.TargetID)
 }
@@ -673,7 +666,7 @@ func (g *guard) protectedIframeIDLocked(id string) bool {
 		return false
 	}
 	if g.extensionFrameTargetLocked(t) {
-		return g.iframeHiddenForParentLocked(t)
+		return false
 	}
 	return t.protected
 }
@@ -690,7 +683,6 @@ func (g *guard) targetGoneEvent(m *message, data []byte) browserVerdict {
 	var send [][]byte
 	var page [][]byte
 	if m.Method == "Target.targetDestroyed" {
-		g.forgetAncestryDisputedLocked(p.TargetID)
 		page, send = g.destroyedLocked(p.TargetID)
 	}
 	if g.hiddenTargetLocked(p.TargetID) || (m.Method == "Target.targetDestroyed" && (g.protectedWorkerIDLocked(p.TargetID) || g.workerConcealedLocked(p.TargetID) || g.workerUnshownLocked(p.TargetID) || g.protectedIframeIDLocked(p.TargetID) || g.iframeConcealedLocked(p.TargetID) || g.iframeUnshownLocked(p.TargetID))) {
@@ -779,7 +771,7 @@ func (g *guard) attachedHideOrHoldDecisionLocked(m *message, pSession string, wa
 			return v, true
 		}
 	}
-	if g.workerUnresolvedLocked(g.targets[info.TargetID]) || g.iframeUnresolvedLocked(g.targets[info.TargetID]) {
+	if g.workerUnresolvedLocked(g.targets[info.TargetID]) {
 		return browserVerdict{send: append(send, g.holdLocked(m.SessionID, g.attachedHoldParams(m, pSession, waiting, info), info, waiting)...), hold: []string{pSession}}, true
 	}
 	if params := decodeParams(m.Params); info.URL == "" && (info.Type == "page" || info.Type == "iframe") && g.explicit[info.TargetID] == 0 && params != nil {
@@ -905,22 +897,12 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 	return browserVerdict{send: send, page: append(page, g.takePendingPageLocked()...)}
 }
 
-func (g *guard) unprovenSessionEventLocked(m *message, data []byte) (browserVerdict, bool) {
-	if !g.sessionOriginUnprovenLocked(m.SessionID) || m.Method == "Target.detachedFromTarget" {
-		return browserVerdict{}, false
-	}
-	if m.Method == "Target.attachedToTarget" {
-		return g.attachedUnderHeldLocked(m, data), true
-	}
-	return browserVerdict{}, true
-}
-
 func (g *guard) innerMessageEvent(m *message, data []byte) browserVerdict {
 	var p struct {
 		SessionID string `json:"sessionId"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	if g.sessionRefusedLocked(p.SessionID) || g.sessionOriginUnprovenLocked(p.SessionID) {
+	if g.sessionRefusedLocked(p.SessionID) {
 		return browserVerdict{}
 	}
 	return browserVerdict{forward: data}
@@ -958,10 +940,7 @@ func (g *guard) frameNavigatedEvent(m *message, data []byte) browserVerdict {
 	_ = json.Unmarshal(m.Params, &p)
 	var decided [][]byte
 	if p.Frame.ID != "" {
-		raw := p.Frame.URL
-		if protect.Inheriting(raw) {
-			raw = p.Frame.SecurityOrigin
-		}
+		raw := g.frameEvidenceURL(p.Frame.URL, p.Frame.SecurityOrigin, p.Frame.UnreachableURL)
 		decided = g.noteChildFrameLocked(p.Frame.ID, raw)
 		g.queueContextSettleLocked()
 	}
@@ -1038,10 +1017,6 @@ func (g *guard) contextCreatedEvent(m *message, data []byte) (verdict browserVer
 		return
 	case g.frameUnderProtectedLocked(p.Context.AuxData.FrameID):
 		g.hideContextLocked(t.id, m.SessionID, p.Context)
-		verdict = browserVerdict{send: append(append(decided, g.cutCastsLocked(t.id)...), settleSend...), page: settle}
-		return
-	case p.Context.AuxData.FrameID != "" && p.Context.AuxData.FrameID != t.id && !g.frameContextAncestrySettledLocked(p.Context.AuxData.FrameID, t.id):
-		g.holdContextLocked(t.id, m.SessionID, p.Context, data)
 		verdict = browserVerdict{send: append(append(decided, g.cutCastsLocked(t.id)...), settleSend...), page: settle}
 		return
 	case g.worldContextLocked(t.id, m.SessionID, p.Context):

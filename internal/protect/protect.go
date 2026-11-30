@@ -449,7 +449,7 @@ func ErrorPage(raw string, ev Evidence) bool {
 
 func (o *Origins) Target(raw string, previous bool, opener Opener) bool {
 	if Inheriting(raw) {
-		return previous || opener == OpenerProtected || opener == OpenerUnknown
+		return previous || opener == OpenerProtected
 	}
 	return o.Loaded(raw)
 }

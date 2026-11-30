@@ -22,6 +22,11 @@ func (g *guard) framesProtectedLocked(target string) bool {
 	if t := g.targets[target]; t != nil && !t.gone && t.childDocDOMBlocked {
 		return true
 	}
+	for frame := range g.frames[target] {
+		if raw := g.childFrames[frame]; g.targets[frame] == nil && g.o.Loaded(raw) && !g.o.ExtensionFrame(raw) {
+			return true
+		}
+	}
 	if g.iframeProtectedLocked(target) {
 		return true
 	}

@@ -16,10 +16,6 @@ func frameCarrierChildEventsEnabled() bool {
 	return true
 }
 
-func frameCarrierAncestorNameEnabled() bool {
-	return true
-}
-
 func frameCarrierExtensionExcluded() bool {
 	return true
 }
@@ -33,13 +29,5 @@ func frameCarrierTargetTypeSplit() bool {
 }
 
 func frameCarrierListingRedactEnabled() bool {
-	return true
-}
-
-func frameCarrierDepthFailClosed() bool {
-	return true
-}
-
-func frameCarrierEvidenceScoped() bool {
 	return true
 }

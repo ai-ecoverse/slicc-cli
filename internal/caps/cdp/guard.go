@@ -27,7 +27,6 @@ const (
 	maxOpenedSeen       = 4096
 	OpenedSeenBoundEnv  = "SLICC_CDP_OPENED_SEEN"
 	maxRefused          = 4096
-	maxAncestryDisputed = 4096
 	maxMarked           = 65536
 	relayIDBase         = 1879048192
 	maxRetiredCalls     = 4096
@@ -145,167 +144,159 @@ type guard struct {
 	logf            func(format string, args ...any)
 	scheduleInitial func(*navTarget)
 
-	relaySession             string
-	documentsOnly            bool
-	verifiesInput            bool
-	lost                     bool
-	hostTarget               func() string
-	targets                  map[string]*target
-	tombstones               []string
-	opened                   map[string]bool
-	openedOrder              []string
-	listed                   map[string]bool
-	touchSeq                 int
-	touchedAt                map[string]int
-	pendingTouch             map[callKey]touchReservation
-	touchedOrder             []string
-	openedSeenAt             map[string]int
-	openedSeenOrder          []string
-	openedIneligible         map[string]bool
-	openedWait               map[string]string
-	sessions                 map[string]*session
-	hidden                   map[string]bool
-	hiddenOwner              map[string]string
-	attachParent             string
-	refused                  map[string]bool
-	refusedOrder             []string
-	attachCut                map[string]bool
-	attachCutOrder           []string
-	browserSessions          map[string]bool
-	ownContexts              map[string]bool
-	pending                  map[callKey]callKind
-	relayCalls               map[callKey]*relayCall
-	retiredCalls             map[callKey]time.Time
-	nextID                   int64
-	marked                   map[string]map[string]bool
-	markedCount              int
-	saturated                map[string]bool
-	credMarked               map[string]map[string]bool
-	credCount                int
-	credSaturated            map[string]bool
-	swProtected              map[string]bool
-	navTargets               map[string]*navTarget
-	navSessions              map[string]*navTarget
-	unknown                  map[string]*navTarget
-	watchStopped             bool
-	heldWaits                map[string]*heldWait
-	parkedAnswers            map[callKey]bool
-	keptURLLatch             map[string]bool
-	errorProof               map[string]errorProofState
-	errorProofGen            map[string]int
-	errorTitles              map[string]string
-	gone                     map[string]bool
-	goneOrder                []string
-	held                     map[string]*heldSession
-	confirmSeq               int64
-	confirmSecondReads       int
-	holdResumed              map[string]bool
-	holdResumedOrder         []string
-	heldContexts             map[heldContextKey]*heldContext
-	contextSettlePage        [][]byte
-	contextSettleSend        [][]byte
-	frameWorldWaits          map[string]*frameWorldWait
-	worldEpochs              map[string]*worldEpoch
-	treeCalls                map[callKey]bool
-	pendingMethods           map[callKey]string
-	childDocMeasureLogged    map[string]map[string]bool
-	childFrames              map[string]string
-	frameParents             map[string]string
-	frameParentsFull         bool
-	ancestryDisputed         map[string]bool
-	ancestryDisputedUnder    map[string]string
-	ancestryDisputedOverflow map[string]bool
-	ancestryDisputedFull     bool
-	blockedChildren          map[string]string
-	explicit                 map[string]int
-	attachCalls              map[callKey]string
-	docInflight              map[string]*docConfirm
-	docFailed                map[string]bool
-	docPassed                map[string]bool
-	docIdentityTaint         map[string]uint64
-	docIdentitySeq           uint64
-	docChromeErrorSeq        map[string]uint64
-	docChromeErrorPlace      map[string]uint64
-	docChromeErrorFailed     map[string]string
-	docPlaceSeq              map[string]uint64
-	docPlaceURL              map[string]string
-	docIdentityCalls         map[callKey]docIdentityAdmit
-	docIdentityHolds         map[callKey]*docIdentityHold
-	docIdentityAsks          map[string]*docIdentityAsk
-	docObservePath           map[string]string
-	docObserveWant           map[string]bool
-	docObserveAnnounce       map[string]string
-	docObserveTyp            map[string]string
-	docObserveDone           map[string]bool
-	flushAsync               func(send, page [][]byte)
-	patterns                 []any
-	heldExtras               map[requestKey][]heldExtra
-	heldExtraCount           int
-	seen                     map[requestKey]reqLevel
-	seenOrder                []requestKey
-	handed                   map[requestKey]int
-	handedOrder              []handedPause
-	pauses                   int
-	pauseURLs                map[requestKey]string
-	pauseLinks               map[requestKey]requestKey
-	clientRequests           map[requestKey]*clientRequestState
-	clientCalls              map[callKey]clientMark
-	continues                map[callKey]handedPause
-	bodyCalls                map[callKey]bodyCall
-	heldAnswers              map[callKey]*heldAnswer
-	streams                  map[string]bool
-	streamOrder              []string
-	bounds                   guardBounds
-	reads                    readClock
-	frameProbeAttempts       map[string]int
-	frameProbed              map[string]bool
-	frames                   map[string]map[string]bool
-	worlds                   map[string]*worldSet
-	worldUniques             map[string]string
-	shown                    map[string]*shownSet
-	shownUniques             map[string]string
-	worldRequests            map[requestKey]bool
-	worldRequestCount        map[string]int
-	worldRequestsFull        map[string]bool
-	navSeen                  map[requestKey]bool
-	navSeenOrder             []requestKey
-	navChains                map[requestKey][]string
-	knownRedirects           map[string]*assetSet
-	tainted                  map[string]*assetSet
-	clean                    map[string]*assetSet
-	assets                   map[string]*assetSet
-	heldPauses               map[requestKey][]heldPause
-	heldPauseCount           int
-	commitMarks              map[callKey]commitMark
-	maxWorlds                int
-	casting                  map[string]bool
-	castCut                  map[string]bool
-	domEnabled               map[string]bool
-	axEnabled                map[string]bool
-	historySetupProbe        map[string]bool
-	softLatched              map[string]bool
-	debuggers                map[string]*debuggerState
-	debuggerReplies          map[callKey]debuggerReply
-	debuggerBytes            int
-	debuggerLimit            int
-	heldExtensionPaints      map[callKey]*heldExtensionPaint
-	pendingPage              [][]byte
-	answeredHeld             [][]byte
-	paintMethods             map[callKey]string
-	extensionShownCleared    bool
-	extensionProbeWorlds     map[string]bool
-	extensionProbeCache      map[extensionWorldKey]*extensionProbeWorld
-	extensionProbePending    map[extensionWorldKey]*extensionWorldPending
-	extensionFrameURLs       map[string]map[string]string
-	extensionCaptureDirty    map[callKey]bool
-	extensionOwnerCalls      map[callKey]string
-	extensionOwnerReplies    map[callKey]int
-	extensionMarkCalls       map[callKey]string
-	extensionMarkReplies     map[callKey]string
-	extensionPaintGen        uint64
-	versionCalls             map[callKey]bool
-	versionReplies           map[callKey]int
-	scripts                  map[string]bool
+	relaySession          string
+	documentsOnly         bool
+	verifiesInput         bool
+	lost                  bool
+	hostTarget            func() string
+	targets               map[string]*target
+	tombstones            []string
+	opened                map[string]bool
+	openedOrder           []string
+	listed                map[string]bool
+	touchSeq              int
+	touchedAt             map[string]int
+	pendingTouch          map[callKey]touchReservation
+	touchedOrder          []string
+	openedSeenAt          map[string]int
+	openedSeenOrder       []string
+	openedIneligible      map[string]bool
+	openedWait            map[string]string
+	sessions              map[string]*session
+	hidden                map[string]bool
+	hiddenOwner           map[string]string
+	attachParent          string
+	refused               map[string]bool
+	refusedOrder          []string
+	attachCut             map[string]bool
+	attachCutOrder        []string
+	browserSessions       map[string]bool
+	ownContexts           map[string]bool
+	pending               map[callKey]callKind
+	relayCalls            map[callKey]*relayCall
+	retiredCalls          map[callKey]time.Time
+	nextID                int64
+	marked                map[string]map[string]bool
+	markedCount           int
+	saturated             map[string]bool
+	credMarked            map[string]map[string]bool
+	credCount             int
+	credSaturated         map[string]bool
+	swProtected           map[string]bool
+	navTargets            map[string]*navTarget
+	navSessions           map[string]*navTarget
+	unknown               map[string]*navTarget
+	watchStopped          bool
+	heldWaits             map[string]*heldWait
+	parkedAnswers         map[callKey]bool
+	keptURLLatch          map[string]bool
+	errorProof            map[string]errorProofState
+	errorProofGen         map[string]int
+	errorTitles           map[string]string
+	gone                  map[string]bool
+	goneOrder             []string
+	held                  map[string]*heldSession
+	confirmSeq            int64
+	confirmSecondReads    int
+	holdResumed           map[string]bool
+	holdResumedOrder      []string
+	contextSettlePage     [][]byte
+	contextSettleSend     [][]byte
+	treeCalls             map[callKey]bool
+	pendingMethods        map[callKey]string
+	childDocMeasureLogged map[string]map[string]bool
+	childFrames           map[string]string
+	frameParents          map[string]string
+	blockedChildren       map[string]string
+	explicit              map[string]int
+	attachCalls           map[callKey]string
+	docInflight           map[string]*docConfirm
+	docFailed             map[string]bool
+	docPassed             map[string]bool
+	docIdentityTaint      map[string]uint64
+	docIdentitySeq        uint64
+	docChromeErrorSeq     map[string]uint64
+	docChromeErrorPlace   map[string]uint64
+	docChromeErrorFailed  map[string]string
+	docPlaceSeq           map[string]uint64
+	docPlaceURL           map[string]string
+	docIdentityCalls      map[callKey]docIdentityAdmit
+	docIdentityHolds      map[callKey]*docIdentityHold
+	docIdentityAsks       map[string]*docIdentityAsk
+	docObservePath        map[string]string
+	docObserveWant        map[string]bool
+	docObserveAnnounce    map[string]string
+	docObserveTyp         map[string]string
+	docObserveDone        map[string]bool
+	flushAsync            func(send, page [][]byte)
+	patterns              []any
+	heldExtras            map[requestKey][]heldExtra
+	heldExtraCount        int
+	seen                  map[requestKey]reqLevel
+	seenOrder             []requestKey
+	handed                map[requestKey]int
+	handedOrder           []handedPause
+	pauses                int
+	pauseURLs             map[requestKey]string
+	pauseLinks            map[requestKey]requestKey
+	clientRequests        map[requestKey]*clientRequestState
+	clientCalls           map[callKey]clientMark
+	continues             map[callKey]handedPause
+	bodyCalls             map[callKey]bodyCall
+	heldAnswers           map[callKey]*heldAnswer
+	streams               map[string]bool
+	streamOrder           []string
+	bounds                guardBounds
+	reads                 readClock
+	frameProbeAttempts    map[string]int
+	frameProbed           map[string]bool
+	frames                map[string]map[string]bool
+	worlds                map[string]*worldSet
+	worldUniques          map[string]string
+	shown                 map[string]*shownSet
+	shownUniques          map[string]string
+	worldRequests         map[requestKey]bool
+	worldRequestCount     map[string]int
+	worldRequestsFull     map[string]bool
+	navSeen               map[requestKey]bool
+	navSeenOrder          []requestKey
+	navChains             map[requestKey][]string
+	knownRedirects        map[string]*assetSet
+	tainted               map[string]*assetSet
+	clean                 map[string]*assetSet
+	assets                map[string]*assetSet
+	heldPauses            map[requestKey][]heldPause
+	heldPauseCount        int
+	commitMarks           map[callKey]commitMark
+	maxWorlds             int
+	casting               map[string]bool
+	castCut               map[string]bool
+	domEnabled            map[string]bool
+	axEnabled             map[string]bool
+	historySetupProbe     map[string]bool
+	softLatched           map[string]bool
+	debuggers             map[string]*debuggerState
+	debuggerReplies       map[callKey]debuggerReply
+	debuggerBytes         int
+	debuggerLimit         int
+	heldExtensionPaints   map[callKey]*heldExtensionPaint
+	pendingPage           [][]byte
+	answeredHeld          [][]byte
+	paintMethods          map[callKey]string
+	extensionShownCleared bool
+	extensionProbeWorlds  map[string]bool
+	extensionProbeCache   map[extensionWorldKey]*extensionProbeWorld
+	extensionProbePending map[extensionWorldKey]*extensionWorldPending
+	extensionFrameURLs    map[string]map[string]string
+	extensionCaptureDirty map[callKey]bool
+	extensionOwnerCalls   map[callKey]string
+	extensionOwnerReplies map[callKey]int
+	extensionMarkCalls    map[callKey]string
+	extensionMarkReplies  map[callKey]string
+	extensionPaintGen     uint64
+	versionCalls          map[callKey]bool
+	versionReplies        map[callKey]int
+	scripts               map[string]bool
 }
 
 func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard {
@@ -313,119 +304,113 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		logf = func(string, ...any) {}
 	}
 	g := &guard{
-		o:                        o,
-		logf:                     logf,
-		knownRedirects:           map[string]*assetSet{},
-		targets:                  map[string]*target{},
-		opened:                   map[string]bool{},
-		listed:                   map[string]bool{},
-		touchedAt:                map[string]int{},
-		pendingTouch:             map[callKey]touchReservation{},
-		openedSeenAt:             map[string]int{},
-		openedIneligible:         map[string]bool{},
-		openedWait:               map[string]string{},
-		sessions:                 map[string]*session{},
-		hidden:                   map[string]bool{},
-		hiddenOwner:              map[string]string{},
-		refused:                  map[string]bool{},
-		browserSessions:          map[string]bool{},
-		ownContexts:              map[string]bool{},
-		pending:                  map[callKey]callKind{},
-		relayCalls:               map[callKey]*relayCall{},
-		retiredCalls:             map[callKey]time.Time{},
-		nextID:                   relayIDBase,
-		marked:                   map[string]map[string]bool{},
-		saturated:                map[string]bool{},
-		credMarked:               map[string]map[string]bool{},
-		credSaturated:            map[string]bool{},
-		swProtected:              map[string]bool{},
-		navTargets:               map[string]*navTarget{},
-		navSessions:              map[string]*navTarget{},
-		unknown:                  map[string]*navTarget{},
-		heldWaits:                map[string]*heldWait{},
-		parkedAnswers:            map[callKey]bool{},
-		keptURLLatch:             map[string]bool{},
-		errorProof:               map[string]errorProofState{},
-		errorProofGen:            map[string]int{},
-		errorTitles:              map[string]string{},
-		gone:                     map[string]bool{},
-		held:                     map[string]*heldSession{},
-		holdResumed:              map[string]bool{},
-		heldContexts:             map[heldContextKey]*heldContext{},
-		frameWorldWaits:          map[string]*frameWorldWait{},
-		worldEpochs:              map[string]*worldEpoch{},
-		treeCalls:                map[callKey]bool{},
-		pendingMethods:           map[callKey]string{},
-		childDocMeasureLogged:    map[string]map[string]bool{},
-		childFrames:              map[string]string{},
-		frameParents:             map[string]string{},
-		ancestryDisputed:         map[string]bool{},
-		ancestryDisputedUnder:    map[string]string{},
-		ancestryDisputedOverflow: map[string]bool{},
-		blockedChildren:          map[string]string{},
-		explicit:                 map[string]int{},
-		attachCalls:              map[callKey]string{},
-		docInflight:              map[string]*docConfirm{},
-		docFailed:                map[string]bool{},
-		docPassed:                map[string]bool{},
-		docIdentityTaint:         map[string]uint64{},
-		docChromeErrorSeq:        map[string]uint64{},
-		docChromeErrorPlace:      map[string]uint64{},
-		docChromeErrorFailed:     map[string]string{},
-		docPlaceSeq:              map[string]uint64{},
-		docPlaceURL:              map[string]string{},
-		docIdentityCalls:         map[callKey]docIdentityAdmit{},
-		docIdentityHolds:         map[callKey]*docIdentityHold{},
-		docIdentityAsks:          map[string]*docIdentityAsk{},
-		docObservePath:           map[string]string{},
-		docObserveWant:           map[string]bool{},
-		docObserveAnnounce:       map[string]string{},
-		docObserveTyp:            map[string]string{},
-		docObserveDone:           map[string]bool{},
-		heldExtras:               map[requestKey][]heldExtra{},
-		seen:                     map[requestKey]reqLevel{},
-		handed:                   map[requestKey]int{},
-		pauseURLs:                map[requestKey]string{},
-		pauseLinks:               map[requestKey]requestKey{},
-		clientRequests:           map[requestKey]*clientRequestState{},
-		clientCalls:              map[callKey]clientMark{},
-		continues:                map[callKey]handedPause{},
-		bodyCalls:                map[callKey]bodyCall{},
-		heldAnswers:              map[callKey]*heldAnswer{},
-		streams:                  map[string]bool{},
-		frameProbeAttempts:       map[string]int{},
-		frameProbed:              map[string]bool{},
-		frames:                   map[string]map[string]bool{},
-		worlds:                   map[string]*worldSet{},
-		worldUniques:             map[string]string{},
-		shown:                    map[string]*shownSet{},
-		shownUniques:             map[string]string{},
-		worldRequests:            map[requestKey]bool{},
-		worldRequestCount:        map[string]int{},
-		worldRequestsFull:        map[string]bool{},
-		navSeen:                  map[requestKey]bool{},
-		navChains:                map[requestKey][]string{},
-		tainted:                  map[string]*assetSet{},
-		clean:                    map[string]*assetSet{},
-		assets:                   map[string]*assetSet{},
-		heldPauses:               map[requestKey][]heldPause{},
-		commitMarks:              map[callKey]commitMark{},
-		casting:                  map[string]bool{},
-		castCut:                  map[string]bool{},
-		domEnabled:               map[string]bool{},
-		axEnabled:                map[string]bool{},
-		softLatched:              map[string]bool{},
-		debuggers:                map[string]*debuggerState{},
-		debuggerReplies:          map[callKey]debuggerReply{},
-		debuggerLimit:            debuggerBudgetFromEnv(),
-		paintMethods:             map[callKey]string{},
-		heldExtensionPaints:      map[callKey]*heldExtensionPaint{},
-		extensionProbeCache:      map[extensionWorldKey]*extensionProbeWorld{},
-		extensionProbePending:    map[extensionWorldKey]*extensionWorldPending{},
-		extensionCaptureDirty:    map[callKey]bool{},
-		scripts:                  map[string]bool{},
-		maxWorlds:                maxWorlds,
-		bounds:                   boundsFromEnv(),
+		o:                     o,
+		logf:                  logf,
+		knownRedirects:        map[string]*assetSet{},
+		targets:               map[string]*target{},
+		opened:                map[string]bool{},
+		listed:                map[string]bool{},
+		touchedAt:             map[string]int{},
+		pendingTouch:          map[callKey]touchReservation{},
+		openedSeenAt:          map[string]int{},
+		openedIneligible:      map[string]bool{},
+		openedWait:            map[string]string{},
+		sessions:              map[string]*session{},
+		hidden:                map[string]bool{},
+		hiddenOwner:           map[string]string{},
+		refused:               map[string]bool{},
+		browserSessions:       map[string]bool{},
+		ownContexts:           map[string]bool{},
+		pending:               map[callKey]callKind{},
+		relayCalls:            map[callKey]*relayCall{},
+		retiredCalls:          map[callKey]time.Time{},
+		nextID:                relayIDBase,
+		marked:                map[string]map[string]bool{},
+		saturated:             map[string]bool{},
+		credMarked:            map[string]map[string]bool{},
+		credSaturated:         map[string]bool{},
+		swProtected:           map[string]bool{},
+		navTargets:            map[string]*navTarget{},
+		navSessions:           map[string]*navTarget{},
+		unknown:               map[string]*navTarget{},
+		heldWaits:             map[string]*heldWait{},
+		parkedAnswers:         map[callKey]bool{},
+		keptURLLatch:          map[string]bool{},
+		errorProof:            map[string]errorProofState{},
+		errorProofGen:         map[string]int{},
+		errorTitles:           map[string]string{},
+		gone:                  map[string]bool{},
+		held:                  map[string]*heldSession{},
+		holdResumed:           map[string]bool{},
+		treeCalls:             map[callKey]bool{},
+		pendingMethods:        map[callKey]string{},
+		childDocMeasureLogged: map[string]map[string]bool{},
+		childFrames:           map[string]string{},
+		frameParents:          map[string]string{},
+		blockedChildren:       map[string]string{},
+		explicit:              map[string]int{},
+		attachCalls:           map[callKey]string{},
+		docInflight:           map[string]*docConfirm{},
+		docFailed:             map[string]bool{},
+		docPassed:             map[string]bool{},
+		docIdentityTaint:      map[string]uint64{},
+		docChromeErrorSeq:     map[string]uint64{},
+		docChromeErrorPlace:   map[string]uint64{},
+		docChromeErrorFailed:  map[string]string{},
+		docPlaceSeq:           map[string]uint64{},
+		docPlaceURL:           map[string]string{},
+		docIdentityCalls:      map[callKey]docIdentityAdmit{},
+		docIdentityHolds:      map[callKey]*docIdentityHold{},
+		docIdentityAsks:       map[string]*docIdentityAsk{},
+		docObservePath:        map[string]string{},
+		docObserveWant:        map[string]bool{},
+		docObserveAnnounce:    map[string]string{},
+		docObserveTyp:         map[string]string{},
+		docObserveDone:        map[string]bool{},
+		heldExtras:            map[requestKey][]heldExtra{},
+		seen:                  map[requestKey]reqLevel{},
+		handed:                map[requestKey]int{},
+		pauseURLs:             map[requestKey]string{},
+		pauseLinks:            map[requestKey]requestKey{},
+		clientRequests:        map[requestKey]*clientRequestState{},
+		clientCalls:           map[callKey]clientMark{},
+		continues:             map[callKey]handedPause{},
+		bodyCalls:             map[callKey]bodyCall{},
+		heldAnswers:           map[callKey]*heldAnswer{},
+		streams:               map[string]bool{},
+		frameProbeAttempts:    map[string]int{},
+		frameProbed:           map[string]bool{},
+		frames:                map[string]map[string]bool{},
+		worlds:                map[string]*worldSet{},
+		worldUniques:          map[string]string{},
+		shown:                 map[string]*shownSet{},
+		shownUniques:          map[string]string{},
+		worldRequests:         map[requestKey]bool{},
+		worldRequestCount:     map[string]int{},
+		worldRequestsFull:     map[string]bool{},
+		navSeen:               map[requestKey]bool{},
+		navChains:             map[requestKey][]string{},
+		tainted:               map[string]*assetSet{},
+		clean:                 map[string]*assetSet{},
+		assets:                map[string]*assetSet{},
+		heldPauses:            map[requestKey][]heldPause{},
+		commitMarks:           map[callKey]commitMark{},
+		casting:               map[string]bool{},
+		castCut:               map[string]bool{},
+		domEnabled:            map[string]bool{},
+		axEnabled:             map[string]bool{},
+		softLatched:           map[string]bool{},
+		debuggers:             map[string]*debuggerState{},
+		debuggerReplies:       map[callKey]debuggerReply{},
+		debuggerLimit:         debuggerBudgetFromEnv(),
+		paintMethods:          map[callKey]string{},
+		heldExtensionPaints:   map[callKey]*heldExtensionPaint{},
+		extensionProbeCache:   map[extensionWorldKey]*extensionProbeWorld{},
+		extensionProbePending: map[extensionWorldKey]*extensionWorldPending{},
+		extensionCaptureDirty: map[callKey]bool{},
+		scripts:               map[string]bool{},
+		maxWorlds:             maxWorlds,
+		bounds:                boundsFromEnv(),
 	}
 	g.patterns = g.protectedRequestPatterns()
 	return g
@@ -566,6 +551,9 @@ func (g *guard) hostTargetLocked(id string) bool {
 }
 
 func (g *guard) openerState(t *target) protect.Opener {
+	if t.typ == "iframe" {
+		return protect.NoOpener
+	}
 	if t.openerFrame != "" {
 		if f, ok := g.targets[t.openerFrame]; ok && f.protected {
 			return protect.OpenerProtected
@@ -603,11 +591,11 @@ func (g *guard) decideReasonLocked(t *target, previous bool) (bool, string) {
 	if (workerTypes[t.typ] || t.typ == "iframe") && previous {
 		return true, "sticky"
 	}
+	if t.typ == "iframe" && g.o.Loaded(g.childFrames[t.id]) {
+		return true, "frame-origin"
+	}
 	if g.workerFromProtectedCreatorLocked(t) {
 		return true, "worker-creator-protected"
-	}
-	if reason := g.iframeProtectedAncestorReasonLocked(t); reason != "" {
-		return true, reason
 	}
 	opener := g.openerState(t)
 	ev := g.evidenceLocked(t)
@@ -615,7 +603,7 @@ func (g *guard) decideReasonLocked(t *target, previous bool) (bool, string) {
 		switch {
 		case protect.HiddenType(t.typ):
 			return true, "hidden-type"
-		case protect.Inheriting(t.url) && (previous || opener == protect.OpenerProtected || opener == protect.OpenerUnknown):
+		case protect.Inheriting(t.url) && (previous || opener == protect.OpenerProtected):
 			return true, "inheriting-opener"
 		case protect.Inheriting(t.url) && protect.AboutLookalike(ev.ContextOrigin):
 			return true, "inheriting-context-origin"
@@ -638,22 +626,18 @@ func (g *guard) frameParentOfLocked(id string) string {
 	return g.frameParents[id]
 }
 
-func (g *guard) noteFrameParentLocked(id, parent string) ([][]byte, bool) {
+func (g *guard) noteFrameParentLocked(id, parent string) [][]byte {
 	if id == "" || parent == "" || id == parent {
-		return nil, false
+		return nil
 	}
-	if prev, ok := g.frameParents[id]; ok {
-		return nil, prev == parent
-	}
-	if len(g.frameParents) >= 4096 {
-		g.frameParentsFull = true
-		return nil, false
+	if _, ok := g.frameParents[id]; ok || len(g.frameParents) >= 4096 {
+		return nil
 	}
 	g.frameParents[id] = parent
 	if t := g.targets[id]; t != nil && t.parentFrame == "" {
 		t.parentFrame = parent
 	}
-	return g.redecideAfterFrameParentLocked(id), true
+	return g.redecideAfterFrameParentLocked(id)
 }
 
 func (g *guard) redecideAfterFrameParentLocked(frame string) [][]byte {
@@ -671,78 +655,11 @@ func (g *guard) redecideAfterFrameParentLocked(frame string) [][]byte {
 	return append(send, g.redecideWorkersLocked(frame)...)
 }
 
-func (g *guard) markAncestryDisputedLocked(id, under string) {
-	if id == "" || g.ancestryDisputed[id] {
-		return
-	}
-	if len(g.ancestryDisputed) >= maxAncestryDisputed {
-		page := under
-		if page == "" {
-			page = g.framePageOfLocked(id)
-		}
-		if page != "" {
-			if !g.ancestryDisputedOverflow[page] {
-				g.ancestryDisputedOverflow[page] = true
-				g.logf("cdp: ancestryDisputed at cap; latching page overflow page=%s frame=%s", page, id)
-			}
-		} else if !g.ancestryDisputedFull {
-			g.ancestryDisputedFull = true
-			g.logf("cdp: ancestryDisputed at cap and the frame cannot be tied to a page; refusing unclassified and mismatched frames connection-wide until the link reconnects frame=%s", id)
-		}
-		return
-	}
-	g.ancestryDisputed[id] = true
-	if under != "" {
-		g.ancestryDisputedUnder[id] = under
-	}
-}
-
-func (g *guard) framePageOfLocked(id string) string {
-	if id == "" {
-		return ""
-	}
-	if t := g.targets[id]; t != nil && (t.typ == "page" || t.typ == "tab") {
-		return id
-	}
-	seen := map[string]bool{}
-	for cur := id; cur != "" && !seen[cur]; {
-		seen[cur] = true
-		if t := g.targets[cur]; t != nil && (t.typ == "page" || t.typ == "tab") {
-			return cur
-		}
-		parent := g.frameParentOfLocked(cur)
-		if parent == "" {
-			return ""
-		}
-		cur = parent
-	}
-	return ""
-}
-
-func (g *guard) forgetAncestryDisputedLocked(id string) {
-	if id == "" {
-		return
-	}
-	delete(g.ancestryDisputed, id)
-	delete(g.ancestryDisputedUnder, id)
-	delete(g.ancestryDisputedOverflow, id)
-	for frame, under := range g.ancestryDisputedUnder {
-		if under == id {
-			delete(g.ancestryDisputed, frame)
-			delete(g.ancestryDisputedUnder, frame)
-		}
-	}
-}
-
 func (g *guard) forgetFrameParentLocked(id string) {
 	if id == "" {
 		return
 	}
 	delete(g.frameParents, id)
-	g.forgetAncestryDisputedLocked(id)
-	if g.frameParentsFull && len(g.frameParents) < 4096 {
-		g.frameParentsFull = false
-	}
 }
 
 func (g *guard) pruneFrameParentsLocked(id string) {
@@ -758,37 +675,6 @@ func (g *guard) pruneFrameParentsLocked(id string) {
 	for _, child := range drop {
 		g.forgetFrameParentLocked(child)
 	}
-}
-
-func (g *guard) frameParentChainReachesLocked(start, owner string) bool {
-	if start == "" || owner == "" {
-		return false
-	}
-	seen := map[string]bool{}
-	id := start
-	for depth := 0; id != "" && depth < maxFrameAncestors; depth++ {
-		if id == owner {
-			return true
-		}
-		if seen[id] {
-			return false
-		}
-		seen[id] = true
-		id = g.frameParentOfLocked(id)
-	}
-	return false
-}
-
-func (g *guard) attachOwnerReachesParentFrameLocked(pf string, owner *target, disputeOwner string) bool {
-	if g.frameParentChainReachesLocked(pf, disputeOwner) {
-		return true
-	}
-	if owner != nil && owner.typ == "iframe" {
-		if page := g.iframePageLocked(owner); page != nil && g.frameParentChainReachesLocked(pf, page.id) {
-			return true
-		}
-	}
-	return false
 }
 
 func (g *guard) iframeAncestorStartLocked(t *target) string {
@@ -823,23 +709,16 @@ func (g *guard) pageUnderTabLocked(tab *target) *target {
 	return match
 }
 
-func (g *guard) attachDisputeOwnerLocked(owner *target) (id string, skipDispute bool) {
-	if owner == nil {
-		return "", true
-	}
-	switch owner.typ {
-	case "page", "iframe":
-		return owner.id, false
-	case "tab":
+func (g *guard) attachOwnerFrameLocked(owner *target) string {
+	switch {
+	case owner == nil || owner.typ == "browser":
+		return ""
+	case owner.typ == "tab":
 		if page := g.pageUnderTabLocked(owner); page != nil {
-			return page.id, false
+			return page.id
 		}
-		return owner.id, false
-	case "browser":
-		return "", true
-	default:
-		return owner.id, false
 	}
+	return owner.id
 }
 
 func (g *guard) noteIframeAttachParentLocked(info targetInfo) [][]byte {
@@ -847,40 +726,24 @@ func (g *guard) noteIframeAttachParentLocked(info targetInfo) [][]byte {
 	if owner == nil {
 		return nil
 	}
-	disputeOwner, skipDispute := g.attachDisputeOwnerLocked(owner)
+	ownerID := g.attachOwnerFrameLocked(owner)
 	var send [][]byte
 	pf := parentFrameOf(info)
-	if pf != "" && disputeOwner != "" && pf != disputeOwner {
-		if _, ok := g.frameParents[pf]; ok {
-			if !skipDispute && !g.attachOwnerReachesParentFrameLocked(pf, owner, disputeOwner) {
-				g.markAncestryDisputedLocked(info.TargetID, "")
-				g.logf("cdp: iframe ancestry disputed target=%s owner=%s ownerType=%s disputeOwner=%s parentFrame=%s chainMissesOwner=true", info.TargetID, owner.id, owner.typ, disputeOwner, pf)
-			}
-		} else if part, ok := g.noteFrameParentLocked(pf, disputeOwner); !ok {
-			if !skipDispute {
-				g.markAncestryDisputedLocked(info.TargetID, "")
-				g.logf("cdp: iframe ancestry disputed target=%s owner=%s ownerType=%s disputeOwner=%s parentFrame=%s noteParentFailed=true", info.TargetID, owner.id, owner.typ, disputeOwner, pf)
-			}
-		} else {
+	if pf != "" && ownerID != "" && pf != ownerID {
+		if _, ok := g.frameParents[pf]; !ok {
+			part := g.noteFrameParentLocked(pf, ownerID)
 			send = append(send, part...)
 		}
 	}
 	parent := pf
 	if parent == "" {
-		parent = disputeOwner
+		parent = ownerID
 	}
 	if parent == "" {
 		return send
 	}
-	if part, ok := g.noteFrameParentLocked(info.TargetID, parent); !ok && g.frameParents[info.TargetID] != parent {
-		if !skipDispute {
-			g.markAncestryDisputedLocked(info.TargetID, "")
-			g.logf("cdp: iframe ancestry disputed target=%s owner=%s ownerType=%s disputeOwner=%s recordedParent=%s attachParent=%s", info.TargetID, owner.id, owner.typ, disputeOwner, g.frameParents[info.TargetID], parent)
-		}
-	} else {
-		send = append(send, part...)
-	}
-	return send
+	part := g.noteFrameParentLocked(info.TargetID, parent)
+	return append(send, part...)
 }
 
 func (g *guard) iframeParentFromFramesLocked(t *target) *target {
@@ -942,314 +805,8 @@ func (g *guard) iframeParentTargetLocked(t *target) *target {
 	return nil
 }
 
-func (g *guard) localFrameClassifiedLocked(id string) (ok bool, known bool) {
-	_, recorded := g.frameParents[id]
-	if !recorded && g.childFrames[id] == "" {
-		return false, false
-	}
-	return g.creatorClassifiedLocked(id), true
-}
-
-func (g *guard) iframeAncestryClassifiedLocked(t *target) bool {
-	if t == nil {
-		return false
-	}
-	seen := map[string]bool{t.id: true}
-	id := g.iframeAncestorStartLocked(t)
-	for depth := 0; id != "" && depth < maxFrameAncestors; depth++ {
-		if seen[id] {
-			return false
-		}
-		seen[id] = true
-		at := g.targets[id]
-		if at == nil {
-			ok, known := g.localFrameClassifiedLocked(id)
-			if !known {
-				break
-			}
-			if !ok {
-				return false
-			}
-			id = g.frameParentOfLocked(id)
-			continue
-		}
-		if at.typ == "page" || at.typ == "tab" {
-			return true
-		}
-		if g.creatorClassifiedLocked(id) {
-			return true
-		}
-		if g.iframeTargetStepBlocksLocked(at, id) {
-			return false
-		}
-		if g.targetHeldLocked(id) || g.targetUnconfirmedLocked(id) {
-			break
-		}
-		id = g.frameParentOfLocked(id)
-	}
-	return g.iframeParentTargetClassifiedLocked(t)
-}
-
-func (g *guard) iframeTargetStepBlocksLocked(at *target, id string) bool {
-	return at.typ == "iframe" && !g.creatorClassifiedLocked(id) && !g.targetHeldLocked(id) && !g.targetUnconfirmedLocked(id) && g.iframeAncestryUnknownLocked(at)
-}
-
-func (g *guard) iframeParentTargetClassifiedLocked(t *target) bool {
-	parent := g.iframeParentTargetLocked(t)
-	if parent == nil {
-		return false
-	}
-	if parent.typ == "page" || parent.typ == "tab" {
-		return true
-	}
-	if parent.typ == "iframe" && g.iframeAncestryUnknownLocked(parent) {
-		return false
-	}
-	return g.creatorClassifiedLocked(parent.id)
-}
-
-func (g *guard) iframeBrowserRootedLocked(t *target) bool {
-	if t == nil || t.typ != "iframe" {
-		return false
-	}
-	if g.iframeAncestorStartLocked(t) != "" || g.iframeParentTargetLocked(t) != nil {
-		return false
-	}
-	if g.attachParent != "" {
-		return g.browserSessions[g.attachParent] || g.sessionOwnerLocked(g.attachParent) == nil
-	}
-	for _, h := range g.held {
-		if h != nil && h.target == t.id && h.typ == "iframe" {
-			return h.parent == "" || g.browserSessions[h.parent]
-		}
-	}
-	return true
-}
-
-func (g *guard) iframeErrorPageURLLocked(t *target) bool {
-	return t != nil && strings.HasPrefix(strings.ToLower(t.url), "chrome-error:")
-}
-
-func (g *guard) iframeAncestryUnknownLocked(t *target) bool {
-	if t == nil || t.gone || t.typ != "iframe" || t.protected || g.explicit[t.id] > 0 {
-		return false
-	}
-	if g.extensionFrameTargetLocked(t) {
-		return false
-	}
-	if g.frameParentsFull {
-		return true
-	}
-	if g.attachParent != "" && g.sessionOwnerLocked(g.attachParent) == nil {
-		return true
-	}
-	if g.iframeAncestorStartLocked(t) != "" {
-		return !g.iframeAncestryClassifiedLocked(t)
-	}
-	if g.iframeParentTargetLocked(t) != nil {
-		return false
-	}
-	return true
-}
-
-func (g *guard) iframeFromProtectedAncestorLocked(t *target) bool {
-	return g.iframeProtectedAncestorReasonLocked(t) != ""
-}
-
-func (g *guard) ancestorProtectStateLocked(id string) string {
-	t := g.targets[id]
-	typ := ""
-	if t != nil {
-		typ = t.typ
-	}
-	rule := g.creatorProtectRuleLocked(id)
-	return "ancestor=" + id + " type=" + typ + " rule=" + rule +
-		" protected=" + strconv.FormatBool(t != nil && t.protected) +
-		" unconfirmed=" + strconv.FormatBool(g.targetUnconfirmedLocked(id)) +
-		" held=" + strconv.FormatBool(g.targetHeldLocked(id))
-}
-
-func (g *guard) creatorProtectRuleLocked(id string) string {
-	if id == "" {
-		return "none"
-	}
-	if g.targetUnconfirmedLocked(id) {
-		return "pending-unconfirmed"
-	}
-	if g.targetHeldLocked(id) {
-		return "pending-held"
-	}
-	if g.targetProtectedLocked(id) {
-		return "sticky-flag"
-	}
-	if g.creatorChildFrameProtectedLocked(id) {
-		return "child-frame-url"
-	}
-	return "none"
-}
-
-func (g *guard) iframeProtectedAncestorReasonLocked(t *target) string {
-	if t == nil || t.typ != "iframe" {
-		return ""
-	}
-	if g.ancestryDisputed[t.id] || g.ancestryDisputedFull {
-		return "ancestry-disputed"
-	}
-	if page := g.framePageOfLocked(t.id); page != "" && g.ancestryDisputedOverflow[page] {
-		return "ancestry-disputed"
-	}
-	if parent := g.iframeParentTargetLocked(t); parent != nil && parent.protected {
-		return "parent-target-protected:" + parent.id + " " + g.ancestorProtectStateLocked(parent.id)
-	}
-	seen := map[string]bool{t.id: true}
-	id := g.iframeAncestorStartLocked(t)
-	ext := g.extensionFrameTargetLocked(t)
-	for depth := 0; id != "" && depth < maxFrameAncestors; depth++ {
-		if seen[id] {
-			if ext {
-				return "extension-frame-cycle"
-			}
-			return ""
-		}
-		seen[id] = true
-		if g.creatorProtectedLocked(id) {
-			return "ancestor-protected:" + id + " " + g.ancestorProtectStateLocked(id)
-		}
-		id = g.frameParentOfLocked(id)
-	}
-	if ext && id != "" {
-		return "extension-frame-depth"
-	}
-	return ""
-}
-
-func (g *guard) iframeAncestorPendingLocked(t *target) bool {
-	return g.iframeAncestorNavPendingLocked(t) || g.iframeAncestorUnknownLocked(t)
-}
-
-func (g *guard) iframeAncestorNavPendingLocked(t *target) bool {
-	if t == nil || t.typ != "iframe" {
-		return false
-	}
-	seen := map[string]bool{t.id: true}
-	id := g.iframeAncestorStartLocked(t)
-	for depth := 0; id != "" && depth < maxFrameAncestors; depth++ {
-		if seen[id] {
-			return false
-		}
-		seen[id] = true
-		if g.targetHeldLocked(id) || g.targetUnconfirmedLocked(id) {
-			return true
-		}
-		id = g.frameParentOfLocked(id)
-	}
-	if parent := g.iframeParentTargetLocked(t); parent != nil {
-		return g.targetHeldLocked(parent.id) || g.targetUnconfirmedLocked(parent.id)
-	}
-	return false
-}
-
-func (g *guard) iframeAncestorUnknownLocked(t *target) bool {
-	if t == nil || t.typ != "iframe" {
-		return false
-	}
-	seen := map[string]bool{t.id: true}
-	id := g.iframeAncestorStartLocked(t)
-	for depth := 0; id != "" && depth < maxFrameAncestors; depth++ {
-		if seen[id] {
-			return true
-		}
-		seen[id] = true
-		if g.targetHeldLocked(id) || g.targetUnconfirmedLocked(id) {
-			id = g.frameParentOfLocked(id)
-			continue
-		}
-		if at := g.targets[id]; at != nil && at.typ == "iframe" && g.iframeAncestryUnknownLocked(at) {
-			return true
-		}
-		id = g.frameParentOfLocked(id)
-	}
-	if id != "" {
-		return true
-	}
-	if parent := g.iframeParentTargetLocked(t); parent != nil {
-		if g.targetHeldLocked(parent.id) || g.targetUnconfirmedLocked(parent.id) {
-			return false
-		}
-		return parent.typ == "iframe" && g.iframeAncestryUnknownLocked(parent)
-	}
-	return false
-}
-
-func (g *guard) iframeHasAncestorLocked(t *target, ancestor string) bool {
-	if t == nil || ancestor == "" {
-		return false
-	}
-	if parent := g.iframeParentTargetLocked(t); parent != nil && parent.id == ancestor {
-		return true
-	}
-	if t.parentFrame == ancestor || g.frameParents[t.id] == ancestor {
-		return true
-	}
-	seen := map[string]bool{t.id: true}
-	id := g.iframeAncestorStartLocked(t)
-	for depth := 0; id != "" && depth < maxFrameAncestors; depth++ {
-		if seen[id] {
-			return true
-		}
-		if id == ancestor {
-			return true
-		}
-		seen[id] = true
-		id = g.frameParentOfLocked(id)
-	}
-	return id != ""
-}
-
-func (g *guard) iframeUnresolvedLocked(t *target) bool {
-	if t == nil || t.gone || t.typ != "iframe" || t.protected || g.explicit[t.id] > 0 {
-		return false
-	}
-	if g.extensionFrameTargetLocked(t) {
-		return false
-	}
-	if g.iframeAncestorPendingLocked(t) {
-		return true
-	}
-	if g.iframeAncestryUnknownLocked(t) {
-		if g.iframeBrowserRootedLocked(t) && g.iframeErrorPageURLLocked(t) {
-			return false
-		}
-		return true
-	}
-	if g.attachParent != "" {
-		owner := g.sessionOwnerLocked(g.attachParent)
-		if owner == nil {
-			return true
-		}
-		return g.targetUnconfirmedLocked(owner.id)
-	}
-	if !g.iframeHeldLocked(t.id) {
-		return false
-	}
-	parent := g.iframeParentTargetLocked(t)
-	if parent == nil {
-		return !g.iframeBrowserRootedLocked(t) || !g.iframeErrorPageURLLocked(t)
-	}
-	return g.targetUnconfirmedLocked(parent.id)
-}
-
 func (g *guard) iframePendingLocked(t *target) bool {
-	if t == nil || t.gone || t.typ != "iframe" || t.protected || g.explicit[t.id] > 0 {
-		return false
-	}
-	if g.extensionFrameTargetLocked(t) {
-		return t.url == ""
-	}
-	if g.iframeUnresolvedLocked(t) {
-		return true
-	}
-	return t.url == ""
+	return t != nil && !t.gone && t.typ == "iframe" && !t.protected && g.explicit[t.id] == 0 && t.url == ""
 }
 
 func (g *guard) iframeHeldLocked(id string) bool {
@@ -1271,84 +828,10 @@ func (g *guard) targetHeldLocked(id string) bool {
 }
 
 func (g *guard) iframeConcealedLocked(id string) bool {
-	t := g.targets[id]
-	if t != nil && t.typ != "iframe" && !g.iframeHeldLocked(id) {
+	if t := g.targets[id]; t != nil && g.extensionFrameTargetLocked(t) {
 		return false
 	}
-	if t == nil && !g.iframeHeldLocked(id) {
-		return false
-	}
-	if g.extensionFrameTargetLocked(t) {
-		return false
-	}
-	return g.iframeHeldLocked(id) || g.iframeUnresolvedLocked(t) || g.iframeAncestryUnknownLocked(t)
-}
-
-func (g *guard) targetBlockedLocked(id string) bool {
-	return id != "" && (g.targetProtectedLocked(id) || g.targetHeldLocked(id) || g.targetUnconfirmedLocked(id))
-}
-
-func (g *guard) iframeAttachOwnerDisagreesLocked(parent string, chain *target) bool {
-	if parent == "" || g.browserSessions[parent] {
-		return false
-	}
-	if g.held[parent] != nil || g.hidden[parent] {
-		return true
-	}
-	owner := g.sessionOwnerLocked(parent)
-	if owner == nil || owner.typ == "browser" {
-		return owner != nil && g.targetBlockedLocked(owner.id)
-	}
-	compare := owner
-	switch owner.typ {
-	case "tab":
-		if page := g.pageUnderTabLocked(owner); page != nil {
-			compare = page
-		}
-	case "iframe":
-		if page := g.iframePageLocked(owner); page != nil {
-			compare = page
-		}
-	}
-	if chain != nil && chain.typ == "iframe" {
-		if page := g.iframePageLocked(chain); page != nil {
-			chain = page
-		}
-	}
-	return g.targetBlockedLocked(owner.id) || (chain != nil && compare.id != chain.id)
-}
-
-func (g *guard) iframeFollowRefusedLocked(sessionID string) bool {
-	s := g.sessions[sessionID]
-	if s == nil {
-		return false
-	}
-	t := g.targets[s.target]
-	if t == nil || t.gone || t.typ != "iframe" {
-		return false
-	}
-	if t.protected || g.iframeFromProtectedAncestorLocked(t) || g.iframeAncestorPendingLocked(t) {
-		return true
-	}
-	if g.iframeAncestryUnknownLocked(t) && (!g.iframeBrowserRootedLocked(t) || !g.iframeErrorPageURLLocked(t)) {
-		return true
-	}
-	chain := g.iframePageLocked(t)
-	if chain == nil {
-		chain = g.iframeParentTargetLocked(t)
-	}
-	if chain != nil && chain.typ == "iframe" {
-		if page := g.iframePageLocked(chain); page != nil {
-			chain = page
-		}
-	}
-	if chain != nil && (chain.protected || g.targetBlockedLocked(chain.id) || chain.typ == "iframe" && g.iframeAncestryUnknownLocked(chain)) {
-		return true
-	}
-	if g.extensionFrameTargetLocked(t) {
-		return false
-	}
-	return g.iframeAttachOwnerDisagreesLocked(s.parent, chain)
+	return g.iframeHeldLocked(id)
 }
 
 func (g *guard) workerFromProtectedCreatorLocked(t *target) bool {
@@ -1375,6 +858,18 @@ func parentFrameOf(info targetInfo) string {
 	return info.ParentID
 }
 
+func (g *guard) frameEvidenceURL(url, origin, unreachable string) string {
+	for _, raw := range []string{url, origin, unreachable} {
+		if g.o.Loaded(raw) {
+			return raw
+		}
+	}
+	if protect.Inheriting(url) {
+		return origin
+	}
+	return url
+}
+
 func (g *guard) noteChildFrameLocked(id, raw string) [][]byte {
 	if id == "" || protect.Inheriting(raw) || raw == "null" || raw == "://" {
 		return nil
@@ -1390,6 +885,9 @@ func (g *guard) noteChildFrameLocked(id, raw string) [][]byte {
 	g.childFrames[id] = raw
 	if g.o.Loaded(raw) && !g.o.Loaded(prev) {
 		g.queueContextSettleLocked()
+		if t := g.targets[id]; t != nil && !t.gone && t.typ == "iframe" && !t.protected {
+			return g.markLocked(t)
+		}
 	}
 	return g.redecideWorkersLocked(id)
 }
@@ -1411,28 +909,6 @@ func (g *guard) redecideWorkersLocked(creator string) [][]byte {
 			continue
 		}
 		if t.opener != creator && t.openerFrame != creator && t.parentFrame != creator {
-			continue
-		}
-		prev := t.protected
-		t.protected = g.decide(t, prev)
-		if t.protected && !prev {
-			send = append(send, g.protectLocked(t)...)
-			send = append(send, g.redecideWorkersLocked(t.id)...)
-		}
-	}
-	return append(send, g.redecideIframesLocked(creator)...)
-}
-
-func (g *guard) redecideIframesLocked(creator string) [][]byte {
-	if creator == "" {
-		return nil
-	}
-	var send [][]byte
-	for _, t := range g.targets {
-		if t == nil || t.gone || t.typ != "iframe" {
-			continue
-		}
-		if !g.iframeHasAncestorLocked(t, creator) {
 			continue
 		}
 		prev := t.protected
@@ -1598,7 +1074,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 	}
 	var send [][]byte
 	if parent != "" {
-		part, _ := g.noteFrameParentLocked(info.TargetID, parent)
+		part := g.noteFrameParentLocked(info.TargetID, parent)
 		send = append(send, part...)
 	}
 	if info.Type == "iframe" && (t.parentFrame != parent || t.url != info.URL) {
@@ -1772,7 +1248,6 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 	delete(g.frames, id)
 	g.forgetChildFrameLocked(id)
 	g.pruneFrameParentsLocked(id)
-	g.forgetAncestryDisputedLocked(id)
 	g.forgetExtensionFrameURLLocked("", id)
 	g.forgetExtensionProbeWorldsForTargetLocked(id)
 	g.navForgetLocked(id)

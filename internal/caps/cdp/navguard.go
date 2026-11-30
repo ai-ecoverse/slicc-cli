@@ -40,10 +40,10 @@ func (g *guard) startsUnheldLocked(c *command) bool {
 	if !ok || c.method != "Runtime.runIfWaitingForDebugger" {
 		return false
 	}
-	if unheldStart[s.typ] || g.resumeBeforeDecideLocked(s) {
+	if unheldStart[s.typ] {
 		return true
 	}
-	return g.held[s.id] == nil && g.originUnprovenLocked(g.navTargets[s.target])
+	return g.resumeBeforeDecideLocked(s)
 }
 
 func (g *guard) resumeBeforeDecideLocked(s *session) bool {
@@ -119,8 +119,6 @@ type navTarget struct {
 	framesReads        int
 	wake               *time.Timer
 	blankAnnounced     bool
-	originProof        bool
-	originReads        int
 }
 
 func (nt *navTarget) settle(failed bool) {
@@ -387,19 +385,8 @@ func (g *guard) navForgetLocked(targetID string) {
 	}
 }
 
-const refusedUnproven = "its origin isn't confirmed yet"
-
 func (g *guard) frameProtected(url, origin, unreachable string) bool {
 	return g.o.Loaded(url) || g.o.Loaded(origin) || g.o.Loaded(unreachable)
-}
-
-func (g *guard) originUnprovenLocked(nt *navTarget) bool {
-	return nt != nil && nt.blankAnnounced && !nt.originProof && !nt.failed
-}
-
-func (g *guard) sessionOriginUnprovenLocked(sessionID string) bool {
-	s, ok := g.sessions[sessionID]
-	return ok && g.originUnprovenLocked(g.navTargets[s.target])
 }
 
 func (g *guard) judgeBlankCommitLocked(nt *navTarget, m *message, before int) [][]byte {
@@ -418,9 +405,6 @@ func (g *guard) judgeBlankCommitLocked(nt *navTarget, m *message, before int) []
 			return g.markLocked(t)
 		}
 		return nil
-	}
-	if p.Frame.URL != "" && p.Frame.SecurityOrigin != "" {
-		nt.originProof = true
 	}
 	return nil
 }
@@ -457,8 +441,8 @@ func (g *guard) navCheckLocked(sessionID string) string {
 	}
 	switch {
 	case ok && nt.done && !nt.failed:
-		if g.originUnprovenLocked(nt) {
-			return refusedGuard + ": " + refusedUnproven
+		if g.blankProtectedRecoveryLocked(nt) {
+			return refusedGuard + ": its origin isn't confirmed yet"
 		}
 		return ""
 	case !ok:
@@ -547,7 +531,10 @@ func (nt *navTarget) commitFrameNavigatedLocked(p navCommitParams) {
 			}
 		}
 	}
-	nt.errorURL = p.Frame.UnreachableURL
+	sameError := chromeErrorDocument(nt.documentURL) && chromeErrorDocument(p.Frame.URL) && nt.navigationURL == "" && (nt.loaderID == "" || nt.loaderID == p.Frame.LoaderID)
+	if p.Frame.UnreachableURL != "" || !sameError {
+		nt.errorURL = p.Frame.UnreachableURL
+	}
 	nt.documentURL = p.Frame.URL
 	nt.loaderID = p.Frame.LoaderID
 	if p.Frame.SecurityOrigin != "" {
@@ -594,13 +581,17 @@ var errorPageEvents = map[string]bool{
 	"Page.screencastVisibilityChanged": true,
 }
 
+func (g *guard) blankProtectedRecoveryLocked(nt *navTarget) bool {
+	return nt.blankAnnounced && (g.o.Loaded(nt.errorURL) || chromeErrorDocument(nt.documentURL) && (g.o.Loaded(nt.securityOrigin) || len(nt.protectedHistory) != 0))
+}
+
 func (g *guard) errorPageNavLocked(sessionID string) *navTarget {
 	s, ok := g.sessions[sessionID]
 	if !ok {
 		return nil
 	}
 	nt, ok := g.navTargets[s.target]
-	if !ok || nt.errorURL == "" || !g.o.Loaded(nt.errorURL) {
+	if !ok || (!g.o.Loaded(nt.errorURL) && !g.blankProtectedRecoveryLocked(nt)) {
 		return nil
 	}
 	return nt
