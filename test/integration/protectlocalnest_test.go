@@ -53,6 +53,7 @@ func localNestProtectedPageScript(midURL, allowed string) fakeScript {
 					"id": 3, "origin": allowed, "name": "", "uniqueId": "gc-main",
 					"auxData": map[string]any{"isDefault": true, "type": "default", "frameId": "FRAME-GC"},
 				}}),
+				localNestEvent("S-top", "Page.frameNavigated", map[string]any{"frame": map[string]any{"id": "F-srcdoc", "parentId": "FRAME-MID", "url": "about:srcdoc", "securityOrigin": midURL}}),
 				localNestEvent("", "Target.targetCreated", map[string]any{"targetInfo": srcdoc}),
 				localNestEvent("S-top", "Target.attachedToTarget", map[string]any{
 					"sessionId": "S-srcdoc", "waitingForDebugger": true, "targetInfo": srcdoc,
@@ -248,7 +249,7 @@ func localNestRefusedAnswerScript(seven, allowed string) fakeScript {
 	}
 }
 
-func TestCDPHidesGrandchildUnderProtectedLocalMid(t *testing.T) {
+func TestCDPSeparatesGrandchildOriginsUnderProtectedLocalMid(t *testing.T) {
 	for _, mid := range []struct {
 		name string
 		url  func(seven string) string
@@ -266,6 +267,7 @@ func TestCDPHidesGrandchildUnderProtectedLocalMid(t *testing.T) {
 				SrcdocAttach cdpOutcome `json:"srcdocAttach"`
 				ContextSeen  bool       `json:"contextSeen"`
 				ContextEval  cdpOutcome `json:"contextEval"`
+				FrameTree    cdpOutcome `json:"frameTree"`
 				FrameTreeHit bool       `json:"frameTreeHit"`
 				Events       []string   `json:"events"`
 				ChildEnable  cdpOutcome `json:"childEnable"`
@@ -288,13 +290,13 @@ func TestCDPHidesGrandchildUnderProtectedLocalMid(t *testing.T) {
 			if result.ChildAttach || result.TargetEvents {
 				t.Fatalf("srcdoc grandchild target events reached the client: %s", raw)
 			}
-			if result.ContextSeen {
-				t.Fatalf("contextCreated for grandchild under protected local mid reached the client: %s", raw)
+			if !result.ContextSeen {
+				t.Fatalf("ordinary grandchild context metadata missing: %s", raw)
 			}
 			if result.ContextEval.OK || !strings.HasPrefix(result.ContextEval.Error.Message, "slicc: refused: ") || result.ContextEval.Error.Code != -32000 {
-				t.Fatalf("evaluate under protected local mid: %+v %s", result.ContextEval, raw)
+				t.Fatalf("protected middle-frame context must stay refused: %+v %s", result.ContextEval, raw)
 			}
-			if result.FrameTreeHit {
+			if result.FrameTreeHit || result.FrameTree.OK || result.FrameTree.Error.Message != refusedText {
 				t.Fatalf("frame tree exposed a protected local mid descendant: %s", raw)
 			}
 		})
@@ -306,18 +308,18 @@ func TestCDPDeliversOrdinaryNestedOOPIFFromMidSession(t *testing.T) {
 		return localNestOrdinaryNestedScript(seven, allowed)
 	})
 	var result struct {
-		List             []string   `json:"list"`
-		MidInfo          cdpOutcome `json:"midInfo"`
-		MidAttach        cdpOutcome `json:"midAttach"`
-		GcInfo           cdpOutcome `json:"gcInfo"`
-		GcAttach         cdpOutcome `json:"gcAttach"`
-		GcEnable         cdpOutcome `json:"gcEnable"`
-		ChildAttach      bool       `json:"childAttach"`
-		DisputedInfo     cdpOutcome `json:"disputedInfo"`
-		DisputedAttach   cdpOutcome `json:"disputedAttach"`
-		UnderSevenInfo   cdpOutcome `json:"underSevenInfo"`
-		UnderSevenAttach cdpOutcome `json:"underSevenAttach"`
-		Events           []string   `json:"events"`
+		List             []string           `json:"list"`
+		MidInfo          cdpOutcome         `json:"midInfo"`
+		MidAttach        cdpOutcome         `json:"midAttach"`
+		GcInfo           cdpOutcome         `json:"gcInfo"`
+		GcAttach         cdpOutcome         `json:"gcAttach"`
+		GcEnable         cdpOutcome         `json:"gcEnable"`
+		ChildAttach      bool               `json:"childAttach"`
+		DisputedInfo     targetAccessAnswer `json:"disputedInfo"`
+		DisputedAttach   targetAccessAnswer `json:"disputedAttach"`
+		UnderSevenInfo   targetAccessAnswer `json:"underSevenInfo"`
+		UnderSevenAttach targetAccessAnswer `json:"underSevenAttach"`
+		Events           []string           `json:"events"`
 	}
 	env.evalJSONWithin(t, "linkTest.protect.localNestOrdinary("+jsArgs("chrome-2")+")", &result, 30*time.Second)
 	raw, _ := json.Marshal(result)
@@ -334,16 +336,10 @@ func TestCDPDeliversOrdinaryNestedOOPIFFromMidSession(t *testing.T) {
 	if !result.ChildAttach {
 		t.Fatalf("grandchild auto-attach from mid session missing: %s", raw)
 	}
-	if result.DisputedAttach.OK || result.DisputedInfo.OK && listed["F-disputed"] && result.DisputedAttach.Error.Message == "" {
-		if result.DisputedAttach.OK {
-			t.Fatalf("different-page owner still delivered disputed iframe: %s", raw)
-		}
-	}
-	if result.DisputedAttach.OK {
-		t.Fatalf("different-page owner did not dispute: %s", raw)
-	}
-	if result.UnderSevenAttach.OK || listed["F-under-seven"] {
-		t.Fatalf("protected mid still leaked a descendant: %s", raw)
+	requireOrdinaryTarget(t, "F-disputed", listed["F-disputed"], result.DisputedInfo, result.DisputedAttach)
+	requireOrdinaryTarget(t, "F-under-seven", listed["F-under-seven"], result.UnderSevenInfo, result.UnderSevenAttach)
+	if listed["F-seven-mid"] {
+		t.Fatalf("wrong own-origin verdict for middle iframe or ordinary descendant: %s", raw)
 	}
 }
 
