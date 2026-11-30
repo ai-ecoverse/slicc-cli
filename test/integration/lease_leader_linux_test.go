@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,34 +43,86 @@ var (
 
 type stageVerifier func(context.Context, string, string) error
 
-func pinnedStage(want string, next stageVerifier) stageVerifier {
+var errReviewedDigest = errors.New("staged binary does not match the reviewed digest")
+
+func pinnedStage(want string, measured *string, next stageVerifier) stageVerifier {
 	return func(ctx context.Context, path, version string) error {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
 		sum := sha256.Sum256(data)
-		if hex.EncodeToString(sum[:]) != want {
-			return errors.New("staged binary does not match the reviewed digest")
+		got := hex.EncodeToString(sum[:])
+		if got != want {
+			return errReviewedDigest
 		}
+		*measured = got
 		return next(ctx, path, version)
 	}
 }
 
+func applyPinned(ctx context.Context, c *update.Checker, rel *update.Release, dest, want string) (string, error) {
+	var measured string
+	c.Verify = pinnedStage(want, &measured, c.Verify)
+	if err := c.Apply(ctx, rel, dest); err != nil {
+		return "", err
+	}
+	if measured == "" || measured != want {
+		return "", errors.New("updater did not verify the staged digest")
+	}
+	return measured, nil
+}
+
+type fixtureTransport func(*http.Request) (*http.Response, error)
+
+func (f fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func checkStageOrder(t *testing.T) {
-	stage := filepath.Join(t.TempDir(), "stage")
-	data := []byte("inert fixture")
-	if err := os.WriteFile(stage, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	calls := 0
-	spy := func(context.Context, string, string) error { calls++; return nil }
-	if err := pinnedStage(strings.Repeat("0", 64), spy)(t.Context(), stage, ""); err == nil || calls != 0 {
-		t.Fatal("a mismatched digest reached the version verifier")
-	}
-	sum := sha256.Sum256(data)
-	if err := pinnedStage(hex.EncodeToString(sum[:]), spy)(t.Context(), stage, ""); err != nil || calls != 1 {
-		t.Fatal("a matching digest did not reach the version verifier")
+	const asset = "inert fixture"
+	sum := sha256.Sum256([]byte(asset))
+	digest := hex.EncodeToString(sum[:])
+	const base = "https://fixture.invalid/"
+	rel := &update.Release{Version: "1.0.0", AssetName: "candidate", AssetURL: base + "candidate", ChecksumsURL: base + "sums"}
+	for _, tc := range []struct {
+		name, pin string
+		calls     int
+	}{{"WrongPinNeverRunsVersion", strings.Repeat("0", 64), 0}, {"MeasuredBeforeVersion", digest, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "slicc")
+			c := update.NewChecker()
+			c.ChecksumOnly = true
+			c.HTTP = &http.Client{Transport: fixtureTransport(func(r *http.Request) (*http.Response, error) {
+				var body string
+				switch r.URL.String() {
+				case rel.AssetURL:
+					body = asset
+				case rel.ChecksumsURL:
+					body = digest + "  candidate\n"
+				default:
+					return nil, errors.New("unexpected fixture request")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			})}
+			calls := 0
+			c.Verify = func(_ context.Context, path, version string) error {
+				calls++
+				if path != update.StagingPath(dest) || version != rel.Version {
+					t.Fatal("wrong version probe")
+				}
+				return nil
+			}
+			got, err := applyPinned(t.Context(), c, rel, dest, tc.pin)
+			if calls != tc.calls {
+				t.Fatal("reviewed digest did not gate the version probe")
+			}
+			if tc.calls == 0 {
+				if !errors.Is(err, errReviewedDigest) || got != "" {
+					t.Fatal("missing digest refusal")
+				}
+			} else if err != nil || got != digest {
+				t.Fatal("missing measured receipt")
+			}
+		})
 	}
 }
 
@@ -101,11 +155,11 @@ func publishedSlicc(t *testing.T, version string) string {
 	c.APIBase, c.WebBase = update.DefaultAPIBase, update.DefaultWebBase
 	base := update.DefaultWebBase + "/" + update.Repo + "/releases/download/" + pin.tag + "/"
 	rel := &update.Release{Version: version, AssetName: "slicc-linux-amd64", AssetURL: base + "slicc-linux-amd64", ChecksumsURL: base + update.ChecksumsName, BundleURL: base + update.BundleName}
-	c.Verify = pinnedStage(pin.sha256, c.Verify)
-	if err := c.Apply(ctx, rel, dest); err != nil {
+	measured, err := applyPinned(ctx, c, rel, dest, pin.sha256)
+	if err != nil {
 		t.Fatalf("published slicc %s: %v", pin.tag, err)
 	}
-	t.Logf("ci-proof artifact=slicc-%s source=published root=attestation sha256=%s head=%s platform=linux-amd64", pin.tag, pin.sha256, pin.commit)
+	t.Logf("ci-proof artifact=slicc-%s source=published root=attestation sha256=%s head=%s platform=linux-amd64", pin.tag, measured, pin.commit)
 	publishedPath[version] = dest
 	return dest
 }
@@ -127,7 +181,7 @@ func sourceSliccProof(t *testing.T) {
 const leaderRowLeaves = `TestLeaderAdmissionDeadline
 TestLeaderAnswerPin/NoFingerprint TestLeaderAnswerPin/OtherAlgorithm TestLeaderAnswerPin/OtherBroker TestLeaderAnswerPin/SecondFingerprint
 TestLeaderClaimsWithItsOwnRuntime/Conflict TestLeaderClaimsWithItsOwnRuntime/Follower TestLeaderClaimsWithItsOwnRuntime/Forbidden TestLeaderClaimsWithItsOwnRuntime/NoSocket TestLeaderClaimsWithItsOwnRuntime/OtherController
-TestLeaderDiagnostics/CapabilityName TestLeaderDiagnostics/Certificate TestLeaderDiagnostics/Claim TestLeaderDiagnostics/Create TestLeaderDiagnostics/Socket TestLeaderDiagnostics/Typed
+TestLeaderDiagnostics/CapabilityName TestLeaderDiagnostics/Certificate TestLeaderDiagnostics/Claim TestLeaderDiagnostics/Create TestLeaderDiagnostics/MismatchedKey TestLeaderDiagnostics/MissingKey TestLeaderDiagnostics/Socket TestLeaderDiagnostics/Typed
 TestLeaderHelloWire/Caps TestLeaderHelloWire/Duplicate TestLeaderHelloWire/Protocol TestLeaderHelloWire/Role TestLeaderHelloWire/Version
 TestLeaderHubErrors
 TestLeaderHubOrigins/ControllerEmptyQuery TestLeaderHubOrigins/ControllerFragment TestLeaderHubOrigins/ControllerHTTPS TestLeaderHubOrigins/ControllerLocalhost TestLeaderHubOrigins/ControllerOnAnotherOrigin TestLeaderHubOrigins/ControllerTrailingDot TestLeaderHubOrigins/ControllerUserInfo TestLeaderHubOrigins/ExtraCapabilityOnAnotherOrigin TestLeaderHubOrigins/JoinEmptyQuery TestLeaderHubOrigins/JoinOnAnotherOrigin TestLeaderHubOrigins/SocketExtraQuery TestLeaderHubOrigins/SocketHTTPScheme TestLeaderHubOrigins/SocketOnAnotherOrigin TestLeaderHubOrigins/SocketOtherPath TestLeaderHubOrigins/SocketSecureScheme TestLeaderHubOrigins/WebhookOnAnotherOrigin
@@ -334,9 +388,9 @@ func leaderMutants() []leaderMutant {
 		{"NoAnswerPin", "remote-description", leader, `if text == "" || len(text) > maxBody || !answerPinned(text, pin) {`, `if text == "" || len(text) > maxBody {`, "^TestLeaderRemoteDescription$",
 			[]string{"TestLeaderRemoteDescription/OtherBroker", "TestLeaderRemoteDescription/SecondFingerprint", "TestLeaderRemoteDescription/OtherAlgorithm", "TestLeaderRemoteDescription/NoFingerprint"}},
 		{"NoCreateOriginCheck", "origin-check", hub, "\t\tif _, err := hub.Capability(cp.URL, false); err != nil {\n\t\t\treturn nil, ErrOrigin\n\t\t}\n", "", "^TestLeaderHubOrigins$",
-			[]string{"TestLeaderHubOrigins/JoinOnAnotherOrigin", "TestLeaderHubOrigins/ControllerOnAnotherOrigin", "TestLeaderHubOrigins/WebhookOnAnotherOrigin", "TestLeaderHubOrigins/ExtraCapabilityOnAnotherOrigin"}},
+			[]string{"TestLeaderHubOrigins/ControllerFragment", "TestLeaderHubOrigins/ControllerHTTPS", "TestLeaderHubOrigins/ControllerLocalhost", "TestLeaderHubOrigins/ControllerOnAnotherOrigin", "TestLeaderHubOrigins/ControllerTrailingDot", "TestLeaderHubOrigins/ControllerUserInfo", "TestLeaderHubOrigins/ExtraCapabilityOnAnotherOrigin", "TestLeaderHubOrigins/JoinOnAnotherOrigin", "TestLeaderHubOrigins/WebhookOnAnotherOrigin"}},
 		{"NoSocketOriginCheck", "origin-check", hub, "\tws, err := hub.Capability(r.Websocket.URL, true)\n", "\tws, err := url.Parse(r.Websocket.URL)\n", "^TestLeaderHubOrigins$",
-			[]string{"TestLeaderHubOrigins/SocketOnAnotherOrigin"}},
+			[]string{"TestLeaderHubOrigins/SocketHTTPScheme", "TestLeaderHubOrigins/SocketOnAnotherOrigin", "TestLeaderHubOrigins/SocketSecureScheme"}},
 		{"FollowRedirect", "followed-redirect", hub, "c := &http.Client{CheckRedirect: refuseRedirect, Timeout: setupBound}", "c := &http.Client{Timeout: setupBound}", "^TestLeaderRefusesRedirects$",
 			[]string{"TestLeaderRefusesRedirects/Create", "TestLeaderRefusesRedirects/Claim", "TestLeaderRefusesRedirects/Socket"}},
 		{"RuntimeFallback", "claim-wire", hub, `map[string]string{"controllerId": controllerID, "runtime": Runtime}, http.StatusOK, &r); err != nil {`,

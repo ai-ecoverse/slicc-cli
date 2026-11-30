@@ -2,6 +2,7 @@ package trayleader
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,7 @@ var (
 )
 
 const (
+	maxEndedPairs = 32
 	maxEarlyICE   = 32
 	maxICEServers = 8
 	maxICEURLs    = 16
@@ -82,6 +84,8 @@ type Peer struct {
 	Hello link.Hello
 }
 
+type joinPair struct{ controller, bootstrap string }
+
 type Leader struct {
 	cfg          Config
 	pin          string
@@ -97,6 +101,8 @@ type Leader struct {
 	bootBound    time.Duration
 
 	mu         sync.Mutex
+	ended      [maxEndedPairs]joinPair
+	nextEnded  int
 	pending    *attempt
 	live       *attempt
 	peer       *Peer
@@ -116,6 +122,19 @@ func normalizePin(raw string) (string, error) {
 	return pin, nil
 }
 
+func usableCertificate(c webrtc.Certificate) bool {
+	if !c.Expires().After(time.Now()) {
+		return false
+	}
+	encoded, err := c.PEM()
+	if err != nil {
+		return false
+	}
+	pair := []byte(encoded)
+	_, err = tls.X509KeyPair(pair, pair)
+	return err == nil
+}
+
 func Start(ctx context.Context, cfg Config) (*Leader, error) {
 	hub, err := tray.ParseOrigin(cfg.Hub)
 	if err != nil {
@@ -125,7 +144,7 @@ func Start(ctx context.Context, cfg Config) (*Leader, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !cfg.Certificate.Expires().After(time.Now()) {
+	if !usableCertificate(cfg.Certificate) {
 		return nil, ErrCertificate
 	}
 	c := hubClient(cfg.HTTP)
@@ -331,23 +350,21 @@ func (l *Leader) onJoin(data []byte) {
 	if json.Unmarshal(data, &j) != nil || j.TrayID != l.trayID || !signalID.MatchString(j.ControllerID) || !signalID.MatchString(j.BootstrapID) {
 		return
 	}
+	l.mu.Lock()
+	if l.err != nil || l.pending.matches(j.ControllerID, j.BootstrapID) || l.live.matches(j.ControllerID, j.BootstrapID) || slices.Contains(l.ended[:], joinPair{j.ControllerID, j.BootstrapID}) {
+		l.mu.Unlock()
+		return
+	}
 	guest := len(j.Biscotto) > 0 && string(j.Biscotto) != "null"
 	if j.Runtime != FollowerRuntime || j.Trust == nil || *j.Trust != "full" || guest {
+		l.mu.Unlock()
 		l.refuse(j.ControllerID, j.BootstrapID, "UNTRUSTED", "this tray links only a full slicc lease broker", EventRefused)
 		return
 	}
 	servers, ok := iceConfig(j.IceServers)
 	if !ok {
+		l.mu.Unlock()
 		l.refuse(j.ControllerID, j.BootstrapID, "UNTRUSTED", "the hub's ICE servers were refused", EventRefused)
-		return
-	}
-	l.mu.Lock()
-	if l.err != nil {
-		l.mu.Unlock()
-		return
-	}
-	if l.pending.matches(j.ControllerID, j.BootstrapID) || l.live.matches(j.ControllerID, j.BootstrapID) {
-		l.mu.Unlock()
 		return
 	}
 	if l.live != nil || l.pending != nil {
@@ -714,6 +731,8 @@ func (a *attempt) abort(code, message string, kind EventKind) {
 		l.mu.Unlock()
 		return
 	}
+	l.ended[l.nextEnded] = joinPair{a.controllerID, a.bootstrapID}
+	l.nextEnded = (l.nextEnded + 1) % len(l.ended)
 	l.pending = nil
 	l.mu.Unlock()
 	a.close()

@@ -2,9 +2,14 @@ package trayleader
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -103,7 +108,7 @@ func TestLeaderTypedOrigin(t *testing.T) {
 
 func TestLeaderDiagnostics(t *testing.T) {
 	const canary = "not-a-capability-CANARY"
-	for _, stage := range []string{"Typed", "Certificate", "Create", "CapabilityName", "Claim", "Socket"} {
+	for _, stage := range []string{"Typed", "Certificate", "MissingKey", "MismatchedKey", "Create", "CapabilityName", "Claim", "Socket"} {
 		t.Run(stage, func(t *testing.T) {
 			h := newLHub(t)
 			cfg := rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{})
@@ -116,6 +121,26 @@ func TestLeaderDiagnostics(t *testing.T) {
 				cause, n = tray.ErrTypedOrigin, 0
 			case "Certificate":
 				cfg.Certificate = webrtc.Certificate{}
+				cause, n = ErrCertificate, 0
+			case "MissingKey", "MismatchedKey":
+				encoded, err := cfg.Certificate.PEM()
+				if err != nil {
+					t.Fatal("fixture certificate")
+				}
+				pair, err := tls.X509KeyPair([]byte(encoded), []byte(encoded))
+				if err != nil || pair.Leaf == nil {
+					t.Fatal("fixture key pair")
+				}
+				if stage == "MissingKey" {
+					pair.PrivateKey = nil
+				} else {
+					key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+					if err != nil {
+						t.Fatal("fixture key")
+					}
+					pair.PrivateKey = key
+				}
+				cfg.Certificate = webrtc.CertificateFromX509(pair.PrivateKey, pair.Leaf)
 				cause, n = ErrCertificate, 0
 			case "Create":
 				h.createRedirect = "http://%zz/" + canary
@@ -232,7 +257,14 @@ func TestLeaderAdmissionDeadline(t *testing.T) {
 func TestLeaderHubErrors(t *testing.T) {
 	rowBounds(t)
 	h := newLHub(t)
-	l := startRow(t, rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{}))
+	cfg := rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{})
+	base := cfg.API
+	var calls atomic.Int32
+	cfg.API = acquireFunc(func(ctx context.Context, c webrtc.Configuration) (*webrtc.PeerConnection, error) {
+		calls.Add(1)
+		return base.NewPeerConnectionContext(ctx, c)
+	})
+	l := startRow(t, cfg)
 	id := h.inject("first", nil)
 	if h.outcome(t, id) != "offered" {
 		t.Fatal("missing offer")
@@ -245,17 +277,26 @@ func TestLeaderHubErrors(t *testing.T) {
 	replay := h.joinRequested(h.boots[id], nil)
 	h.mu.Unlock()
 	h.toLeader(replay)
+	for _, delta := range []map[string]any{{"trust": "guest"}, {"runtime": "unknown"}, {"iceServers": []tray.ICEServer{{URLs: []string{"https://invalid.example/"}}}}} {
+		changed := maps.Clone(replay)
+		maps.Copy(changed, delta)
+		h.toLeader(changed)
+	}
 	missing := func(id string) {
 		h.toLeader(map[string]string{"type": "error", "code": "BOOTSTRAP_NOT_FOUND", "bootstrapId": id})
 	}
 	missing("stale")
-	if h.outcome(t, h.inject("different", nil)) != "LEADER_BUSY" || h.failureFor(id) != "" {
+	if h.outcome(t, h.inject("different", nil)) != "LEADER_BUSY" || h.failureFor(id) != "" || l.attemptFor("first", id) != a || calls.Load() != 1 {
 		t.Fatal("pending replay or unrelated error affected admission")
 	}
 	missing(id)
 	waitSignal(t, a.done)
-	next := h.inject("next", nil)
-	if h.outcome(t, next) != "offered" || h.failureFor(id) != "" || a.ctx.Err() == nil {
+	h.toLeader(replay)
+	if h.outcome(t, h.inject("barrier", map[string]any{"trust": "guest"})) != "UNTRUSTED" || calls.Load() != 1 || l.attemptFor("first", id) != nil {
+		t.Fatal("replayed ended pair restarted acquisition")
+	}
+	next := h.inject("first", nil)
+	if h.outcome(t, next) != "offered" || h.failureFor(id) != "" || a.ctx.Err() == nil || calls.Load() != 2 {
 		t.Fatal("pruned pending bootstrap not discarded cleanly")
 	}
 	h.toLeader(map[string]string{"type": "error", "code": "INVALID_JSON"})
@@ -401,17 +442,17 @@ func TestLeaderHelloWire(t *testing.T) {
 			send("stale", id, "invalid")
 			send(canary, "stale", "invalid")
 			send(canary, id, pc.LocalDescription().SDP)
+			var dc *webrtc.DataChannel
+			select {
+			case dc = <-control:
+			case <-time.After(10 * time.Second):
+				t.Fatal("broker did not receive HELLO and send its HELLO response")
+			}
 			e := rec.wait(t, 10*time.Second, EventPeerRefused, EventFailed, EventLinked, EventPinMismatch)
 			if e.Kind != tc.want {
 				t.Fatal("wrong HELLO disposition")
 			}
 			if e.Kind == EventLinked {
-				var dc *webrtc.DataChannel
-				select {
-				case dc = <-control:
-				case <-time.After(3 * time.Second):
-					t.Fatal("missing control channel")
-				}
 				if dc.SendText(string(raw)) != nil {
 					t.Fatal("duplicate HELLO not sent")
 				}
