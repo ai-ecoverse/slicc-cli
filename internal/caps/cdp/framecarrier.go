@@ -13,9 +13,8 @@ var frameCarrierKept = map[string]bool{
 }
 
 type carrierScope struct {
-	session  string
-	target   string
-	evidence bool
+	session string
+	target  string
 }
 
 func (g *guard) scrubFrameCarriers(m map[string]any) bool {
@@ -44,8 +43,7 @@ func (g *guard) scrubFrameCarriers(m map[string]any) bool {
 func (g *guard) carrierResultLocked(res map[string]any, sc *carrierScope) bool {
 	changed := false
 	if tree, ok := res["frameTree"].(map[string]any); ok {
-		sc.evidence = g.carrierTreeEvidenceLocked(tree, 0)
-		if g.carrierTreeLocked(tree, "", g.targetProtectedLocked(sc.target), false, true, sc, 0) {
+		if g.carrierTreeLocked(tree, true, sc) {
 			changed = true
 		}
 	}
@@ -103,10 +101,7 @@ func (g *guard) carrierEventFrameLocked(p map[string]any, sc *carrierScope) bool
 	if parent != "" && !frameCarrierChildEventsEnabled() {
 		return false
 	}
-	if g.carrierEventFrameProtectedLocked(f, sc) {
-		return blankFrameCarriers(f)
-	}
-	return parent != "" && g.carrierEventAncestorLocked(parent, sc) && blankCarrierName(f)
+	return g.carrierEventFrameProtectedLocked(f, sc) && blankFrameCarriers(f)
 }
 
 func (g *guard) carrierWindowOpen(p map[string]any) bool {
@@ -172,64 +167,21 @@ func (g *guard) carrierErrorFrameLocked(f map[string]any, sc *carrierScope) bool
 	if !chromeErrorDocument(u) {
 		return false
 	}
-	if unreachable, _ := f["unreachableUrl"].(string); unreachable == "" {
-		return true
-	}
 	id, _ := f["id"].(string)
 	return id != "" && id == sc.target && g.errorPageSessionLocked(sc.session)
 }
 
-func (g *guard) carrierTreeEvidenceLocked(node map[string]any, depth int) bool {
-	if depth >= maxFrameAncestors && !frameCarrierDepthFailClosed() {
-		return false
-	}
-	if f, ok := node["frame"].(map[string]any); ok && g.carrierOwnProtected(f) {
-		return true
-	}
-	kids, _ := node["childFrames"].([]any)
-	for _, k := range kids {
-		if child, ok := k.(map[string]any); ok && g.carrierTreeEvidenceLocked(child, depth+1) {
-			return true
-		}
-	}
-	return false
-}
-
-func (g *guard) carrierTreeLocked(node map[string]any, parent string, parentProtected, ancestor, root bool, sc *carrierScope, depth int) bool {
-	if depth >= maxFrameAncestors && !frameCarrierDepthFailClosed() {
-		return false
-	}
-	f, _ := node["frame"].(map[string]any)
-	protected := parentProtected
+func (g *guard) carrierTreeLocked(node map[string]any, root bool, sc *carrierScope) bool {
 	changed := false
-	if f != nil {
-		id, _ := f["id"].(string)
-		declared, _ := f["parentId"].(string)
-		unknown := !root && declared != "" && declared != parent
-		if unknown {
-			ancestor = sc.evidence || g.carrierPageEvidenceLocked(sc.target)
-		}
-		switch {
-		case g.carrierOwnProtected(f), g.carrierErrorFrameLocked(f, sc):
-			protected = true
-		case carrierInherits(f):
-			if unknown {
-				protected = ancestor
-			}
-		default:
-			protected = false
-		}
+	if f, _ := node["frame"].(map[string]any); f != nil {
+		protected := g.carrierOwnProtected(f) || g.carrierErrorFrameLocked(f, sc) || root && carrierInherits(f) && g.targetProtectedLocked(sc.target)
 		if protected && blankFrameCarriers(f) {
 			changed = true
 		}
-		if !protected && ancestor && frameCarrierAncestorNameEnabled() && blankCarrierName(f) {
-			changed = true
-		}
-		parent = id
 	}
 	kids, _ := node["childFrames"].([]any)
 	for _, k := range kids {
-		if child, ok := k.(map[string]any); ok && g.carrierTreeLocked(child, parent, protected, ancestor || protected, false, sc, depth+1) {
+		if child, ok := k.(map[string]any); ok && g.carrierTreeLocked(child, false, sc) {
 			changed = true
 		}
 	}
@@ -240,129 +192,8 @@ func (g *guard) carrierEventFrameProtectedLocked(f map[string]any, sc *carrierSc
 	if g.carrierOwnProtected(f) || g.carrierErrorFrameLocked(f, sc) {
 		return true
 	}
-	if !carrierInherits(f) {
-		return false
-	}
 	parent, _ := f["parentId"].(string)
-	if parent == "" {
-		return g.targetProtectedLocked(sc.target)
-	}
-	protected, known := g.carrierParentLocked(parent, sc.target)
-	if known {
-		return protected
-	}
-	return g.carrierPageEvidenceLocked(sc.target)
-}
-
-func (g *guard) carrierParentLocked(parent, target string) (protected, known bool) {
-	if g.carrierAncestorProtectedLocked(parent, target) {
-		return true, true
-	}
-	_, child := g.childFrames[parent]
-	_, tracked := g.targets[parent]
-	return false, child || tracked || parent == target || g.frameParentOfLocked(parent) != ""
-}
-
-func (g *guard) carrierAncestorProtectedLocked(frame, target string) bool {
-	seen := map[string]bool{}
-	id := frame
-	for depth := 0; id != "" && depth < maxFrameAncestors && !seen[id]; depth++ {
-		seen[id] = true
-		if g.carrierLoaded(g.childFrames[id]) {
-			return true
-		}
-		if t := g.targets[id]; t != nil && !t.gone && t.protected && !g.extensionFrameTargetLocked(t) {
-			return true
-		}
-		id = g.frameParentOfLocked(id)
-	}
-	if id == "" || !frameCarrierDepthFailClosed() {
-		return false
-	}
-	return g.carrierPageEvidenceLocked(target)
-}
-
-func (g *guard) carrierEventAncestorLocked(parent string, sc *carrierScope) bool {
-	if !frameCarrierAncestorNameEnabled() {
-		return false
-	}
-	protected, known := g.carrierParentLocked(parent, sc.target)
-	if known {
-		return protected
-	}
-	return g.carrierPageEvidenceLocked(sc.target)
-}
-
-func (g *guard) carrierPageEvidenceLocked(target string) bool {
-	if target == "" {
-		return false
-	}
-	if g.targetProtectedLocked(target) || g.framesProtectedLocked(target) {
-		return true
-	}
-	memo := map[string]carrierChain{}
-	for id, raw := range g.childFrames {
-		if !g.carrierLoaded(raw) {
-			continue
-		}
-		if v := g.carrierChainLocked(id, target, memo); v != carrierChainElsewhere {
-			return true
-		}
-	}
-	return false
-}
-
-type carrierChain int8
-
-const (
-	carrierChainElsewhere carrierChain = iota
-	carrierChainHere
-	carrierChainUnresolved
-)
-
-func (g *guard) carrierChainLocked(id, target string, memo map[string]carrierChain) carrierChain {
-	var path []string
-	seen := map[string]bool{}
-	verdict := carrierChainElsewhere
-	for at := id; ; {
-		if v, ok := memo[at]; ok {
-			verdict = v
-			break
-		}
-		if at == target {
-			verdict = carrierChainHere
-			break
-		}
-		if seen[at] || len(path) >= maxFrameAncestors && !frameCarrierDepthFailClosed() {
-			if frameCarrierDepthFailClosed() {
-				verdict = carrierChainUnresolved
-			}
-			break
-		}
-		if len(path) >= maxFrameAncestors && !frameCarrierEvidenceScoped() {
-			verdict = carrierChainUnresolved
-			break
-		}
-		seen[at] = true
-		path = append(path, at)
-		next := g.frameParentOfLocked(at)
-		if next == "" {
-			break
-		}
-		at = next
-	}
-	for _, p := range path {
-		memo[p] = verdict
-	}
-	return verdict
-}
-
-func blankCarrierName(f map[string]any) bool {
-	if s, ok := f["name"].(string); ok && s != "" {
-		f["name"] = ""
-		return true
-	}
-	return false
+	return parent == "" && carrierInherits(f) && g.targetProtectedLocked(sc.target)
 }
 
 func blankFrameCarriers(f map[string]any) bool {

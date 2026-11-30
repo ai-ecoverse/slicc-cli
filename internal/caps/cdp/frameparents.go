@@ -74,6 +74,15 @@ func (g *guard) iframeProtectedLocked(id string) bool {
 	return false
 }
 
+func (g *guard) rememberFrameLocked(owner, frame string) {
+	if g.frames[owner] == nil {
+		g.frames[owner] = map[string]bool{}
+	}
+	if len(g.frames[owner]) < g.maxWorlds {
+		g.frames[owner][frame] = true
+	}
+}
+
 func (g *guard) frameEventLocked(m *message) [][]byte {
 	if m.Method != "Page.frameAttached" && m.Method != "Page.frameDetached" && m.Method != "Page.frameNavigated" {
 		return nil
@@ -104,17 +113,12 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		if p.FrameID == "" {
 			return nil
 		}
-		if g.frames[id] == nil {
-			g.frames[id] = map[string]bool{}
-		}
-		if len(g.frames[id]) < g.maxWorlds {
-			g.frames[id][p.FrameID] = true
-		}
+		g.rememberFrameLocked(id, p.FrameID)
 		parent := p.ParentFrameID
 		if parent == "" {
 			parent = id
 		}
-		part, _ := g.noteFrameParentLocked(p.FrameID, parent)
+		part := g.noteFrameParentLocked(p.FrameID, parent)
 		send = append(send, part...)
 		if t := g.targets[p.FrameID]; t != nil {
 			t.frameOwner = nil
@@ -130,9 +134,11 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		}
 	case "Page.frameNavigated":
 		g.clearBlockedChildrenLocked(p.Frame.ID)
-		g.forgetAncestryDisputedLocked(p.Frame.ID)
+		if p.Frame.ID != "" && p.Frame.ID != id && p.Frame.ParentID != "" {
+			g.rememberFrameLocked(id, p.Frame.ID)
+		}
 		if p.Frame.ParentID != "" {
-			part, _ := g.noteFrameParentLocked(p.Frame.ID, p.Frame.ParentID)
+			part := g.noteFrameParentLocked(p.Frame.ID, p.Frame.ParentID)
 			send = append(send, part...)
 		}
 		if p.Frame.ID == id && p.Frame.ParentID == "" {

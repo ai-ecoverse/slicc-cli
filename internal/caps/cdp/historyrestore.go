@@ -4,7 +4,7 @@ import "time"
 
 func historyRestoreChildKind(typ string) bool {
 	switch typ {
-	case "iframe", "webview", "other", "background_page":
+	case "webview", "other", "background_page":
 		return true
 	}
 	if !historyRestoreHoldWorkers() {
