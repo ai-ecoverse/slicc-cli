@@ -96,6 +96,7 @@ func (r *Registry) serveStream(s relayStream) {
 		return
 	}
 	rl := &relay{s: s, conn: conn, logf: r.logf, id: req.Browser, g: newGuard(r.origins(), r.logf), reader: reader, parked: map[parkKey][]parkedMessage{}}
+	_, rl.g.leaseFrameReads = s.(*localStream)
 	rl.g.setHostTarget(r.hostTargetID)
 	rl.g.tryReserveBytes = func(n int) *link.Reservation { return s.ReserveAllocation(n, false) }
 	rl.g.reserveBytes = func(n int) (*link.Reservation, bool) {

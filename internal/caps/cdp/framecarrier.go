@@ -143,17 +143,8 @@ func (g *guard) carrierLoaded(raw string) bool {
 }
 
 func (g *guard) carrierOwnProtected(f map[string]any) bool {
-	id, _ := f["id"].(string)
-	if t := g.targets[id]; g.stickyFrameLocked(id) || t != nil && !t.gone && g.protectedIframeIDLocked(id) {
-		return true
-	}
-	u, _ := f["url"].(string)
-	unreachable, _ := f["unreachableUrl"].(string)
-	if g.carrierLoaded(u) || g.carrierLoaded(unreachable) {
-		return true
-	}
-	origin, _ := f["securityOrigin"].(string)
-	return frameCarrierOriginEnabled() && g.carrierLoaded(origin)
+	failed, _ := f["unreachableUrl"].(string)
+	return g.carrierExecutesProtectedLocked(f) || g.carrierLoaded(failed)
 }
 
 func carrierOpaqueOrigin(origin string) bool {
@@ -179,6 +170,10 @@ func (g *guard) carrierTreeLocked(node map[string]any, root bool, sc *carrierSco
 	changed := false
 	if f, _ := node["frame"].(map[string]any); f != nil {
 		protected := g.carrierOwnProtected(f) || g.carrierErrorFrameLocked(f, sc) || root && carrierInherits(f) && g.targetProtectedLocked(sc.target)
+		if protected && !root && g.carrierExecutesProtectedLocked(f) {
+			g.replaceProtectedFrameLocked(node, f)
+			return true
+		}
 		if protected && blankFrameCarriers(f) {
 			changed = true
 		}
@@ -190,6 +185,40 @@ func (g *guard) carrierTreeLocked(node map[string]any, root bool, sc *carrierSco
 		}
 	}
 	return changed
+}
+
+func (g *guard) carrierExecutesProtectedLocked(f map[string]any) bool {
+	id, _ := f["id"].(string)
+	u, _ := f["url"].(string)
+	origin, _ := f["securityOrigin"].(string)
+	if t := g.targets[id]; g.stickyFrameLocked(id) || t != nil && !t.gone && g.protectedIframeIDLocked(id) {
+		return true
+	}
+	return g.carrierLoaded(u) || frameCarrierOriginEnabled() && g.carrierLoaded(origin)
+}
+
+func (g *guard) replaceProtectedFrameLocked(node, f map[string]any) {
+	origin := g.placeholderOriginLocked(f)
+	clear(node)
+	frame := map[string]any{}
+	if origin != "" {
+		frame["securityOrigin"] = origin
+	}
+	node["frame"] = frame
+}
+
+func (g *guard) placeholderOriginLocked(f map[string]any) string {
+	id, _ := f["id"].(string)
+	origin, _ := f["securityOrigin"].(string)
+	u, _ := f["url"].(string)
+	for _, raw := range []string{origin, u, g.ownFrames[id].origin} {
+		if g.carrierLoaded(raw) {
+			if bare := redactURL(raw); strings.HasPrefix(bare, "https://") || strings.HasPrefix(bare, "http://") {
+				return bare
+			}
+		}
+	}
+	return ""
 }
 
 func (g *guard) carrierEventFrameProtectedLocked(f map[string]any, sc *carrierScope) bool {
