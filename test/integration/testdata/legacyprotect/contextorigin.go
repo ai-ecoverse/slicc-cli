@@ -3,7 +3,7 @@ package protect
 import "strings"
 
 func AboutLookalike(origin string) bool {
-	return origin != "" && origin != "://" && !strings.EqualFold(origin, "about://")
+	return strings.HasPrefix(strings.ToLower(origin), "about:") && origin != "about://"
 }
 
 func inheritedLookalike(raw string, ev Evidence) bool {

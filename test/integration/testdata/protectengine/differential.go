@@ -1,0 +1,212 @@
+package protect
+
+import (
+	"bufio"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	browsers "github.com/ai-ecoverse/slicc-browsers"
+	"github.com/ai-ecoverse/slicc-browsers/engine"
+	legacy "github.com/ai-ecoverse/slicc-cli/test/integration/testdata/legacyprotect"
+	"github.com/tetratelabs/wazero"
+)
+
+const fixtures = "../../test/integration/testdata/"
+
+type parserDelta struct {
+	class  string
+	role   engine.Role
+	origin string
+}
+
+func fixtureLines(t *testing.T, file string, visit func([]string)) {
+	t.Helper()
+	f, err := os.Open(fixtures + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	s := bufio.NewScanner(f)
+	s.Buffer(make([]byte, 4096), 1<<24)
+	for s.Scan() {
+		visit(strings.Split(s.Text(), "\t"))
+	}
+	if err := s.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func fixtureURL(t *testing.T, parts []string) string {
+	t.Helper()
+	raw, err := strconv.Unquote(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func approvedDeltas(t *testing.T) map[string]parserDelta {
+	t.Helper()
+	deltas := map[string]parserDelta{}
+	fixtureLines(t, "protectengine/parser-deltas.tsv", func(parts []string) {
+		if len(parts) != 4 || !slices.Contains([]string{"std3", "unicode15", "notequal", "ace"}, parts[0]) {
+			t.Fatalf("bad parser delta %q", parts)
+		}
+		u := fixtureURL(t, parts)
+		if _, exists := deltas[u]; exists {
+			t.Fatalf("duplicate parser delta %q", u)
+		}
+		deltas[u] = parserDelta{parts[0], engine.Role(parts[2]), parts[3]}
+	})
+	return deltas
+}
+
+func checkOrdinaryOrigin(t *testing.T, raw, origin string, extras []string) {
+	t.Helper()
+	scheme, authority, ok := strings.Cut(origin, "://")
+	if !ok || authority == "" || strings.ContainsAny(authority, "/?#@\\") || slices.Contains(extras, origin) {
+		t.Fatalf("%q widened to missing, extra or malformed origin %q", raw, origin)
+	}
+	r := browsers.Default().ProtectedOrigins
+	host, _, _ := strings.Cut(authority, ":")
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if slices.Contains(r.ProtectedSchemes, scheme) || slices.Contains(r.AnySchemes, scheme) || slices.Contains(r.Hosts, host) {
+		t.Fatalf("%q widened to privileged scheme or protected host %q", raw, origin)
+	}
+	for _, zone := range r.Domains {
+		if host == zone || strings.HasSuffix(host, "."+zone) {
+			t.Fatalf("%q widened to origin %q in protected zone %q", raw, origin, zone)
+		}
+	}
+}
+
+func checkURLDelta(t *testing.T, old *legacy.Origins, o *Origins, raw string, d parserDelta, listed bool) {
+	t.Helper()
+	p, invalid, ext := o.URLVerdict(raw)
+	if p != o.URL(raw) || invalid != Unparseable(raw) || ext != o.ExtensionFrame(raw) {
+		t.Errorf("cached URL verdict differs for %q", raw)
+	}
+	before := [...]bool{old.URL(raw), old.Loaded(raw), legacy.Unparseable(raw), old.Target(raw, false, legacy.NoOpener), old.Target(raw, true, legacy.NoOpener), old.StorageKey(raw)}
+	after := [...]bool{o.URL(raw), o.Loaded(raw), Unparseable(raw), o.Target(raw, false, NoOpener), o.Target(raw, true, NoOpener), o.StorageKey(raw)}
+	if !listed {
+		if before != after {
+			t.Errorf("unlisted %q: %v -> %v", raw, before, after)
+		}
+		return
+	}
+	c, err := o.classifier().URLClass(raw)
+	if err != nil || c.Origin == nil || *c.Origin != d.origin || c.Role != d.role {
+		t.Fatalf("%s %q: class %+v error %v, want %s %q", d.class, raw, c, err, d.role, d.origin)
+	}
+	protected := d.role != engine.Ordinary
+	if before != [6]bool{false, true, true, true, true, false} || after != [6]bool{protected, protected, false, protected, protected, protected} {
+		t.Errorf("%s %q: unexpected delta %v -> %v", d.class, raw, before, after)
+	}
+	if !protected {
+		checkOrdinaryOrigin(t, raw, *c.Origin, old.Extra())
+	}
+}
+
+func checkCorpus(t *testing.T, old *legacy.Origins, o *Origins) {
+	t.Helper()
+	deltas := approvedDeltas(t)
+	seen := map[string]bool{}
+	fixtureLines(t, "whatwgurl/decisions.txt", func(parts []string) {
+		raw := fixtureURL(t, parts)
+		d, listed := deltas[raw]
+		if listed && d.class != parts[0] {
+			t.Fatalf("%q: drift class %q, fixture class %q", raw, d.class, parts[0])
+		}
+		checkURLDelta(t, old, o, raw, d, listed)
+		if listed {
+			seen[raw] = true
+		}
+		if o.Kept(raw) != old.Kept(raw) || o.KeptInherited("about:blank", raw) != old.KeptInherited("about:blank", raw) || o.SevenOrVaultHost(raw) != old.SevenOrVaultHost(raw) || o.ExtensionFrame(raw) != old.ExtensionFrame(raw) || o.MaskExtensionFrame(raw) != old.ExtensionFrame(raw) || ExtensionScheme(raw) != legacy.ExtensionScheme(raw) {
+			t.Errorf("close or extension classification differs for %q", raw)
+		}
+	})
+	if len(seen) != len(deltas) {
+		t.Fatalf("corpus exercised %d of %d parser deltas", len(seen), len(deltas))
+	}
+}
+
+func checkEngineVectors(t *testing.T, v *browsers.ProtectedVectors, old *legacy.Origins, o *Origins) {
+	t.Helper()
+	for _, r := range v.URLs {
+		if old.Loaded(r.URL) != r.Protected || o.Loaded(r.URL) != r.Protected || old.URL(r.URL) != o.URL(r.URL) {
+			t.Errorf("URL %+v", r)
+		}
+	}
+	openers := map[string]Opener{"": NoOpener, "unknown": OpenerUnknown, "protected": OpenerProtected, "unprotected": OpenerUnprotected}
+	for _, r := range v.Targets {
+		op, known := openers[r.Opener]
+		ev := Evidence{r.DocumentURL, r.UnreachableURL, r.Navigating, r.ContextOrigin}
+		if !known || o.TargetWith(r.URL, r.Type, r.Previous, op, ev) != r.Protected || old.TargetWith(r.URL, r.Type, r.Previous, legacy.Opener(op), legacy.Evidence(ev)) != r.Protected {
+			t.Errorf("target %+v", r)
+		}
+	}
+	for _, r := range v.CookieDomains {
+		if old.CookieDomain(r.Domain) != r.Protected || o.CookieDomain(r.Domain) != r.Protected {
+			t.Errorf("cookie %+v", r)
+		}
+	}
+	for _, r := range v.StorageKeys {
+		if old.StorageKey(r.Key) != r.Protected || o.StorageKey(r.Key) != r.Protected {
+			t.Errorf("storage key %+v", r)
+		}
+	}
+	for _, u := range v.Origins {
+		if !old.URL(u) || !o.URL(u) || !slices.Contains(o.Extra(), u) {
+			t.Errorf("extra origin %q", u)
+		}
+	}
+	for _, r := range v.Kept {
+		got, err := o.classifier().Kept(r.URL)
+		if err != nil || got != r.Kept || old.Kept(r.URL) != o.Kept(r.URL) {
+			t.Errorf("catalog kept origin %+v or CLI close veto: %v", r, err)
+		}
+	}
+	for _, r := range v.KeptTargets {
+		got, err := o.classifier().KeptTarget(engine.TargetFacts{URL: r.URL, Opener: r.Opener, Previous: r.Previous, ContextOrigin: r.ContextOrigin})
+		if err != nil || got != r.Kept || old.KeptInherited(r.URL, r.ContextOrigin) != o.KeptInherited(r.URL, r.ContextOrigin) {
+			t.Errorf("catalog kept target %+v or CLI inherited close veto: %v", r, err)
+		}
+	}
+	failed := Evidence{DocumentURL: v.ErrorPage.URL, UnreachableURL: "not a URL"}
+	if !o.TargetWith(failed.UnreachableURL, "page", false, NoOpener, failed) {
+		t.Fatal("unparseable failed URL accepted via previous target")
+	}
+}
+
+func TestGuardEngineDifferential(t *testing.T) {
+	v, err := browsers.Protected()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cfg := range []struct {
+		name  string
+		extra []string
+	}{
+		{"default", nil},
+		{"vectors", v.Origins},
+		{"extra", []string{"https://seven.example.test", "http://127.0.0.1:5710", "https://Extra.Example:8443", "http://[::1]:9000", "https://xn--bcher-kva.example", "http://10.0.0.1"}},
+		{"interpreter", v.Origins},
+	} {
+		t.Run(cfg.name, func(t *testing.T) {
+			o := MustNew(cfg.extra)
+			if cfg.name == "interpreter" {
+				e := engine.New(engine.Config{ExtraOrigins: o.Extra(), RuntimeConfig: wazero.NewRuntimeConfigInterpreter()})
+				t.Cleanup(func() { _ = e.Close() })
+				o = &Origins{extra: o.extra, hosts: o.hosts, engine: e}
+			}
+			old := legacy.MustNew(cfg.extra)
+			if cfg.name == "vectors" || cfg.name == "interpreter" {
+				checkEngineVectors(t, v, old, o)
+			}
+			checkCorpus(t, old, o)
+		})
+	}
+}

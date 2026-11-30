@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
@@ -17,13 +18,13 @@ type urlTableSet struct {
 	o    *protect.Origins
 }
 
-func urlTableSets() []urlTableSet {
+var urlTableSets = sync.OnceValue(func() []urlTableSet {
 	return []urlTableSet{
 		{"nil", nil},
 		{"vectors", protect.MustNew([]string{"http://127.0.0.1:5710", "https://seven.example.test"})},
 		{"extra", protect.MustNew([]string{"https://seven.example.test", "http://127.0.0.1:5710", "https://Extra.Example:8443", "http://[::1]:9000", "https://xn--bcher-kva.example", "http://10.0.0.1"})},
 	}
-}
+})
 
 func urlTableMatch(pattern, url string) bool {
 	var rec func(pi, si int) bool
