@@ -1428,8 +1428,8 @@ func TestDocConfirmOrdinaryAnnounceProtectedTwin(t *testing.T) {
 	g.mu.Lock()
 	protected := g.targets[vsTarget] != nil && g.targets[vsTarget].protected
 	g.mu.Unlock()
-	if protected {
-		t.Fatal("ordinary announce twin must not latch via blank-protected class")
+	if !protected || g.navTargets[vsTarget].blankAnnounced || !g.sessionRefusedLocked(vsSession) {
+		t.Fatal("ordinary announcement must not prevent revocation on the document's own protected security origin")
 	}
 }
 
