@@ -169,6 +169,13 @@ func (fx *coldFixture) pinFile(t *testing.T, label string) string {
 	return filepath.Join(base, "slicc", "lease-pins", label)
 }
 
+func ptyModeError(echo, canonical, want bool) error {
+	if echo != want || canonical != want {
+		return fmt.Errorf("terminal echo on=%v and line mode on=%v, want both %v", echo, canonical, want)
+	}
+	return nil
+}
+
 func coldEntries(t *testing.T) []ctl.Entry {
 	t.Helper()
 	rows, err := ctl.ListLocal(t.Context())
@@ -1127,6 +1134,15 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 	t.Run("RequesterPinSlot", func(t *testing.T) {
 		fx := newColdFixture(t, false)
 		p := fx.review(t)
+		for _, row := range []struct{ echo, canonical, want, ok bool }{
+			{false, false, false, true}, {true, true, true, true},
+			{true, false, false, false}, {false, true, false, false},
+			{true, false, true, false}, {false, true, true, false},
+		} {
+			if got := ptyModeError(row.echo, row.canonical, row.want) == nil; got != row.ok {
+				t.Fatalf("terminal mode oracle echo=%v line=%v want=%v passed=%v", row.echo, row.canonical, row.want, got)
+			}
+		}
 		slave := openPTYSlave(t, p)
 		pin := fx.toJoin(t, p, fx.hub.srv.URL)
 		stored, err := os.ReadFile(fx.pinFile(t, "first-pair"))

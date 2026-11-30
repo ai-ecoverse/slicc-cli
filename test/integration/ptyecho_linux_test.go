@@ -37,8 +37,7 @@ func ptyEcho(t *testing.T, slave *os.File, want bool) {
 	if err := rc.Control(func(fd uintptr) { st, ierr = unix.IoctlGetTermios(int(fd), unix.TCGETS) }); err != nil || ierr != nil {
 		t.Fatalf("pty termios: %v %v", err, ierr)
 	}
-	on := st.Lflag&unix.ECHO != 0 && st.Lflag&unix.ICANON != 0
-	if on != want {
-		t.Fatalf("terminal echo and line mode on=%v, want %v (lflag %#x)", on, want, st.Lflag)
+	if err := ptyModeError(st.Lflag&unix.ECHO != 0, st.Lflag&unix.ICANON != 0, want); err != nil {
+		t.Fatalf("%v (lflag %#x)", err, st.Lflag)
 	}
 }
