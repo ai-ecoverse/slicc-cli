@@ -104,7 +104,17 @@ func (g *guard) releaseExtrasLocked(k requestKey, expired bool) [][]byte {
 		return nil
 	}
 	if expired {
-		g.logf("cdp: a network extra-info event never met its request; stripped it")
+		others := ""
+		for k2, l2 := range g.seen {
+			if k2.request == k.request && k2.session != k.session {
+				others += " other=" + k2.session + ":" + string(rune('0'+int(l2)))
+			}
+		}
+		kinds := ""
+		for _, h := range list {
+			kinds += " " + h.m.Method
+		}
+		g.logf("cdp: a network extra-info event never met its request; stripped it request=%s session=%s level=%d seen=%d%s kinds=%s", k.request, k.session, g.seen[k], len(g.seen), others, kinds)
 	}
 	marked := expired || g.requestMarkedLocked(k.session, k.request)
 	var out [][]byte
