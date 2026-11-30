@@ -58,7 +58,7 @@ func blankOriginMutations() []blankOriginMutation {
 		{
 			name:        "FrameReplyLiveness",
 			file:        "conformance.go",
-			anchor:      "\tif nt.done || g.navTargets[nt.target] != nt {\n\t\treturn nil\n\t}\n",
+			anchor:      "\tif !g.acceptsInitialFrameLocked(nt) {\n\t\treturn nil\n\t}\n",
 			replacement: "",
 			named:       []string{"Destroyed/pending-frame", "Destroyed/protected-frame"},
 		},

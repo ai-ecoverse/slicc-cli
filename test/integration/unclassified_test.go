@@ -19,7 +19,7 @@ const (
 	unclassifiedFixture = "test/integration/testdata/unclassified/regression.go"
 	unclassifiedTest    = "internal/caps/cdp/unclassified_test.go"
 	unclassifiedRun     = "^TestUnclassified"
-	unclassifiedRows    = 38
+	unclassifiedRows    = 56
 )
 
 type unclassifiedEdit struct {
@@ -59,7 +59,7 @@ func unclassifiedMutations() []unclassifiedMutation {
 			name:       "BlankPageCommandRefusal",
 			edits:      edit("navguard.go", "\tcase ok && nt.done && !nt.failed:\n", "\tcase ok && nt.done && !nt.failed:\n\t\tif nt.blankAnnounced {\n\t\t\treturn refusedGuard\n\t\t}\n"),
 			named:      []string{"Ordinary/blank-page-opaque-frame", "Ordinary/blank-page-unreadable-frame", "Ordinary/blank-page-unreadable-target-info"},
-			incidental: []string{"Protected/blank-page-protected-commit", "Protected/blank-page-protected-history", "Protected/protected-error-recovery", "Protected/protected-failure-after-ordinary-blank-read"},
+			incidental: []string{"Ordinary/blank-page-no-wait", "Protected/blank-page-protected-commit", "Protected/blank-page-protected-history", "Protected/protected-error-recovery", "Protected/protected-failure-after-ordinary-blank-read"},
 		},
 		{
 			name:  "BlankPageAttachRefusal",
@@ -77,10 +77,13 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Ordinary/blank-page-no-wait", "Ordinary/blank-page-unreadable-frame"},
 		},
 		{
-			name:       "BlankPageFrameRetry",
-			edits:      edit("conformance.go", "\t\tif !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {\n", "\t\tif !chromeErrFresh {\n"),
+			name: "BlankPageFrameRetry",
+			edits: []unclassifiedEdit{
+				{cdp + "conformance.go", "nt.awaitingFrame = true\n\t\tnt.settle(false)", "nt.awaitingFrame = true"},
+				{cdp + "conformance.go", "if !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {", "if !chromeErrFresh {"},
+			},
 			named:      []string{"Ordinary/blank-page-unreadable-frame"},
-			incidental: []string{"Protected/protected-error-recovery"},
+			incidental: []string{"Ordinary/blank-page-no-wait", "Protected/protected-error-recovery"},
 		},
 		{
 			name:  "BlankPageTargetInfoLock",
@@ -116,9 +119,14 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Ordinary/failed-load-unreachable-about-blank", "Ordinary/failed-load-unreachable-data", "Ordinary/failed-load-unreachable-empty"},
 		},
 		{
-			name:  "UnclassifiedConfirmFails",
-			edits: edit("targetguard.go", "func (g *guard) confirmUnclassifiedLocked(nt *navTarget, t *target) bool {\n", "func (g *guard) confirmUnclassifiedLocked(nt *navTarget, t *target) bool {\n\tif nt != nil {\n\t\treturn false\n\t}\n"),
-			named: []string{"Ordinary/failed-load-unreadable-read"},
+			name:       "UnclassifiedConfirmFails",
+			edits:      edit("targetguard.go", "func (g *guard) confirmUnclassifiedLocked(nt *navTarget, t *target) bool {\n", "func (g *guard) confirmUnclassifiedLocked(nt *navTarget, t *target) bool {\n\tif nt != nil {\n\t\treturn false\n\t}\n"),
+			named:      []string{"Ordinary/failed-load-unreadable-read"},
+			incidental: []string{"Ordinary/stale-confirm-opaque-current", "Ordinary/unreadable-current-origin-empty", "Ordinary/unreadable-current-origin-empty-scheme", "Ordinary/unreadable-current-origin-null"},
+		},
+		{
+			name: "IgnoreReportedOpaqueDocument", edits: edit("targetguard.go", " || t.opaqueDocument.current(nt)", ""),
+			named: []string{"Ordinary/unreadable-current-origin-null", "Ordinary/unreadable-current-origin-empty", "Ordinary/unreadable-current-origin-empty-scheme", "Ordinary/stale-confirm-opaque-current"},
 		},
 		{
 			name:  "ConfirmEmptyOriginFails",
@@ -131,9 +139,19 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Ordinary/inherited-unknown-opener"},
 		},
 		{
-			name:  "HoldExpiryHides",
-			edits: edit("hold.go", "func (g *guard) expiryDeliversLocked(h *heldSession, t *target) bool {\n\tif t == nil || t.gone {\n", "func (g *guard) expiryDeliversLocked(h *heldSession, t *target) bool {\n\tif h != nil || t == nil || t.gone {\n"),
-			named: []string{"Ordinary/url-less-hold-expiry"},
+			name: "TimeoutLeavesConfirmWaiting", edits: edit("errorproof.go", "check.observeLate = true\n\t\tcheck.settle(false)", "check.observeLate = true"),
+			named:      []string{"Ordinary/failed-load-no-reply"},
+			incidental: []string{"Protected/failed-load-late-protected-destination"},
+		},
+		{
+			name: "TimeoutDropsLateProtection", edits: edit("targetguard.go", "return g.observeExpiredConfirmLocked(nt, check, revision, m)", "return nil"),
+			named: []string{"Protected/failed-load-late-protected-destination"},
+		},
+		{
+			name:       "HoldExpiryHides",
+			edits:      edit("hold.go", "func (g *guard) expiryDeliversLocked(h *heldSession, t *target) bool {\n\tif t == nil || t.gone {\n", "func (g *guard) expiryDeliversLocked(h *heldSession, t *target) bool {\n\tif h != nil || t == nil || t.gone {\n"),
+			named:      []string{"Ordinary/url-less-hold-expiry"},
+			incidental: []string{"Ordinary/failed-load-no-reply", "Protected/failed-load-late-protected-destination"},
 		},
 		{
 			name:  "EmptyURLChildDocumentRefused",
@@ -144,6 +162,14 @@ func unclassifiedMutations() []unclassifiedMutation {
 			name:  "BlankChildWorldLatch",
 			edits: edit("worlds.go", "\tif _, ok := g.frameParents[frame]; ok {\n\t\treturn true\n\t}\n", ""),
 			named: []string{"Ordinary/extension-world-in-blank-child"},
+		},
+		{
+			name: "HistoryOverridesVerifiedContext", edits: edit("conformance.go", " || g.currentOrdinaryContextLocked(c, nt)", ""),
+			named: []string{"Ordinary/verified-context-with-history"},
+		},
+		{
+			name: "OverrideOwnOriginWithParent", edits: edit("guard.go", "t.typ != \"iframe\" && g.verifiedOwnOrdinaryLocked(t)", "t.typ == \"iframe\" && g.verifiedOwnOrdinaryLocked(t)"),
+			named: []string{"Ordinary/verified-worker-own-origin", "Ordinary/verified-blank-own-origin"},
 		},
 		{
 			name:  "IframeParentProtects",
@@ -181,7 +207,8 @@ func unclassifiedMutations() []unclassifiedMutation {
 				{cdp + "conformance.go", "\t\tnt.protectedHistory[entry.ID.String()] = g.destinationReason(entry.URL, entry.UserTypedURL)\n\t\tnt.historyLocked = true\n", "\t\tnt.protectedHistory[entry.ID.String()] = g.destinationReason(entry.URL, entry.UserTypedURL)\n"},
 				{cdp + "conformance.go", "\t\tif (e.URL != nil && g.o.Loaded(*e.URL)) || g.o.Loaded(e.UserTypedURL) {\n\t\t\treturn historyProtected\n\t\t}\n", ""},
 			},
-			named: []string{"Protected/blank-page-protected-history"},
+			named:      []string{"Protected/blank-page-protected-history"},
+			incidental: []string{"Ordinary/verified-context-with-history"},
 		},
 		{
 			name:  "IgnoreOwnIframeNavigationOrigin",
@@ -189,9 +216,10 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Protected/iframe-origin-private", "Protected/iframe-origin-client"},
 		},
 		{
-			name:  "IgnoreStickyFrameCarrier",
-			edits: edit("framecarrier.go", "t != nil && !t.gone && g.protectedIframeIDLocked(id)", "t != nil && t.gone && g.protectedIframeIDLocked(id)"),
-			named: []string{"Protected/sticky-iframe-name-tree", "Protected/sticky-iframe-name-event"},
+			name:       "IgnoreStickyFrameCarrier",
+			edits:      edit("framecarrier.go", "t != nil && !t.gone && g.protectedIframeIDLocked(id)", "t != nil && t.gone && g.protectedIframeIDLocked(id)"),
+			named:      []string{"Protected/sticky-iframe-name-tree", "Protected/sticky-iframe-name-event"},
+			incidental: []string{"Protected/parent-view-with-protected-iframe"},
 		},
 		{
 			name:  "DropConfirmOwnOrigin",
@@ -202,7 +230,7 @@ func unclassifiedMutations() []unclassifiedMutation {
 			name:       "DropProtectedFrameText",
 			edits:      edit("framecarrier.go", "func (g *guard) carrierOwnProtected(f map[string]any) bool {\n", "func (g *guard) carrierOwnProtected(f map[string]any) bool {\n\tif f != nil {\n\t\treturn false\n\t}\n"),
 			named:      []string{"Protected/protected-frame-text"},
-			incidental: []string{"Protected/sticky-iframe-name-tree", "Protected/sticky-iframe-name-event"},
+			incidental: []string{"Protected/parent-view-with-protected-iframe", "Protected/sticky-iframe-name-event", "Protected/sticky-iframe-name-tree"},
 		},
 		{
 			name:  "DropProtectedFailedLoad",
@@ -215,15 +243,30 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Protected/protected-opener-hold-expiry", "Protected/protected-opener-inherited"},
 		},
 		{
+			name:  "DropParentDocumentProjection",
+			edits: edit("childdoc.go", "projected := projectParentDOM(m, snap, st)", "projected := false"),
+			named: []string{"Protected/parent-view-with-protected-iframe", "Protected/protected-child-document"},
+		},
+		{
+			name:  "KeepLatePrintHandle",
+			edits: edit("paint.go", "delete(g.streams, res.Stream)", "g.streams[res.Stream] = true"),
+			named: []string{"Protected/late-composite-reply"},
+		},
+		{
 			name:  "DropProtectedChildDocument",
 			edits: edit("childdoc.go", "\t\tif o.Loaded(f.u) || protect.Unparseable(f.u) {\n", "\t\tif protect.Unparseable(f.u) {\n"),
-			named: []string{"Protected/protected-child-document"},
+			named: []string{"Protected/protected-root-document"},
+		},
+		{
+			name: "DropWorkerOwnContext", edits: edit("contextmark.go", " || workerTypes[t.typ] && c.AuxData.FrameID == \"\"", ""),
+			named:      []string{"Protected/worker-own-default-origin-NAV-W", "Protected/worker-own-default-origin-S-W"},
+			incidental: []string{"Ordinary/verified-worker-own-origin"},
 		},
 		{
 			name:       "DropIframeOwnURL",
 			edits:      edit("guard.go", "\tif g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n", "\tif t.typ != \"iframe\" && g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n"),
 			named:      []string{"Protected/protected-iframe-own-url"},
-			incidental: []string{"Protected/sticky-iframe-name-event", "Protected/sticky-iframe-name-tree"},
+			incidental: []string{"Protected/parent-view-with-protected-iframe", "Protected/sticky-iframe-name-event", "Protected/sticky-iframe-name-tree"},
 		},
 		{
 			name:  "DropExpiryProtectedHide",

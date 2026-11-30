@@ -335,7 +335,7 @@ func TestDefaultContextMarkInheritedBlank(t *testing.T) {
 			markCommit(g, "NAVP", "P", "", "L1P", "about:blank")
 			markContext(g, "NAVP", "P", markOrdinary, "u1", true)
 			markInfo(g, "P", "about:blank", "t2")
-			markExpect(t, g, "P", true)
+			markExpect(t, g, "P", false)
 		})
 	}
 }
