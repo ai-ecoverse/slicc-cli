@@ -68,6 +68,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	defer func() { verdict.page = append(verdict.page, g.takeAnsweredHeldLocked()...) }()
 	defer g.resolveUnknownLocked()
 	frameSend := g.frameEventLocked(&m)
+	frameSend = append(frameSend, g.observeWorkerOriginLocked(&m)...)
 	defer func() {
 		verdict.send = append(verdict.send, g.recheckDebuggersLocked()...)
 		recheck := m.ID != nil
@@ -649,6 +650,35 @@ func (g *guard) targetEvent(m *message, data []byte) browserVerdict {
 	})
 }
 
+func (g *guard) observeWorkerOriginLocked(m *message) [][]byte {
+	if m.Method != "Runtime.executionContextCreated" {
+		return nil
+	}
+	t := g.sessionTargetLocked(m.SessionID)
+	if nt := g.navSessions[m.SessionID]; nt != nil {
+		t = g.targets[nt.target]
+	}
+	if t == nil || t.gone || !workerTypes[t.typ] {
+		return nil
+	}
+	var p struct {
+		Context execContext `json:"context"`
+	}
+	if json.Unmarshal(m.Params, &p) != nil || !defaultContextOf(p.Context, t) {
+		return nil
+	}
+	if contextOriginProtected(g.o, p.Context.Origin) {
+		t.workerOwnProtected = true
+		t.workerOrdinary = false
+		return g.markLocked(t)
+	}
+	t.workerOrdinary = g.ordinaryOwnOrigin(p.Context.Origin)
+	if g.verifiedOwnOrdinaryLocked(t) {
+		t.protected = false
+	}
+	return nil
+}
+
 func (g *guard) protectedWorkerLocked(info targetInfo) bool {
 	return workerTypes[info.Type] && (g.targetProtectedLocked(info.TargetID) || g.infoVerdictLocked(info).loaded() || g.workerConcealedLocked(info.TargetID))
 }
@@ -757,7 +787,7 @@ func (g *guard) attachedHideOrHoldLocked(m *message, pSession string, waiting bo
 
 func (g *guard) attachedHideOrHoldDecisionLocked(m *message, pSession string, waiting bool, info targetInfo, send [][]byte, allowHistory bool) (browserVerdict, bool) {
 	if workerTypes[info.Type] && g.sessionRefusedLocked(m.SessionID) {
-		if t := g.targets[info.TargetID]; t != nil {
+		if t := g.targets[info.TargetID]; t != nil && !g.verifiedOwnOrdinaryLocked(t) {
 			t.protected = true
 		}
 	}

@@ -142,6 +142,9 @@ func (g *guard) frameContentEventDropped(m *message) bool {
 			return true
 		}
 	}
+	if (frameContentEventMethods[m.Method] || frameContentChildDocMarkMethods[m.Method]) && g.parentEventAttributedLocked(m) {
+		return false
+	}
 	if frameContentEventMethods[m.Method] {
 		return g.frameContentEventsBlockedLocked(m.SessionID)
 	}
