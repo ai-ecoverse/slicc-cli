@@ -19,7 +19,7 @@ const (
 	unclassifiedFixture = "test/integration/testdata/unclassified/regression.go"
 	unclassifiedTest    = "internal/caps/cdp/unclassified_test.go"
 	unclassifiedRun     = "^TestUnclassified"
-	unclassifiedRows    = 70
+	unclassifiedRows    = 77
 )
 
 type unclassifiedEdit struct {
@@ -41,18 +41,16 @@ func unclassifiedMutations() []unclassifiedMutation {
 		return []unclassifiedEdit{{cdp + file, anchor, replacement}}
 	}
 	return []unclassifiedMutation{
-		{name: "DropExplicitErrorOrigin", edits: edit("frameparents.go", "chromeErrorDocument(f.URL) && g.o.Loaded(f.SecurityOrigin)", "false"), named: []string{"Protected/error-document-own-origin"}},
-		{name: "ForgetRenderOverlap", edits: edit("paint.go", "g.mixedPaint[k] = true", "g.mixedPaint[k] = false"), named: []string{"Protected/removal-does-not-release-earlier-paint"}},
-		{name: "KeepOvertakenObservation", edits: edit("opaqueorigin.go", "if t.ordinaryDocument.current(nt) {\n\t\tnt.awaitingFrame = false", "if !t.ordinaryDocument.current(nt) {\n\t\tnt.awaitingFrame = false"), named: []string{"Ordinary/positive-successor-settles-initial-observation"}},
-		{name: "RemoveAllSiblingMarks", edits: edit("childframes.go", "delete(page.childDocuments, id)", "clear(page.childDocuments)"), named: []string{"Protected/frame-removal-keeps-other-marks"}},
-		{name: "IgnoreBufferedChildGeneration", edits: edit("parentview.go", "page.childDocuments[id] != witness || ", ""), named: []string{"Protected/child-document-turnover"}},
+		{name: "DropExplicitErrorOrigin", edits: edit("framecarrier.go", "return g.o.Loaded(origin) || !chromeErrorDocument(url) && g.o.Loaded(url)", "return !chromeErrorDocument(url) && (g.o.Loaded(url) || g.o.Loaded(origin))"), named: []string{"Protected/error-document-own-origin/ordinary/Page.frameNavigated/UC-CLIENT", "Protected/error-document-own-origin/ordinary/Page.frameNavigated/NAV-UC-PAGE", "Protected/error-document-own-origin/ordinary/Page.documentOpened/UC-CLIENT", "Protected/error-document-own-origin/ordinary/Page.documentOpened/NAV-UC-PAGE", "Protected/error-document-own-origin/ordinary/initial-tree/NAV-UC-PAGE", "Protected/error-document-own-origin/blank/Page.frameNavigated/UC-CLIENT", "Protected/error-document-own-origin/blank/Page.frameNavigated/NAV-UC-PAGE", "Protected/error-document-own-origin/blank/Page.documentOpened/UC-CLIENT", "Protected/error-document-own-origin/blank/Page.documentOpened/NAV-UC-PAGE", "Protected/error-document-own-origin/blank/initial-tree/NAV-UC-PAGE"}},
+		{name: "KeepOvertakenObservation", edits: edit("opaqueorigin.go", "if t.ordinaryDocument.current(nt) && nt.observationAt < nt.commits {\n\t\tnt.awaitingFrame = false", "if false {\n\t\tnt.awaitingFrame = false"), named: []string{"Ordinary/positive-successor-settles-initial-observation"}, incidental: []string{"Ordinary/document-open-settles-initial/NAV-UC-PAGE", "Ordinary/document-open-settles-initial/UC-CLIENT"}},
 		{name: "ReleaseKeepsWorkerWitness", edits: edit("navguard.go", "g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[targetID])...)\n\tg.forgetClientTargetLocked(targetID)", "g.forgetClientTargetLocked(targetID)"), named: []string{"Protected/worker-witness-guard-release"}},
 		{name: "DeadlineIgnoresSuccessor", edits: edit("hold.go", "t.protected || h.failedCheck != nil && (h.failedCheck.failed", "t.protected || false && h.failedCheck != nil && (h.failedCheck.failed"), named: []string{"Protected/failed-load-deadline-not-successor"}},
 		{name: "UnstampedNonblankIsOpaque", edits: edit("targetguard.go", "t.opaqueDocument.current(nt)", "nt.loaderID != \"\" && !protect.Inheriting(nt.documentURL)"), named: []string{"Ordinary/stale-confirm-opaque-successor", "Ordinary/unreadable-current-origin-missing", "Ordinary/unreadable-current-origin-ordinary"}},
-		{name: "DropDocumentOpenReplacement", edits: edit("frameparents.go", "g.replacedRootLocked(t, f)", "g.rootDocumentLocked(t, f.LoaderID)"), named: []string{"Protected/document-open-UC-CLIENT", "Protected/document-open-NAV-UC-PAGE"}},
-		{name: "IgnoreWorldOnlyChild", edits: edit("childframes.go", "wc.protectedFrame != \"\" && !g.extensionFrameIDLocked(wc.protectedFrame) && visit(wc.protectedFrame)", "false && visit(wc.protectedFrame)"), named: []string{"Protected/world-only-frame-scope", "Protected/world-only-held-projection"}},
-		{name: "ReuseOrdinaryChildDocument", edits: edit("childframes.go", "old := page.childDocuments[f.ID]", "old := page.childDocuments[f.ID]\n\tif old!=nil && old.ordinary {return}"), named: []string{"Protected/child-document-turnover"}},
-		{name: "KeepNamedChildMarkAfterRemoval", edits: edit("childframes.go", "delete(page.childDocuments, id)", "if page.childDocuments[id]==nil { delete(page.childDocuments,id) }"), named: []string{"Protected/attributed-frame-removal"}, incidental: []string{"Protected/frame-removal-keeps-other-marks", "Protected/removal-does-not-release-earlier-paint"}},
+		{name: "DropDocumentOpenReplacement", edits: edit("frameparents.go", "g.replacedRootLocked(t, f)", "g.rootDocumentLocked(t, f.LoaderID)"), named: []string{"Protected/document-open-UC-CLIENT", "Protected/document-open-NAV-UC-PAGE"}, incidental: []string{"Ordinary/document-open-settles-initial/NAV-UC-PAGE", "Ordinary/document-open-settles-initial/UC-CLIENT"}},
+		{name: "IgnoreFrameLifetimeAtCapacity", edits: edit("frameorigin.go", "_, sticky := g.ownFrames[id]", "if len(g.childFrames)>=4096 {return}; _, sticky := g.ownFrames[id]"), named: []string{"Protected/same-process-sticky/full"}},
+		{name: "RetireOwnOriginOnSwap", edits: edit("frameparents.go", "if p.Reason == \"remove\" {", "if p.Reason != \"\" {"), named: []string{"Protected/same-process-sticky/full", "Protected/same-process-sticky/room"}},
+		{name: "DropIframePageLock", edits: edit("paint.go", "g.localFrameProtectsPageLocked(target) || g.iframeProtectedLocked(target)", "g.localFrameProtectsPageLocked(target)"), named: []string{"Protected/protected-iframe-locks-page"}, incidental: []string{"Protected/late-composite-reply"}},
+		{name: "SkipDocumentOpenOrigin", edits: edit("frameparents.go", "g.recordCommittedOriginLocked(nt, m)", "return send"), named: []string{"Ordinary/document-open-settles-initial/NAV-UC-PAGE", "Ordinary/document-open-settles-initial/UC-CLIENT"}},
 		{name: "KeepWorkerProofOnContextLoss", edits: edit("workerorigin.go", "if t.workerWitness.matchesLoss(m) {", "if false && t.workerWitness.matchesLoss(m) {"), named: []string{"Protected/worker-witness-destroy", "Protected/worker-witness-clear"}},
 		{name: "KeepWorkerProofOnGuardDetach", edits: edit("navguard.go", "\tg.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[nt.target])...)\n\tdelete(g.navSessions, sessionID)", "\tdelete(g.navSessions, sessionID)"), named: []string{"Protected/worker-witness-guard-detach"}},
 		{
@@ -76,9 +74,10 @@ func unclassifiedMutations() []unclassifiedMutation {
 			incidental: []string{"Ordinary/blank-page-no-wait", "Protected/blank-page-protected-commit", "Protected/blank-page-protected-history", "Protected/protected-error-recovery", "Protected/protected-failure-after-ordinary-blank-read"},
 		},
 		{
-			name:  "BlankPageAttachRefusal",
-			edits: edit("guard_page.go", "\tif c.method == \"Target.closeTarget\" && k == \"targetId\" {\n\t\treturn g.closeTargetReasonLocked(s)\n\t}\n", "\tif c.method == \"Target.closeTarget\" && k == \"targetId\" {\n\t\treturn g.closeTargetReasonLocked(s)\n\t}\n\tif nt := g.navTargets[s]; c.method == \"Target.attachToTarget\" && nt != nil && nt.blankAnnounced {\n\t\treturn refusedGuard\n\t}\n"),
-			named: []string{"Ordinary/blank-page-unreadable-frame"},
+			name:       "BlankPageAttachRefusal",
+			edits:      edit("guard_page.go", "\tif c.method == \"Target.closeTarget\" && k == \"targetId\" {\n\t\treturn g.closeTargetReasonLocked(s)\n\t}\n", "\tif c.method == \"Target.closeTarget\" && k == \"targetId\" {\n\t\treturn g.closeTargetReasonLocked(s)\n\t}\n\tif nt := g.navTargets[s]; c.method == \"Target.attachToTarget\" && nt != nil && nt.blankAnnounced {\n\t\treturn refusedGuard\n\t}\n"),
+			named:      []string{"Ordinary/blank-page-unreadable-frame"},
+			incidental: []string{"Protected/error-document-own-origin/blank/Page.documentOpened/NAV-UC-PAGE", "Protected/error-document-own-origin/blank/Page.documentOpened/UC-CLIENT", "Protected/error-document-own-origin/blank/Page.frameNavigated/NAV-UC-PAGE", "Protected/error-document-own-origin/blank/Page.frameNavigated/UC-CLIENT", "Protected/error-document-own-origin/blank/initial-tree/NAV-UC-PAGE"},
 		},
 		{
 			name:  "BlankPageAttachWait",
@@ -93,10 +92,10 @@ func unclassifiedMutations() []unclassifiedMutation {
 		{
 			name: "BlankPageFrameRetry",
 			edits: []unclassifiedEdit{
-				{cdp + "conformance.go", "nt.awaitingFrame = true\n\t\tnt.settle(false)", "nt.awaitingFrame = true"},
+				{cdp + "conformance.go", "nt.awaitingFrame, nt.observationAt = true, issued\n\t\tnt.settle(false)", "nt.awaitingFrame, nt.observationAt = true, issued"},
 				{cdp + "conformance.go", "if !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {", "if !chromeErrFresh {"},
 			},
-			named: []string{"Ordinary/blank-page-unreadable-frame"}, incidental: []string{"Ordinary/blank-page-no-wait", "Ordinary/positive-successor-settles-initial-observation", "Protected/protected-error-recovery"},
+			named: []string{"Ordinary/blank-page-unreadable-frame"}, incidental: []string{"Ordinary/blank-page-no-wait", "Ordinary/document-open-settles-initial/NAV-UC-PAGE", "Ordinary/document-open-settles-initial/UC-CLIENT", "Ordinary/positive-successor-settles-initial-observation", "Protected/protected-error-recovery"},
 		},
 		{
 			name:  "BlankPageTargetInfoLock",
@@ -205,14 +204,15 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Ordinary/explicit-attach-unreadable-info"},
 		},
 		{
-			name:  "DropSetupFrameReadMark",
-			edits: edit("conformance.go", "if f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {", "if f, ok := parseInitialFrame(frame); ok && !nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {"),
-			named: []string{"Protected/blank-page-protected-frame-read"},
+			name:       "DropSetupFrameReadMark",
+			edits:      edit("conformance.go", "nt.commits == issued && g.mainFrameLoaded(f.url, f.origin)", "nt.commits == issued && false"),
+			named:      []string{"Protected/blank-page-protected-frame-read"},
+			incidental: []string{"Protected/error-document-own-origin/blank/initial-tree/NAV-UC-PAGE", "Protected/error-document-own-origin/ordinary/initial-tree/NAV-UC-PAGE"},
 		},
 		{
 			name:  "DropBlankCommitMark",
 			edits: edit("frameparents.go", "t.typ != \"iframe\" && g.mainFrameLoaded(f.URL, f.SecurityOrigin)", "false"),
-			named: []string{"Protected/blank-page-protected-commit"}, incidental: []string{"Protected/document-open-NAV-UC-PAGE", "Protected/document-open-UC-CLIENT"},
+			named: []string{"Protected/blank-page-protected-commit"}, incidental: []string{"Protected/document-open-NAV-UC-PAGE", "Protected/document-open-UC-CLIENT", "Protected/error-document-own-origin/blank/Page.documentOpened/NAV-UC-PAGE", "Protected/error-document-own-origin/blank/Page.documentOpened/UC-CLIENT", "Protected/error-document-own-origin/blank/Page.frameNavigated/NAV-UC-PAGE", "Protected/error-document-own-origin/blank/Page.frameNavigated/UC-CLIENT", "Protected/error-document-own-origin/ordinary/Page.documentOpened/NAV-UC-PAGE", "Protected/error-document-own-origin/ordinary/Page.documentOpened/UC-CLIENT", "Protected/error-document-own-origin/ordinary/Page.frameNavigated/NAV-UC-PAGE", "Protected/error-document-own-origin/ordinary/Page.frameNavigated/UC-CLIENT"},
 		},
 		{
 			name: "DropProtectedHistory",
@@ -224,13 +224,14 @@ func unclassifiedMutations() []unclassifiedMutation {
 			incidental: []string{"Ordinary/verified-context-with-history"},
 		},
 		{
-			name:  "IgnoreOwnIframeNavigationOrigin",
-			edits: edit("frameparents.go", "g.frameEvidenceURL(f.URL, f.SecurityOrigin, f.UnreachableURL)", "g.frameEvidenceURL(f.URL, \"\", f.UnreachableURL)"),
-			named: []string{"Protected/iframe-origin-private", "Protected/iframe-origin-client"},
+			name:       "IgnoreOwnIframeNavigationOrigin",
+			edits:      edit("frameparents.go", "g.observeOwnFrameLocked(owner, f.ID, f.URL, f.SecurityOrigin, f.UnreachableURL)", "g.observeOwnFrameLocked(owner, f.ID, f.URL, \"\", f.UnreachableURL)"),
+			named:      []string{"Protected/iframe-origin-private", "Protected/iframe-origin-client"},
+			incidental: []string{"Protected/protected-iframe-locks-page", "Protected/same-process-sticky/full", "Protected/same-process-sticky/room"},
 		},
 		{
 			name:  "IgnoreStickyFrameCarrier",
-			edits: edit("childframes.go", "(t.protected || g.targetLoadedLocked(t)) && visit(t.id)", "g.targetLoadedLocked(t) && visit(t.id)"),
+			edits: edit("framecarrier.go", "g.stickyFrameLocked(id) || t != nil && !t.gone && g.protectedIframeIDLocked(id)", "t != nil && !t.gone && g.targetLoadedLocked(t)"),
 			named: []string{"Protected/sticky-iframe-name-tree", "Protected/sticky-iframe-name-event"},
 		},
 		{
@@ -240,8 +241,8 @@ func unclassifiedMutations() []unclassifiedMutation {
 		},
 		{
 			name:  "DropProtectedFrameText",
-			edits: edit("framecarrier.go", "func (g *guard) carrierOwnProtected(f map[string]any, sc *carrierScope) bool {\n", "func (g *guard) carrierOwnProtected(f map[string]any, sc *carrierScope) bool {\n\tif f != nil {return false}\n"),
-			named: []string{"Protected/protected-frame-text"}, incidental: []string{"Protected/parent-view-with-protected-iframe", "Protected/sticky-iframe-name-event", "Protected/sticky-iframe-name-tree", "Protected/world-only-frame-scope"},
+			edits: edit("framecarrier.go", "func (g *guard) carrierOwnProtected(f map[string]any) bool {\n", "func (g *guard) carrierOwnProtected(f map[string]any) bool {\n\tif f != nil {return false}\n"),
+			named: []string{"Protected/protected-frame-text"}, incidental: []string{"Protected/sticky-iframe-name-event", "Protected/sticky-iframe-name-tree"},
 		},
 		{
 			name:  "DropProtectedFailedLoad",
@@ -254,19 +255,15 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Protected/protected-opener-hold-expiry", "Protected/protected-opener-inherited"},
 		},
 		{
-			name:  "DropParentDocumentProjection",
-			edits: edit("childdoc.go", "projected := projectParentDOM(m, snap, st)", "projected := false"),
-			named: []string{"Protected/parent-view-with-protected-iframe", "Protected/protected-child-document"}, incidental: []string{"Protected/attributed-frame-removal", "Protected/child-document-turnover", "Protected/document-open-NAV-UC-PAGE", "Protected/document-open-UC-CLIENT", "Protected/frame-removal-keeps-other-marks", "Protected/removal-does-not-release-earlier-paint", "Protected/world-only-frame-scope", "Protected/world-only-held-projection"},
-		},
-		{
 			name:  "KeepLatePrintHandle",
 			edits: edit("paint.go", "delete(g.streams, res.Stream)", "g.streams[res.Stream] = true"),
 			named: []string{"Protected/late-composite-reply"},
 		},
 		{
-			name:  "DropProtectedChildDocument",
-			edits: edit("childdoc.go", "\t\tif o.Loaded(f.u) || protect.Unparseable(f.u) {\n", "\t\tif protect.Unparseable(f.u) {\n"),
-			named: []string{"Protected/protected-root-document"},
+			name:       "DropProtectedChildDocument",
+			edits:      edit("childdoc.go", "\t\tif o.Loaded(f.u) || protect.Unparseable(f.u) {\n", "\t\tif protect.Unparseable(f.u) {\n"),
+			named:      []string{"Protected/protected-root-document"},
+			incidental: []string{"Protected/protected-child-document"},
 		},
 		{
 			name: "DropWorkerOwnContext", edits: edit("contextmark.go", " || workerTypes[t.typ] && c.AuxData.FrameID == \"\"", ""),
@@ -356,6 +353,9 @@ func unclassifiedRowsOf(output string) map[string]string {
 	parents := map[string]bool{}
 	for _, match := range unclassifiedResult.FindAllStringSubmatch(output, -1) {
 		name := match[2]
+		if results[name] != "" {
+			return nil
+		}
 		results[name] = match[1]
 		if cut := strings.LastIndexByte(name, '/'); cut >= 0 {
 			parents[name[:cut]] = true
@@ -423,7 +423,7 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 		t.Run(mutation.name, func(t *testing.T) {
 			t.Parallel()
 			output, code := unclassifiedChild(t, root, cache, unclassifiedOverlay(t, root, scratch, sources[i]))
-			if code != 1 {
+			if code != 1 || strings.Contains(output, "panic:") {
 				t.Errorf("guard rows: exit %d, want 1", code)
 			}
 			unclassifiedCheck(t, mutation, baseline, unclassifiedRowsOf(output))
