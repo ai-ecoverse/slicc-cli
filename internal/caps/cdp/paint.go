@@ -25,6 +25,12 @@ func (g *guard) framesProtectedLocked(target string) bool {
 }
 
 func (g *guard) frameLockLocked(target string, tree bool) bool {
+	if g.leaseFrameReads {
+		tree = false
+		if g.hasBlockedChildLocked(target) {
+			return true
+		}
+	}
 	if t := g.targets[target]; t != nil && !t.gone && t.childDocDOMBlocked {
 		return true
 	}
@@ -51,6 +57,15 @@ func (g *guard) frameLockLocked(target string, tree bool) bool {
 			continue
 		}
 		if context.protectedFrame != "" && !g.extensionFrameIDLocked(context.protectedFrame) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *guard) hasBlockedChildLocked(target string) bool {
+	for _, owner := range g.blockedChildren {
+		if owner == target {
 			return true
 		}
 	}

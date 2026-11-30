@@ -391,6 +391,9 @@ func (g *guard) deliverHeldLocked(h *heldSession) browserVerdict {
 	if g.targetProtectedLocked(h.target) {
 		return g.hideHeldPageAndTabsLocked(h, true, "protected hide")
 	}
+	if h.parent != "" && g.sessionRefusedLocked(h.parent) {
+		return g.hideHeldPageAndTabsLocked(h, false, "refused parent session")
+	}
 	waiting := false
 	switch {
 	case workerTypes[h.typ]:
@@ -647,7 +650,7 @@ func (g *guard) expiryDeliversLocked(h *heldSession, t *target) bool {
 	if workerTypes[h.typ] && g.workerUnresolvedLocked(t) {
 		return false
 	}
-	if t.typ == "iframe" && g.extensionFrameTargetLocked(t) {
+	if t.typ == "iframe" && (g.extensionFrameTargetLocked(t) || t.originProbe != nil || g.inheritedOriginNeededLocked(t)) {
 		return false
 	}
 	return true

@@ -41,6 +41,17 @@ func (rl *relay) bootstrap(ctx context.Context) error {
 		return fmt.Errorf("Target.getTargets: %w", err)
 	}
 	rl.g.observeAll(list.TargetInfos)
+	rl.g.mu.Lock()
+	var send [][]byte
+	for _, info := range list.TargetInfos {
+		send = append(send, rl.g.probeInheritedFrameLocked(rl.g.targets[info.TargetID])...)
+	}
+	rl.g.mu.Unlock()
+	for _, raw := range send {
+		if err := rl.conn.Write(ctx, websocket.MessageText, raw); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
