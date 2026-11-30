@@ -235,10 +235,19 @@ func TestFrameCarrierBlankChildInheritsFromTree(t *testing.T) {
 	}
 }
 
+func requireUnlearnedCarrierBlanked(t *testing.T, g *guard, tree map[string]any, id string) {
+	t.Helper()
+	out := []string{string(g.scrub(carrierReply(7, map[string]any{"frameTree": tree})))}
+	if name, ok := carrierFrameField(t, out, id, "name"); !ok || name != "" || carrierHas(out, carrierText) {
+		t.Fatalf("frame %s was not blanked before its identity was learned: %v", id, out)
+	}
+}
+
 func TestFrameCarrierBlankChildOriginOnly(t *testing.T) {
 	g := carrierGuard(t)
 	tree := carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared),
 		carrierNode(carrierFrame("B", "P", "about:blank", "https://seven.sliccy.ai", carrierText)))
+	requireUnlearnedCarrierBlanked(t, g, tree, "B")
 	out := carrierTreeReply(t, g, 7, "Page.getFrameTree", tree)
 	if carrierHas(out, carrierText) {
 		t.Fatalf("blank child with a protected origin delivered its carrier: %v", out)
@@ -528,6 +537,7 @@ func TestFrameCarrierWindowOpenAndDownload(t *testing.T) {
 func TestFrameCarrierScrubOrder(t *testing.T) {
 	g := carrierGuard(t)
 	tree := carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared), carrierNode(carrierFrame("C", "P", carrierExtWrap, "://", carrierText)))
+	requireUnlearnedCarrierBlanked(t, g, tree, "C")
 	if out := carrierTreeReply(t, g, 7, "Page.getFrameTree", tree); carrierHas(out, carrierText) {
 		t.Fatalf("classification must use the value before the url scrub: %v", out)
 	}
