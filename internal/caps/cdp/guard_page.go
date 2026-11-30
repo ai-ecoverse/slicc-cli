@@ -101,9 +101,6 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 		g.verifiesInput = true
 		return pageVerdict{reply: acknowledgement(c.id, c.session)}
 	}
-	if wait, send := g.isolatedWorldWaitLocked(c); wait != nil {
-		return pageVerdict{wait: wait, send: send}
-	}
 	if reply := g.answerHoldResumeLocked(c); reply != nil {
 		return pageVerdict{reply: reply}
 	}
@@ -329,7 +326,7 @@ func (g *guard) sessionRefusedLocked(id string) bool {
 		return true
 	}
 	if s, ok := g.sessions[id]; ok {
-		return s.refused || g.targetProtectedLocked(s.target) || g.iframeFollowRefusedLocked(id)
+		return s.refused || g.targetProtectedLocked(s.target)
 	}
 	return false
 }
@@ -798,13 +795,7 @@ func (g *guard) idReasonLocked(k, s string, c *command) string {
 	if c.method == "Target.closeTarget" && k == "targetId" {
 		return g.closeTargetReasonLocked(s)
 	}
-	if reason := g.targetReasonLocked(s); reason != "" {
-		return reason
-	}
-	if c.method == "Target.attachToTarget" && k == "targetId" && g.originUnprovenLocked(g.navTargets[s]) {
-		return refusedGuard + ": " + refusedUnproven
-	}
-	return ""
+	return g.targetReasonLocked(s)
 }
 
 func (g *guard) requestRule(id string, c *command) string {

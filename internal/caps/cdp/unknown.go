@@ -60,9 +60,6 @@ func (g *guard) commandWait(c *command) <-chan struct{} {
 		return nil
 	}
 	nt := g.navTargets[id]
-	if c.method == "Target.attachToTarget" && nt != nil && nt.blankAnnounced && !nt.done && !g.targetProtectedLocked(id) {
-		return nt.ready
-	}
 	if nt == nil || g.targetProtectedLocked(id) || nt.confirm == nil || nt.confirm.done {
 		return nil
 	}
