@@ -676,6 +676,13 @@ func (g *guard) observeWorkerOriginLocked(m *message) [][]byte {
 		t.workerOrdinary = false
 		return g.markLocked(t)
 	}
+	if nt := g.navSessions[m.SessionID]; nt != nil {
+		if nt != g.navTargets[t.id] || nt.failed {
+			return nil
+		}
+	} else if g.sessionRefusedLocked(m.SessionID) {
+		return nil
+	}
 	t.workerOrdinary = g.ordinaryOwnOrigin(p.Context.Origin)
 	if g.verifiedOwnOrdinaryLocked(t) {
 		t.protected = false

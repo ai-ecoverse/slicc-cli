@@ -35,10 +35,20 @@ func (g *guard) conformanceLocked(c *command) string {
 	if continueOK[c.method] || (errorPageDomains[domain] && (verb == "enable" || verb == "disable")) {
 		return ""
 	}
-	if g.historySetupLocked(c, s, nt) {
+	if g.historySetupLocked(c, s, nt) || g.currentOrdinaryContextLocked(c, nt) {
 		return ""
 	}
 	return refusedHistory
+}
+
+func (g *guard) currentOrdinaryContextLocked(c *command, nt *navTarget) bool {
+	if c.method != "Runtime.evaluate" || nt.documentsOnly || nt.defaultUnique == "" || nt.defaultLoader == "" || nt.defaultLoader != nt.loaderID {
+		return false
+	}
+	if _, competing := c.params["contextId"]; competing {
+		return false
+	}
+	return c.str("uniqueContextId") == nt.defaultUnique && g.shownUniques[nt.defaultUnique] == nt.target && g.ordinaryOwnOrigin(nt.defaultOrigin) && g.verifiedOwnOrdinaryLocked(g.targets[nt.target])
 }
 
 var historySetupKeys = map[string]map[string]bool{

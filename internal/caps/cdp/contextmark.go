@@ -32,6 +32,7 @@ func ordinaryContextOrigin(o *protect.Origins, origin string) bool {
 }
 
 func (g *guard) markContextLocked(t *target) [][]byte {
+	contextOnly := !t.ownMarked || t.ownMarkedContext != nil && t.ownMarkedContext == t.contextMark
 	mark := &contextMark{}
 	nt := g.navTargets[t.id]
 	if nt != nil && nt.loaderID != "" {
@@ -40,6 +41,9 @@ func (g *guard) markContextLocked(t *target) [][]byte {
 	t.contextMark = mark
 	g.logf("cdp: a target's default context marks it protected target=%s baseline=%t", t.id, mark.baseline)
 	send := g.markLocked(t)
+	if contextOnly {
+		t.ownMarkedContext = mark
+	}
 	if !mark.baseline && nt != nil && !nt.worker && nt.session != "" {
 		send = append(send, g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
 			var res struct {
@@ -148,6 +152,9 @@ func (g *guard) contextMarkNavLocked(nt *navTarget, m *message) [][]byte {
 		}
 		if !t.contextMark.committed || !ordinaryContextOrigin(g.o, p.Context.Origin) {
 			return nil
+		}
+		if t.ownMarkedContext == t.contextMark {
+			t.ownMarked, t.ownMarkedContext = false, nil
 		}
 		t.contextMark = nil
 		t.protected = g.decide(t, t.protected)
