@@ -300,7 +300,14 @@ func TestShardTimesReadsGoTestLogs(t *testing.T) {
 	out := write("times.json", `{"win32": {"TestOld": 4}, "darwin": {"TestGone": 9, "TestDelta": 5}}`)
 	one := write("one.log", "=== RUN   TestAlpha\n--- PASS: TestAlpha (12.34s)\n    --- PASS: TestAlpha/sub (12.00s)\n2026-10-15T06:41:39.2245670Z --- FAIL: TestBravo (0.71s)\r\n")
 	two := write("two.log", "--- SKIP: TestAlpha (0.00s)\n--- SKIP: TestCharlie (0.00s)\n--- SKIP: TestDelta (0.00s)\nok  \tfixture\t13.1s\n")
-	cmd := exec.Command(node, "../../scripts/shard-times.mjs", "--out", out, "darwin="+one, "darwin="+two)
+	parallel := write("parallel.log", `2026-10-15T06:41:00.000Z === RUN   TestOverlap
+2026-10-15T06:41:01.000Z === PAUSE TestOverlap/A
+2026-10-15T06:41:01.000Z === PAUSE TestOverlap/B
+2026-10-15T06:41:09.000Z --- PASS: TestOverlap (1.00s)
+2026-10-15T06:41:09.000Z     --- PASS: TestOverlap/B (8.00s)
+2026-10-15T06:41:10.000Z     --- PASS: TestOverlap/A (9.00s)
+`)
+	cmd := exec.Command(node, "../../scripts/shard-times.mjs", "--out", out, "darwin="+one, "darwin="+two, "linux="+parallel)
 	if b, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(b), "darwin: 4 tests, 18 s") {
 		t.Fatalf("shard-times: %v\n%s", err, b)
 	}
@@ -308,7 +315,7 @@ func TestShardTimesReadsGoTestLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "{\n  \"darwin\": {\n    \"TestAlpha\": 12.3,\n    \"TestBravo\": 0.7,\n    \"TestCharlie\": 0,\n    \"TestDelta\": 5\n  },\n  \"win32\": {\n    \"TestOld\": 4\n  }\n}\n"
+	want := "{\n  \"darwin\": {\n    \"TestAlpha\": 12.3,\n    \"TestBravo\": 0.7,\n    \"TestCharlie\": 0,\n    \"TestDelta\": 5\n  },\n  \"linux\": {\n    \"TestOverlap\": 10\n  },\n  \"win32\": {\n    \"TestOld\": 4\n  }\n}\n"
 	if string(raw) != want {
 		t.Fatalf("shard-times wrote\n%s\nwant\n%s", raw, want)
 	}

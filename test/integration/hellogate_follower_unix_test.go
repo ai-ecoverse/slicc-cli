@@ -51,7 +51,7 @@ func helloGateFollowerMutants() []helloGateFollowerMutant {
 		{name: "GateRemoved", red: []string{"TestP3FollowerMismatchSendsNothing"},
 			edits: []helloGateEdit{{file: "cmd/slicc/leasefollow.go", anchor: helloGatePeerGateAssign, to: ""}}},
 		{name: "GateAcceptsAnyLeaf", red: []string{"TestP3FollowerMismatchSendsNothing"},
-			edits: []helloGateEdit{{file: "cmd/slicc/leasefollow.go", anchor: helloGatePinMatchBody, to: helloGateAnyLeafBody}}},
+			edits: []helloGateEdit{{file: "internal/lease/pin.go", anchor: helloGatePinMatchBody, to: helloGateAnyLeafBody}}},
 		{name: "ErrorMappingRemoved", red: []string{"TestP3FollowerMismatchSendsNothing"},
 			edits: []helloGateEdit{{file: "cmd/slicc/leasefollow.go", anchor: helloGateFailMapping, to: ""}}},
 		{name: "PostReadyCheckRemoved", red: []string{"TestP3FollowerPostReadyCheckStillHolds"},

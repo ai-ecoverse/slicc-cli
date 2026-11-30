@@ -572,6 +572,8 @@
     "TestLeaseFollowerOriginCatchesMutants": 45,
     "TestLeaseFollowerOriginTables": 7.2,
     "TestLeaseFollowerStaysOnTheReviewedOrigin": 3.5,
+    "TestLeaseLeaderCatchesMutants": 49.4,
+    "TestLeaseLeaderRows": 37.2,
     "TestLinkKindsWithInjectedResolverAndRoots": 1,
     "TestLinkOverCDP": 2.7,
     "TestLinkOverStdio": 2.3,
