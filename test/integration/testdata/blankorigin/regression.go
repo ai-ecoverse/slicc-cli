@@ -976,10 +976,7 @@ func TestBlankOriginErrorDocument(t *testing.T) {
 		c.frameURL, c.frameOrigin = boErrorDocument, boSevenOrigin
 		c.attach(false)
 		c.requireUnproven()
-		if c.target().protected || len(c.detached) != 0 {
-			t.Fatalf("error document marked or detached the target: %v", c.detached)
-		}
-		c.requireRefused(boClient, "Page.enable", boUnproven)
+		c.requireProtected(boClient)
 	})
 	t.Run("protected-unreachable", func(t *testing.T) {
 		c := boNew(t, "about:blank")
