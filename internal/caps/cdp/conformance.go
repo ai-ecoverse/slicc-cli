@@ -458,6 +458,7 @@ func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist histor
 	case historyProtected:
 		g.settleInitialProtectedLocked(nt)
 		if f, ok := parseInitialFrame(frame); ok && f.id == nt.target && nt.commits == issued && g.mainFrameLoaded(f.url, f.origin) {
+			g.rememberFrameOriginLocked(nt.target, nt.target, f.url, f.origin)
 			if t := g.targets[nt.target]; t != nil {
 				return g.markLocked(t)
 			}

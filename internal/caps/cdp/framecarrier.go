@@ -272,5 +272,7 @@ func (g *guard) treeMainProtectedLocked(t *target, raw json.RawMessage) bool {
 	if t == nil || json.Unmarshal(raw, &result) != nil || result.FrameTree == nil || result.FrameTree.Frame.ID != t.id {
 		return false
 	}
-	return g.mainFrameLoaded(result.FrameTree.Frame.URL, result.FrameTree.Frame.SecurityOrigin)
+	f := result.FrameTree.Frame
+	g.rememberFrameOriginLocked(t.id, t.id, f.URL, f.SecurityOrigin)
+	return g.mainFrameLoaded(f.URL, f.SecurityOrigin)
 }

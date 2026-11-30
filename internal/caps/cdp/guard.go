@@ -296,7 +296,7 @@ type guard struct {
 	heldExtensionPaints   map[callKey]*heldExtensionPaint
 	pendingPage           [][]byte
 	answeredHeld          [][]byte
-	paintMethods          map[callKey]string
+	frameReplyMethods     map[callKey]string
 	extensionShownCleared bool
 	extensionProbeWorlds  map[string]bool
 	extensionProbeCache   map[extensionWorldKey]*extensionProbeWorld
@@ -415,7 +415,7 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		debuggers:             map[string]*debuggerState{},
 		debuggerReplies:       map[callKey]debuggerReply{},
 		debuggerLimit:         debuggerBudgetFromEnv(),
-		paintMethods:          map[callKey]string{},
+		frameReplyMethods:     map[callKey]string{},
 		heldExtensionPaints:   map[callKey]*heldExtensionPaint{},
 		extensionProbeCache:   map[extensionWorldKey]*extensionProbeWorld{},
 		extensionProbePending: map[extensionWorldKey]*extensionWorldPending{},
@@ -1128,6 +1128,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		t.workerOwnProtected = true
 	}
 	g.bindIframeDocumentLocked(t)
+	g.noteTargetFrameOriginLocked(t)
 	return t, send
 }
 
@@ -1200,6 +1201,7 @@ func (g *guard) observeAll(infos []targetInfo) {
 				resolve(op)
 			}
 		}
+		g.bindIframeDocumentLocked(t)
 		t.protected = g.decide(t, t.protected)
 	}
 	for id := range fresh {
@@ -1348,7 +1350,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	for k := range g.pending {
 		if k.session == id {
 			g.clearPendingLocked(k)
-			delete(g.paintMethods, k)
+			delete(g.frameReplyMethods, k)
 			delete(g.commitMarks, k)
 			delete(g.bodyCalls, k)
 			g.attachDoneLocked(k)

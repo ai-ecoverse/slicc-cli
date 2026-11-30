@@ -1009,6 +1009,7 @@ func (g *guard) contextCreatedEvent(m *message, data []byte) (verdict browserVer
 		verdict = browserVerdict{forward: data, send: append(decided, settleSend...), page: settle}
 		return
 	case defaultContextProtected(g.o, p.Context, t):
+		g.bindOwnFrameLocked(t.id, t.id, !g.o.ExtensionFrame(p.Context.Origin))
 		verdict = browserVerdict{send: append(append(decided, g.markContextLocked(t)...), settleSend...), page: settle}
 		return
 	case g.frameUnderProtectedLocked(p.Context.AuxData.FrameID):
