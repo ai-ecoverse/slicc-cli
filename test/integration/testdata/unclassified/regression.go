@@ -820,6 +820,118 @@ func TestUnclassifiedProtected(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name, url, origin string
+		hidden            bool
+	}{
+		{"srcdoc", "about:srcdoc", ucSevenOrig, true}, {"blank", "about:blank", ucSevenOrig, true}, {"sandbox", "about:srcdoc", "://", false}, {"data", "data:text/plain,fixture", "null", false},
+	} {
+		t.Run("inherited-effective-origin/"+tc.name, func(t *testing.T) {
+			c := ucNew(t)
+			c.target("SEVEN", "page", ucSeven, nil)
+			c.frames["IF"] = ucFrame("IF", "SEVEN", tc.url, tc.origin, "")
+			c.holdFrame["IF"] = true
+			info := c.target("IF", "iframe", tc.url, map[string]any{"parentFrameId": "SEVEN"})
+			ev := ucEvent("", "Target.targetCreated", map[string]any{"targetInfo": info})
+			c.client = nil
+			c.feed(ev)
+			wantProbe := tc.name != "data"
+			if (c.heldFrame["IF"] != nil) != wantProbe {
+				t.Fatalf("own frame read=%t want %t", c.heldFrame["IF"] != nil, wantProbe)
+			}
+			cmd := c.command("", "Target.attachToTarget", map[string]any{"targetId": "IF", "flatten": true})
+			var wait <-chan struct{}
+			if wantProbe {
+				wait = c.g.commandWait(cmd)
+				if !ucOpen(wait) || len(c.client) != 0 {
+					t.Fatal("unsettled origin published discovery or admitted attach")
+				}
+				c.attach("AUTO-IF", "IF", "")
+				if c.attachedSeen("AUTO-IF") != "" || c.g.held["AUTO-IF"] == nil {
+					t.Fatal("pending auto-attachment did not wait for child origin")
+				}
+				c.releaseFrame("IF", c.frames["IF"])
+				if ucOpen(wait) {
+					t.Fatal("frame read did not release attach waiter")
+				}
+				if (c.attachedSeen("AUTO-IF") == "") != tc.hidden || c.g.sessionRefusedLocked("AUTO-IF") != tc.hidden {
+					t.Fatal("auto-attachment did not settle on its own origin")
+				}
+			}
+			if c.g.targets["IF"].protected != tc.hidden || c.g.listingHiddenLocked(targetInfo{TargetID: "IF", Type: "iframe", URL: tc.url}) != tc.hidden {
+				t.Fatal("target verdict does not match its own securityOrigin")
+			}
+			if slices.Contains(c.client, string(ev)) == tc.hidden {
+				t.Fatalf("incorrect discovery after observation: %v", c.client)
+			}
+			v := c.g.fromCommand(cmd, cmd.id, true)
+			if tc.hidden {
+				if string(v.reply) != string(refusal(cmd.id, "", refusedTarget)) {
+					t.Fatal("protected iframe attach was not refused")
+				}
+				c.attach("CLIENT-IF", "IF", "")
+				if c.attachedSeen("CLIENT-IF") != "" || !c.g.sessionRefusedLocked("CLIENT-IF") {
+					t.Fatal("own-protected iframe published a session")
+				}
+			} else {
+				if v.forward == nil {
+					t.Fatal("ordinary frame could not be attached")
+				}
+				c.attach("CLIENT-IF", "IF", "")
+				c.feed(ucReply(cmd.id, "", map[string]any{"sessionId": "CLIENT-IF"}))
+				if c.g.sessions["CLIENT-IF"] == nil || c.g.sessionRefusedLocked("CLIENT-IF") {
+					t.Fatal("ordinary child session not usable")
+				}
+				c.forwarded("CLIENT-IF", "Page.enable", nil)
+			}
+		})
+	}
+	for _, method := range []string{"Page.frameNavigated", "Runtime.executionContextCreated"} {
+		t.Run("refused-creator-reports-origin/"+method, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": ucFrame(ucPage, "", ucSeven, ucSevenOrig, "")}))
+			if !c.g.sessionRefusedLocked(ucClient) {
+				t.Fatal("creator was not cut")
+			}
+			c.holdFrame["IF"] = true
+			c.target("IF", "iframe", "about:srcdoc", map[string]any{"parentFrameId": ucPage})
+			if c.heldFrame["IF"] == nil {
+				t.Fatal("no pending private origin observation")
+			}
+			params := map[string]any{"frame": ucFrame("IF", ucPage, "about:srcdoc", ucSevenOrig, "")}
+			if method == "Runtime.executionContextCreated" {
+				params = map[string]any{"context": map[string]any{"id": 77, "origin": ucSevenOrig, "auxData": map[string]any{"frameId": "IF", "isDefault": true}}}
+			}
+			if out := c.feed(ucEvent(ucClient, method, params)); len(out) != 0 || !c.g.targets["IF"].protected {
+				t.Fatal("positive child report on refused creator was forwarded or ignored")
+			}
+			c.releaseFrame("IF", ucFrame("IF", ucPage, "about:srcdoc", "null", ""))
+			if !c.g.protectedIframeIDLocked("IF") {
+				t.Fatal("overtaken read cleared positive child evidence")
+			}
+		})
+	}
+	t.Run("origin-only-tree-placeholder", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		child := ucNode(ucFrame("IF", ucPage, "about:srcdoc", ucSevenOrig, "private-name"), ucNode(ucFrame("IN", "IF", ucOrdinary, ucOrigin, "private-descendant")))
+		child["resources"] = []any{map[string]any{"url": ucSeven + "/resource"}}
+		child["extra"] = map[string]any{"private": "value"}
+		tree := ucNode(ucFrame(ucPage, "", ucOrdinary, ucOrigin, "shown"), child)
+		out := c.treeReply(ucClient, tree)
+		var result struct {
+			Result struct {
+				Tree struct {
+					Kids []json.RawMessage `json:"childFrames"`
+				} `json:"frameTree"`
+			} `json:"result"`
+		}
+		if json.Unmarshal([]byte(out), &result) != nil || len(result.Result.Tree.Kids) != 1 || string(result.Result.Tree.Kids[0]) != string(encode(map[string]any{"frame": map[string]any{"securityOrigin": ucSevenOrig}})) {
+			t.Fatalf("non-minimal placeholder: %s", out)
+		}
+		c.refused(ucClient, "Page.getFrameTree", refusedTarget)
+	})
 	t.Run("protected-frame-text", func(t *testing.T) {
 		c := ucNew(t)
 		c.page(ucOrdinary)
@@ -1124,8 +1236,12 @@ func TestUnclassifiedOrdinary(t *testing.T) {
 		c.page(ucOrdinary)
 		tree := ucNode(ucFrame(ucPage, "", ucOrdinary, ucOrigin, "page"), ucNode(ucFrame("SEV", ucPage, ucSeven, ucSevenOrig, "seven"), ucNode(ucFrame("B", "SEV", "about:blank", "null", ucMarker))))
 		out := c.treeReply(ucClient, tree)
-		if !strings.Contains(out, `"domainAndRegistry":"`+ucMarker+`"`) {
-			t.Fatalf("a blank child of a protected frame lost its text: %s", out)
+		if strings.Contains(out, ucMarker) || c.g.stickyFrameLocked("B") {
+			t.Fatal("protected subtree exposed descendants or ordinary descendant was marked")
+		}
+		raw := ucReply(2, ucClient, map[string]any{"frameTree": ucNode(ucFrame(ucPage, "", ucOrdinary, ucOrigin, ""), ucNode(ucFrame("B", "SEV", "about:blank", "null", ucMarker)))})
+		if !strings.Contains(string(c.g.scrub(raw)), ucMarker) {
+			t.Fatal("opaque child's own carrier wrongly inherited its parent's verdict")
 		}
 	})
 	t.Run("blank-child-unknown-parent-event", func(t *testing.T) {
