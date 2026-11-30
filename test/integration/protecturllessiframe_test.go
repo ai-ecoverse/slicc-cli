@@ -171,7 +171,13 @@ func TestCDPAnswersLookupsOfAURLLessIframeOnceItsHoldSettles(t *testing.T) {
 	if !listed["F-plain"] {
 		t.Errorf("the ordinary iframe is missing from the listing: %s", raw)
 	}
-	for _, id := range frames[1:] {
+	for id, path := range map[string]string{"F-in-seven": "/inner-seven", "F-in-vault": "/inner-vault"} {
+		r := result.Rows[id]
+		if !listed[id] || !r.Info.OK || r.Info.URL != env.allowed+path || !r.Attach.OK {
+			t.Errorf("ordinary iframe %s: %+v listed=%t", id, r, listed[id])
+		}
+	}
+	for _, id := range frames[1:3] {
 		row := result.Rows[id]
 		if row.Info.OK || row.Info.Error.Code != -32602 || row.Info.Error.Message != "No target with given id found" {
 			t.Errorf("Target.getTargetInfo on %s: %+v", id, row.Info)
@@ -187,7 +193,7 @@ func TestCDPAnswersLookupsOfAURLLessIframeOnceItsHoldSettles(t *testing.T) {
 			if !announced && (e.TargetID == id || e.Child == "S-"+id || e.SessionID == "S-"+id) {
 				t.Errorf("%s reached the client: %+v", id, e)
 			}
-			if strings.Contains(e.URL, "/embed") || strings.Contains(e.URL, "/inner-") {
+			if strings.Contains(e.URL, "/embed") {
 				t.Errorf("a protected iframe's URL reached the client: %+v", e)
 			}
 		}

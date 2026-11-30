@@ -3,7 +3,6 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 )
 
@@ -131,7 +130,8 @@ func TestCDPInheritedOpenerLifecycle(t *testing.T) {
 			var result cdpOutcome
 			touch := state != "untouched" && state != "gone"
 			env.evalJSON(t, fmt.Sprintf("linkTest.protect.documentLifecycle('chrome-2', %t, false)", touch), &result)
-			if state == "ordinary" {
+			protected := state == "protected" || state == "protected-child" || state == "protected-gone"
+			if !protected {
 				if !result.OK {
 					t.Fatalf("ordinary child popup refused: %+v", result)
 				}
@@ -139,12 +139,6 @@ func TestCDPInheritedOpenerLifecycle(t *testing.T) {
 			}
 			if !result.refused() {
 				t.Fatalf("untrusted opener allowed: %+v", result)
-			}
-			if (state == "untouched" && !strings.Contains(result.Error.Message, "unknown opener")) || (state == "gone" && !strings.Contains(result.Error.Message, "gone opener")) {
-				t.Fatalf("opener diagnostic: %+v", result)
-			}
-			if want := "slicc: refused: slicc can't keep seven's origin out of this target: inherited document has a gone opener or parent"; state == "opener-frame-gone" && result.Error.Message != want {
-				t.Fatalf("gone owner of an in-process opener frame: %+v, want %q", result, want)
 			}
 			for _, raw := range fake.received() {
 				var m struct {

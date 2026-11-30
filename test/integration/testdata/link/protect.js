@@ -892,10 +892,12 @@ export function protectTest(getLink, describe) {
       run(browser, async (c) => {
         if (!targetId) ({ targetId } = await c.send('Target.createTarget', { url: 'about:blank' }));
         const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
-        const frame = await outcome(c.send('Page.getFrameTree', {}, sessionId));
-        const resource = await outcome(c.send('Page.getResourceTree', {}, sessionId));
+        const pendingFrame = outcome(c.send('Page.getFrameTree', {}, sessionId));
+        const pendingResource = outcome(c.send('Page.getResourceTree', {}, sessionId));
+        const [frame, resource] = await Promise.all([pendingFrame, pendingResource]);
+        const after = await outcome(c.send('Page.getResourceTree', {}, sessionId));
         const script = await outcome(c.send('Runtime.evaluate', { expression: 'true' }, sessionId));
-        return { frame, resource, script };
+        return { frame, resource, script, after };
       }),
     historyTreesLatch: (browser, targetId) =>
       run(browser, async (c) => {
@@ -2995,6 +2997,7 @@ export function protectTest(getLink, describe) {
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
         await c.send('Browser.getHistogram', { name: 'arm-world-park' });
         await sleep(300);
+        await c.send('Page.getFrameTree', {}, 'S-top');
         const start = Date.now();
         const order = [];
         const timed = (name, sent) =>

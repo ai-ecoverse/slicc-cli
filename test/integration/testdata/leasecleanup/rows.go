@@ -22,7 +22,7 @@ type cleanupPlan struct {
 	landing, fail, close                          string
 	pause, enter, frameRead, closeGate, writeDone chan struct{}
 	pipe                                          net.Conn
-	child, opaque                                 bool
+	child, opaque, invalidateErrorRead            bool
 }
 
 type cleanupChrome struct {
@@ -144,6 +144,9 @@ func (f *cleanupChrome) Write(ctx context.Context, kind websocket.MessageType, d
 			return nil
 		}
 		if current == cleanupError {
+			if p.invalidateErrorRead {
+				f.event("Runtime.executionContextsCleared", "S1", map[string]any{})
+			}
 			f.answer(m.ID, map[string]any{"frameTree": map[string]any{"frame": map[string]any{"id": "T1", "url": cleanupError, "loaderId": "error-loader", "unreachableUrl": cleanupForeign}}})
 			return nil
 		}
@@ -693,6 +696,35 @@ func TestLeaseCleanupRows(t *testing.T) {
 		}
 	})
 
+	t.Run("R24ErrorFrameReadOverlapsContextClear", func(t *testing.T) {
+		t.Parallel()
+		f := newCleanupFixture(t)
+		f.prime(t)
+		f.set(cleanupPlan{invalidateErrorRead: true})
+		f.f.fakeChrome.mu.Lock()
+		f.f.navigate(cleanupError)
+		f.f.fakeChrome.mu.Unlock()
+		cleanupPhase(t)
+		st, err := f.b.bs.stamp(t.Context(), f.a.tab)
+		bad, prompt := st.refusedNavigation(stamp{}, false, err)
+		if err != denied || !bad || prompt || st.f != (frame{}) || !st.failedRoot {
+			t.Fatalf("overlapped read must provide only deferred failure evidence: %+v, %v", st, err)
+		}
+		f.set(cleanupPlan{child: true})
+		f.sendEvent(t, "Page.frameNavigated", "S1", map[string]any{"frame": map[string]any{"id": "T1", "url": cleanupError, "unreachableUrl": cleanupForeign}})
+		st, err = f.b.bs.stamp(t.Context(), f.a.tab)
+		bad, prompt = st.refusedNavigation(stamp{}, false, err)
+		if err != denied || !bad || prompt {
+			t.Fatal("current root error event was lost when the tree read was refused")
+		}
+		f.sendEvent(t, "Page.frameNavigated", "S1", map[string]any{"frame": map[string]any{"id": "T1", "url": cleanupAllowed}})
+		st, err = f.b.bs.stamp(t.Context(), f.a.tab)
+		bad, _ = st.refusedNavigation(stamp{}, false, err)
+		if bad {
+			t.Fatal("stale error evidence survived a root successor")
+		}
+		f.recorded(t, nil, true)
+	})
 	t.Run("R18SameURLNewOpaqueDocument", func(t *testing.T) {
 		t.Parallel()
 		f := newCleanupFixture(t)

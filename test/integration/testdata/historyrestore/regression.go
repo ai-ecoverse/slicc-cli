@@ -667,6 +667,21 @@ func TestHistoryRestoreLockedNeverRestores(t *testing.T) {
 	}
 }
 
+func TestHistoryRestoreFirstProtectedCutsEligibleChild(t *testing.T) {
+	c := hrCleanTab(t)
+	c.kidAnnounced("OLD", "other", "https://other.test/child", true)
+	c.kidAttached("OLD")
+	if !c.attachedForwarded("OLD") {
+		t.Fatal("ordinary control not admitted")
+	}
+	c.hold = true
+	c.guardOut = nil
+	c.guardRestore(hrSeven)
+	if !c.detachSent("OLD") || c.kidState("OLD") != "refused/ev-dropped" {
+		t.Fatalf("eligible child outlived first protected commit: %s", c.kidState("OLD"))
+	}
+}
+
 func TestHistoryRestoreIdentityChangeHides(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
@@ -1823,24 +1838,34 @@ func TestHistoryRestoreUnresolvedOrdinaryProtectedURLChildHides(t *testing.T) {
 }
 
 func TestHistoryRestoreUnresolvedOrdinaryEmptyURLHolds(t *testing.T) {
-	c := hrUnresolvedTwoPages(t, false, true, false, true, true)
-	c.g.navTargets["PAGE-B"].historyLocked = false
-	c.hold = true
-	info := map[string]any{"targetId": "ORPHAN", "type": "iframe", "url": "", "title": "", "browserContextId": "OTHER", "attached": true}
-	c.kids["ORPHAN"] = info
-	c.feed(hrEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
-	c.client = nil
-	c.feed(hrEvent("", "Target.attachedToTarget", map[string]any{"sessionId": "S-ORPHAN", "waitingForDebugger": false, "targetInfo": info}))
-	info["parentFrameId"] = "PAGE-B"
-	info["parentId"] = "PAGE-B"
-	info["openerId"] = "PAGE-B"
-	c.feed(hrEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
-	h := c.g.held["S-ORPHAN"]
-	if h == nil || h.historyUnresolved || h.historyParent != "" {
-		t.Fatalf("want empty-URL hold after ordinary resolve: %+v", h)
-	}
-	if c.attachedForwarded("ORPHAN") {
-		t.Fatalf("empty-URL child delivered: %q", c.client)
+	for _, typ := range []string{"iframe", "worker"} {
+		t.Run(typ, func(t *testing.T) {
+			c := hrUnresolvedTwoPages(t, false, true, false, true, true)
+			c.g.navTargets["PAGE-B"].historyLocked = false
+			c.hold = true
+			info := map[string]any{"targetId": "ORPHAN", "type": typ, "url": "", "title": "", "browserContextId": "OTHER", "attached": true}
+			c.kids["ORPHAN"] = info
+			c.feed(hrEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
+			c.client = nil
+			c.feed(hrEvent("", "Target.attachedToTarget", map[string]any{"sessionId": "S-ORPHAN", "waitingForDebugger": false, "targetInfo": info}))
+			if typ == "worker" {
+				if c.g.held["S-ORPHAN"] == nil || !c.g.held["S-ORPHAN"].historyUnresolved {
+					t.Fatal("worker did not enter the unresolved history hold")
+				}
+				info["openerFrameId"] = "UNKNOWN-CREATOR"
+			}
+			info["parentFrameId"] = "PAGE-B"
+			info["parentId"] = "PAGE-B"
+			info["openerId"] = "PAGE-B"
+			c.feed(hrEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
+			h := c.g.held["S-ORPHAN"]
+			if h == nil || h.historyUnresolved || h.historyParent != "" {
+				t.Fatalf("want empty-URL hold after ordinary resolve: %+v", h)
+			}
+			if c.attachedForwarded("ORPHAN") {
+				t.Fatalf("empty-URL child delivered: %q", c.client)
+			}
+		})
 	}
 }
 
