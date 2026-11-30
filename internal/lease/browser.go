@@ -26,6 +26,7 @@ type tab struct {
 	generation             uint64
 	changed                chan struct{}
 	lost, cut, closing     bool
+	rootLoadFailed         bool
 }
 
 func openBrowser(ctx context.Context, endpoint string, o *protect.Origins) (*browserSession, error) {
@@ -72,10 +73,14 @@ func (bs *browserSession) observe(e cdp.Event) {
 	case "Runtime.executionContextsCleared":
 		t.unique = ""
 	case "Page.frameNavigated":
-		var p struct{ Frame struct{ ID string } }
+		var p struct{ Frame frame }
 		if json.Unmarshal(e.Params, &p) != nil || p.Frame.ID != t.target {
 			return
 		}
+		if p.Frame.ParentID != "" {
+			return
+		}
+		t.rootLoadFailed = p.Frame.UnreachableURL != ""
 	case "Page.navigatedWithinDocument", "Page.frameStartedNavigating", "Page.frameDetached":
 		var p struct {
 			ID string `json:"frameId"`
@@ -191,8 +196,9 @@ func (bs *browserSession) closeTabLocked(t *tab, cut bool) {
 }
 
 type stamp struct {
-	f   frame
-	gen uint64
+	f          frame
+	gen        uint64
+	failedRoot bool
 }
 
 func (bs *browserSession) stamp(ctx context.Context, t *tab) (stamp, error) {
@@ -203,9 +209,13 @@ func (bs *browserSession) stamp(ctx context.Context, t *tab) (stamp, error) {
 	bs.mu.Lock()
 	defer bs.mu.Unlock()
 	if g != t.generation {
-		return stamp{}, denied
+		return stamp{failedRoot: f.UnreachableURL != "" || t.rootLoadFailed}, denied
 	}
-	return stamp{f, g}, e
+	if e != nil {
+		return stamp{f: f, gen: g, failedRoot: t.rootLoadFailed}, e
+	}
+	t.rootLoadFailed = false
+	return stamp{f: f, gen: g}, nil
 }
 func (st stamp) allowed(c claims, o *protect.Origins) bool {
 	u, ok := safeURL(st.f.URL, o)
@@ -213,7 +223,7 @@ func (st stamp) allowed(c claims, o *protect.Origins) bool {
 }
 
 func (st stamp) refusedNavigation(previous stamp, allowed bool, readErr error) (bad, prompt bool) {
-	if st.f.UnreachableURL != "" {
+	if st.failedRoot || st.f.UnreachableURL != "" {
 		return true, false
 	}
 	if readErr != nil || allowed || st.f.URL == "about:blank" {

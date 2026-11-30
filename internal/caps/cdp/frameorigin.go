@@ -52,7 +52,16 @@ func (g *guard) ownFrameOriginProtected(raw string) bool {
 
 func (g *guard) observeOwnFrameLocked(owner, id, url, origin, failed string) [][]byte {
 	g.rememberFrameOriginLocked(owner, id, url, origin)
-	return g.noteChildFrameLocked(id, g.frameEvidenceURL(url, origin, failed))
+	send := g.noteChildFrameLocked(id, g.frameEvidenceURL(url, origin, failed))
+	if chromeErrorDocument(url) && g.o.Loaded(failed) && !g.o.Loaded(origin) && g.childFrames[id] == failed {
+		if g.failedFrameURLs == nil {
+			g.failedFrameURLs = map[string]bool{}
+		}
+		g.failedFrameURLs[id] = true
+	} else if url != "" || g.ownFrameOriginProtected(origin) {
+		delete(g.failedFrameURLs, id)
+	}
+	return send
 }
 
 func (g *guard) localFrameProtectsPageLocked(owner string) bool {

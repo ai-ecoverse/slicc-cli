@@ -512,8 +512,23 @@ func (g *guard) initialFreshHistoryLocked(nt *navTarget, fresh message, chromeEr
 	case historyProtected:
 		nt.historyLocked = true
 	case historyUnknown:
-		if !nt.historyLocked && !nt.blankAnnounced {
-			return g.deferInitialLocked(nt)
+		if !nt.historyLocked {
+			if !nt.blankAnnounced {
+				return g.deferInitialLocked(nt)
+			}
+			return [][]byte{g.callbackLocked(nt.session, "Page.getNavigationHistory", nil, func(last message) [][]byte {
+				if g.navTargets[nt.target] == nt && !nt.failed {
+					g.rememberHistoryRefusals(nt, last)
+					if g.historyStatus(last) == historyProtected {
+						nt.historyLocked = true
+					}
+					if chromeErrFresh && nt.historyLocked {
+						g.noteSetupProtectedLocked(nt)
+					}
+					nt.settle(false)
+				}
+				return nil
+			})}
 		}
 	}
 	if chromeErrFresh && nt.historyLocked {
