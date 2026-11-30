@@ -73,10 +73,11 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		verdict.send = append(verdict.send, g.recheckDebuggersLocked()...)
 		recheck := m.ID != nil
 		switch m.Method {
-		case "Target.targetCreated", "Target.targetInfoChanged", "Target.targetDestroyed", "Target.attachedToTarget", "Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared", "Page.frameAttached", "Page.frameDetached", "Page.frameNavigated":
+		case "Target.targetCreated", "Target.targetInfoChanged", "Target.targetDestroyed", "Target.attachedToTarget", "Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared", "Page.frameAttached", "Page.frameDetached", "Page.frameNavigated", "Page.documentOpened":
 			recheck = true
 		}
 		if recheck {
+			g.noteMixedPaintLocked()
 			verdict.send = append(verdict.send, g.probeFrameParentsLocked()...)
 			verdict.send = append(verdict.send, g.probeIframeOwnersLocked()...)
 			verdict.send = append(verdict.send, g.cutFrameCastsLocked()...)
@@ -575,7 +576,7 @@ var eventHandlers = map[string]eventHandler{
 	"Target.receivedMessageFromTarget":           (*guard).innerMessageEvent,
 	"Page.frameNavigated":                        (*guard).frameNavigatedEvent,
 	"Page.frameStartedNavigating":                (*guard).frameStartedNavigatingEvent,
-	"Page.documentOpened":                        (*guard).documentOpenedEvent,
+	"Page.documentOpened":                        forwardEvent,
 	"Page.screencastFrame":                       (*guard).screencastFrameEvent,
 	"Runtime.executionContextCreated":            (*guard).contextCreatedEvent,
 	"Runtime.executionContextDestroyed":          (*guard).contextGoneEvent,
@@ -652,42 +653,6 @@ func (g *guard) targetEvent(m *message, data []byte) browserVerdict {
 		changed := obj != nil && (g.targetProtectedLocked(info.TargetID) || g.infoVerdictLocked(info).protected || blanked)
 		return keep, changed, send
 	})
-}
-
-func (g *guard) observeWorkerOriginLocked(m *message) [][]byte {
-	if m.Method != "Runtime.executionContextCreated" {
-		return nil
-	}
-	t := g.sessionTargetLocked(m.SessionID)
-	if nt := g.navSessions[m.SessionID]; nt != nil {
-		t = g.targets[nt.target]
-	}
-	if t == nil || t.gone || !workerTypes[t.typ] {
-		return nil
-	}
-	var p struct {
-		Context execContext `json:"context"`
-	}
-	if json.Unmarshal(m.Params, &p) != nil || !defaultContextOf(p.Context, t) {
-		return nil
-	}
-	if contextOriginProtected(g.o, p.Context.Origin) {
-		t.workerOwnProtected = true
-		t.workerOrdinary = false
-		return g.markLocked(t)
-	}
-	if nt := g.navSessions[m.SessionID]; nt != nil {
-		if nt != g.navTargets[t.id] || nt.failed {
-			return nil
-		}
-	} else if g.sessionRefusedLocked(m.SessionID) {
-		return nil
-	}
-	t.workerOrdinary = g.ordinaryOwnOrigin(p.Context.Origin)
-	if g.verifiedOwnOrdinaryLocked(t) {
-		t.protected = false
-	}
-	return nil
 }
 
 func (g *guard) protectedWorkerLocked(info targetInfo) bool {
@@ -1011,9 +976,6 @@ func (g *guard) frameNavigatedEvent(m *message, data []byte) browserVerdict {
 	settleSend := g.takeContextSettleSendLocked()
 	if t == nil || (p.Frame.ParentID != "" && t.typ != "iframe") || p.Frame.ID != t.id {
 		return browserVerdict{forward: data, send: append(cut, settleSend...), page: settle}
-	}
-	if t.typ != "iframe" && (g.o.Loaded(p.Frame.SecurityOrigin) || g.o.Loaded(p.Frame.URL)) {
-		return browserVerdict{send: append(g.markLocked(t), settleSend...), page: settle}
 	}
 	send := append(cut, settleSend...)
 	send = append(send, g.failedLoadFrameNavigatedLocked(t, m, p.Type, p.Frame.URL, p.Frame.UnreachableURL)...)

@@ -196,6 +196,7 @@ func (g *guard) navAttachedLocked(nt *navTarget, m message) [][]byte {
 		nt.settle(true)
 		return nil
 	}
+	g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[nt.target])...)
 	nt.session = res.SessionID
 	g.movedLocked(nt, time.Now())
 	g.navSessions[res.SessionID] = nt
@@ -286,7 +287,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 	before := nt.commits
 	nt.commitLocked(m)
 	if nt.commits != before {
-		send = append(send, g.recordCommittedOriginLocked(nt, m)...)
+		g.recordCommittedOriginLocked(nt, m)
 	}
 	send = append(send, g.contextMarkNavLocked(nt, m)...)
 	g.noteDocIdentityNavEventLocked(nt, m)
@@ -302,7 +303,6 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 		nt.failCommit = nt.commits
 	}
 	send = append(send, g.docConfirmObserveAfterCommitLocked(nt, before)...)
-	send = append(send, g.judgeBlankCommitLocked(nt, m, before)...)
 	send = append(send, g.commitFramesLocked(nt, m)...)
 	if g.o.Loaded(nt.errorURL) && !slices.Contains(nt.failedURLs, nt.errorURL) {
 		nt.failedURLs = append(nt.failedURLs, nt.errorURL)
@@ -349,6 +349,7 @@ func (g *guard) navDetachedLocked(sessionID string) {
 	if !ok {
 		return
 	}
+	g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[nt.target])...)
 	delete(g.navSessions, sessionID)
 	if !nt.done {
 		g.logf("cdp: lost the session guarding a target's navigations before it was ready")
@@ -376,6 +377,7 @@ func (g *guard) navForgetLocked(targetID string) {
 	if !ok {
 		return
 	}
+	g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[targetID])...)
 	g.forgetClientTargetLocked(targetID)
 	delete(g.navTargets, targetID)
 	delete(g.keptURLLatch, targetID)
@@ -392,26 +394,6 @@ func (g *guard) navForgetLocked(targetID string) {
 
 func (g *guard) frameProtected(url, origin, unreachable string) bool {
 	return g.o.Loaded(url) || g.o.Loaded(origin) || g.o.Loaded(unreachable)
-}
-
-func (g *guard) judgeBlankCommitLocked(nt *navTarget, m *message, before int) [][]byte {
-	if nt == nil || !nt.blankAnnounced || nt.commits == before || m.Method != "Page.frameNavigated" || nt.session == "" || m.SessionID != nt.session {
-		return nil
-	}
-	var p navCommitParams
-	if json.Unmarshal(m.Params, &p) != nil || p.Frame.ID != nt.target || p.Frame.ParentID != "" {
-		return nil
-	}
-	if chromeErrorDocument(p.Frame.URL) {
-		return nil
-	}
-	if g.o.Loaded(p.Frame.URL) || g.o.Loaded(p.Frame.SecurityOrigin) {
-		if t := g.targets[nt.target]; t != nil {
-			return g.markLocked(t)
-		}
-		return nil
-	}
-	return nil
 }
 
 func (g *guard) navWaitLocked(sessionID string) <-chan struct{} {

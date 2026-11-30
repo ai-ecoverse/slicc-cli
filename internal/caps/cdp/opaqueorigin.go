@@ -53,31 +53,30 @@ func (g *guard) verifiedOwnOrdinaryLocked(t *target) bool {
 		return false
 	}
 	if workerTypes[t.typ] {
-		return t.workerOrdinary && !t.workerOwnProtected
+		return g.currentWorkerWitnessLocked(t) && !t.workerOwnProtected
 	}
 	nt := g.navTargets[t.id]
 	return t.ordinaryDocument.current(nt) && (!t.protected || !t.ownMarked) && !g.o.Loaded(nt.errorURL)
 }
 
-func (g *guard) recordCommittedOriginLocked(nt *navTarget, m *message) [][]byte {
+func (g *guard) recordCommittedOriginLocked(nt *navTarget, m *message) {
 	t := g.targets[nt.target]
 	if t == nil || t.gone {
-		return nil
+		return
 	}
 	var p struct {
 		Frame ownOriginReport `json:"frame"`
 	}
 	if json.Unmarshal(m.Params, &p) != nil || p.Frame.ID != t.id {
-		return nil
+		return
 	}
 	g.observeOwnOrigin(t, nt, p.Frame)
-	if !nt.blankAnnounced && (t.typ == "page" || t.typ == "webview") && !chromeErrorDocument(p.Frame.URL) && p.Frame.Origin != nil && g.o.Loaded(*p.Frame.Origin) {
-		return g.markLocked(t)
+	if t.ordinaryDocument.current(nt) {
+		nt.awaitingFrame = false
 	}
 	if t.ordinaryDocument.current(nt) && nt.confirm != nil && nt.confirm.observeLate {
 		nt.confirm.observeLate = false
 	}
-	return nil
 }
 
 func (g *guard) recordConfirmedOriginLocked(t *target, nt *navTarget, f confirmFrame, raw json.RawMessage) {
