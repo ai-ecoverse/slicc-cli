@@ -114,7 +114,10 @@ func (g *guard) observeExpiredConfirmLocked(nt, check *navTarget, revision int, 
 	if t == nil || t.gone || frame.ID != nt.target || frame.ParentID != "" || frame.URL == "" {
 		return nil
 	}
-	check.observeLate = false
+	knownDestination := frame.UnreachableURL != "" && !protect.Inheriting(frame.UnreachableURL)
+	if !chromeErrorDocument(frame.URL) && !protect.Inheriting(frame.URL) || knownDestination || g.ordinaryOwnOrigin(frame.SecurityOrigin) {
+		check.observeLate = false
+	}
 	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
 	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {
 		return g.markLocked(t)
@@ -177,6 +180,9 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 
 func (g *guard) confirmUnclassifiedLocked(nt *navTarget, t *target) bool {
 	if nt == nil || t == nil || t.gone || t.protected || nt.historyLocked || g.o.Loaded(nt.errorURL) || g.o.Loaded(t.url) || g.o.Loaded(nt.documentURL) || g.o.Loaded(nt.navigationURL) || contextOriginProtected(g.o, nt.defaultOrigin) || g.errorProofOfLocked(t.id) == errorProofProtected {
+		return false
+	}
+	if chromeErrorDocument(nt.documentURL) && g.o.Loaded(nt.securityOrigin) {
 		return false
 	}
 	if g.unclassifiedTargetLocked(t) || t.opaqueDocument.current(nt) {
