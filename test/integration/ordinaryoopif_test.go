@@ -21,9 +21,13 @@ func ordinaryOOPIFFixture(t *testing.T) *httptest.Server {
 		frame := "http://frame.other.test:" + port + "/inner?in=" + r.URL.Path[1:]
 		w.Header().Set("Content-Type", "text/html")
 		switch r.URL.Path {
-		case "/seven-framed":
-			_, _ = fmt.Fprintf(w, `<!doctype html><body><script type="module" src="/page.js"></script><iframe src="%s"></iframe>`, frame)
-		case "/vault-framed", "/framed":
+		case "/seven-framed", "/vault-framed":
+			_, _ = fmt.Fprint(w, `<!doctype html><body>`)
+			if r.URL.Path == "/seven-framed" {
+				_, _ = fmt.Fprint(w, `<script type="module" src="/page.js"></script>`)
+			}
+			_, _ = fmt.Fprintf(w, `<iframe src="%s"></iframe><iframe src="http://child.protected.test:%s/inner"></iframe>`, frame, port)
+		case "/framed":
 			_, _ = fmt.Fprintf(w, `<!doctype html><body><iframe src="%s"></iframe>`, frame)
 		case "/inner":
 			_, _ = fmt.Fprint(w, `<!doctype html><body><p id="inner">inner</p>`)
@@ -95,9 +99,11 @@ func TestCDPOrdinaryCrossSiteIframeReachesAStockClient(t *testing.T) {
 	b := launchBrowserOn(t, 0, "--site-per-process", "--unsafely-treat-insecure-origin-as-secure="+seven, "--host-resolver-rules=MAP *.test 127.0.0.1")
 	b.openTarget(t, vault+"/vault-framed")
 	host := b.openPage(t, seven+"/seven-framed")
-	protectedFrames := rawIframeTargets(t, b, frameHost)
+	ordinaryFrames := rawIframeTargets(t, b, frameHost)
+	childOrigin := "http://child.protected.test:" + port
+	protectedFrames := rawIframeTargets(t, b, childOrigin)
 	env := &linkEnv{t: t, b: b, origin: seven, p: host}
-	env.a = startAttach(t, "--cdp", b.endpoint, "--origin", seven, "--origin", vault, "--name", "ordinary-oopif-node")
+	env.a = startAttach(t, "--cdp", b.endpoint, "--origin", seven, "--origin", vault, "--origin", childOrigin, "--name", "ordinary-oopif-node")
 	env.waitUp("")
 	var hello struct {
 		Browsers []helloBrowser `json:"browsers"`
@@ -152,32 +158,51 @@ func TestCDPOrdinaryCrossSiteIframeReachesAStockClient(t *testing.T) {
 			}
 		})
 	}
-	t.Run("protected", func(t *testing.T) {
-		var raw json.RawMessage
-		env.p.evalWithin("linkTest.protectedOOPIF("+jsArgs(map[string]any{"browser": browser, "frames": protectedFrames})+")", &raw, 60*time.Second)
-		var row struct {
-			Rows map[string]struct {
-				Listed bool `json:"listed"`
-				Info   struct {
-					OK bool `json:"ok"`
-				} `json:"info"`
-				Attach struct {
-					OK    bool   `json:"ok"`
-					Error string `json:"error"`
-				} `json:"attach"`
-			} `json:"rows"`
-			Seen []string `json:"seen"`
+	t.Run("protected-embedders", func(t *testing.T) {
+		rows := guardedTargetAccess(t, env, browser, append(append([]string{}, ordinaryFrames...), protectedFrames...))
+		for _, id := range ordinaryFrames {
+			rows.requireOrdinary(t, id)
 		}
-		if err := json.Unmarshal(raw, &row); err != nil {
-			t.Fatal(err)
-		}
-		if len(row.Rows) != len(protectedFrames) || len(row.Seen) != 0 {
-			t.Fatalf("a cross-site iframe in seven or the vault reached the client: %s", raw)
-		}
-		for id, r := range row.Rows {
-			if r.Listed || r.Info.OK || r.Attach.OK || !strings.Contains(r.Attach.Error, "slicc: refused") {
-				t.Fatalf("cross-site iframe %s in seven or the vault was reachable: %s", id, raw)
+		for _, id := range protectedFrames {
+			r := rows[id]
+			if r.Listed || r.Info.OK || r.Attach.OK || !strings.Contains(r.Attach.Error, "slicc: refused") || r.Seen {
+				t.Fatalf("own-protected iframe %s was not hidden and refused: %+v", id, r)
 			}
 		}
 	})
+}
+
+type guardedAccessRow struct {
+	Listed bool
+	Info   struct {
+		OK       bool
+		TargetID string
+	}
+	Attach struct {
+		OK               bool
+		SessionID, Error string
+	}
+	Seen bool
+}
+
+type guardedAccessRows map[string]guardedAccessRow
+
+func guardedTargetAccess(t *testing.T, env *linkEnv, browser string, ids []string) guardedAccessRows {
+	t.Helper()
+	var probe struct{ Rows guardedAccessRows }
+	env.p.evalWithin("linkTest.protectedOOPIF("+jsArgs(map[string]any{"browser": browser, "frames": ids})+")", &probe, 60*time.Second)
+	for _, id := range ids {
+		if _, ok := probe.Rows[id]; !ok {
+			t.Fatalf("no guarded target result for %s", id)
+		}
+	}
+	return probe.Rows
+}
+
+func (rows guardedAccessRows) requireOrdinary(t *testing.T, id string) {
+	t.Helper()
+	r := rows[id]
+	if !r.Listed || !r.Info.OK || r.Info.TargetID != id || !r.Attach.OK || r.Attach.SessionID == "" {
+		t.Fatalf("ordinary target %s: %+v", id, r)
+	}
 }
