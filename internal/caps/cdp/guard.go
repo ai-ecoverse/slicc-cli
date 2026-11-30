@@ -36,6 +36,8 @@ const (
 
 var refusedParse = strings.TrimPrefix(protect.UnparseableRefusal(), "slicc: refused: ")
 
+const refusedDeep = "its parameters are nested too deeply to check"
+
 type callKey struct {
 	session string
 	id      int64
@@ -59,6 +61,8 @@ const (
 	kindStreams
 	kindPaint
 	kindScript
+	kindTrustTokens
+	kindAffectedURLs
 )
 
 type relayCall struct {
@@ -239,7 +243,6 @@ type guard struct {
 	handed                   map[requestKey]int
 	handedOrder              []handedPause
 	pauses                   int
-	pauseURLs                map[requestKey]string
 	pauseLinks               map[requestKey]requestKey
 	clientRequests           map[requestKey]*clientRequestState
 	clientCalls              map[callKey]clientMark
@@ -376,7 +379,6 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		heldExtras:               map[requestKey][]heldExtra{},
 		seen:                     map[requestKey]reqLevel{},
 		handed:                   map[requestKey]int{},
-		pauseURLs:                map[requestKey]string{},
 		pauseLinks:               map[requestKey]requestKey{},
 		clientRequests:           map[requestKey]*clientRequestState{},
 		clientCalls:              map[callKey]clientMark{},

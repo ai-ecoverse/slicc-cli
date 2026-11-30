@@ -307,6 +307,10 @@ func resultKind(method string) callKind {
 		return kindPaint
 	case "Page.addScriptToEvaluateOnNewDocument":
 		return kindScript
+	case "Storage.getTrustTokens":
+		return kindTrustTokens
+	case "Storage.getAffectedUrlsForThirdPartyCookieMetadata":
+		return kindAffectedURLs
 	}
 	return kindPlain
 }
@@ -493,7 +497,7 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.scan(c.params, c, exemptKeys[c.method], 0); reason != "" {
 		return reason
 	}
-	return ""
+	return storageDepthRule(c)
 }
 
 var destinationKeys = map[string]string{

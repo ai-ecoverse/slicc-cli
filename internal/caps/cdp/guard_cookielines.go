@@ -82,6 +82,90 @@ func cookieHost(d string) bool {
 	return true
 }
 
+func cookieLineAmbiguous(line string) bool {
+	_, ok := cookieLineDomains(line)
+	return !ok
+}
+
+func filterStrings(v any, drop func(string) bool) any {
+	list, ok := v.([]any)
+	if !ok {
+		return v
+	}
+	kept := make([]any, 0, len(list))
+	for _, item := range list {
+		if s, ok := item.(string); ok && drop(s) {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept
+}
+
+func (g *guard) filterTrustTokens(v any) any {
+	list, ok := v.([]any)
+	if !ok {
+		return v
+	}
+	kept := make([]any, 0, len(list))
+	for _, item := range list {
+		e, _ := item.(map[string]any)
+		if o, _ := e["issuerOrigin"].(string); g.o.Loaded(o) {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept
+}
+
+var storageDomains = []string{"Storage.", "IndexedDB.", "CacheStorage.", "DOMStorage.", "FileSystem."}
+
+var storageExempt = map[string]bool{
+	"Storage.getCookies":                                 true,
+	"Storage.setCookies":                                 true,
+	"Storage.clearCookies":                               true,
+	"Storage.getTrustTokens":                             true,
+	"Storage.getAffectedUrlsForThirdPartyCookieMetadata": true,
+	"Storage.getStorageKeyForFrame":                      true,
+}
+
+func storageMethod(method string) bool {
+	for _, d := range storageDomains {
+		if strings.HasPrefix(method, d) {
+			return !storageExempt[method]
+		}
+	}
+	return false
+}
+
+func tooDeep(v any, depth int) bool {
+	if depth > maxScanDepth {
+		return true
+	}
+	switch t := v.(type) {
+	case map[string]any:
+		for k, val := range t {
+			if !skipKeys[k] && tooDeep(val, depth+1) {
+				return true
+			}
+		}
+	case []any:
+		for _, val := range t {
+			if tooDeep(val, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func storageDepthRule(c *command) string {
+	if storageMethod(c.method) && tooDeep(c.params, 0) {
+		return refusedDeep
+	}
+	return ""
+}
+
 func (g *guard) sevenCookieLine(line string) bool {
 	domains, ok := cookieLineDomains(line)
 	if !ok {
@@ -99,7 +183,7 @@ func (g *guard) issueStringLocked(session, key, s string) bool {
 	k := strings.ToLower(key)
 	switch {
 	case k == "rawcookieline":
-		return g.sevenCookieLine(s)
+		return g.sevenCookieLine(s) || cookieLineAmbiguous(s)
 	case k == "domain":
 		return g.o.CookieDomain(s)
 	case k == "requestid":
