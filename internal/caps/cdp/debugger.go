@@ -110,7 +110,10 @@ func (g *guard) debuggerAdmissionLocked(c *command) string {
 	if t == nil || t.gone || !navTypes[t.typ] || g.targetLoadedLocked(t) {
 		return refusedTarget
 	}
-	if reason := g.frameContentCheckLocked(&command{method: "Page.getFrameTree", params: map[string]any{}}, t.id); reason != "" {
+	if g.framesProtectedLocked(t.id) {
+		return refusedTarget
+	}
+	if reason := g.extensionFrameContentLocked(&command{method: "Page.getFrameTree", params: map[string]any{}}, t.id); reason != "" {
 		return reason
 	}
 	if w := g.worlds[t.id]; w != nil && (w.full || len(w.contexts) != 0) {

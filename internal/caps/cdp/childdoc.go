@@ -3,11 +3,13 @@ package cdp
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
 type childDocStripState struct {
+	parentResult *parentDOMView
 	origins      *protect.Origins
 	session      string
 	markFrames   []string
@@ -16,6 +18,7 @@ type childDocStripState struct {
 }
 
 type childDocSnapshot struct {
+	parent  *parentDOMSnapshot
 	origins *protect.Origins
 	session string
 }
@@ -179,7 +182,11 @@ func (g *guard) peekChildDocReplyLocked(m *message) (method string, snap childDo
 	if method == "" || !childDocWalkCommands() || !childDocCommandWalkMethods[method] {
 		return "", snap, false
 	}
-	return method, g.snapshotChildDocLocked(m.SessionID), true
+	snap = g.snapshotChildDocLocked(m.SessionID)
+	if method == "DOM.getDocument" {
+		snap.parent = g.parentDOMSnapshotLocked(m.SessionID, *m.ID)
+	}
+	return method, snap, true
 }
 
 func applyChildDocOnSnapshot(data []byte, method string, snap childDocSnapshot, id *int64) (out []byte, drop bool, st *childDocStripState) {
@@ -248,9 +255,18 @@ func applyChildDocStrip(data []byte, method string, snap childDocSnapshot, id *i
 		}
 		return nil, true, nil
 	}
+	if id != nil && snap.parent != nil {
+		for key := range m {
+			if strings.EqualFold(key, "id") && key != "id" {
+				return refusal(*id, snap.session, refusedTarget), false, nil
+			}
+		}
+	}
 	st = newChildDocStripState(snap)
+	projected := projectParentDOM(m, snap, st)
 	changed, refuse := scrubChildDocumentsWalk(m, st)
 	if refuse {
+		st.parentResult = nil
 		st.hitProtected = true
 		if event {
 			return nil, true, st
@@ -260,10 +276,90 @@ func applyChildDocStrip(data []byte, method string, snap childDocSnapshot, id *i
 		}
 		return nil, true, st
 	}
-	if !changed {
+	if !changed && !projected {
 		return data, false, st
 	}
 	return encode(m), false, st
+}
+
+func projectParentDOM(m map[string]any, snap childDocSnapshot, st *childDocStripState) bool {
+	if snap.parent == nil {
+		return false
+	}
+	result, _ := m["result"].(map[string]any)
+	root, _ := result["root"].(map[string]any)
+	if !childDocMapIsDocumentNode(root) || !childDocReplyRootExempt(root, st) {
+		return false
+	}
+	view := &parentDOMView{call: snap.parent.call, nodes: map[int64]bool{}, children: map[string]bool{}}
+	st.parentResult = view
+	return view.projectNode(root, true, snap, st)
+}
+
+func (v *parentDOMView) projectNode(node map[string]any, parent bool, snap childDocSnapshot, st *childDocStripState) bool {
+	if node == nil {
+		return false
+	}
+	v.rememberParentNode(node, parent)
+	changed := false
+	for _, key := range childDocOwnKeys {
+		doc, ok := node[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := node["frameId"].(string)
+		if snap.parent.blocked[id] || protectedChildDOM(doc, st.origins) || id == "" && len(snap.parent.blocked) != 0 {
+			noteChildDocMark(st, node)
+			delete(node, key)
+			changed = true
+			continue
+		}
+		url, _ := doc["documentURL"].(string)
+		if snap.parent.mixed && protect.Inheriting(url) && !snap.parent.observed[id] {
+			delete(node, key)
+			changed = true
+			continue
+		}
+		v.children[id] = true
+		changed = v.projectNode(doc, false, snap, st) || changed
+	}
+	for _, key := range childDocNestKeys {
+		if key == "importedDocument" {
+			continue
+		}
+		if n, ok := node[key].(map[string]any); ok {
+			changed = v.projectNode(n, false, snap, st) || changed
+		}
+		nodes, _ := node[key].([]any)
+		for _, item := range nodes {
+			n, _ := item.(map[string]any)
+			changed = v.projectNode(n, parent && key != "distributedNodes", snap, st) || changed
+		}
+	}
+	return changed
+}
+
+func protectedChildDOM(doc map[string]any, o *protect.Origins) bool {
+	for _, key := range []string{"documentURL", "baseURL"} {
+		if url, _ := doc[key].(string); o.Loaded(url) && !o.ExtensionFrame(url) {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *parentDOMView) rememberParentNode(n map[string]any, parent bool) {
+	if !parent || len(v.nodes) >= maxWorlds {
+		return
+	}
+	name, _ := n["nodeName"].(string)
+	switch strings.ToUpper(name) {
+	case "", "IFRAME", "FRAME", "FENCEDFRAME", "OBJECT", "EMBED", "PORTAL":
+		return
+	}
+	if id, ok := childDocMessageID(n["nodeId"]); ok && id > 0 {
+		v.nodes[id] = true
+	}
 }
 
 func scrubChildDocumentsWalk(m map[string]any, st *childDocStripState) (changed, refuse bool) {

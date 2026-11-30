@@ -111,6 +111,8 @@ type navTarget struct {
 	confirming         bool
 	issuedSeq          int64
 	failedLoadGen      int
+	observeLate        bool
+	awaitingFrame      bool
 	revision           int
 	documentsOnly      bool
 	documentsAsked     bool
@@ -283,6 +285,9 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 	send := g.navWorldLocked(nt, m)
 	before := nt.commits
 	nt.commitLocked(m)
+	if nt.commits != before {
+		g.recordCommittedOriginLocked(nt, m)
+	}
 	send = append(send, g.contextMarkNavLocked(nt, m)...)
 	g.noteDocIdentityNavEventLocked(nt, m)
 	g.resetFailedLoadProofOnNavLocked(nt, m.Method)
