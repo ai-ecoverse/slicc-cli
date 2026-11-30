@@ -37,6 +37,39 @@ var (
 	publishedPath = map[string]string{}
 )
 
+type stageVerifier func(context.Context, string, string) error
+
+func pinnedStage(want string, next stageVerifier) stageVerifier {
+	return func(ctx context.Context, path, version string) error {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != want {
+			return errors.New("staged binary does not match the reviewed digest")
+		}
+		return next(ctx, path, version)
+	}
+}
+
+func checkStageOrder(t *testing.T) {
+	stage := filepath.Join(t.TempDir(), "stage")
+	data := []byte("inert fixture")
+	if err := os.WriteFile(stage, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	spy := func(context.Context, string, string) error { calls++; return nil }
+	if err := pinnedStage(strings.Repeat("0", 64), spy)(t.Context(), stage, ""); err == nil || calls != 0 {
+		t.Fatal("a mismatched digest reached the version verifier")
+	}
+	sum := sha256.Sum256(data)
+	if err := pinnedStage(hex.EncodeToString(sum[:]), spy)(t.Context(), stage, ""); err != nil || calls != 1 {
+		t.Fatal("a matching digest did not reach the version verifier")
+	}
+}
+
 func publishedSlicc(t *testing.T, version string) string {
 	t.Helper()
 	pin, ok := publishedSliccPins[version]
@@ -51,7 +84,9 @@ func publishedSlicc(t *testing.T, version string) string {
 	if path, ok := publishedPath[version]; ok {
 		return path
 	}
-	out, err := exec.Command("git", "ls-remote", "https://github.com/ai-ecoverse/slicc-cli.git", "refs/tags/"+pin.tag).Output()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "ls-remote", "https://github.com/ai-ecoverse/slicc-cli.git", "refs/tags/"+pin.tag).Output()
 	if err != nil || strings.Fields(string(out)) == nil || strings.Fields(string(out))[0] != pin.commit {
 		t.Fatalf("tag %s does not point at the reviewed commit %s: %q %v", pin.tag, pin.commit, out, err)
 	}
@@ -64,18 +99,9 @@ func publishedSlicc(t *testing.T, version string) string {
 	c.APIBase, c.WebBase = update.DefaultAPIBase, update.DefaultWebBase
 	base := update.DefaultWebBase + "/" + update.Repo + "/releases/download/" + pin.tag + "/"
 	rel := &update.Release{Version: version, AssetName: "slicc-linux-amd64", AssetURL: base + "slicc-linux-amd64", ChecksumsURL: base + update.ChecksumsName, BundleURL: base + update.BundleName}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancel()
+	c.Verify = pinnedStage(pin.sha256, c.Verify)
 	if err := c.Apply(ctx, rel, dest); err != nil {
 		t.Fatalf("published slicc %s: %v", pin.tag, err)
-	}
-	data, err := os.ReadFile(dest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(data)
-	if got := hex.EncodeToString(sum[:]); got != pin.sha256 {
-		t.Fatalf("published slicc %s hashes %s, the reviewed constant is %s", pin.tag, got, pin.sha256)
 	}
 	t.Logf("ci-proof artifact=slicc-%s source=published root=attestation sha256=%s head=%s platform=linux-amd64", pin.tag, pin.sha256, pin.commit)
 	publishedPath[version] = dest
@@ -227,6 +253,7 @@ func leaderRoot(t *testing.T) string {
 }
 
 func TestLeaseLeaderRows(t *testing.T) {
+	t.Run("ReviewedDigestBeforeVersion", checkStageOrder)
 	root := leaderRoot(t)
 	sourceSliccProof(t)
 	env := leaderRowEnv(t)

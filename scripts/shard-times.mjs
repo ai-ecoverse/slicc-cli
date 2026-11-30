@@ -11,11 +11,27 @@ const usage = 'usage: shard-times.mjs [--out <file>] (--run <CI run id> [--repo 
 export function parseLog(text) {
   const times = {};
   const ran = new Set();
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.replace(/^\S+Z /, '').match(/^--- (PASS|FAIL|SKIP): (Test\w+) \(([0-9.]+)s\)/);
+  const groups = new Map();
+  for (const raw of text.split(/\r?\n/)) {
+    const stamp = raw.match(/^(\S+Z) /);
+    const at = Date.parse(stamp?.[1]);
+    const line = raw.slice(stamp?.[0].length ?? 0);
+    const start = line.match(/^=== RUN\s+(Test\w+)\s*$/);
+    if (start) groups.set(start[1], { start: at, parallel: false });
+    const pause = line.match(/^=== PAUSE\s+(Test\w+)\//);
+    if (pause && groups.has(pause[1])) groups.get(pause[1]).parallel = true;
+    const m = line.match(/^\s*--- (PASS|FAIL|SKIP): (Test\w+)(\/\S+)? \(([0-9.]+)s\)/);
     if (!m) continue;
-    times[m[2]] = Math.max(times[m[2]] ?? 0, Number(m[3]));
-    if (m[1] !== 'SKIP') ran.add(m[2]);
+    const [, result, name, child, seconds] = m;
+    if (!child) {
+      times[name] = Math.max(times[name] ?? 0, Number(seconds));
+      if (result !== 'SKIP') ran.add(name);
+    }
+    const group = groups.get(name);
+    if (group?.parallel) {
+      if (!Number.isFinite(at - group.start)) throw new Error(`need timestamped logs to measure parallel subtests of ${name}`);
+      times[name] = Math.max(times[name] ?? 0, (at - group.start) / 1000);
+    }
   }
   return { times, ran };
 }
