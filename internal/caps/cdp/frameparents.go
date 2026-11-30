@@ -83,8 +83,23 @@ func (g *guard) rememberFrameLocked(owner, frame string) {
 	}
 }
 
+func (g *guard) noteObservedFrameLocked(m *message, owner string, f confirmFrame) [][]byte {
+	if f.ID == "" {
+		return nil
+	}
+	if f.ID == owner {
+		t := g.targets[owner]
+		iframe := t != nil && t.typ == "iframe"
+		clientCommit := g.navSessions[m.SessionID] == nil && m.Method == "Page.frameNavigated"
+		if !iframe && !clientCommit {
+			return nil
+		}
+	}
+	return g.noteChildFrameLocked(f.ID, g.frameEvidenceURL(f.URL, f.SecurityOrigin, f.UnreachableURL))
+}
+
 func (g *guard) frameEventLocked(m *message) [][]byte {
-	if m.Method != "Page.frameAttached" && m.Method != "Page.frameDetached" && m.Method != "Page.frameNavigated" {
+	if m.Method != "Page.frameAttached" && m.Method != "Page.frameDetached" && m.Method != "Page.frameNavigated" && m.Method != "Page.documentOpened" {
 		return nil
 	}
 	id := g.worldTargetLocked(m.SessionID)
@@ -95,20 +110,18 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		return nil
 	}
 	var p struct {
-		FrameID       string `json:"frameId"`
-		ParentFrameID string `json:"parentFrameId"`
-		Reason        string `json:"reason"`
-		Frame         struct {
-			ID       string `json:"id"`
-			ParentID string `json:"parentId"`
-			LoaderID string `json:"loaderId"`
-		} `json:"frame"`
+		FrameID       string       `json:"frameId"`
+		ParentFrameID string       `json:"parentFrameId"`
+		Reason        string       `json:"reason"`
+		Frame         confirmFrame `json:"frame"`
 	}
 	if json.Unmarshal(m.Params, &p) != nil {
 		return nil
 	}
 	var send [][]byte
 	switch m.Method {
+	case "Page.documentOpened":
+		send = g.noteObservedFrameLocked(m, id, p.Frame)
 	case "Page.frameAttached":
 		if p.FrameID == "" {
 			return nil
@@ -133,6 +146,7 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 			g.clearBlockedChildrenLocked(p.FrameID)
 		}
 	case "Page.frameNavigated":
+		send = g.noteObservedFrameLocked(m, id, p.Frame)
 		g.clearBlockedChildrenLocked(p.Frame.ID)
 		if p.Frame.ID != "" && p.Frame.ID != id && p.Frame.ParentID != "" {
 			g.rememberFrameLocked(id, p.Frame.ID)

@@ -879,22 +879,23 @@ func (g *guard) noteChildFrameLocked(id, raw string) [][]byte {
 	if id == "" || protect.Inheriting(raw) || raw == "null" || raw == "://" {
 		return nil
 	}
+	var send [][]byte
+	if t := g.targets[id]; t != nil && !t.gone && t.typ == "iframe" && !t.protected && g.o.Loaded(raw) {
+		send = g.markLocked(t)
+	}
 	if prev, ok := g.childFrames[id]; ok {
 		if g.o.Loaded(prev) && !g.o.Loaded(raw) {
 			return nil
 		}
 	} else if len(g.childFrames) >= 4096 {
-		return nil
+		return send
 	}
 	prev := g.childFrames[id]
 	g.childFrames[id] = raw
 	if g.o.Loaded(raw) && !g.o.Loaded(prev) {
 		g.queueContextSettleLocked()
-		if t := g.targets[id]; t != nil && !t.gone && t.typ == "iframe" && !t.protected {
-			return g.markLocked(t)
-		}
 	}
-	return g.redecideWorkersLocked(id)
+	return append(send, g.redecideWorkersLocked(id)...)
 }
 
 func (g *guard) forgetChildFrameLocked(id string) {

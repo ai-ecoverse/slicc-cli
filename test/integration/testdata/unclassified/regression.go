@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -483,20 +484,44 @@ func TestUnclassifiedProtected(t *testing.T) {
 		c.target("IF", "iframe", "about:blank", map[string]any{"parentFrameId": ucPage})
 		c.frames["IF"] = map[string]any{"id": "IF", "parentId": ucPage, "loaderId": "L0", "url": "about:blank", "securityOrigin": ucSevenOrig}
 		c.attach("S-IF", "IF", ucClient)
-		c.g.mu.Lock()
-		nt := c.g.navTargets["IF"]
-		if nt != nil {
-			c.g.beginConfirmLocked(nt)
-			send := c.g.confirmTargetLocked(nt)
-			c.g.mu.Unlock()
-			c.outbound(send)
-		} else {
-			c.g.mu.Unlock()
-		}
+		c.feed(ucEvent("S-IF", "Page.frameNavigated", map[string]any{"type": "BackForwardCacheRestore", "frame": ucFrame("IF", ucPage, "about:blank", "null", "")}))
 		if !c.g.targets["IF"].protected {
 			t.Fatal("a blank iframe whose own securityOrigin is seven's was not protected")
 		}
 	})
+	for _, row := range []struct{ name, session string }{{"private", ucNav("IF")}, {"client", "S-IF"}} {
+		t.Run("iframe-origin-"+row.name, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			c.target("IF", "iframe", "about:blank", map[string]any{"parentFrameId": ucPage})
+			c.attach("S-IF", "IF", ucClient)
+			if c.g.sessions["S-IF"] == nil || c.g.sessionRefusedLocked("S-IF") {
+				t.Fatal("expected an admitted iframe before its navigation")
+			}
+			c.feed(ucEvent(row.session, "Page.frameNavigated", map[string]any{"frame": ucFrame("IF", ucPage, "about:blank", ucSevenOrig, "")}))
+			if !c.g.targets["IF"].protected || !c.g.sessionRefusedLocked("S-IF") || !slices.Contains(c.detached, "S-IF") {
+				t.Fatal("own iframe origin did not mark the target and revoke its admitted session at observation")
+			}
+		})
+	}
+	for _, shape := range []string{"tree", "event"} {
+		t.Run("sticky-iframe-name-"+shape, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			c.target("IF", "iframe", ucSeven, map[string]any{"parentFrameId": ucPage})
+			c.target("OK", "iframe", ucOrdinary, map[string]any{"parentFrameId": ucPage})
+			for _, id := range []string{"IF", "OK"} {
+				frame := ucFrame(id, ucPage, "about:blank", "null", ucMarker)
+				raw := ucEvent(ucClient, "Page.frameNavigated", map[string]any{"frame": frame})
+				if shape == "tree" {
+					raw = ucReply(1, ucClient, map[string]any{"frameTree": ucNode(ucFrame(ucPage, "", ucOrdinary, ucOrigin, ""), ucNode(frame))})
+				}
+				if got := string(c.g.scrub(raw)); strings.Contains(got, ucMarker) != (id == "OK") {
+					t.Fatalf("%s carrier for %s did not follow the child's own verdict: %s", shape, id, got)
+				}
+			}
+		})
+	}
 	t.Run("protected-frame-text", func(t *testing.T) {
 		c := ucNew(t)
 		c.page(ucOrdinary)
