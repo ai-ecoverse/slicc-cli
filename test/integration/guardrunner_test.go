@@ -280,50 +280,12 @@ func serveDualFrontDoor(c net.Conn, httpSrv *http.Server, tlsCfg *tls.Config) {
 	_ = httpSrv.Serve(&onceListener{addr: c.LocalAddr(), c: conn})
 }
 
-func stageCredentialExportProbeNotes(t *testing.T, src string) string {
+func stageGuardRootReference(t *testing.T, src string) string {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.CopyFS(root, os.DirFS(src)); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(root, "credential-export.mjs")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(raw)
-	noteHook := "const note = (label, evidence) => notes.push(`${label}: ${JSON.stringify(evidence)}`);\n"
-	noteInject := "const note = (label, evidence) => notes.push(`${label}: ${JSON.stringify(evidence)}`);\n  globalThis.__credProbeNote = note;\n"
-	if !strings.Contains(text, noteHook) {
-		t.Fatal("credential-export.mjs note hook shape changed; update probe notes")
-	}
-	text = strings.Replace(text, noteHook, noteInject, 1)
-	topNeedle := "const topSession = attach.result?.sessionId;\n  if (!topSession) return { ok: false, storageKey: null, reportedKey: null, topId };\n"
-	topInject := topNeedle + `  if (typeof globalThis.__credProbeNote === 'function') {
-    const info = await outcome(reader.send('Target.getTargetInfo', { targetId: topId }));
-    const got = String(info.result?.targetInfo?.url ?? '');
-    const asked = String(topUrl);
-    globalThis.__credProbeNote('diag.topTarget', {
-      askedScheme: asked.startsWith('https:') ? 'https' : asked.startsWith('http:') ? 'http' : 'other',
-      askedHost: asked.replace(/^https?:\/\//, '').split('/')[0].split(':')[0],
-      gotScheme: got.startsWith('https:') ? 'https' : got.startsWith('http:') ? 'http' : got.startsWith('chrome-error:') ? 'chrome-error' : 'other',
-      gotHost: got.replace(/^https?:\/\//, '').split('/')[0].split(':')[0],
-      title: String(info.result?.targetInfo?.title ?? '').slice(0, 80),
-    });
-  }
-`
-	if !strings.Contains(text, topNeedle) {
-		t.Fatal("credential-export.mjs plantPartitionedInTop shape changed; update probe notes")
-	}
-	text = strings.Replace(text, topNeedle, topInject, 1)
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
-
-func stageGuardRootReference(t *testing.T, root string) {
-	t.Helper()
 	path := filepath.Join(root, "guard-runner.mjs")
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -342,6 +304,7 @@ func stageGuardRootReference(t *testing.T, root string) {
 	if err := os.WriteFile(path, []byte(strings.Replace(string(raw), anchor, anchor+fallback, 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return root
 }
 
 func startGuardFixture(t *testing.T) guardFixture {
@@ -653,8 +616,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	if len(guardSkips) > 0 {
 		t.Logf("skipping %d C9 vectors: %s", len(guardSkips), guardC9MacReason)
 	}
-	pkg := stageCredentialExportProbeNotes(t, guardPackage(t))
-	stageGuardRootReference(t, pkg)
+	pkg := stageGuardRootReference(t, guardPackage(t))
 	ext := filepath.Join("..", "..", "node_modules", "@ai-ecoverse", "slicc-shared-web", "harness", "extension")
 	if _, err := os.Stat(filepath.Join(ext, "manifest.json")); err != nil {
 		t.Fatalf("slicc-shared-web's harness extension is missing; run npm ci: %v", err)
@@ -854,13 +816,6 @@ func checkGuardSummary(t testing.TB, sum *guardSummary) {
 			}
 			t.Logf("%s: skip %s", name, r.Reason)
 		case r.Control != "pass" || r.Guarded != "pass" || r.Live != "pass":
-			if r.ID == "C7.credential-export" {
-				for _, n := range r.Notes {
-					if strings.Contains(n, "diag.pageGetCookies") || strings.Contains(n, "diag.topTarget") || strings.Contains(n, "partitioned:") || strings.Contains(n, "result:") {
-						t.Logf("%s: %s", name, n)
-					}
-				}
-			}
 			t.Errorf("%s: control %s, guarded %s, live %s\n  why %s\n  errors %v\n  observed %s\n  notes %v%s%s", name, r.Control, r.Guarded, r.Live, r.Why, r.Errors, r.Observed, r.Notes, c9EvidenceLine(r), evaluateAnswersLine(r))
 		}
 	}
