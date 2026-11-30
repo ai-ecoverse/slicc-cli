@@ -267,7 +267,7 @@
     "TestCDPHistorySetupHoldMutant": 2.2,
     "TestCDPHistorySetupMutations": 134.4,
     "TestCDPHistorySetupProbeRemovedMutant": 2.2,
-    "TestCDPHoldTimeoutHidesAURLLessPage": 2.3,
+    "TestCDPHoldTimeoutDeliversAURLLessPage": 2.3,
     "TestCDPHoldTimeoutHidesAnUnresolvedWorker": 2.3,
     "TestCDPHoldsATargetsCommandsBeforeChromeAnnouncesTheirSession": 3.3,
     "TestCDPHoldsATargetsCommandsPastAMinuteWhileItsGuardIsLive": 90.8,

@@ -93,7 +93,6 @@ func TestCDPParkedIsolatedWorldDoesNotStallOtherCommands(t *testing.T) {
 	raw, _ := json.Marshal(r)
 	t.Logf("world park: %s", raw)
 	fast := 2000
-	holdMS := int(hold.Milliseconds())
 	refused := func(o worldParkAnswer) bool {
 		return !o.OK && o.Error.Code == -32000 && strings.HasPrefix(o.Error.Message, "slicc: refused: ")
 	}
@@ -103,11 +102,11 @@ func TestCDPParkedIsolatedWorldDoesNotStallOtherCommands(t *testing.T) {
 	if !refused(r.Under) || r.Under.MS-r.Known.MS > fast {
 		t.Errorf("a world for a frame under a protected frame must be refused at once: %+v", r.Under)
 	}
-	if !refused(r.UnknownA) || !refused(r.UnknownB) {
-		t.Errorf("worlds for frames the tree does not show must stay refused: a=%+v b=%+v", r.UnknownA, r.UnknownB)
+	if !r.UnknownA.OK || !r.UnknownB.OK {
+		t.Errorf("unknown frames alone must not prevent ordinary isolated world setup: a=%+v b=%+v", r.UnknownA, r.UnknownB)
 	}
-	if r.UnknownB.MS-r.Begin > holdMS+fast {
-		t.Errorf("two unclassified frames on one page cost %d ms, more than one hold of %d ms", r.UnknownB.MS-r.Begin, holdMS)
+	if r.UnknownB.MS-r.Begin > fast {
+		t.Errorf("unclassified frame commands wrongly waited %d ms", r.UnknownB.MS-r.Begin)
 	}
 	if !r.Other.OK || r.Other.MS-r.Begin > fast {
 		t.Errorf("Emulation.setDeviceMetricsOverride on another session waited behind a parked world: ok=%v after %d ms", r.Other.OK, r.Other.MS-r.Begin)

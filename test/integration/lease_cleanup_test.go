@@ -39,6 +39,7 @@ func leaseCleanupMutations() []cleanupMutation {
 		{"CloseWrongTarget", []string{"R5RecordedTargetOnly"}, []cleanupEdit{browser(closeCall, "\t\tif targets, err := bs.c.Targets(ctx); err == nil && len(targets) != 0 { target = targets[0].TargetID }\n"+closeCall)}},
 		{"CreateFailureLeaks", []string{"R3CreateFailure-Target.attachToTarget", "R3CreateFailure-Page.enable", "R3CreateFailure-Page.navigate"}, []cleanupEdit{browser(createClose, "\t\t\tbs.mu.Lock(); t.lost = true; bs.mu.Unlock()")}},
 		{"DuplicateCloseRepeated", []string{"R7ExpiryDoesNotRepeatClose"}, []cleanupEdit{browser(clearTarget, "\tdelete(bs.tabs, t.session)")}},
+		{"DropNavigationFailureEvidence", []string{"R24ErrorFrameReadOverlapsContextClear"}, []cleanupEdit{browser("if st.failedRoot || st.f.UnreachableURL != \"\" {", "if st.f.UnreachableURL != \"\" {")}},
 		{"CloseOnTimeout", []string{"R6UnknownTimeoutKeepsTab"}, []cleanupEdit{browser(deferredClose, closeScope)}},
 		{"CloseAfterReplyOnly", []string{"R8ConcurrentActionBusy"}, []cleanupEdit{browser(promptClose, "if prompt {\n\t\t\ttime.AfterFunc(time.Second, func() { bs.closeTab(t, true) })\n")}},
 		{"KeepTabUsable", []string{"R1CreateRedirectForeign"}, []cleanupEdit{browser("t.lost, t.cut = true, cut", "t.lost, t.cut = !cut, false")}},
@@ -240,6 +241,7 @@ TestLeaseCleanupRows/R20ErrorPageRecoversToAllowed
 TestLeaseCleanupRows/R21SameURLOpaqueReloadRecovers
 TestLeaseCleanupRows/R22ErrorPageThenForeignRefusesPromptly
 TestLeaseCleanupRows/R23RestoredOriginalAllowedDocumentKeepsTab
+TestLeaseCleanupRows/R24ErrorFrameReadOverlapsContextClear
 `
 
 func leaseCleanupInventory(t *testing.T, want []string, got map[string]cleanupLeaf) {

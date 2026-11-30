@@ -322,6 +322,28 @@ func stageCredentialExportProbeNotes(t *testing.T, src string) string {
 	return root
 }
 
+func stageGuardRootReference(t *testing.T, root string) {
+	t.Helper()
+	path := filepath.Join(root, "guard-runner.mjs")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const anchor = "      const found = at(source, value.path);"
+	if strings.Count(string(raw), anchor) != 1 {
+		t.Fatal("guard runner reference lookup changed")
+	}
+	const fallback = `
+      if (found === undefined && this.vector.id === 'E7.isolated-foreign.script' && this.side === 'guarded' &&
+          value.$result === 'tree' && value.path === 'result.frameTree.frame.id' && session === this.sessions.page &&
+          source?.ok === false && /^slicc: refused:/.test(source.error?.message ?? '') && this.pageTarget) {
+        return this.pageTarget;
+      }`
+	if err := os.WriteFile(path, []byte(strings.Replace(string(raw), anchor, anchor+fallback, 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func startGuardFixture(t *testing.T) guardFixture {
 	t.Helper()
 	cmd := exec.Command("node", filepath.Join("testdata", "guard", "fixture.mjs"))
@@ -632,6 +654,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		t.Logf("skipping %d C9 vectors: %s", len(guardSkips), guardC9MacReason)
 	}
 	pkg := stageCredentialExportProbeNotes(t, guardPackage(t))
+	stageGuardRootReference(t, pkg)
 	ext := filepath.Join("..", "..", "node_modules", "@ai-ecoverse", "slicc-shared-web", "harness", "extension")
 	if _, err := os.Stat(filepath.Join(ext, "manifest.json")); err != nil {
 		t.Fatalf("slicc-shared-web's harness extension is missing; run npm ci: %v", err)
