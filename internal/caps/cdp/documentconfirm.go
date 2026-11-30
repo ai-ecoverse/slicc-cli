@@ -199,6 +199,9 @@ func (g *guard) answeredDocConfirmLocked(target string, m message) [][]byte {
 		TargetInfo targetInfo `json:"targetInfo"`
 	}
 	if m.Error != nil || json.Unmarshal(m.Result, &result) != nil || result.TargetInfo.TargetID == "" || result.TargetInfo.TargetID != dc.target {
+		if t := g.targets[dc.target]; t != nil && g.unclassifiedTargetLocked(t) && !g.docConfirmRefuseLocked(t.id, targetInfo{TargetID: t.id, Type: t.typ, URL: t.url}) {
+			return g.passDocConfirmLocked(dc)
+		}
 		return g.failDocConfirmLocked(dc)
 	}
 	if result.TargetInfo.Type == "" {

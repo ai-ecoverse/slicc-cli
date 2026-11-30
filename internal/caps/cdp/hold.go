@@ -67,11 +67,7 @@ func (g *guard) holdLocked(parent string, params map[string]any, info targetInfo
 		g.logf("cdp: holding an auto-attached worker until its URL or creator frame is known target=%s session=%s parent=%s waiting=%t", h.target, sid, parent, waiting)
 		return nil
 	}
-	if info.Type == "iframe" && g.iframeUnresolvedLocked(g.targets[info.TargetID]) {
-		g.logf("cdp: holding an auto-attached iframe until its parent target is known target=%s session=%s parent=%s waiting=%t", h.target, sid, parent, waiting)
-	} else {
-		g.logf("cdp: holding an auto-attached session until its target has a URL target=%s session=%s parent=%s waiting=%t", h.target, sid, parent, waiting)
-	}
+	g.logf("cdp: holding an auto-attached session until its target has a URL target=%s session=%s parent=%s waiting=%t", h.target, sid, parent, waiting)
 	shouldResume := waiting
 	if info.Type == "page" && holdResumeRegardlessEnabled() {
 		shouldResume = true
@@ -463,9 +459,6 @@ func (g *guard) settleHeldWorkersLocked() browserVerdict {
 		if workerTypes[h.typ] && g.workerUnresolvedLocked(t) {
 			continue
 		}
-		if h.typ == "iframe" && g.iframeUnresolvedLocked(t) {
-			continue
-		}
 		prev := t.protected
 		t.protected = g.decide(t, prev)
 		if t.protected && !prev {
@@ -614,13 +607,45 @@ func (g *guard) expireHold(sessionID string) (page, send [][]byte) {
 		g.resolveUnknownLocked()
 		return append(part.page, g.takeAnsweredHeldLocked()...), part.send
 	}
+	t := g.targets[h.target]
+	if g.expiryDeliversLocked(h, t) && g.heldFailedLoadLocked(h.target) && t != nil && chromeErrorDocument(t.url) {
+		g.logf("cdp: a held failed load got no answer and is delivered as ordinary target=%s session=%s", h.target, h.id)
+		send = g.deliverOrdinaryFailedLoadLocked(h.target)
+		page = g.takePendingPageLocked()
+		g.resolveUnknownLocked()
+		return append(page, g.takeAnsweredHeldLocked()...), send
+	}
 	delete(g.held, sessionID)
 	g.logf("cdp: an auto-attached target never got a URL target=%s session=%s parent=%s waiting=%t", h.target, h.id, h.parent, h.waiting)
 	send = g.noteDocConfirmObserveLocked(h.target, "F")
 	g.fallthroughDocConfirmObserveLocked(h.target)
-	part := g.hideHeldPageAndTabsLocked(h, false, "unclassified expiry")
+	var part browserVerdict
+	if g.expiryDeliversLocked(h, t) {
+		part = g.deliverHeldLocked(h)
+	} else {
+		part = g.hideHeldPageAndTabsLocked(h, false, "unclassified expiry")
+	}
 	g.resolveUnknownLocked()
 	return append(part.page, g.takeAnsweredHeldLocked()...), append(send, part.send...)
+}
+
+func (g *guard) expiryDeliversLocked(h *heldSession, t *target) bool {
+	if t == nil || t.gone {
+		return false
+	}
+	if chromeErrorDocument(t.url) {
+		nt := g.navTargets[t.id]
+		if st := g.errorProofOfLocked(t.id); st == errorProofProtected || st == errorProofFailed || (nt != nil && (g.o.Loaded(nt.errorURL) || len(nt.protectedHistory) != 0)) {
+			return false
+		}
+	}
+	if workerTypes[h.typ] && g.workerUnresolvedLocked(t) {
+		return false
+	}
+	if t.typ == "iframe" && g.extensionFrameTargetLocked(t) {
+		return false
+	}
+	return true
 }
 
 func (g *guard) dropHeldLocked(targetID string) (page, send [][]byte) {

@@ -96,9 +96,6 @@ func childDocOrdinaryBoth(o *protect.Origins, documentURL, baseURL string, docum
 			continue
 		}
 		anyPresent = true
-		if f.u == "" {
-			return false
-		}
 		if protect.Inheriting(f.u) {
 			continue
 		}
