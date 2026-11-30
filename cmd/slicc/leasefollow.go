@@ -162,7 +162,7 @@ func (r *followRun) leaseOnly(ff followFlags, st *stopper, cert webrtc.Certifica
 	}
 	raw, e := os.ReadFile(path)
 	if e != nil {
-		return nil, errors.New("no verified Seven fingerprint for this label; use slicc lease pair")
+		return nil, errors.New("no verified requester fingerprint for this label; use slicc lease pair")
 	}
 	pin, e := normalizePin(string(raw))
 	if e != nil {

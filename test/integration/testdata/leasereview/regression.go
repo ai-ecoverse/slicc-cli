@@ -227,7 +227,7 @@ func TestLeaseReviewPrompts(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "not on https://hub.example") || cp.child != nil {
 			t.Fatalf("a join URL on another hub was not refused before any start: %v", err)
 		}
-		order := []string{"loopback HTTP origin:", "Local link label:", "Tray hub origin", "Broker SHA-256 fingerprint for https://hub.example: " + pin + "\n", "Nothing has been dialed yet.", "Expected Seven DTLS fingerprint", "join URL here (hidden):"}
+		order := []string{"loopback HTTP origin:", "Local link label:", "Tray hub origin", "Broker SHA-256 fingerprint for https://hub.example: " + pin + "\n", "Nothing has been dialed yet. Give this fingerprint to the requester", "Requester's DTLS SHA-256 fingerprint", "join URL here (hidden; a Seven shows it under Network → Link a device):"}
 		at := 0
 		for _, want := range order {
 			i := strings.Index(out[at:], want)
@@ -240,7 +240,7 @@ func TestLeaseReviewPrompts(t *testing.T) {
 			t.Fatal("the prompts echoed a secret")
 		}
 	})
-	for cut, name := range []string{"EOFAtBrowser", "EOFAtLabel", "EOFAtHub", "EOFAtSevenPin", "EOFAtJoinURL"} {
+	for cut, name := range []string{"EOFAtBrowser", "EOFAtLabel", "EOFAtHub", "EOFAtRequesterPin", "EOFAtJoinURL"} {
 		t.Run(name, func(t *testing.T) {
 			leaseReviewHome(t)
 			lines := strings.SplitAfter(full, "\n")
@@ -296,7 +296,7 @@ func TestLeaseReviewPrompts(t *testing.T) {
 		for _, row := range []struct{ needle, want string }{
 			{"Broker SHA-256 fingerprint", "could not show the broker fingerprint"},
 			{"Nothing has been dialed yet", "could not show the broker fingerprint"},
-			{"Expected Seven DTLS fingerprint", "Seven fingerprint prompt"},
+			{"Requester's DTLS SHA-256 fingerprint", "requester fingerprint prompt"},
 		} {
 			out := &failOn{needle: row.needle}
 			cp := &coldPair{rd: bufio.NewReader(strings.NewReader(input)), out: out}

@@ -30,12 +30,12 @@ import (
 	"golang.org/x/term"
 )
 
-const leaseUsage = `Signed leases allow goto and scoped top-document snapshots only. No clicks, fills or form submissions.
+const leaseUsage = `The lease broker in this release carries out goto and scoped top-document snapshots; it refuses clicks, fills and form submissions.
 usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <duration>
        slicc lease grant --no-input --link <label> --browser <loopback HTTP origin> --to jkt:<thumbprint> --allow <rule> --for <duration>
        slicc lease grant <request> --add <rule> --keep-expiry
        slicc lease status | deny <request> | revoke <lease>
-       slicc lease pair --link <label> --peer <verified Seven SHA-256 fingerprint>
+       slicc lease pair --link <label> --peer <requester's verified SHA-256 fingerprint>
 `
 
 type leaseRoute struct {
@@ -255,6 +255,9 @@ func ownerLease(args []string, out, errOut io.Writer) error {
 		}
 	}
 	_, e = f.decide(choices, rd, errOut)
+	if len(choices) == 0 && f.op == "review" {
+		return fmt.Errorf("%w. A first pair starts only while no lease-only link is running, and one is; slicc lease status lists it. Review on that link, or stop it first", e)
+	}
 	return e
 }
 func (f ownerFlags) decide(choices []selection, rd *bufio.Reader, errOut io.Writer) (string, error) {
@@ -618,7 +621,7 @@ func (cp *coldPair) pair(f ownerFlags, rules []lease.Rule) (string, error) {
 	if !leaseLabel.MatchString(label) {
 		return "", errors.New("invalid local link label")
 	}
-	hub, e := reviewHubOrigin(line(cp.rd, cp.out, "Tray hub origin of the requester's Seven (the hub it joined, https://www.sliccy.ai in production; not the Seven page address): "))
+	hub, e := reviewHubOrigin(line(cp.rd, cp.out, "Tray hub origin the requester joined (https://www.sliccy.ai for Seven in production; not a page address): "))
 	if e != nil {
 		return "", e
 	}
@@ -629,22 +632,22 @@ func (cp *coldPair) pair(f ownerFlags, rules []lease.Rule) (string, error) {
 	if _, e = fmt.Fprintf(cp.out, "Broker SHA-256 fingerprint for %s: %s\n", hub, pin); e != nil {
 		return "", errors.New("could not show the broker fingerprint; nothing was dialed")
 	}
-	if _, e = fmt.Fprintln(cp.out, "Nothing has been dialed yet. The requester's Seven pins this fingerprint; confirm it in your trusted task conversation."); e != nil {
+	if _, e = fmt.Fprintln(cp.out, "Nothing has been dialed yet. Give this fingerprint to the requester over a channel you trust; the requester pins this broker with it."); e != nil {
 		return "", errors.New("could not show the broker fingerprint; nothing was dialed")
 	}
-	sevenPrompt := "Expected Seven DTLS fingerprint from your trusted task conversation (not the hub): "
-	if _, e = fmt.Fprint(cp.out, sevenPrompt); e != nil {
-		return "", errors.New("could not show the Seven fingerprint prompt; nothing was dialed")
+	requesterPrompt := "Requester's DTLS SHA-256 fingerprint, as the requester gave it to you over a channel you trust (not from the hub): "
+	if _, e = fmt.Fprint(cp.out, requesterPrompt); e != nil {
+		return "", errors.New("could not show the requester fingerprint prompt; nothing was dialed")
 	}
-	sevenPin, e := cp.rd.ReadSlice('\n')
+	requesterPin, e := cp.rd.ReadSlice('\n')
 	if e != nil {
-		return "", errors.New("no Seven fingerprint")
+		return "", errors.New("no requester fingerprint")
 	}
-	if e := pairPin(label, strings.TrimSpace(string(sevenPin))); e != nil {
+	if e := pairPin(label, strings.TrimSpace(string(requesterPin))); e != nil {
 		return "", e
 	}
 	secret, e := cp.secret(func() {
-		fmt.Fprint(cp.out, "In the requester's Seven, choose Network → Link a device. Paste its join URL here (hidden): ")
+		fmt.Fprint(cp.out, "Paste the requester's join URL here (hidden; a Seven shows it under Network → Link a device): ")
 	})
 	fmt.Fprintln(cp.out)
 	if errors.Is(e, errInterrupted) {
@@ -663,7 +666,7 @@ func (cp *coldPair) pair(f ownerFlags, rules []lease.Rule) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if line(cp.rd, cp.out, "After your job confirms pairing and submits its request, type REVIEW: ") != "REVIEW" {
+	if line(cp.rd, cp.out, "When the requester says it is linked and has sent its request, type REVIEW: ") != "REVIEW" {
 		return "", errNotApproved
 	}
 	choice, e := c.discover(f, rules)
