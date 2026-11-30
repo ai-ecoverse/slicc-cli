@@ -212,6 +212,7 @@ type guard struct {
 	pendingMethods        map[callKey]string
 	childDocMeasureLogged map[string]map[string]bool
 	childFrames           map[string]string
+	failedFrameURLs       map[string]bool
 	ownFrames             map[string]frameOrigin
 	frameParents          map[string]string
 	blockedChildren       map[string]string
@@ -915,6 +916,7 @@ func (g *guard) forgetChildFrameLocked(id string) {
 		return
 	}
 	delete(g.childFrames, id)
+	delete(g.failedFrameURLs, id)
 }
 
 func (g *guard) redecideWorkersLocked(creator string) [][]byte {

@@ -274,23 +274,6 @@ func (g *guard) deliverOrdinaryFailedLoadLocked(id string) [][]byte {
 	return g.finishFailedLoadHeldLocked(t.id, false)
 }
 
-func (g *guard) pendingObservationReasonLocked(c *command) string {
-	t := g.sessionTargetLocked(c.session)
-	if t == nil {
-		return ""
-	}
-	nt := g.navTargets[t.id]
-	if nt == nil || !nt.awaitingFrame && (nt.confirm == nil || !nt.confirm.observeLate) {
-		return ""
-	}
-	switch c.method {
-	case "Page.enable", "Page.disable", "Page.close", "Page.navigate", "Target.detachFromTarget":
-		return ""
-	default:
-		return "the current frame has not reported its origin for this operation"
-	}
-}
-
 func (g *guard) expireFailedLoadLocked(h *heldSession) (page, send [][]byte) {
 	if check := h.failedCheck; check != nil && !check.done {
 		check.observeLate = true

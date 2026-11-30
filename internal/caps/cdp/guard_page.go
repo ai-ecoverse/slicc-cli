@@ -464,9 +464,6 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.navCheckLocked(c.session); reason != "" && !g.startsUnheldLocked(c) && !g.errorPageRecoveryLocked(c) {
 		return reason
 	}
-	if reason := g.pendingObservationReasonLocked(c); reason != "" {
-		return reason
-	}
 	if reason := g.errorPageCheckLocked(c); reason != "" {
 		return reason
 	}
