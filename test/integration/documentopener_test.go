@@ -44,17 +44,17 @@ func TestCDPOriginFrameSequencing(t *testing.T) {
 	})
 	var result cdpOutcome
 	env.evalJSON(t, "linkTest.protect.originFrameSequence('chrome-2')", &result)
-	if !result.refused() {
-		t.Fatalf("origin frame sequencing: %+v", result)
+	if !result.OK {
+		t.Fatalf("ordinary POPUP refused: %+v", result)
 	}
 	for _, raw := range fake.received() {
 		var m struct {
-			Method  string `json:"method"`
+			Method  string
 			Session string `json:"sessionId"`
 		}
-		_ = json.Unmarshal([]byte(raw), &m)
-		if m.Method == "Runtime.evaluate" && m.Session == "POPUP" {
-			t.Fatal("content was forwarded without originating frame confirmation")
+		if json.Unmarshal([]byte(raw), &m) == nil && m.Method == "Runtime.evaluate" && m.Session == "POPUP" {
+			return
 		}
 	}
+	t.Fatal("ordinary POPUP command was not forwarded")
 }

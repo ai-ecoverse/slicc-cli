@@ -40,17 +40,17 @@ func TestCDPInheritedParentSequencing(t *testing.T) {
 	fake.gate("Page.getNavigationHistory", "Browser.getWindowForTarget")
 	var result cdpOutcome
 	env.evalJSON(t, "linkTest.protect.inheritedParentSequence('chrome-2')", &result)
-	if !result.refused() {
-		t.Fatalf("inherited parent sequencing: %+v", result)
+	if !result.OK {
+		t.Fatalf("ordinary CHILD refused: %+v", result)
 	}
 	for _, raw := range fake.received() {
 		var m struct {
-			Method  string `json:"method"`
+			Method  string
 			Session string `json:"sessionId"`
 		}
-		_ = json.Unmarshal([]byte(raw), &m)
-		if m.Method == "Runtime.evaluate" && m.Session == "CHILD" {
-			t.Fatal("content was forwarded before parent confirmation")
+		if json.Unmarshal([]byte(raw), &m) == nil && m.Method == "Runtime.evaluate" && m.Session == "CHILD" {
+			return
 		}
 	}
+	t.Fatal("ordinary CHILD command was not forwarded")
 }

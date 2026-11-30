@@ -70,22 +70,24 @@ func ucIsolate(t *testing.T) string {
 }
 
 type ucChrome struct {
-	t             *testing.T
-	g             *guard
-	infos         map[string]map[string]any
-	frames        map[string]map[string]any
-	frameReads    int
-	frameErr      map[string]bool
-	infoErr       map[string]bool
-	history       map[string][]map[string]any
-	holdAgent     bool
-	heldAgent     []byte
-	emptySetupURL bool
-	heldFrame     map[string][]byte
-	holdFrame     map[string]bool
-	client        []string
-	detached      []string
-	next          int64
+	t                *testing.T
+	g                *guard
+	infos            map[string]map[string]any
+	frames           map[string]map[string]any
+	frameReads       int
+	frameErr         map[string]bool
+	infoErr          map[string]bool
+	history          map[string][]map[string]any
+	holdAgent        bool
+	heldAgent        []byte
+	emptySetupURL    bool
+	startupHistories int
+	startup          bool
+	heldFrame        map[string][]byte
+	holdFrame        map[string]bool
+	client           []string
+	detached         []string
+	next             int64
 }
 
 func ucNew(t *testing.T) *ucChrome {
@@ -188,7 +190,7 @@ func (c *ucChrome) outbound(send [][]byte) {
 				continue
 			}
 			info := c.infos[target]
-			if c.emptySetupURL {
+			if c.emptySetupURL || c.startup && c.startupHistories < 3 {
 				info = map[string]any{"targetId": target, "type": "page", "url": ""}
 			}
 			c.feed(ucReply(id, session, map[string]any{"targetInfo": info}))
@@ -197,6 +199,16 @@ func (c *ucChrome) outbound(send [][]byte) {
 		case strings.HasPrefix(session, "NAV-") && method == "Page.getNavigationHistory":
 			target := c.targetOfNav(session)
 			entries := c.history[target]
+			if c.startup {
+				c.startupHistories++
+				switch c.startupHistories {
+				case 1:
+					entries = []map[string]any{}
+				case 2:
+					c.feed(ucError(id, session))
+					continue
+				}
+			}
 			if entries == nil {
 				url, _ := c.infos[target]["url"].(string)
 				if url == "" {
@@ -581,9 +593,15 @@ func TestUnclassifiedProtected(t *testing.T) {
 		f := ucFrame("IF", ucPage, ucErrorDoc, "://", "")
 		f["unreachableUrl"] = ucSeven
 		c.feed(ucEvent(ucClient, "Page.frameNavigated", map[string]any{"frame": f}))
-		if !c.g.o.Loaded(c.g.childFrames["IF"]) || c.g.stickyFrameLocked("IF") {
+		if !c.g.o.Loaded(c.g.childFrames["IF"]) || c.g.stickyFrameLocked("IF") || !c.g.carrierOwnProtected(f) {
 			t.Fatal("failed destination is evidence, not the executing frame's own origin")
 		}
+		c.forwarded(ucClient, "Page.getFrameTree", nil)
+		c.forwarded(ucClient, "Page.getResourceTree", nil)
+		c.refused(ucClient, "DOM.getDocument", refusedTarget)
+		f["securityOrigin"] = ucSevenOrig
+		c.feed(ucEvent(ucClient, "Page.frameNavigated", map[string]any{"frame": f}))
+		c.refused(ucClient, "Page.getFrameTree", refusedTarget)
 	})
 	for _, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot"} {
 		for _, phase := range []string{"answer", "release", "ordinary"} {
@@ -983,6 +1001,25 @@ func TestUnclassifiedOrdinary(t *testing.T) {
 		c.page("about:blank")
 		c.forwarded(ucClient, "Page.enable", nil)
 	})
+	t.Run("fresh-empty-startup", func(t *testing.T) {
+		c := ucNew(t)
+		c.startup = true
+		c.frames[ucPage] = ucFrame(ucPage, "", "about:blank", "://", "")
+		c.page("about:blank")
+		if c.startupHistories != 3 || c.frameReads != 1 {
+			t.Fatalf("startup histories=%d trees=%d", c.startupHistories, c.frameReads)
+		}
+		id, out := c.send(ucClient, "Runtime.evaluate", map[string]any{"expression": "true"})
+		if !strings.HasPrefix(out, "forward ") {
+			t.Fatal(out)
+		}
+		payload := map[string]any{"result": map[string]any{"type": "boolean", "value": true}}
+		c.client = nil
+		c.feed(ucReply(id, ucClient, payload))
+		if !slices.Equal(c.client, []string{string(ucReply(id, ucClient, payload))}) {
+			t.Fatalf("fresh tab reply: %s", c.client)
+		}
+	})
 	t.Run("blank-page-no-wait", func(t *testing.T) {
 		c := ucNew(t)
 		c.holdFrame[ucPage] = true
@@ -1002,7 +1039,9 @@ func TestUnclassifiedOrdinary(t *testing.T) {
 		if c.heldFrame[ucPage] == nil || ucOpen(wait) || c.g.commandWait(sessionCommand) != nil {
 			t.Fatal("session command still waits on the first classification read")
 		}
-		c.forwarded(ucClient, "Page.enable", nil)
+		for _, method := range []string{"Page.enable", "Network.enable", "Page.getFrameTree", "Runtime.enable", "Page.setLifecycleEventsEnabled", "Runtime.evaluate", "Page.captureScreenshot"} {
+			c.forwarded(ucClient, method, nil)
+		}
 		cmd := c.command("", "Target.attachToTarget", map[string]any{"targetId": ucPage, "flatten": true})
 		if c.g.commandWait(cmd) != nil {
 			t.Fatal("a browser attach waited for a blank page's setup")

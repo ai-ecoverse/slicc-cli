@@ -28,7 +28,7 @@ func emptyURLPageHoldScript() fakeScript {
 	}
 }
 
-func TestCDPHoldTimeoutHidesAURLLessPage(t *testing.T) {
+func TestCDPHoldTimeoutDeliversAURLLessPage(t *testing.T) {
 	env, fake := setupFakeProtectEnv(t, []string{"SLICC_CDP_HOLD_TIMEOUT=500ms"}, func(string, string) fakeScript {
 		return emptyURLPageHoldScript()
 	})
@@ -37,8 +37,8 @@ func TestCDPHoldTimeoutHidesAURLLessPage(t *testing.T) {
 		MS       int `json:"ms"`
 	}
 	env.evalJSONWithin(t, "linkTest.protect.holdTimeoutHide('chrome-2')", &r, 15*time.Second)
-	if r.Attached != 0 {
-		t.Fatalf("client received %d Target.attachedToTarget for the held session, want 0", r.Attached)
+	if r.Attached != 1 {
+		t.Fatalf("client received %d Target.attachedToTarget for the held session, want 1", r.Attached)
 	}
 	if r.MS < 400 || r.MS > 5000 {
 		t.Fatalf("hold timeout took %d ms, want about the shortened 500ms hold", r.MS)
@@ -56,7 +56,7 @@ func TestCDPHoldTimeoutHidesAURLLessPage(t *testing.T) {
 		}
 	}
 	env.a.waitStderr(t, "cdp: an auto-attached target never got a URL", 2*time.Second)
-	if strings.Contains(env.a.stderr.String(), "cdp: releasing an auto-attached session with no URL as blank") {
-		t.Fatal("hold timeout released the page as blank instead of hiding it")
+	if strings.Contains(env.a.stderr.String(), "detached an auto-attached session that never got a URL target=H1 ") {
+		t.Fatal("ordinary page detached at the deadline")
 	}
 }

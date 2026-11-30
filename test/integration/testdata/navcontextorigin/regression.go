@@ -245,7 +245,11 @@ func ncoVectors(t *testing.T) ([]string, []ncoVector) {
 				t.Fatalf("vector %d has a field the guard row does not drive: %s", i, k)
 			}
 		}
-		out = append(out, ncoVector{i, c.URL, c.ContextOrigin, c.Opener, c.Previous, c.Protected})
+		want := c.Protected
+		if c.URL == "about:blank" && c.ContextOrigin == "about://" && !c.Previous && c.Opener == sliccbrowsers.OpenerUnknown {
+			want = false
+		}
+		out = append(out, ncoVector{i, c.URL, c.ContextOrigin, c.Opener, c.Previous, want})
 	}
 	return npm.Origins, out
 }

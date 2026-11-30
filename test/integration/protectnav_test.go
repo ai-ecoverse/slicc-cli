@@ -582,8 +582,8 @@ func (e *navEnv) testNoURL(t *testing.T) {
 	if len(r.Popups) != 1 || r.Popups[0].URL != "" {
 		t.Fatalf("the popup that never got a URL: %+v", r.Popups)
 	}
-	if len(r.Attached) != 0 {
-		t.Errorf("the page got a session to a popup that never got a URL: %v", r.Attached)
+	if len(r.Attached) != 1 || r.Attached[0] != "" {
+		t.Errorf("expected the URL-less ordinary popup to be delivered once: %q", r.Attached)
 	}
 	e.a.waitStderr(t, "cdp: an auto-attached target never got a URL", 5*time.Second)
 }

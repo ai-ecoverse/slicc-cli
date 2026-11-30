@@ -999,7 +999,7 @@ func TestCDPHistorySetupChromeProbeMarkers(t *testing.T) {
 	if !probe.AutoAttachOK {
 		t.Fatalf("step=autoAttach: want Target.setAutoAttach ok")
 	}
-	if liveMarked {
+	if liveMarked || measureOK && framesProt {
 		if probe.GetDocumentOK || !probe.TargetTextRefusal || probe.TreeNodeCount != 0 {
 			t.Fatalf("live page lock did not refuse history probe: %+v", probe)
 		}
