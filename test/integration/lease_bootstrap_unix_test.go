@@ -36,7 +36,7 @@ const coldOrigin = "https://billing.example"
 var preDialPin = regexp.MustCompile(`Broker SHA-256 fingerprint for (\S+): ([0-9a-f]{64})\n`)
 
 const (
-	coldHubPrompt       = "Tray hub origin the requester joined (https://www.sliccy.ai for Seven in production; not a page address):"
+	coldHubPrompt       = "Tray hub origin the requester uses (https://www.sliccy.ai for Seven in production; not a page address):"
 	coldNothingDialed   = "Nothing has been dialed yet. Give this fingerprint to the requester over a channel you trust; the requester pins this broker with it."
 	coldRequesterPrompt = "Requester's DTLS SHA-256 fingerprint, as the requester gave it to you over a channel you trust (not from the hub):"
 	coldJoinPrompt      = "Paste the requester's join URL here (hidden; a Seven shows it under Network → Link a device):"

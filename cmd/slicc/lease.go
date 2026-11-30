@@ -621,7 +621,7 @@ func (cp *coldPair) pair(f ownerFlags, rules []lease.Rule) (string, error) {
 	if !leaseLabel.MatchString(label) {
 		return "", errors.New("invalid local link label")
 	}
-	hub, e := reviewHubOrigin(line(cp.rd, cp.out, "Tray hub origin the requester joined (https://www.sliccy.ai for Seven in production; not a page address): "))
+	hub, e := reviewHubOrigin(line(cp.rd, cp.out, "Tray hub origin the requester uses (https://www.sliccy.ai for Seven in production; not a page address): "))
 	if e != nil {
 		return "", e
 	}
