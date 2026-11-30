@@ -7,11 +7,9 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
-const refusedFrameComposite = "a protected iframe cannot be excluded from this capture or routed input"
-
 var framePaintMethods = map[string]bool{
-	"Page.captureScreenshot":          true,
 	"Page.printToPDF":                 true,
+	"Page.captureScreenshot":          true,
 	"Page.startScreencast":            true,
 	"HeadlessExperimental.beginFrame": true,
 	"Cast.startTabMirroring":          true,
@@ -22,20 +20,34 @@ var framePaintMethods = map[string]bool{
 	"LayerTree.snapshotCommandLog":    true,
 }
 
-func (g *guard) unattributedFrameEvidenceLocked(target string) bool {
-	if t := g.targets[target]; t != nil && !t.gone && (t.childDocDOMBlocked || t.childEvidenceFull) {
+func (g *guard) framesProtectedLocked(target string) bool {
+	if t := g.targets[target]; t != nil && !t.gone && t.childDocDOMBlocked {
+		return true
+	}
+	for frame := range g.frames[target] {
+		if raw := g.childFrames[frame]; g.targets[frame] == nil && g.o.Loaded(raw) && !g.o.ExtensionFrame(raw) {
+			return true
+		}
+	}
+	if g.localFrameProtectsPageLocked(target) || g.iframeProtectedLocked(target) {
+		return true
+	}
+	if g.unknownNonDefaultWorldProtectsLocked(target) {
 		return true
 	}
 	w := g.worlds[target]
-	return w != nil && w.full || g.unknownNonDefaultWorldProtectsLocked(target)
-}
-
-func (g *guard) framesProtectedLocked(id string) bool {
-	if g.unattributedFrameEvidenceLocked(id) || g.visitProtectedFramesLocked(id, func(string) bool { return true }) {
+	if w == nil {
+		return false
+	}
+	if w.full {
 		return true
 	}
-	page := g.targets[id]
-	return page != nil && !page.gone && page.typ == "page" && g.visitActiveIframesLocked(page, func(t *target) bool { return g.unattributedFrameEvidenceLocked(t.id) })
+	for _, context := range w.contexts {
+		if context.protectedFrame != "" && !g.extensionFrameIDLocked(context.protectedFrame) {
+			return true
+		}
+	}
+	return false
 }
 
 var frameContentEventMethods = map[string]bool{
@@ -86,8 +98,36 @@ func (g *guard) frameContentEventsBlockedLocked(session string) bool {
 
 func (g *guard) childDocMarkBlocksEventsLocked(session string) bool {
 	target := g.worldTargetLocked(session)
+	if target == "" {
+		return false
+	}
 	page := g.targets[target]
-	return page != nil && (page.childDocDOMBlocked || page.childEvidenceFull) || g.visitProtectedFramesLocked(target, func(string) bool { return true })
+	if page != nil && !page.gone && page.childDocDOMBlocked {
+		return true
+	}
+	if w := g.worlds[target]; w != nil {
+		for _, context := range w.contexts {
+			if context != nil && context.protectedFrame != "" && !g.extensionFrameIDLocked(context.protectedFrame) {
+				return true
+			}
+		}
+	}
+	if page == nil || page.gone || page.typ != "page" {
+		return false
+	}
+	for _, t := range g.targets {
+		if t == nil || t.gone || t.typ != "iframe" || t.ctx != page.ctx || !t.protected || g.extensionFrameTargetLocked(t) {
+			continue
+		}
+		parent := g.iframePageLocked(t)
+		if parent == nil && t.framePage != nil && !t.framePage.gone {
+			parent = t.framePage
+		}
+		if parent == nil || parent == page {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *guard) frameContentEventDropped(m *message) bool {
@@ -99,9 +139,6 @@ func (g *guard) frameContentEventDropped(m *message) bool {
 		if nt := g.navTargets[target]; nt != nil && nt.historyLocked {
 			return true
 		}
-	}
-	if (frameContentEventMethods[m.Method] || frameContentChildDocMarkMethods[m.Method]) && g.parentEventAttributedLocked(m) {
-		return false
 	}
 	if frameContentEventMethods[m.Method] {
 		return g.frameContentEventsBlockedLocked(m.SessionID)
@@ -208,34 +245,13 @@ func (g *guard) screencastFrameEvent(m *message, data []byte) browserVerdict {
 	return browserVerdict{forward: data}
 }
 
-func (g *guard) noteMixedPaintLocked() {
-	for k, method := range g.paintMethods {
-		if framePaintMethods[method] && !g.mixedPaint[k] && g.framesProtectedLocked(g.worldTargetLocked(k.session)) {
-			if g.mixedPaint == nil {
-				g.mixedPaint = map[callKey]bool{}
-			}
-			g.mixedPaint[k] = true
-		}
-	}
-	for _, h := range g.docIdentityHolds {
-		if h != nil && framePaintMethods[h.method] && !h.mixed && g.framesProtectedLocked(h.target) {
-			h.mixed = true
-		}
-	}
-	for _, h := range g.heldExtensionPaints {
-		if h != nil && !h.mixed && g.framesProtectedLocked(h.target) {
-			h.mixed = true
-		}
-	}
-}
-
 func (g *guard) answerPaintGateLocked(k callKey, m *message, method, target string, paint, stream bool, v browserVerdict) (browserVerdict, bool) {
 	if method == "" {
 		return v, false
 	}
-	if paint && (g.mixedPaint[k] || g.framesProtectedLocked(target)) {
+	if paint && g.framesProtectedLocked(target) {
 		g.logf("cdp: dropped a rendering that finished after a protected frame appeared")
-		v.forward = refusal(*m.ID, m.SessionID, refusedFrameComposite)
+		v.forward = refusal(*m.ID, m.SessionID, refusedTarget)
 		if stream {
 			v.send = append(v.send, g.dropProtectedPrintLocked(m)...)
 		}
@@ -293,7 +309,6 @@ func (g *guard) answerIdentityOrExtensionLocked(k callKey, m *message, method, t
 		}
 		if method != "" && protect.ExtensionShownMethod(method) && g.extensionFramesPresentLocked(target) {
 			if h := g.docIdentityHolds[k]; h != nil {
-				h.method = method
 				h.extensionAfter = true
 				h.extensionFrames = g.extensionFrameIDsLocked(target)
 				armed := g.armExtensionPaintLocked(m, v.forward, target, h.extensionFrames, true)
@@ -333,7 +348,6 @@ func (g *guard) answerLocked(m *message, data []byte) browserVerdict {
 	}
 	v := g.responseLocked(m, data)
 	delete(g.paintMethods, k)
-	defer delete(g.mixedPaint, k)
 	if v.forward == nil || m.Error != nil {
 		g.dropDocIdentityCallLocked(k)
 		return v
