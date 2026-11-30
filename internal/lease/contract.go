@@ -71,7 +71,7 @@ type Rule struct {
 }
 
 func safeURL(raw string, o *protect.Origins) (*whatwg.Url, bool) {
-	if len(raw) > 2048 || len(raw) < 8 || !strings.EqualFold(raw[:8], "https://") || strings.ContainsAny(raw, "\\\t\r\n ") || o.Loaded(raw) || o.Kept(raw) || protect.CredentialURL(raw) {
+	if len(raw) > 2048 || len(raw) < 8 || !strings.EqualFold(raw[:8], "https://") || strings.ContainsAny(raw, "\\\t\r\n ") || o.Loaded(raw) || o.Kept(raw) {
 		return nil, false
 	}
 	authority := strings.FieldsFunc(raw[8:], func(r rune) bool { return r == '/' || r == '?' || r == '#' })
