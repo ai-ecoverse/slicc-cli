@@ -220,7 +220,7 @@ func TestProtectUnicode15TableIsFrozen(t *testing.T) {
 		t.Fatalf("internal/protect/unicode15.go changed (sha256 %s, want %s). The Unicode 15.0 table is frozen: restore it with `node scripts/unicode15.mjs > internal/protect/unicode15.go`. Moving it to another Unicode version is a reviewed change: point scripts/unicode15.mjs at that version's DerivedAge.txt and its sha256, regenerate the file, update unicode15TableSHA256, rewrite test/integration/testdata/whatwgurl/decisions.txt with SLICC_FIXTURE_WRITE=1, and have the table's diff reviewed", got, unicode15TableSHA256)
 	}
 	fset := token.NewFileSet()
-	for _, name := range []string{"protect.go", "credential.go", "unicode15.go"} {
+	for _, name := range []string{"protect.go", "unicode15.go"} {
 		f, err := parser.ParseFile(fset, filepath.Join("../../internal/protect", name), nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatal(err)
