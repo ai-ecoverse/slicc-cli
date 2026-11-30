@@ -19,7 +19,7 @@ const (
 	unclassifiedFixture = "test/integration/testdata/unclassified/regression.go"
 	unclassifiedTest    = "internal/caps/cdp/unclassified_test.go"
 	unclassifiedRun     = "^TestUnclassified"
-	unclassifiedRows    = 34
+	unclassifiedRows    = 38
 )
 
 type unclassifiedEdit struct {
@@ -99,14 +99,16 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Ordinary/error-frame-without-unreachable"},
 		},
 		{
-			name:  "BlankChildOfProtectedFrame",
-			edits: edit("framecarrier.go", "|| root && carrierInherits(f) && g.targetProtectedLocked(sc.target)\n", "|| carrierInherits(f) && (!root || g.targetProtectedLocked(sc.target))\n"),
-			named: []string{"Ordinary/blank-child-of-protected-frame"},
+			name:       "BlankChildOfProtectedFrame",
+			edits:      edit("framecarrier.go", "|| root && carrierInherits(f) && g.targetProtectedLocked(sc.target)\n", "|| carrierInherits(f) && (!root || g.targetProtectedLocked(sc.target))\n"),
+			named:      []string{"Ordinary/blank-child-of-protected-frame"},
+			incidental: []string{"Protected/sticky-iframe-name-tree"},
 		},
 		{
-			name:  "BlankChildEventParent",
-			edits: edit("framecarrier.go", "\treturn parent == \"\" && carrierInherits(f) && g.targetProtectedLocked(sc.target)\n", "\treturn carrierInherits(f) && (parent != \"\" || g.targetProtectedLocked(sc.target))\n"),
-			named: []string{"Ordinary/blank-child-unknown-parent-event"},
+			name:       "BlankChildEventParent",
+			edits:      edit("framecarrier.go", "\treturn parent == \"\" && carrierInherits(f) && g.targetProtectedLocked(sc.target)\n", "\treturn carrierInherits(f) && (parent != \"\" || g.targetProtectedLocked(sc.target))\n"),
+			named:      []string{"Ordinary/blank-child-unknown-parent-event"},
+			incidental: []string{"Protected/sticky-iframe-name-event"},
 		},
 		{
 			name:  "FailedLoadNonHTTPHidden",
@@ -182,14 +184,25 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Protected/blank-page-protected-history"},
 		},
 		{
+			name:  "IgnoreOwnIframeNavigationOrigin",
+			edits: edit("frameparents.go", "g.frameEvidenceURL(f.URL, f.SecurityOrigin, f.UnreachableURL)", "g.frameEvidenceURL(f.URL, \"\", f.UnreachableURL)"),
+			named: []string{"Protected/iframe-origin-private", "Protected/iframe-origin-client"},
+		},
+		{
+			name:  "IgnoreStickyFrameCarrier",
+			edits: edit("framecarrier.go", "t != nil && !t.gone && g.protectedIframeIDLocked(id)", "t != nil && t.gone && g.protectedIframeIDLocked(id)"),
+			named: []string{"Protected/sticky-iframe-name-tree", "Protected/sticky-iframe-name-event"},
+		},
+		{
 			name:  "DropConfirmOwnOrigin",
 			edits: edit("targetguard.go", "\tif g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {\n\t\tcheck.settle(false)\n\t\tsend := g.markLocked(t)\n", "\tif g.o.Loaded(frame.URL) {\n\t\tcheck.settle(false)\n\t\tsend := g.markLocked(t)\n"),
 			named: []string{"Protected/blank-iframe-own-protected-origin"},
 		},
 		{
-			name:  "DropProtectedFrameText",
-			edits: edit("framecarrier.go", "func (g *guard) carrierOwnProtected(f map[string]any) bool {\n", "func (g *guard) carrierOwnProtected(f map[string]any) bool {\n\tif f != nil {\n\t\treturn false\n\t}\n"),
-			named: []string{"Protected/protected-frame-text"},
+			name:       "DropProtectedFrameText",
+			edits:      edit("framecarrier.go", "func (g *guard) carrierOwnProtected(f map[string]any) bool {\n", "func (g *guard) carrierOwnProtected(f map[string]any) bool {\n\tif f != nil {\n\t\treturn false\n\t}\n"),
+			named:      []string{"Protected/protected-frame-text"},
+			incidental: []string{"Protected/sticky-iframe-name-tree", "Protected/sticky-iframe-name-event"},
 		},
 		{
 			name:  "DropProtectedFailedLoad",
@@ -207,9 +220,10 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Protected/protected-child-document"},
 		},
 		{
-			name:  "DropIframeOwnURL",
-			edits: edit("guard.go", "\tif g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n", "\tif t.typ != \"iframe\" && g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n"),
-			named: []string{"Protected/protected-iframe-own-url"},
+			name:       "DropIframeOwnURL",
+			edits:      edit("guard.go", "\tif g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n", "\tif t.typ != \"iframe\" && g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n"),
+			named:      []string{"Protected/protected-iframe-own-url"},
+			incidental: []string{"Protected/sticky-iframe-name-event", "Protected/sticky-iframe-name-tree"},
 		},
 		{
 			name:  "DropExpiryProtectedHide",
