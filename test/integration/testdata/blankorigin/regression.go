@@ -524,7 +524,7 @@ func TestBlankOriginFrame(t *testing.T) {
 		c := boNew(t, "about:blank#frame")
 		c.frameMode = "hold"
 		c.attach(false)
-		c.requireWait(boClient, "Page.enable")
+		c.requireForwarded(boClient, "Page.enable")
 		c.releaseHeld("answer", "about:blank#frame", boOrdinaryOrigin)
 		c.requireForwarded(boClient, "Page.enable")
 		if c.frameReads != 1 {
@@ -926,7 +926,7 @@ func TestBlankOriginFrameEvidence(t *testing.T) {
 		c.setupInfoURL = boOrdinaryPage
 		c.frameMode = "hold"
 		c.attach(false)
-		c.requireWait(boClient, "Page.enable")
+		c.requireForwarded(boClient, "Page.enable")
 		c.releaseHeld("answer", boOrdinaryPage, boOrdinaryOrigin)
 		c.requireForwarded(boClient, "Page.enable")
 		if c.frameReads != 1 {

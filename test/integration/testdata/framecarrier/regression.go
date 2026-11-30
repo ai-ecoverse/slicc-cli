@@ -239,6 +239,9 @@ func TestFrameCarrierBlankChildOriginOnly(t *testing.T) {
 	g := carrierGuard(t)
 	tree := carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared),
 		carrierNode(carrierFrame("B", "P", "about:blank", "https://seven.sliccy.ai", carrierText)))
+	if raw := string(g.scrub(carrierReply(7, map[string]any{"frameTree": tree}))); strings.Contains(raw, carrierText) || strings.Contains(raw, `"id":"B"`) {
+		t.Fatal("unlearned own-origin carrier survived projection")
+	}
 	out := carrierTreeReply(t, g, 7, "Page.getFrameTree", tree)
 	if carrierHas(out, carrierText) {
 		t.Fatalf("blank child with a protected origin delivered its carrier: %v", out)
@@ -528,6 +531,9 @@ func TestFrameCarrierWindowOpenAndDownload(t *testing.T) {
 func TestFrameCarrierScrubOrder(t *testing.T) {
 	g := carrierGuard(t)
 	tree := carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared), carrierNode(carrierFrame("C", "P", carrierExtWrap, "://", carrierText)))
+	if raw := string(g.scrub(carrierReply(7, map[string]any{"frameTree": tree}))); strings.Contains(raw, carrierText) || strings.Contains(raw, `"id":"C"`) {
+		t.Fatal("unlearned wrapper must be classified before its URL is scrubbed")
+	}
 	if out := carrierTreeReply(t, g, 7, "Page.getFrameTree", tree); carrierHas(out, carrierText) {
 		t.Fatalf("classification must use the value before the url scrub: %v", out)
 	}
@@ -918,8 +924,8 @@ func TestFrameCarrierQuarantineOrdinaryTree(t *testing.T) {
 		if carrierHas(out, carrierText) || carrierHas(out, "carrier-query") || carrierHas(out, "carrier-fragment") || carrierHas(out, "/os/") {
 			t.Fatalf("%s: protected child text or url survived: %v", method, out)
 		}
-		if u, _ := carrierFrameField(t, out, "C", "url"); u != "https://seven.sliccy.ai" {
-			t.Fatalf("%s: child url not cut to its origin: %q", method, u)
+		if _, exists := carrierFrameField(t, out, "C", "id"); exists {
+			t.Fatalf("%s: protected iframe node not removed", method)
 		}
 		if carrierNames(t, out)["P"] != carrierShared {
 			t.Fatalf("%s: ordinary main frame lost its name: %v", method, out)

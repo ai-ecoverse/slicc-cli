@@ -6,6 +6,8 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
 )
 
+const refusedDocRetriable = "Execution context was destroyed."
+
 type docIdentity struct {
 	frameID  string
 	loaderID string
@@ -18,6 +20,7 @@ type docIdentityAdmit struct {
 }
 
 type docIdentityHold struct {
+	parentView      *parentDOMView
 	taint           uint64
 	seq             uint64
 	data            []byte

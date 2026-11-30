@@ -1084,7 +1084,7 @@ func TestHistorySetupProbeProtectedChildRefused(t *testing.T) {
 	c := hsLockedTab(t)
 	c.seedRootDocument()
 	_ = c.admitProbeRefused(hsProbeTreeProtected(marker), marker)
-	c.requireRefused(hsProbe, hsTextTarget)
+	c.requireRefused(hsProbe, refusedFrameScope)
 	c.requireForwarded(hsProbeDisable)
 	if c.g.historySetupProbe[hsClient] {
 		t.Fatal("DOM.disable must clear the probe latch")
@@ -1351,7 +1351,7 @@ func TestHistorySetupRestoreOrders(t *testing.T) {
 			step func(c *hsChrome)
 		}{
 			{"mid-restore-guard-commit", hsTextTarget, func(c *hsChrome) { c.guardRestore(hsSeven) }},
-			{"mid-restore-guard-commit-origin", hsTextHistory, func(c *hsChrome) { c.guardRestore("about:blank") }},
+			{"mid-restore-guard-commit-origin", hsTextTarget, func(c *hsChrome) { c.guardRestore("about:blank") }},
 			{"mid-restore-client-commit", hsTextTarget, func(c *hsChrome) { c.clientRestore(hsSeven, "https://seven.sliccy.ai", "L9") }},
 			{"mid-restore-target-info", hsTextGuard, func(c *hsChrome) { c.infoChanged(hsSeven, "seven") }},
 		} {
@@ -1647,7 +1647,7 @@ func TestHistorySetupNavEventLatchPaths(t *testing.T) {
 		c.hold = true
 		c.guardRestore("about:blank")
 		c.requireLatched()
-		c.requireRefused(hsSetup[0], hsTextHistory)
+		c.requireRefused(hsSetup[0], hsTextTarget)
 	})
 	t.Run("non-fetch/frameNavigated-errorURL", func(t *testing.T) {
 		c := hsLockedTab(t)
