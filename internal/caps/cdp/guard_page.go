@@ -154,8 +154,8 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 	kind := resultKind(c.method)
 	g.setPendingLocked(k, kind, c.method)
 	g.noteTreeCallLocked(k, c.method)
-	if kind == kindPaint || framePaintMethods[c.method] || kind == kindStreams && protect.ExtensionPresentMethod(c.method) {
-		g.paintMethods[k] = c.method
+	if frameLockedDOMMethod(c.method) || kind == kindPaint || framePaintMethods[c.method] || kind == kindStreams && protect.ExtensionPresentMethod(c.method) {
+		g.frameReplyMethods[k] = c.method
 	}
 	g.noteVersionCallLocked(k, c.method)
 	g.noteExtensionMarkCallLocked(k, c.method)
