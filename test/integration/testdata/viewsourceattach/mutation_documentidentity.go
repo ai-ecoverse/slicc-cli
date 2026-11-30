@@ -8,6 +8,8 @@ import (
 
 const refusedDocRetriable = "Execution context was destroyed."
 
+func (g *guard) bumpDocIdentityTaintLocked(string) {}
+
 type docIdentity struct {
 	frameID  string
 	loaderID string
@@ -20,6 +22,7 @@ type docIdentityAdmit struct {
 }
 
 type docIdentityHold struct {
+	mixed           bool
 	parentView      *parentDOMView
 	taint           uint64
 	seq             uint64

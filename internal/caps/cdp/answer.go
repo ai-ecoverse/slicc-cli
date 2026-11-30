@@ -78,6 +78,9 @@ func (g *guard) bodyAnswerLocked(k callKey, bc bodyCall, m *message, data []byte
 }
 
 func (g *guard) allowAnswerLocked(bc bodyCall, m *message, data []byte) browserVerdict {
+	if g.sessionRefusedLocked(m.SessionID) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.closeStreamLocked(bc, m)}
+	}
 	if bc.stream {
 		if res, ok := decodeObject(m.Result); ok {
 			g.recordStreamsLocked(res)

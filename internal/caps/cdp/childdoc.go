@@ -9,6 +9,7 @@ import (
 )
 
 type childDocStripState struct {
+	source       childMarkSource
 	parentResult *parentDOMView
 	origins      *protect.Origins
 	session      string
@@ -18,6 +19,7 @@ type childDocStripState struct {
 }
 
 type childDocSnapshot struct {
+	source  childMarkSource
 	parent  *parentDOMSnapshot
 	origins *protect.Origins
 	session string
@@ -155,11 +157,25 @@ func newChildDocStripState(snap childDocSnapshot) *childDocStripState {
 	return &childDocStripState{
 		origins: snap.origins,
 		session: snap.session,
+		source:  snap.source,
 	}
 }
 
+type childMarkSource struct {
+	page           *target
+	root, children uint64
+}
+
+func (s childMarkSource) current(page *target) bool {
+	return s.page == nil || s.page == page && s.root == page.childRootEpoch && s.children == page.childGeneration
+}
+
 func (g *guard) snapshotChildDocLocked(session string) childDocSnapshot {
-	return childDocSnapshot{session: session, origins: g.o}
+	snap := childDocSnapshot{session: session, origins: g.o}
+	if page := g.sessionTargetLocked(session); page != nil {
+		snap.source = childMarkSource{page, page.childRootEpoch, page.childGeneration}
+	}
+	return snap
 }
 
 func messageHasError(m *message) bool {
@@ -291,7 +307,7 @@ func projectParentDOM(m map[string]any, snap childDocSnapshot, st *childDocStrip
 	if !childDocMapIsDocumentNode(root) || !childDocReplyRootExempt(root, st) {
 		return false
 	}
-	view := &parentDOMView{call: snap.parent.call, nodes: map[int64]bool{}, children: map[string]bool{}}
+	view := &parentDOMView{call: snap.parent.call, nodes: map[int64]bool{}, children: map[string]*childDocument{}, generation: snap.parent.generation}
 	st.parentResult = view
 	return view.projectNode(root, true, snap, st)
 }
@@ -301,28 +317,7 @@ func (v *parentDOMView) projectNode(node map[string]any, parent bool, snap child
 		return false
 	}
 	v.rememberParentNode(node, parent)
-	changed := false
-	for _, key := range childDocOwnKeys {
-		doc, ok := node[key].(map[string]any)
-		if !ok {
-			continue
-		}
-		id, _ := node["frameId"].(string)
-		if snap.parent.blocked[id] || protectedChildDOM(doc, st.origins) || id == "" && len(snap.parent.blocked) != 0 {
-			noteChildDocMark(st, node)
-			delete(node, key)
-			changed = true
-			continue
-		}
-		url, _ := doc["documentURL"].(string)
-		if snap.parent.mixed && protect.Inheriting(url) && !snap.parent.observed[id] {
-			delete(node, key)
-			changed = true
-			continue
-		}
-		v.children[id] = true
-		changed = v.projectNode(doc, false, snap, st) || changed
-	}
+	changed := v.projectOwnedDocuments(node, snap, st)
 	for _, key := range childDocNestKeys {
 		if key == "importedDocument" {
 			continue
@@ -335,6 +330,42 @@ func (v *parentDOMView) projectNode(node map[string]any, parent bool, snap child
 			n, _ := item.(map[string]any)
 			changed = v.projectNode(n, parent && key != "distributedNodes", snap, st) || changed
 		}
+	}
+	return changed
+}
+
+func (v *parentDOMView) projectOwnedDocuments(node map[string]any, snap childDocSnapshot, st *childDocStripState) bool {
+	changed := false
+	for _, key := range childDocOwnKeys {
+		doc, ok := node[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := node["frameId"].(string)
+		ownProtected := protectedChildDOM(doc, st.origins)
+		if snap.parent.blocked[id] || ownProtected || id == "" && len(snap.parent.blocked) != 0 {
+			if ownProtected {
+				noteChildDocMark(st, node)
+			}
+			delete(node, key)
+			changed = true
+			continue
+		}
+		url, _ := doc["documentURL"].(string)
+		docWitness := snap.parent.documents[id]
+		if snap.parent.mixed && protect.Inheriting(url) && (docWitness == nil || !docWitness.ordinary) {
+			delete(node, key)
+			changed = true
+			continue
+		}
+		v.children[id] = docWitness
+		if protect.Inheriting(url) {
+			if v.inheriting == nil {
+				v.inheriting = map[string]bool{}
+			}
+			v.inheriting[id] = true
+		}
+		changed = v.projectNode(doc, false, snap, st) || changed
 	}
 	return changed
 }
@@ -639,11 +670,14 @@ func (g *guard) applyChildDocMarksLocked(session string, st *childDocStripState)
 	if page == nil || page.gone {
 		return nil
 	}
+	if !st.source.current(page) {
+		return nil
+	}
 	wasProtected := g.framesProtectedLocked(page.id)
 	markPage := st.markPage
 	for _, frameID := range st.markFrames {
-		markPage = true
-		if frameID == "" {
+		if !g.markChildDocumentLocked(page, frameID) {
+			markPage = markPage || frameID == ""
 			continue
 		}
 		if t := g.targets[frameID]; t != nil && !t.gone {

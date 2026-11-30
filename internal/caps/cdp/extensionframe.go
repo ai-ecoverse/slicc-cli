@@ -289,6 +289,7 @@ func extensionPaintHoldDuration() time.Duration {
 }
 
 type heldExtensionPaint struct {
+	mixed         bool
 	reservation   *link.Reservation
 	m             message
 	data          []byte
@@ -751,7 +752,11 @@ func (g *guard) finishExtensionPaintLocked(k callKey, shown, ok bool) [][]byte {
 		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, protect.ShownReason()))
 		return nil
 	}
-	if g.framesProtectedLocked(g.worldTargetLocked(k.session)) {
+	if g.sessionRefusedLocked(k.session) {
+		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, refusedTarget))
+		return nil
+	}
+	if h.mixed || g.framesProtectedLocked(g.worldTargetLocked(k.session)) {
 		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, refusedFrameComposite))
 		return nil
 	}

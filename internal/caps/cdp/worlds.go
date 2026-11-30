@@ -194,6 +194,9 @@ func (g *guard) walkFrameTreeLocked(node *frameTreeNode, root, parent string, de
 		}
 		if id != root {
 			g.rememberFrameLocked(root, id)
+			if page := g.targets[root]; page != nil && (g.carrierLoaded(node.Frame.URL) || g.carrierLoaded(node.Frame.SecurityOrigin) || g.carrierLoaded(node.Frame.UnreachableURL)) {
+				g.markChildDocumentLocked(page, id)
+			}
 		}
 		send := g.noteFrameParentLocked(id, pid)
 		g.contextSettleSend = append(g.contextSettleSend, send...)
@@ -588,18 +591,7 @@ func (g *guard) frameContentCheckLocked(c *command, target string) string {
 }
 
 func (g *guard) namesProtectedFrameLocked(target, frame string) bool {
-	if frame == "" {
-		return false
-	}
-	if w := g.worlds[target]; w != nil {
-		for _, context := range w.contexts {
-			if frame == context.protectedFrame && !g.extensionFrameIDLocked(frame) {
-				return true
-			}
-		}
-	}
-	t := g.targets[frame]
-	return t != nil && !t.gone && t.typ == "iframe" && (t.protected || g.targetLoadedLocked(t)) && !g.extensionFrameTargetLocked(t)
+	return frame != "" && g.visitProtectedFramesLocked(target, func(id string) bool { return id == frame })
 }
 
 func (g *guard) logChildDocAdmitMeasureLocked(target string, refused bool, reason string) {

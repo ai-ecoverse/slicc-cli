@@ -35,6 +35,14 @@ func (g *guard) rootDocumentLocked(page *target, loader string) {
 	for _, t := range g.targets {
 		g.bindIframeDocumentLocked(t)
 	}
+	if page.document != loader {
+		for id, doc := range page.childDocuments {
+			if doc.ordinary {
+				page.childDocuments[id] = &childDocument{marked: doc.marked}
+			}
+		}
+		page.childGeneration++
+	}
 	page.document = loader
 	page.documentRevision++
 	g.forgetExtensionProbeWorldsForTargetLocked(page.id)
@@ -46,9 +54,7 @@ func (g *guard) commitRootDocumentLocked(page *target, loader string) {
 	if same {
 		return
 	}
-	page.childDocDOMBlocked = false
-	delete(g.childDocMeasureLogged, page.id)
-	g.clearChildDocWorldLatchesLocked(page.id)
+	g.resetChildDocumentsLocked(page)
 }
 
 func (g *guard) probeIframeOwnersLocked() [][]byte {
