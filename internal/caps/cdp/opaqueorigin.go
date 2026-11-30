@@ -56,7 +56,7 @@ func (g *guard) verifiedOwnOrdinaryLocked(t *target) bool {
 		return t.workerOrdinary && !t.workerOwnProtected
 	}
 	nt := g.navTargets[t.id]
-	return t.ordinaryDocument.current(nt) && (!t.protected || t.ownMarkLoader != nt.loaderID) && !g.o.Loaded(nt.errorURL)
+	return t.ordinaryDocument.current(nt) && (!t.protected || !t.ownMarked) && !g.o.Loaded(nt.errorURL)
 }
 
 func (g *guard) recordCommittedOriginLocked(nt *navTarget, m *message) [][]byte {
@@ -73,9 +73,6 @@ func (g *guard) recordCommittedOriginLocked(nt *navTarget, m *message) [][]byte 
 	g.observeOwnOrigin(t, nt, p.Frame)
 	if !nt.blankAnnounced && (t.typ == "page" || t.typ == "webview") && !chromeErrorDocument(p.Frame.URL) && p.Frame.Origin != nil && g.o.Loaded(*p.Frame.Origin) {
 		return g.markLocked(t)
-	}
-	if t.ordinaryDocument.current(nt) && t.typ != "iframe" && !workerTypes[t.typ] && g.verifiedOwnOrdinaryLocked(t) {
-		t.protected = false
 	}
 	if t.ordinaryDocument.current(nt) && nt.confirm != nil && nt.confirm.observeLate {
 		nt.confirm.observeLate = false

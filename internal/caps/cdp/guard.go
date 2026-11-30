@@ -84,7 +84,8 @@ type target struct {
 	documentRevision   uint64
 	opaqueDocument     documentStamp
 	ordinaryDocument   documentStamp
-	ownMarkLoader      string
+	ownMarked          bool
+	ownMarkedContext   *contextMark
 	workerOrdinary     bool
 	workerOwnProtected bool
 	framePage          *target
@@ -1200,9 +1201,7 @@ func (g *guard) markLocked(t *target) [][]byte {
 	if workerTypes[t.typ] {
 		t.workerOwnProtected = true
 	}
-	if nt := g.navTargets[t.id]; nt != nil {
-		t.ownMarkLoader = nt.loaderID
-	}
+	t.ownMarked, t.ownMarkedContext = true, nil
 	var send [][]byte
 	if !t.protected {
 		t.protected = true
@@ -1296,6 +1295,9 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 	}
 	t.childDocDOMBlocked = false
 	t.gone = true
+	t.workerOrdinary = false
+	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
+	t.ownMarkedContext = nil
 	forgetContextMark(t)
 	g.tombstones = append(g.tombstones, id)
 	for len(g.tombstones) > maxTombstones {
