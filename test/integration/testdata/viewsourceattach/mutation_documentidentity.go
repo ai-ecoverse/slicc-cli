@@ -6,8 +6,6 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
 )
 
-const refusedDocRetriable = "Execution context was destroyed."
-
 func (g *guard) bumpDocIdentityTaintLocked(string) {}
 
 type docIdentity struct {
