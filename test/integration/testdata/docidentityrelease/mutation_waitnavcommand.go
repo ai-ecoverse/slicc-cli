@@ -658,7 +658,7 @@ func (g *guard) deliverDocIdentityDataLocked(h *docIdentityHold) [][]byte {
 	if h == nil {
 		return nil
 	}
-	if framePaintMethods[h.method] && g.framesProtectedLocked(h.target) {
+	if (framePaintMethods[h.method] || frameLockedDOMMethod(h.method)) && g.framesProtectedLocked(h.target) {
 		g.dropDeferredExtensionPaintLocked(callKey{h.session, h.id})
 		g.pendingPage = append(g.pendingPage, refusal(h.id, h.session, refusedTarget))
 		var m message

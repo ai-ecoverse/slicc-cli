@@ -532,6 +532,108 @@ func TestUnclassifiedProtected(t *testing.T) {
 			}
 		}
 	}
+	for _, source := range []string{"target-url", "listing", "confirmation", "frame-event", "private-default"} {
+		t.Run("iframe-handoff/"+source, func(t *testing.T) {
+			c := ucNew(t)
+			if source == "listing" {
+				c.g.observeAll([]targetInfo{{Type: "iframe", TargetID: "IF", URL: ucSeven, BrowserContextID: "CTX", ParentFrameID: ucPage}, {Type: "page", TargetID: ucPage, URL: ucOrdinary, BrowserContextID: "CTX"}})
+			}
+			c.page(ucOrdinary)
+			switch source {
+			case "target-url":
+				c.target("IF", "iframe", ucSeven, map[string]any{"parentFrameId": ucPage})
+			case "confirmation", "frame-event", "private-default":
+				c.target("IF", "iframe", "about:blank", map[string]any{"parentFrameId": ucPage})
+				if source == "confirmation" {
+					c.frames["IF"] = ucFrame("IF", ucPage, "about:blank", ucSevenOrig, "")
+				}
+				c.attach("S-IF", "IF", ucClient)
+				if source == "confirmation" {
+					nt := c.g.navTargets["IF"]
+					c.g.beginConfirmLocked(nt)
+					c.outbound(c.g.confirmTargetLocked(nt))
+				}
+				if source == "frame-event" {
+					c.feed(ucEvent("S-IF", "Page.frameNavigated", map[string]any{"frame": ucFrame("IF", ucPage, "about:blank", ucSevenOrig, "")}))
+				}
+				if source == "private-default" {
+					c.feed(ucEvent(ucNav("IF"), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 71, "origin": ucSevenOrig, "auxData": map[string]any{"frameId": "IF", "isDefault": true}}}))
+				}
+			}
+			if !c.g.targets["IF"].protected || !c.g.framesProtectedLocked(ucPage) {
+				t.Fatal("positive own origin must lock both iframe and containing page")
+			}
+			c.feed(ucEvent(ucClient, "Page.frameDetached", map[string]any{"frameId": "IF", "reason": "swap"}))
+			c.feed(ucEvent("RELAY", "Target.targetDestroyed", map[string]any{"targetId": "IF"}))
+			c.feed(ucEvent(ucClient, "Page.frameAttached", map[string]any{"frameId": "IF", "parentFrameId": ucPage}))
+			if !c.g.targets["IF"].gone || !c.g.frames[ucPage]["IF"] || !c.g.stickyFrameLocked("IF") || !c.g.framesProtectedLocked(ucPage) {
+				t.Fatal("renderer loss retired a live frame's protection")
+			}
+			c.feed(ucEvent(ucClient, "Page.frameDetached", map[string]any{"frameId": "IF", "reason": "remove"}))
+			if c.g.stickyFrameLocked("IF") || c.g.framesProtectedLocked(ucPage) {
+				t.Fatal("definite removal must retire the last own-frame verdict")
+			}
+		})
+	}
+	t.Run("failed-destination-not-frame-lifetime", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		f := ucFrame("IF", ucPage, ucErrorDoc, "://", "")
+		f["unreachableUrl"] = ucSeven
+		c.feed(ucEvent(ucClient, "Page.frameNavigated", map[string]any{"frame": f}))
+		if !c.g.o.Loaded(c.g.childFrames["IF"]) || c.g.stickyFrameLocked("IF") {
+			t.Fatal("failed destination is evidence, not the executing frame's own origin")
+		}
+	})
+	for _, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot"} {
+		for _, phase := range []string{"answer", "release", "ordinary"} {
+			t.Run("dom-publication/"+method+"/"+phase, func(t *testing.T) {
+				c := ucNew(t)
+				c.page(ucOrdinary)
+				id, out := c.send(ucClient, method, nil)
+				if !strings.HasPrefix(out, "forward ") {
+					t.Fatal("ordinary control not admitted")
+				}
+				lock := func() {
+					c.target("IF", "iframe", ucSeven, map[string]any{"parentFrameId": ucPage})
+					if !c.g.framesProtectedLocked(ucPage) || c.g.sessionRefusedLocked(ucClient) {
+						t.Fatal("expected live frame lock, not a refused parent session")
+					}
+				}
+				if phase == "answer" {
+					lock()
+				}
+				result := map[string]any{"root": map[string]any{"nodeId": 1, "nodeName": "#document", "documentURL": ucOrdinary, "children": []any{map[string]any{"frameId": "IF", "contentDocument": map[string]any{"nodeName": "#document", "documentURL": "", "baseURL": ""}}}}}
+				if method == "DOMSnapshot.captureSnapshot" {
+					result = map[string]any{"strings": []string{ucOrdinary, ""}, "documents": []any{map[string]any{"documentURL": 0, "baseURL": 0}, map[string]any{"documentURL": 1, "baseURL": 1}}}
+				}
+				v := c.g.fromBrowser(ucReply(id, ucClient, result))
+				if phase == "answer" {
+					if string(v.forward) != string(refusal(id, ucClient, refusedTarget)) || c.g.docIdentityHolds[callKey{ucClient, id}] != nil {
+						t.Fatal("outstanding answer was not refused at the live lock")
+					}
+					return
+				}
+				if v.forward != nil || c.g.docIdentityHolds[callKey{ucClient, id}] == nil {
+					t.Fatal("expected buffered ordinary reply")
+				}
+				if phase == "release" {
+					lock()
+				}
+				c.client = nil
+				c.take(v)
+				if phase == "release" {
+					if !slices.Equal(c.client, []string{string(refusal(id, ucClient, refusedTarget))}) {
+						t.Fatal("held reply was not refused at publication")
+					}
+				} else {
+					if !slices.Equal(c.client, []string{string(ucReply(id, ucClient, result))}) {
+						t.Fatal("ordinary empty-URL reply was not delivered")
+					}
+				}
+			})
+		}
+	}
 	for _, cache := range []string{"room", "full"} {
 		t.Run("same-process-sticky/"+cache, func(t *testing.T) {
 			c := ucNew(t)
