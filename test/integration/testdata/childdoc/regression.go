@@ -102,6 +102,23 @@ func cdStripThenScrub(t *testing.T, g *guard, raw []byte, method string, session
 	return g.scrub(raw)
 }
 
+func cdExpectParentProjection(t *testing.T, out, why string) {
+	t.Helper()
+	if !strings.Contains(out, `"root"`) || !strings.Contains(out, cdOrdinary) || strings.Contains(out, cdMarker) || strings.Contains(out, `"contentDocument"`) || strings.Contains(out, refusedTarget) {
+		t.Fatalf("%s: want ordinary root without protected child, got %s", why, truncate(out, 300))
+	}
+}
+
+func cdExpectHeldProjection(t *testing.T, g *guard, id int64, v browserVerdict) {
+	t.Helper()
+	h := g.docIdentityHolds[callKey{"S", id}]
+	if v.forward != nil || h == nil {
+		t.Fatal("a projected parent reply must still verify its own document")
+	}
+	cdExpectParentProjection(t, string(h.data), "buffered identity reply")
+	cdExpectParentProjection(t, string(cdSettleIdentity(t, g, v.send)), "released identity reply")
+}
+
 func cdExpectRefused(t *testing.T, out, why string) {
 	t.Helper()
 	if !strings.Contains(out, `"error"`) || !strings.Contains(out, refusedTarget) {
@@ -833,9 +850,7 @@ func TestChildDocStripScaling(t *testing.T) {
 		if out == nil {
 			t.Fatalf("%d-node refuse delivered nil", n)
 		}
-		if !strings.Contains(string(out), `"error"`) || strings.Contains(string(out), cdMarker) {
-			t.Fatalf("%d-node refuse must error without marker: %s", n, truncate(string(out), 200))
-		}
+		cdExpectParentProjection(t, string(out), fmt.Sprintf("%d-node projection", n))
 		return elapsed
 	}
 	_ = runOnce(50_000)
@@ -1750,7 +1765,7 @@ func TestChildDocPendingMethodClearedWithPending(t *testing.T) {
 	if out == nil {
 		t.Fatal("expected delivered reply")
 	}
-	cdExpectRefused(t, string(out), "pendingMethods reply path")
+	cdExpectParentProjection(t, string(out), "pendingMethods reply path")
 	g.mu.Lock()
 	if _, ok := g.pending[callKey{"S", 8}]; ok {
 		g.mu.Unlock()
@@ -1885,22 +1900,7 @@ func TestChildDocIdentityHoldReleaseStripsProtectedChild(t *testing.T) {
 		},
 	})
 	v := g.fromBrowser(reply)
-	delivered := v.forward
-	if delivered == nil && len(v.page) > 0 {
-		delivered = v.page[0]
-	}
-	if delivered == nil || !strings.Contains(string(delivered), `"error"`) {
-		t.Fatalf("protected child must refuse without identity hold: forward=%s page=%d send=%d", v.forward, len(v.page), len(v.send))
-	}
-	if strings.Contains(string(delivered), cdMarker) {
-		t.Fatalf("refusal must not carry marker: %s", delivered)
-	}
-	g.mu.Lock()
-	h := g.docIdentityHolds[callKey{"S", 5}]
-	g.mu.Unlock()
-	if h != nil {
-		t.Fatalf("error refusal must not enter identity hold")
-	}
+	cdExpectHeldProjection(t, g, 5, v)
 }
 
 func TestChildDocDescribeNodeProtectedDocumentRefused(t *testing.T) {
@@ -1936,7 +1936,7 @@ func TestChildDocSetChildNodesUnderChildDocumentFrameContent(t *testing.T) {
 	g.mu.Lock()
 	reason := g.frameContentCheckLocked(cmd, "PAGE")
 	g.mu.Unlock()
-	if reason != refusedTarget {
+	if reason != refusedFrameScope {
 		t.Fatalf("frames-protected must refuse DOM under child document via frameContentCheckLocked (worlds.go frameContentCheckLocked); got %q", reason)
 	}
 }
@@ -1980,7 +1980,7 @@ func TestChildDocBusyRefusalSameKeyStillStrips(t *testing.T) {
 	if out == nil {
 		t.Fatal("chrome reply must deliver")
 	}
-	cdExpectRefused(t, string(out), "busy refusal must not disable refuse of chrome reply")
+	cdExpectParentProjection(t, string(out), "busy refusal must not disable refuse of chrome reply")
 }
 
 func TestChildDocEarlyRefusalSameKeyStillStrips(t *testing.T) {
@@ -2006,7 +2006,7 @@ func TestChildDocEarlyRefusalSameKeyStillStrips(t *testing.T) {
 	if out == nil {
 		t.Fatal("chrome reply must deliver")
 	}
-	cdExpectRefused(t, string(out), "early refusal must not disable refuse")
+	cdExpectParentProjection(t, string(out), "early refusal must not disable refuse")
 }
 
 func TestChildDocSliccActionSameKeyStillStrips(t *testing.T) {
@@ -2030,7 +2030,7 @@ func TestChildDocSliccActionSameKeyStillStrips(t *testing.T) {
 	if out == nil {
 		t.Fatal("chrome reply must deliver")
 	}
-	cdExpectRefused(t, string(out), "Slicc.action ack must not disable refuse")
+	cdExpectParentProjection(t, string(out), "Slicc.action ack must not disable refuse")
 }
 
 func TestChildDocIdentityHoldSameKeyStillStrips(t *testing.T) {
@@ -2042,19 +2042,7 @@ func TestChildDocIdentityHoldSameKeyStillStrips(t *testing.T) {
 	tree := cdTree(cdSeven, cdMarker, nil)
 	tree["id"] = 7
 	v := g.fromBrowser(encode(tree))
-	delivered := v.forward
-	if delivered == nil && len(v.page) > 0 {
-		delivered = v.page[0]
-	}
-	if delivered == nil || !strings.Contains(string(delivered), `"error"`) {
-		t.Fatalf("protected pierce must refuse: forward=%s", v.forward)
-	}
-	g.mu.Lock()
-	h := g.docIdentityHolds[callKey{"S", 7}]
-	g.mu.Unlock()
-	if h != nil {
-		t.Fatalf("error refusal must not enter identity hold")
-	}
+	cdExpectHeldProjection(t, g, 7, v)
 }
 
 func TestChildDocIdentityHoldDataAlreadyStripped(t *testing.T) {
@@ -2066,18 +2054,7 @@ func TestChildDocIdentityHoldDataAlreadyStripped(t *testing.T) {
 	tree := cdTree(cdSeven, cdMarker, nil)
 	tree["id"] = 5
 	v := g.fromBrowser(encode(tree))
-	if v.forward == nil || !strings.Contains(string(v.forward), `"error"`) {
-		t.Fatalf("protected pierce must refuse on the wire: forward=%s", v.forward)
-	}
-	if strings.Contains(string(v.forward), cdMarker) {
-		t.Fatalf("refusal must not carry marker: %s", v.forward)
-	}
-	g.mu.Lock()
-	h := g.docIdentityHolds[callKey{"S", 5}]
-	g.mu.Unlock()
-	if h != nil {
-		t.Fatalf("error refusal must not enter identity hold")
-	}
+	cdExpectHeldProjection(t, g, 5, v)
 }
 
 func TestChildDocDecodeFailureWalkReplyRefused(t *testing.T) {
@@ -2272,7 +2249,7 @@ func TestChildDocMuFreeDuringWalk(t *testing.T) {
 	g.mu.Unlock()
 	close(release)
 	out := <-done
-	cdExpectRefused(t, string(out), "outside-mu gated refuse")
+	cdExpectParentProjection(t, string(out), "outside-mu gated refuse")
 }
 
 func TestChildDocMuFreeDuringEventWalk(t *testing.T) {
@@ -2529,7 +2506,7 @@ func TestChildDocWalkRace(t *testing.T) {
 		tree := cdWideTreeWithProtected(5_000)
 		tree["id"] = idDoc
 		tree["sessionId"] = "S"
-		cdExpectRefused(t, string(cdDeliverBrowser(t, gDoc, encode(tree))), "protected getDocument pierce under race")
+		cdExpectParentProjection(t, string(cdDeliverBrowser(t, gDoc, encode(tree))), "protected getDocument pierce under race")
 	}
 	t.Logf("ci-proof childdoc-walk-race rounds=8 ordinary-flattened+event+protected-flattened+getDocument under concurrent sessions/targets mutate")
 }
@@ -2580,7 +2557,7 @@ func TestChildDocErrorNullStillWalks(t *testing.T) {
 	tree["id"] = 42
 	tree["error"] = nil
 	out := cdDeliverBrowser(t, g, encode(tree))
-	cdExpectRefused(t, string(out), "error:null must not skip the walk")
+	cdExpectParentProjection(t, string(out), "error:null must not skip the walk")
 }
 
 func TestChildDocChildFrameNavigatedKeepsMark(t *testing.T) {
@@ -2713,12 +2690,8 @@ func TestChildDocSerialReaderOrderingEventNotOvertake(t *testing.T) {
 		"params": map[string]any{"nodeId": 1, "childNodeCount": 2},
 	})
 	var got []string
-	v1 := g.fromBrowser(reply)
-	if v1.forward != nil {
-		got = append(got, "reply:"+string(v1.forward))
-	}
-	for _, p := range v1.page {
-		got = append(got, "reply:"+string(p))
+	if out := cdDeliverBrowser(t, g, reply); out != nil {
+		got = append(got, string(out))
 	}
 	v2 := g.fromBrowser(evt)
 	if v2.forward != nil {
@@ -2727,10 +2700,11 @@ func TestChildDocSerialReaderOrderingEventNotOvertake(t *testing.T) {
 	for _, p := range v2.page {
 		got = append(got, "event:"+string(p))
 	}
-	if len(got) == 0 || !strings.Contains(got[0], `"error"`) {
-		t.Fatalf("serial path must deliver refusal first; got=%v", got)
+	if len(got) == 0 {
+		t.Fatal("missing projected reply")
 	}
-	if len(got) > 1 {
-		t.Fatalf("marked page must drop later event so it cannot overtake; got=%v", got)
+	cdExpectParentProjection(t, got[0], "serial projected reply")
+	if len(got) != 2 || !strings.HasPrefix(got[1], "event:") || !strings.Contains(got[1], "DOM.childNodeCountUpdated") {
+		t.Fatalf("parent-node event did not follow the projected reply: %v", got)
 	}
 }

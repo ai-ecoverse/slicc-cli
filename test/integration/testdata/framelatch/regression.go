@@ -149,7 +149,27 @@ func flCommand(id int64, method string, params map[string]any) *command {
 const flExtensionWorldOrigin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
 
 func flRefusal(id int64) string {
-	return `{"error":{"code":-32000,"message":"slicc: refused: target is on seven's origin"},"id":` + itoa(id) + `,"sessionId":"S"}`
+	return string(refusal(id, "S", "a protected iframe cannot be excluded from this capture or routed input"))
+}
+
+func flExpectMixed(t *testing.T, id int64, method string, v pageVerdict) {
+	t.Helper()
+	switch method {
+	case "DOM.getDocument", "Page.getFrameTree":
+		if v.forward == nil || v.reply != nil {
+			t.Fatalf("%s must return a filtered parent view: %s", method, v.reply)
+		}
+	case "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree":
+		if v.forward != nil || string(v.reply) != string(refusal(id, "S", "this operation cannot be scoped to the parent document without including a protected iframe")) {
+			t.Fatalf("%s: expected an unscoped-operation refusal, got %s", method, v.reply)
+		}
+	case "Page.captureScreenshot", "Input.dispatchMouseEvent":
+		if v.forward != nil || string(v.reply) != flRefusal(id) {
+			t.Fatalf("%s: expected a composite-frame refusal: %s", method, v.reply)
+		}
+	default:
+		t.Fatalf("no independent outcome for %s", method)
+	}
 }
 
 func flLatch(g *guard, id int64) (string, bool) {
@@ -230,9 +250,7 @@ func TestFrameLatchMarkClearsOnTopLevelCommit(t *testing.T) {
 				t.Fatalf("mark did not latch its frame: %q", latch)
 			}
 			for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree", "Page.getFrameTree"} {
-				if v := flAsk(t, g, int64(70+i), method); string(v.reply) != flRefusal(int64(70+i)) {
-					t.Fatalf("%s before the commit: want %s, got reply=%s forward=%s", method, flRefusal(int64(70+i)), v.reply, v.forward)
-				}
+				flExpectMixed(t, int64(70+i), method, flAsk(t, g, int64(70+i), method))
 			}
 			flCommit(t, g, commit.loader)
 			g.mu.Lock()
@@ -312,9 +330,7 @@ func TestFrameLatchOlderSurvivesTopLevelCommit(t *testing.T) {
 					t.Fatal("page must stay protected")
 				}
 				for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Page.getFrameTree", "Input.dispatchMouseEvent"} {
-					if v := flAsk(t, g, int64(90+i), method); v.forward != nil || string(v.reply) != flRefusal(int64(90+i)) {
-						t.Fatalf("%s after the commit: want %s, got reply=%s forward=%s", method, flRefusal(int64(90+i)), v.reply, v.forward)
-					}
+					flExpectMixed(t, int64(90+i), method, flAsk(t, g, int64(90+i), method))
 				}
 			})
 		}
@@ -352,9 +368,7 @@ func TestFrameLatchMarkSurvivesSameDocumentCommit(t *testing.T) {
 				t.Fatalf("mark latch must survive a commit of the same document: %q", latch)
 			}
 			for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree", "Page.getFrameTree", "Page.captureScreenshot", "Input.dispatchMouseEvent"} {
-				if v := flAsk(t, g, int64(100+i), method); v.forward != nil || string(v.reply) != flRefusal(int64(100+i)) {
-					t.Fatalf("%s after the commit: want %s, got reply=%s forward=%s", method, flRefusal(int64(100+i)), v.reply, v.forward)
-				}
+				flExpectMixed(t, int64(100+i), method, flAsk(t, g, int64(100+i), method))
 			}
 		})
 	}
@@ -525,9 +539,7 @@ func flProbeRefuses(t *testing.T, name, document string, setup func(*testing.T, 
 		g := flGuard(t, document)
 		setup(t, g)
 		pre := flCommand(40, "DOM.getDocument", nil)
-		if v := g.fromCommand(pre, pre.id, true); string(v.reply) != flRefusal(40) {
-			t.Fatalf("DOM.getDocument before the probe: want %s, got reply=%s forward=%s", flRefusal(40), v.reply, v.forward)
-		}
+		flExpectMixed(t, pre.id, pre.method, g.fromCommand(pre, pre.id, true))
 		shown := []*command{
 			flCommand(41, "Page.captureScreenshot", nil),
 			flCommand(42, "Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}),
@@ -548,9 +560,7 @@ func flProbeRefuses(t *testing.T, name, document string, setup func(*testing.T, 
 			if v.extension != nil {
 				v, _ = flRunProbe(t, g, c, "L2")
 			}
-			if v.forward != nil || string(v.reply) != flRefusal(c.id) {
-				t.Fatalf("later %s: want %s, got reply=%s forward=%s", method, flRefusal(c.id), v.reply, v.forward)
-			}
+			flExpectMixed(t, c.id, method, v)
 		}
 	})
 }

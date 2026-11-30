@@ -111,6 +111,8 @@ type navTarget struct {
 	confirming         bool
 	issuedSeq          int64
 	failedLoadGen      int
+	observeLate        bool
+	awaitingFrame      bool
 	revision           int
 	documentsOnly      bool
 	documentsAsked     bool
@@ -219,7 +221,7 @@ func (g *guard) navAttachedLocked(nt *navTarget, m message) [][]byte {
 		{"Page.enable", nil},
 	}
 	if nt.worker {
-		calls = []call{network}
+		calls = []call{network, {"Runtime.enable", nil}}
 	}
 	nt.pending = len(calls)
 	out := make([][]byte, 0, len(calls))
@@ -283,6 +285,9 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 	send := g.navWorldLocked(nt, m)
 	before := nt.commits
 	nt.commitLocked(m)
+	if nt.commits != before {
+		send = append(send, g.recordCommittedOriginLocked(nt, m)...)
+	}
 	send = append(send, g.contextMarkNavLocked(nt, m)...)
 	g.noteDocIdentityNavEventLocked(nt, m)
 	g.resetFailedLoadProofOnNavLocked(nt, m.Method)

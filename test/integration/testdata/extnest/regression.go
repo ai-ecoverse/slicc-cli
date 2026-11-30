@@ -151,8 +151,8 @@ func TestExtensionWorldUnderProtectedParentStillRefuses(t *testing.T) {
 		t.Fatal("an about:blank child is judged by its own origin, not by its protected parent")
 	}
 	v := g.fromCommand(&command{id: 1, method: "Page.getFrameTree", session: "S"}, 1, true)
-	if v.reply == nil {
-		t.Fatalf("Page.getFrameTree on a page with a protected frame must stay refused, got forward=%v", v.forward != nil)
+	if v.forward == nil || v.reply != nil {
+		t.Fatalf("ordinary parent frame tree was refused: %s", v.reply)
 	}
 }
 
@@ -215,8 +215,8 @@ func TestExtensionProbeNamedForeignWorldUnderProtectedStillRefuses(t *testing.T)
 		t.Fatal("a forged probe-named world under a protected frame must still lock the page")
 	}
 	v := g.fromCommand(&command{id: 1, method: "Page.getFrameTree", session: "S"}, 1, true)
-	if v.reply == nil {
-		t.Fatalf("Page.getFrameTree under protected+forged probe name must stay refused, got forward=%v", v.forward != nil)
+	if v.forward == nil || v.reply != nil {
+		t.Fatalf("ordinary parent frame tree was refused: %s", v.reply)
 	}
 }
 
@@ -292,9 +292,19 @@ var frameContentReads = []struct {
 }
 
 func frameContentRefused(t *testing.T, g *guard, why string) {
+	frameContentBoundary(t, g, why, true)
+}
+
+func frameContentBoundary(t *testing.T, g *guard, why string, parentReadable bool) {
 	t.Helper()
 	for _, r := range frameContentReads {
 		v := nestCommand(g, "S", r.method, r.params)
+		if parentReadable && (r.method == "Page.getFrameTree" || r.method == "DOM.getDocument") {
+			if v.forward == nil || v.reply != nil {
+				t.Errorf("%s: parent projection refused on %s: %s", why, r.method, v.reply)
+			}
+			continue
+		}
 		if v.forward != nil || v.reply == nil || !strings.Contains(string(v.reply), "refused") {
 			t.Errorf("%s: %s on the page must be refused: forward=%v reply=%s", why, r.method, v.forward != nil, v.reply)
 		}
@@ -397,7 +407,7 @@ func TestExtensionGuardRuntimeEnablePendingStaysRefused(t *testing.T) {
 	g := newGuard(protect.MustNew([]string{sevenOrigin}), t.Logf)
 	nt := guardedNestPage(t, g, false)
 	nestContext(g, "N", 80, "chrome-extension://ankmbodmgimjemnojmeddfcdlbocolob", "CHILD", "slicc harness content script", "pending-ext", false)
-	frameContentRefused(t, g, "the guard's own Runtime.enable on the page has not answered")
+	frameContentBoundary(t, g, "the guard's own Runtime.enable on the page has not answered", false)
 	g.mu.Lock()
 	nt.settle(false)
 	g.mu.Unlock()
@@ -733,8 +743,8 @@ func TestExtensionSoftLatchProtectedDefaultSkipsRebuild(t *testing.T) {
 					t.Fatal("a protected default emitted a DOM/AX rebuild event")
 				}
 				doc := nestCommand(g, "S", "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
-				if doc.forward != nil || doc.reply == nil || !strings.Contains(string(doc.reply), "refused") {
-					t.Fatalf("DOM.getDocument must stay refused after a protected default: forward=%v reply=%s", doc.forward != nil, doc.reply)
+				if doc.forward == nil || nestClientSeesDocument(g, nestCalls, frame, delayedChildText) {
+					t.Fatal("parent DOM must remain available without the protected child document")
 				}
 			})
 		}
