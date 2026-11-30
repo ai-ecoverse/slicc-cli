@@ -286,7 +286,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 	before := nt.commits
 	nt.commitLocked(m)
 	if nt.commits != before {
-		g.recordCommittedOriginLocked(nt, m)
+		send = append(send, g.recordCommittedOriginLocked(nt, m)...)
 	}
 	send = append(send, g.contextMarkNavLocked(nt, m)...)
 	g.noteDocIdentityNavEventLocked(nt, m)

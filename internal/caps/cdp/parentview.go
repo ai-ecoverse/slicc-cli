@@ -143,6 +143,38 @@ func (g *guard) parentDOMAdmittedLocked(c *command) bool {
 	return ok && v.nodes[id]
 }
 
+func (g *guard) parentEventAttributedLocked(m *message) bool {
+	s, page := g.parentDocumentLocked(m.SessionID)
+	if s == nil || s.parentDOM == nil || s.parentDOM.call != (parentDOMCall{page, page.documentRevision, s.domGen}) {
+		return false
+	}
+	p, ok := decodeObject(m.Params)
+	if !ok {
+		return false
+	}
+	id, ok := childDocMessageID(p["nodeId"])
+	if !ok || !s.parentDOM.nodes[id] {
+		return false
+	}
+	switch m.Method {
+	case "DOM.characterDataModified":
+		_, value := p["characterData"].(string)
+		return len(p) == 2 && value
+	case "DOM.attributeModified":
+		_, name := p["name"].(string)
+		_, value := p["value"].(string)
+		return len(p) == 3 && name && value
+	case "DOM.attributeRemoved":
+		_, name := p["name"].(string)
+		return len(p) == 2 && name
+	case "DOM.childNodeCountUpdated":
+		_, count := childDocMessageID(p["childNodeCount"])
+		return len(p) == 2 && count
+	default:
+		return false
+	}
+}
+
 func (g *guard) acceptParentDOMLocked(m *message, st *childDocStripState) bool {
 	s := g.sessions[m.SessionID]
 	if s == nil || m.ID == nil {
