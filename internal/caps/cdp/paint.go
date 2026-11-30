@@ -21,11 +21,15 @@ var framePaintMethods = map[string]bool{
 }
 
 func (g *guard) framesProtectedLocked(target string) bool {
+	return g.frameLockLocked(target, false)
+}
+
+func (g *guard) frameLockLocked(target string, tree bool) bool {
 	if t := g.targets[target]; t != nil && !t.gone && t.childDocDOMBlocked {
 		return true
 	}
 	for frame := range g.frames[target] {
-		if raw := g.childFrames[frame]; g.targets[frame] == nil && g.o.Loaded(raw) && !g.o.ExtensionFrame(raw) {
+		if raw := g.childFrames[frame]; g.targets[frame] == nil && g.o.Loaded(raw) && !g.o.ExtensionFrame(raw) && (!tree || !g.failedFrameURLs[frame]) {
 			return true
 		}
 	}
@@ -43,6 +47,9 @@ func (g *guard) framesProtectedLocked(target string) bool {
 		return true
 	}
 	for _, context := range w.contexts {
+		if tree && context.defaultWorld && !context.markLatch && g.failedFrameURLs[context.protectedFrame] && !g.stickyFrameLocked(context.protectedFrame) {
+			continue
+		}
 		if context.protectedFrame != "" && !g.extensionFrameIDLocked(context.protectedFrame) {
 			return true
 		}
