@@ -13,7 +13,7 @@ type contextMark struct {
 }
 
 func defaultContextOf(c execContext, t *target) bool {
-	return t != nil && c.AuxData.IsDefault && c.AuxData.FrameID != "" && c.AuxData.FrameID == t.id
+	return t != nil && c.AuxData.IsDefault && (c.AuxData.FrameID == t.id || workerTypes[t.typ] && c.AuxData.FrameID == "")
 }
 
 func contextOriginProtected(o *protect.Origins, origin string) bool {
@@ -40,7 +40,7 @@ func (g *guard) markContextLocked(t *target) [][]byte {
 	t.contextMark = mark
 	g.logf("cdp: a target's default context marks it protected target=%s baseline=%t", t.id, mark.baseline)
 	send := g.markLocked(t)
-	if !mark.baseline && nt != nil && nt.session != "" {
+	if !mark.baseline && nt != nil && !nt.worker && nt.session != "" {
 		send = append(send, g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
 			var res struct {
 				FrameTree struct {

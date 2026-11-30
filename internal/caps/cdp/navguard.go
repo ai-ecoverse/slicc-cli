@@ -221,7 +221,7 @@ func (g *guard) navAttachedLocked(nt *navTarget, m message) [][]byte {
 		{"Page.enable", nil},
 	}
 	if nt.worker {
-		calls = []call{network}
+		calls = []call{network, {"Runtime.enable", nil}}
 	}
 	nt.pending = len(calls)
 	out := make([][]byte, 0, len(calls))
