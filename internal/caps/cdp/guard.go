@@ -104,7 +104,8 @@ func (v urlVerdict) loaded() bool {
 }
 
 func (g *guard) urlVerdict(raw string) urlVerdict {
-	return urlVerdict{url: raw, known: true, protected: g.o.URL(raw), unparseable: protect.Unparseable(raw), extensionFrame: g.o.ExtensionFrame(raw)}
+	protected, unparseable, extension := g.o.URLVerdict(raw)
+	return urlVerdict{url: raw, known: true, protected: protected, unparseable: unparseable, extensionFrame: extension}
 }
 
 func (g *guard) targetVerdictLocked(t *target) urlVerdict {

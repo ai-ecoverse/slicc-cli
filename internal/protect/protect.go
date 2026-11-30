@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	sliccbrowsers "github.com/ai-ecoverse/slicc-browsers"
+	"github.com/ai-ecoverse/slicc-browsers/engine"
 	whatwg "github.com/nationallibraryofnorway/whatwg-url/url"
 	"golang.org/x/net/idna"
 )
@@ -81,23 +83,47 @@ func ExtensionPresentMethod(method string) bool {
 	return slices.Contains(rules.ExtensionFrames.WhilePresent, method)
 }
 
+func (o *Origins) URLVerdict(raw string) (protected, unparseable, extensionFrame bool) {
+	defer runtime.KeepAlive(o)
+	e := o.classifier()
+	c, classErr := e.URLClass(raw)
+	extension, extensionErr := e.ExtensionFrame(raw)
+	if classErr != nil || extensionErr != nil {
+		return true, true, false
+	}
+	return c.Protected && c.Role != engine.Unparseable, c.Role == engine.Unparseable, extension
+}
+
 func ExtensionScheme(raw string) bool {
-	u := parse(raw)
-	return u != nil && slices.Contains(rules.ExtensionFrames.Schemes, scheme(u))
+	return (*Origins)(nil).ExtensionFrame(raw)
 }
 
 func (o *Origins) ExtensionFrame(raw string) bool {
-	u := parse(raw)
-	if u == nil || !slices.Contains(rules.ExtensionFrames.Schemes, scheme(u)) {
-		return false
-	}
-	origin := originOf(u)
-	return origin == "" || o == nil || !slices.Contains(o.extra, origin)
+	v, err := o.classifier().ExtensionFrame(raw)
+	runtime.KeepAlive(o)
+	return err == nil && v
+}
+
+func (o *Origins) MaskExtensionFrame(raw string) bool {
+	return o.protected(o.classifier().ExtensionFrame(raw))
 }
 
 type Origins struct {
-	extra []string
-	hosts []string
+	extra  []string
+	hosts  []string
+	engine *engine.Engine
+}
+
+func (o *Origins) classifier() *engine.Engine {
+	if o == nil || o.engine == nil {
+		return engine.Default()
+	}
+	return o.engine
+}
+
+func (o *Origins) protected(v bool, err error) bool {
+	runtime.KeepAlive(o)
+	return err != nil || v
 }
 
 func New(extra []string) (*Origins, error) {
@@ -114,6 +140,10 @@ func New(extra []string) (*Origins, error) {
 		if h := hostOf(u); !slices.Contains(o.hosts, h) {
 			o.hosts = append(o.hosts, h)
 		}
+	}
+	if len(o.extra) > 0 {
+		o.engine = engine.New(engine.Config{ExtraOrigins: o.extra})
+		runtime.AddCleanup(o, func(e *engine.Engine) { _ = e.Close() }, o.engine)
 	}
 	return o, nil
 }
@@ -283,44 +313,8 @@ func unwrap(u *whatwg.Url) *whatwg.Url {
 	return u
 }
 
-func alias(u *whatwg.Url) *whatwg.Url {
-	if u == nil || scheme(u) != "about" || rules.AboutScheme == "" {
-		return u
-	}
-	if slices.Contains(rules.Inheriting, "about:"+strings.ToLower(u.Pathname())) {
-		return u
-	}
-	if a := parse(rules.AboutScheme + "://" + u.Pathname() + u.Search() + u.Hash()); a != nil {
-		return a
-	}
-	return u
-}
-
 func (o *Origins) URL(raw string) bool {
-	u := alias(unwrap(parse(raw)))
-	if u == nil {
-		return false
-	}
-	s := scheme(u)
-	if slices.Contains(rules.AnySchemes, s) {
-		return true
-	}
-	if slices.Contains(rules.ProtectedSchemes, s) {
-		return !slices.Contains(rules.SchemeExceptions, s+"://"+hostOf(u))
-	}
-	if slices.Contains(rules.Schemes, s) {
-		h := hostOf(u)
-		if slices.Contains(rules.Hosts, h) {
-			return true
-		}
-		for _, d := range rules.Domains {
-			if under(h, d) {
-				return true
-			}
-		}
-	}
-	origin := originOf(u)
-	return origin != "" && o != nil && slices.Contains(o.extra, origin)
+	return o.protected(o.classifier().URLReadOnly(raw))
 }
 
 func vaultHost(host string) bool {
@@ -349,7 +343,7 @@ func (o *Origins) sevenOrExtra(u *whatwg.Url) bool {
 func (o *Origins) Kept(raw string) bool {
 	u := unwrap(parse(raw))
 	if u == nil {
-		return o.URL(raw)
+		return false
 	}
 	if s := scheme(u); s != "http" && s != "https" {
 		return false
@@ -408,19 +402,16 @@ func (o *Origins) MayNameHost(raw string) bool {
 }
 
 func (o *Origins) Loaded(raw string) bool {
-	return o.URL(raw) || Unparseable(raw)
+	return o.protected(o.classifier().URL(raw))
 }
 
 func Unparseable(raw string) bool {
-	return raw != "" && raw != "null" && raw != "://" && !Parses(raw)
+	o := (*Origins)(nil)
+	return o.protected(o.classifier().Unparseable(raw))
 }
 
 func Parses(raw string) bool {
-	u := parse(raw)
-	for i := 0; u != nil && i < maxUnwrap && slices.Contains(rules.InnerSchemes, scheme(u)); i++ {
-		u = parse(strings.TrimPrefix(u.Href(false), u.Protocol()))
-	}
-	return u != nil && !slices.Contains(rules.InnerSchemes, scheme(u))
+	return raw != "" && raw != "null" && raw != "://" && !Unparseable(raw)
 }
 
 func Inheriting(raw string) bool {
@@ -447,50 +438,33 @@ func ErrorPage(raw string, ev Evidence) bool {
 		ev.UnreachableURL == raw && !ev.Navigating && !Unparseable(raw)
 }
 
-func (o *Origins) Target(raw string, previous bool, opener Opener) bool {
-	if Inheriting(raw) {
-		return previous || opener == OpenerProtected || opener == OpenerUnknown
+func (o *Origins) target(raw, typ string, previous bool, opener Opener, ev Evidence) bool {
+	if ev.DocumentURL == rules.ErrorPage.URL && ev.UnreachableURL == raw && !ev.Navigating && o.protected(o.classifier().Unparseable(raw)) {
+		return true
 	}
-	return o.Loaded(raw)
+	facts := engine.TargetFacts{URL: raw, Type: typ, Previous: previous, ContextOrigin: ev.ContextOrigin, DocumentURL: ev.DocumentURL, UnreachableURL: &ev.UnreachableURL, Navigating: ev.Navigating}
+	switch opener {
+	case OpenerProtected:
+		facts.Opener = sliccbrowsers.OpenerProtected
+	case OpenerUnprotected:
+		facts.Opener = sliccbrowsers.OpenerUnprotected
+	case OpenerUnknown:
+		facts.Opener = sliccbrowsers.OpenerUnknown
+	}
+	return o.protected(o.classifier().Target(facts))
+}
+
+func (o *Origins) Target(raw string, previous bool, opener Opener) bool {
+	return o.target(raw, "", previous, opener, Evidence{})
 }
 
 func (o *Origins) CookieDomain(domain string) bool {
-	d := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(domain), "."), ".")
-	if d == "" {
-		return false
-	}
-	for _, x := range rules.Domains {
-		if under(d, x) || under(x, d) {
-			return true
-		}
-	}
-	for _, h := range rules.Hosts {
-		if under(h, d) {
-			return true
-		}
-	}
-	if o == nil {
-		return false
-	}
-	for _, h := range o.hosts {
-		if under(h, d) {
-			return true
-		}
-	}
-	return false
+	return o.protected(o.classifier().CookieDomain(domain))
 }
 
 func (o *Origins) StorageKey(key string) bool {
-	parts := strings.Split(key, "^")
-	if o.URL(parts[0]) {
-		return true
-	}
-	for _, p := range parts[1:] {
-		if site, ok := strings.CutPrefix(p, "0"); ok && o.URL(site) {
-			return true
-		}
-	}
-	return false
+	v, err := o.classifier().StorageKey(key)
+	return o.protected(v.Protected, err)
 }
 
 func (o *Origins) DocumentPatterns() []string {

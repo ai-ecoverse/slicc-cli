@@ -139,7 +139,15 @@ func TestProtectRefusalAndRedaction(t *testing.T) {
 	}
 }
 
-func TestProtectHostsTheParserRefusedStayUnparseable(t *testing.T) {
+func TestProtectParserRefusals(t *testing.T) {
+	parsed := map[string]bool{
+		"https://seven.sliccy.ai!é/": false,
+		"https://é(.sliccy.ai/":      true,
+		"http://127.0.0.1(é:5710/":   false,
+		"http://Ã(/":                 false,
+		"https://xn--1ch.example/":   false,
+		"https://seven.sliccy.ai𞛀/":  false,
+	}
 	o := protect.MustNew([]string{"http://127.0.0.1:5710", "http://[::1]:9000"})
 	for _, raw := range []string{
 		"https://sliccy.ai\xff/",
@@ -163,8 +171,9 @@ func TestProtectHostsTheParserRefusedStayUnparseable(t *testing.T) {
 		"https://xn--1ch.example/",
 		"https://seven.sliccy.ai𞛀/",
 	} {
-		if !protect.Unparseable(raw) || !o.Loaded(raw) {
-			t.Errorf("%q: Unparseable %v, Loaded %v, want both true", raw, protect.Unparseable(raw), o.Loaded(raw))
+		loaded, parses := parsed[raw]
+		if protect.Unparseable(raw) == parses || o.Loaded(raw) != (!parses || loaded) {
+			t.Errorf("%q: Unparseable %v, Loaded %v, want %t, %t", raw, protect.Unparseable(raw), o.Loaded(raw), !parses, !parses || loaded)
 		}
 		if can, ok := protect.Canonical(raw); ok && !strings.HasPrefix(raw, "view-source:") && !strings.HasPrefix(raw, "blob:") {
 			t.Errorf("%q: Canonical %q", raw, can)
