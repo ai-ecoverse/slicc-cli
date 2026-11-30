@@ -184,6 +184,9 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 	switch m.Method {
 	case "Page.documentOpened":
 		send = g.documentFrameEventLocked(m, id, p.Frame)
+		if g.leaseFrameReads && p.Frame.ID != "" && !chromeErrorDocument(p.Frame.URL) {
+			g.clearBlockedChildrenLocked(p.Frame.ID)
+		}
 	case "Page.frameAttached":
 		if p.FrameID == "" {
 			return nil
@@ -203,6 +206,9 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		delete(g.frames[id], p.FrameID)
 		g.forgetExtensionFrameURLLocked(id, p.FrameID)
 		if p.Reason == "remove" {
+			if t := g.targets[p.FrameID]; t != nil {
+				g.finishIframeOriginLocked(t, false)
+			}
 			delete(g.ownFrames, p.FrameID)
 			g.forgetChildFrameLocked(p.FrameID)
 			g.forgetFrameParentLocked(p.FrameID)
@@ -210,7 +216,9 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		}
 	case "Page.frameNavigated":
 		send = g.documentFrameEventLocked(m, id, p.Frame)
-		g.clearBlockedChildrenLocked(p.Frame.ID)
+		if !g.leaseFrameReads || !chromeErrorDocument(p.Frame.URL) {
+			g.clearBlockedChildrenLocked(p.Frame.ID)
+		}
 		if p.Frame.ID != "" && p.Frame.ID != id && p.Frame.ParentID != "" {
 			g.rememberFrameLocked(id, p.Frame.ID)
 		}

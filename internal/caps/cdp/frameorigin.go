@@ -6,6 +6,7 @@ type frameOrigin struct {
 	owner    *target
 	document string
 	context  string
+	origin   string
 }
 
 func (g *guard) stickyFrameLocked(id string) bool {
@@ -14,7 +15,16 @@ func (g *guard) stickyFrameLocked(id string) bool {
 }
 
 func (g *guard) rememberFrameOriginLocked(owner, id, url, origin string) {
-	g.bindOwnFrameLocked(owner, id, g.ownFrameOriginProtected(url) || g.ownFrameOriginProtected(origin))
+	positive := g.ownFrameOriginProtected(origin) || g.ownFrameOriginProtected(url)
+	g.bindOwnFrameLocked(owner, id, positive)
+	if w, ok := g.ownFrames[id]; positive && ok {
+		raw := origin
+		if !g.ownFrameOriginProtected(raw) {
+			raw = url
+		}
+		w.origin = redactURL(raw)
+		g.ownFrames[id] = w
+	}
 }
 
 func (g *guard) bindOwnFrameLocked(owner, id string, positive bool) {
@@ -29,7 +39,7 @@ func (g *guard) bindOwnFrameLocked(owner, id string, positive bool) {
 	if g.ownFrames == nil {
 		g.ownFrames = map[string]frameOrigin{}
 	}
-	w := frameOrigin{owner: scope, document: scope.document, context: scope.ctx}
+	w := frameOrigin{owner: scope, document: scope.document, context: scope.ctx, origin: g.ownFrames[id].origin}
 	if owner == id {
 		g.bindIframeDocumentLocked(scope)
 		w.owner, w.document = scope.framePage, scope.frameDocument
@@ -60,6 +70,9 @@ func (g *guard) observeOwnFrameLocked(owner, id, url, origin, failed string) [][
 		g.failedFrameURLs[id] = true
 	} else if url != "" || g.ownFrameOriginProtected(origin) {
 		delete(g.failedFrameURLs, id)
+	}
+	if t := g.targets[id]; t != nil && t.typ == "iframe" && t.originProbe != nil && (t.protected || url == t.url && origin != "") {
+		g.finishIframeOriginLocked(t, true)
 	}
 	return send
 }

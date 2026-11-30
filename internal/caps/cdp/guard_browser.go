@@ -112,10 +112,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		return browserVerdict{}
 	}
 	if g.sessionRefusedLocked(m.SessionID) {
-		if m.Method == "Target.attachedToTarget" && (g.attachedWorkerLocked(&m) || g.attachedIframeLocked(&m) || g.held[m.SessionID] != nil) {
-			return g.attachedUnderHeldLocked(&m, data)
-		}
-		return browserVerdict{}
+		return g.refusedSessionEventLocked(&m, data)
 	}
 	if !errorPageEvent(m.Method) && (g.errorPageSessionLocked(m.SessionID) || g.sessionUnconfirmedLocked(m.SessionID)) {
 		switch m.Method {
@@ -131,6 +128,38 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		return g.finishChildDocEventLocked(&m, data, childOut, childDrop, childSt)
 	}
 	return g.pageBrowserEventLocked(&m, data)
+}
+
+func (g *guard) refusedSessionEventLocked(m *message, data []byte) browserVerdict {
+	if owner := g.sessionOwnerLocked(m.SessionID); owner != nil && !owner.gone && owner.protected {
+		if send := g.noteRefusedChildOriginLocked(owner, m); len(send) > 0 {
+			return browserVerdict{send: send}
+		}
+	}
+	if m.Method == "Target.attachedToTarget" && (g.attachedWorkerLocked(m) || g.attachedIframeLocked(m) || g.held[m.SessionID] != nil) {
+		return g.attachedUnderHeldLocked(m, data)
+	}
+	return browserVerdict{}
+}
+
+func (g *guard) noteRefusedChildOriginLocked(owner *target, m *message) [][]byte {
+	switch m.Method {
+	case "Page.frameNavigated", "Page.documentOpened":
+		var p struct {
+			Frame confirmFrame `json:"frame"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil && p.Frame.ID != "" && p.Frame.ID != owner.id && p.Frame.ParentID != "" && (g.ownFrameOriginProtected(p.Frame.SecurityOrigin) || g.ownFrameOriginProtected(p.Frame.URL)) {
+			return g.observeOwnFrameLocked(owner.id, p.Frame.ID, p.Frame.URL, p.Frame.SecurityOrigin, "")
+		}
+	case "Runtime.executionContextCreated":
+		var p struct {
+			Context execContext `json:"context"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil && p.Context.AuxData.IsDefault && p.Context.AuxData.FrameID != "" && p.Context.AuxData.FrameID != owner.id && g.ownFrameOriginProtected(p.Context.Origin) {
+			return g.observeOwnFrameLocked(owner.id, p.Context.AuxData.FrameID, "", p.Context.Origin, "")
+		}
+	}
+	return nil
 }
 
 func (g *guard) finishChildDocEventLocked(m *message, raw, out []byte, drop bool, st *childDocStripState) browserVerdict {
@@ -317,17 +346,11 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	}
 	g.noteVersionReplyLocked(meta.k, !meta.versionCall || m.Error != nil)
 	g.noteExtensionMarkReplyLocked(meta.k, meta.markMethod, m.Error != nil)
-	var treePage, treeSend [][]byte
-	if meta.treeCall && m.Error == nil {
-		if t := g.sessionTargetLocked(m.SessionID); t != nil {
-			if g.treeMainProtectedLocked(t, m.Result) {
-				return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.markLocked(t)}
-			}
-			g.noteFrameTreeResultLocked(t.id, m.Result)
-		}
-		treePage = g.takeContextSettlePageLocked()
-		treeSend = g.takeContextSettleSendLocked()
+	tree := g.treeResponseLocked(meta.treeCall, m)
+	if tree.forward != nil {
+		return tree
 	}
+	treePage, treeSend := tree.page, tree.send
 	if m.Error != nil || meta.kind == kindPlain {
 		return browserVerdict{forward: data, send: treeSend, page: treePage}
 	}
@@ -349,6 +372,25 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	}
 	m.Result = encode(res)
 	return browserVerdict{forward: encode(m), send: send, page: treePage}
+}
+
+func (g *guard) treeResponseLocked(treeCall bool, m *message) browserVerdict {
+	if !treeCall || m.Error != nil {
+		return browserVerdict{}
+	}
+	t := g.sessionTargetLocked(m.SessionID)
+	if t == nil {
+		return browserVerdict{}
+	}
+	if g.treeMainProtectedLocked(t, m.Result) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.markLocked(t)}
+	}
+	g.noteFrameTreeResultLocked(t.id, m.Result)
+	v := browserVerdict{page: g.takeContextSettlePageLocked(), send: g.takeContextSettleSendLocked()}
+	if g.leaseFrameReads && g.framesProtectedLocked(t.id) {
+		v.forward = refusal(*m.ID, m.SessionID, refusedTarget)
+	}
+	return v
 }
 
 func (g *guard) attachReplyHoldLocked(attached string, m *message, res map[string]any, treeSend, treePage [][]byte) (browserVerdict, bool, bool) {
@@ -497,6 +539,7 @@ func (g *guard) infoLocked(v any) [][]byte {
 		return nil
 	}
 	send := g.observeLocked(info)
+	send = append(send, g.probeInheritedFrameLocked(g.targets[info.TargetID])...)
 	if g.blankFailedLoadInfoLocked(obj, info) {
 		return send
 	}
@@ -533,6 +576,7 @@ func (g *guard) relayEventLocked(m *message) browserVerdict {
 	case "Target.targetCreated", "Target.targetInfoChanged":
 		g.noteStreamOpenedLocked(p.TargetInfo)
 		send := g.observeLocked(p.TargetInfo)
+		send = append(send, g.probeInheritedFrameLocked(g.targets[p.TargetInfo.TargetID])...)
 		if p.TargetInfo.URL == "" || len(g.held) == 0 {
 			return browserVerdict{send: send}
 		}
@@ -626,6 +670,16 @@ func (g *guard) targetEvent(m *message, data []byte) browserVerdict {
 		info, obj := toInfo(p["targetInfo"])
 		g.noteStreamOpenedLocked(info)
 		send := g.infoLocked(p["targetInfo"])
+		if t := g.targets[info.TargetID]; t != nil && t.originProbe != nil && m.Method == "Target.targetCreated" && len(data) <= 64*1024 {
+			p := t.originProbe
+			if p.event == nil {
+				if r, ok := g.holdReservation(data); ok {
+					p.event = append([]byte(nil), data...)
+					p.eventSession = m.SessionID
+					p.reservation = r
+				}
+			}
+		}
 		if g.listingHiddenLocked(info) {
 			return false, false, send
 		}
@@ -776,7 +830,7 @@ func (g *guard) attachedHideOrHoldDecisionLocked(m *message, pSession string, wa
 			return v, true
 		}
 	}
-	if g.workerUnresolvedLocked(g.targets[info.TargetID]) {
+	if t := g.targets[info.TargetID]; g.workerUnresolvedLocked(t) || g.inheritedOriginNeededLocked(t) || t != nil && t.originProbe != nil {
 		return browserVerdict{send: append(send, g.holdLocked(m.SessionID, g.attachedHoldParams(m, pSession, waiting, info), info, waiting)...), hold: []string{pSession}}, true
 	}
 	if params := decodeParams(m.Params); info.URL == "" && (info.Type == "page" || info.Type == "iframe") && g.explicit[info.TargetID] == 0 && params != nil {
@@ -806,6 +860,7 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 		send = append(send, g.noteIframeAttachParentLocked(info)...)
 	}
 	send = append(send, g.observeLocked(info)...)
+	send = append(send, g.probeInheritedFrameLocked(g.targets[info.TargetID])...)
 	if s := g.sessions[p.SessionID]; attachAnnounceDropCut() && (g.docFailed[p.SessionID] || g.attachCut[p.SessionID] || (s != nil && s.refused)) {
 		g.attachParent = ""
 		return browserVerdict{send: send}
