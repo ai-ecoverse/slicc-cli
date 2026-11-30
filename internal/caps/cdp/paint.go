@@ -340,19 +340,24 @@ func (g *guard) answerIdentityOrExtensionLocked(k callKey, m *message, method, t
 func (g *guard) answerLocked(m *message, data []byte) browserVerdict {
 	k := callKey{m.SessionID, *m.ID}
 	kind := g.pending[k]
-	method := g.paintMethods[k]
+	method := g.frameReplyMethods[k]
 	paint := kind == kindPaint || framePaintMethods[method]
 	stream := kind == kindStreams
 	if kind == kindPaint {
 		g.pending[k] = kindPlain
 	}
 	v := g.responseLocked(m, data)
-	delete(g.paintMethods, k)
+	delete(g.frameReplyMethods, k)
 	if v.forward == nil || m.Error != nil {
 		g.dropDocIdentityCallLocked(k)
 		return v
 	}
 	target := g.worldTargetLocked(m.SessionID)
+	if frameLockedDOMMethod(method) && g.framesProtectedLocked(target) {
+		g.dropDocIdentityCallLocked(k)
+		v.forward = refusal(*m.ID, m.SessionID, refusedTarget)
+		return v
+	}
 	gated, done := g.answerPaintGateLocked(k, m, method, target, paint, stream, v)
 	if done {
 		return gated

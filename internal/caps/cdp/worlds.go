@@ -559,6 +559,11 @@ func (g *guard) extensionFrameContentLocked(c *command, target string) string {
 	return ""
 }
 
+func frameLockedDOMMethod(method string) bool {
+	domain, verb, _ := strings.Cut(method, ".")
+	return (domain == "DOM" || domain == "DOMSnapshot" || domain == "Accessibility") && verb != "enable" && verb != "disable"
+}
+
 func (g *guard) frameContentCheckLocked(c *command, target string) string {
 	if reason := g.extensionFrameContentLocked(c, target); reason != "" {
 		return reason
@@ -582,7 +587,7 @@ func (g *guard) frameContentCheckLocked(c *command, target string) string {
 		}
 	}
 	domain, verb, _ := strings.Cut(c.method, ".")
-	if (domain == "DOM" || domain == "DOMSnapshot" || domain == "Accessibility" || domain == "Input") && verb != "enable" && verb != "disable" {
+	if frameLockedDOMMethod(c.method) || domain == "Input" && verb != "enable" && verb != "disable" {
 		return refusedTarget
 	}
 	switch c.method {
@@ -767,6 +772,9 @@ func (g *guard) navWorldLocked(nt *navTarget, m *message) [][]byte {
 			return g.cutCastsLocked(nt.target)
 		}
 		var send [][]byte
+		if p.Context.AuxData.IsDefault && p.Context.AuxData.FrameID == nt.target && nt.iframe {
+			g.bindOwnFrameLocked(nt.target, nt.target, contextOriginProtected(g.o, p.Context.Origin) && !g.o.ExtensionFrame(p.Context.Origin))
+		}
 		if p.Context.AuxData.IsDefault && p.Context.AuxData.FrameID != nt.target {
 			send = g.observeOwnFrameLocked(nt.target, p.Context.AuxData.FrameID, "", p.Context.Origin, "")
 			g.queueContextSettleLocked()
