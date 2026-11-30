@@ -568,7 +568,8 @@ func (g *guard) frameContentCheckLocked(c *command, target string) string {
 	if reason := g.extensionFrameContentLocked(c, target); reason != "" {
 		return reason
 	}
-	if !g.framesProtectedLocked(target) {
+	tree := c.method == "Page.getFrameTree" || c.method == "Page.getResourceTree"
+	if !g.frameLockLocked(target, tree) {
 		return ""
 	}
 	if w := g.worlds[target]; w != nil {
