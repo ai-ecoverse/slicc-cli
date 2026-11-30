@@ -194,15 +194,11 @@ func (g *guard) walkFrameTreeLocked(node *frameTreeNode, root, parent string, de
 		}
 		if id != root {
 			g.rememberFrameLocked(root, id)
-			if page := g.targets[root]; page != nil && (g.carrierLoaded(node.Frame.URL) || g.carrierLoaded(node.Frame.SecurityOrigin) || g.carrierLoaded(node.Frame.UnreachableURL)) {
-				g.markChildDocumentLocked(page, id)
-			}
 		}
 		send := g.noteFrameParentLocked(id, pid)
 		g.contextSettleSend = append(g.contextSettleSend, send...)
 	}
-	raw := g.frameEvidenceURL(node.Frame.URL, node.Frame.SecurityOrigin, node.Frame.UnreachableURL)
-	g.contextSettleSend = append(g.contextSettleSend, g.noteChildFrameLocked(id, raw)...)
+	g.contextSettleSend = append(g.contextSettleSend, g.observeOwnFrameLocked(root, id, node.Frame.URL, node.Frame.SecurityOrigin, node.Frame.UnreachableURL)...)
 	for _, child := range node.ChildFrames {
 		g.walkFrameTreeLocked(child, root, id, depth+1, budget)
 	}
@@ -570,28 +566,33 @@ func (g *guard) frameContentCheckLocked(c *command, target string) string {
 	if !g.framesProtectedLocked(target) {
 		return ""
 	}
-	if g.namesProtectedFrameLocked(target, c.str("frameId")) {
-		return refusedTarget
+	if w := g.worlds[target]; w != nil {
+		for _, context := range w.contexts {
+			if c.str("frameId") != "" && c.str("frameId") == context.protectedFrame && !g.extensionFrameIDLocked(context.protectedFrame) {
+				return refusedTarget
+			}
+		}
+	}
+	if frame := c.str("frameId"); frame != "" {
+		if g.stickyFrameLocked(frame) {
+			return refusedTarget
+		}
+		if t := g.targets[frame]; t != nil && !t.gone && t.typ == "iframe" && (t.protected || g.targetLoadedLocked(t)) && !g.extensionFrameTargetLocked(t) {
+			return refusedTarget
+		}
 	}
 	domain, verb, _ := strings.Cut(c.method, ".")
-	if framePaintMethods[c.method] || c.method == "Page.printToPDF" || domain == "Input" && verb != "enable" && verb != "disable" {
-		return refusedFrameComposite
-	}
-	if (domain == "DOM" || domain == "DOMSnapshot" || domain == "Accessibility") && verb != "enable" && verb != "disable" {
-		if g.parentDOMAdmittedLocked(c) {
-			return ""
-		}
-		return refusedFrameScope
+	if (domain == "DOM" || domain == "DOMSnapshot" || domain == "Accessibility" || domain == "Input") && verb != "enable" && verb != "disable" {
+		return refusedTarget
 	}
 	switch c.method {
-	case "Page.getResourceContent", "Page.captureSnapshot":
+	case "Page.getFrameTree", "Page.getResourceTree", "Page.getResourceContent", "Page.captureSnapshot", "Page.printToPDF":
+		return refusedTarget
+	}
+	if framePaintMethods[c.method] {
 		return refusedTarget
 	}
 	return ""
-}
-
-func (g *guard) namesProtectedFrameLocked(target, frame string) bool {
-	return frame != "" && g.visitProtectedFramesLocked(target, func(id string) bool { return id == frame })
 }
 
 func (g *guard) logChildDocAdmitMeasureLocked(target string, refused bool, reason string) {
@@ -767,7 +768,7 @@ func (g *guard) navWorldLocked(nt *navTarget, m *message) [][]byte {
 		}
 		var send [][]byte
 		if p.Context.AuxData.IsDefault && p.Context.AuxData.FrameID != nt.target {
-			send = g.noteChildFrameLocked(p.Context.AuxData.FrameID, p.Context.Origin)
+			send = g.observeOwnFrameLocked(nt.target, p.Context.AuxData.FrameID, "", p.Context.Origin, "")
 			g.queueContextSettleLocked()
 		}
 		g.worldContextLocked(nt.target, m.SessionID, p.Context)

@@ -61,9 +61,6 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.docIdentitySeq++
-	if invalidatesParentNodes(m.Method) {
-		g.resetParentDOMLocked(m.SessionID)
-	}
 	defer func() { verdict.releases = g.takeReleasesLocked() }()
 	defer func() { verdict.page = append(verdict.page, g.takeAnsweredHeldLocked()...) }()
 	defer g.resolveUnknownLocked()
@@ -77,7 +74,6 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 			recheck = true
 		}
 		if recheck {
-			g.noteMixedPaintLocked()
 			verdict.send = append(verdict.send, g.probeFrameParentsLocked()...)
 			verdict.send = append(verdict.send, g.probeIframeOwnersLocked()...)
 			verdict.send = append(verdict.send, g.cutFrameCastsLocked()...)
@@ -168,11 +164,6 @@ func (g *guard) finishChildDocReplyLocked(m *message, raw []byte, method string,
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), page: rebuild}
 	}
 	delete(g.pendingMethods, k)
-	if !g.acceptParentDOMLocked(m, st) {
-		raw := refusal(*m.ID, m.SessionID, refusedDocRetriable)
-		g.refreshChildDocMessage(m, raw)
-		return g.answerLocked(m, raw)
-	}
 	rebuild := g.applyChildDocMarksLocked(m.SessionID, st)
 	if drop {
 		return browserVerdict{page: rebuild}
@@ -188,9 +179,6 @@ func (g *guard) finishChildDocReplyLocked(m *message, raw []byte, method string,
 		g.refreshChildDocMessage(m, out)
 	}
 	v := g.answerLocked(m, out)
-	if h := g.docIdentityHolds[k]; h != nil && st != nil {
-		h.parentView = st.parentResult
-	}
 	v.page = append(rebuild, v.page...)
 	return v
 }
@@ -267,9 +255,6 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 		return responseMeta{}, false
 	}
 	meta := responseMeta{k: k}
-	if s := g.sessions[m.SessionID]; s != nil {
-		delete(s.parentCalls, *m.ID)
-	}
 	meta.ownerFrame, meta.ownerCall = g.extensionOwnerCalls[k]
 	delete(g.extensionOwnerCalls, k)
 	meta.versionCall = g.versionCalls[k]
@@ -1004,7 +989,7 @@ func (g *guard) contextCreatedEvent(m *message, data []byte) (verdict browserVer
 	_ = json.Unmarshal(m.Params, &p)
 	var decided [][]byte
 	if p.Context.AuxData.IsDefault {
-		decided = g.noteChildFrameLocked(p.Context.AuxData.FrameID, p.Context.Origin)
+		decided = g.observeOwnFrameLocked(g.worldTargetLocked(m.SessionID), p.Context.AuxData.FrameID, "", p.Context.Origin, "")
 		g.queueContextSettleLocked()
 	}
 	t := g.sessionTargetLocked(m.SessionID)

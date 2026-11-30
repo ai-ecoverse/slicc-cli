@@ -94,12 +94,6 @@ type target struct {
 	verdict            urlVerdict
 	contextMark        *contextMark
 	childDocDOMBlocked bool
-	childEvidenceFull  bool
-	childDocuments     map[string]*childDocument
-	childGeneration    uint64
-	childRootEpoch     uint64
-	removedOwner       *target
-	removedEpoch       uint64
 }
 
 type urlVerdict struct {
@@ -137,9 +131,6 @@ func (g *guard) infoVerdictLocked(info targetInfo) urlVerdict {
 }
 
 type session struct {
-	domGen          uint64
-	parentDOM       *parentDOMView
-	parentCalls     map[int64]parentDOMRequest
 	id              string
 	target          string
 	parent          string
@@ -221,6 +212,7 @@ type guard struct {
 	pendingMethods        map[callKey]string
 	childDocMeasureLogged map[string]map[string]bool
 	childFrames           map[string]string
+	ownFrames             map[string]frameOrigin
 	frameParents          map[string]string
 	blockedChildren       map[string]string
 	explicit              map[string]int
@@ -298,7 +290,6 @@ type guard struct {
 	pendingPage           [][]byte
 	answeredHeld          [][]byte
 	paintMethods          map[callKey]string
-	mixedPaint            map[callKey]bool
 	extensionShownCleared bool
 	extensionProbeWorlds  map[string]bool
 	extensionProbeCache   map[extensionWorldKey]*extensionProbeWorld
@@ -613,7 +604,7 @@ func (g *guard) decideReasonLocked(t *target, previous bool) (bool, string) {
 	if (workerTypes[t.typ] || t.typ == "iframe") && previous {
 		return true, "sticky"
 	}
-	if t.typ == "iframe" && g.o.Loaded(g.childFrames[t.id]) {
+	if t.typ == "iframe" && (g.stickyFrameLocked(t.id) || g.o.Loaded(g.childFrames[t.id])) {
 		return true, "frame-origin"
 	}
 	if g.workerFromProtectedCreatorLocked(t) {
@@ -905,6 +896,10 @@ func (g *guard) noteChildFrameLocked(id, raw string) [][]byte {
 			return nil
 		}
 	} else if len(g.childFrames) >= 4096 {
+		if g.stickyFrameLocked(id) {
+			g.queueContextSettleLocked()
+			return append(send, g.redecideWorkersLocked(id)...)
+		}
 		return send
 	}
 	prev := g.childFrames[id]
@@ -977,6 +972,9 @@ func (g *guard) creatorProtectedLocked(id string) bool {
 }
 
 func (g *guard) creatorChildFrameProtectedLocked(id string) bool {
+	if g.stickyFrameLocked(id) {
+		return true
+	}
 	raw := g.childFrames[id]
 	if !g.o.Loaded(raw) {
 		return false
@@ -997,7 +995,7 @@ func (g *guard) creatorClassifiedLocked(id string) bool {
 		return true
 	}
 	raw := g.childFrames[id]
-	return raw != "" && !protect.Inheriting(raw)
+	return g.stickyFrameLocked(id) || raw != "" && !protect.Inheriting(raw)
 }
 
 func (g *guard) workerCreatorClassifiedLocked(t *target) bool {
@@ -1302,8 +1300,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 	}
 	t.childDocDOMBlocked = false
 	t.gone = true
-	g.resetChildDocumentsLocked(t)
-	t.removedOwner = nil
+	g.retireFrameOwnerLocked(t)
 	t.workerWitness = nil
 	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
 	t.ownMarkedContext = nil
@@ -1350,7 +1347,6 @@ func (g *guard) forgetSessionLocked(id string) {
 		if k.session == id {
 			g.clearPendingLocked(k)
 			delete(g.paintMethods, k)
-			delete(g.mixedPaint, k)
 			delete(g.commitMarks, k)
 			delete(g.bodyCalls, k)
 			g.attachDoneLocked(k)
