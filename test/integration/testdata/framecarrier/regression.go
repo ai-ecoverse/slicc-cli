@@ -230,24 +230,41 @@ func TestFrameCarrierBlankChildInheritsFromTree(t *testing.T) {
 	if d, _ := carrierFrameField(t, out, "C", "domainAndRegistry"); d != "" {
 		t.Fatalf("a protected frame kept its text: %q in %v", d, out)
 	}
-	if d, _ := carrierFrameField(t, out, "B", "domainAndRegistry"); d != "carrier-domain-"+carrierText+"-blank" {
-		t.Fatalf("a blank child is judged by its own origin, not by its protected tree parent: %q in %v", d, out)
+	requireFirstChildPlaceholder(t, out, "https://seven.sliccy.ai")
+	if g.stickyFrameLocked("B") {
+		t.Fatal("opaque descendant inherited a frame verdict instead of being omitted with its enclosing subtree")
 	}
 }
 
-func requireUnlearnedCarrierBlanked(t *testing.T, g *guard, tree map[string]any, id string) {
+func requireFirstChildPlaceholder(t *testing.T, out []string, origin string) {
+	t.Helper()
+	var r struct {
+		Result struct {
+			Tree struct {
+				Children []json.RawMessage `json:"childFrames"`
+			} `json:"frameTree"`
+		} `json:"result"`
+	}
+	want := map[string]any{}
+	if origin != "" {
+		want["securityOrigin"] = origin
+	}
+	if len(out) != 1 || json.Unmarshal([]byte(out[0]), &r) != nil || len(r.Result.Tree.Children) == 0 || string(r.Result.Tree.Children[0]) != string(encode(map[string]any{"frame": want})) {
+		t.Fatalf("want origin-only child %q, got: %s", origin, out)
+	}
+}
+
+func requireUnlearnedCarrierBlanked(t *testing.T, g *guard, tree map[string]any, origin string) {
 	t.Helper()
 	out := []string{string(g.scrub(carrierReply(7, map[string]any{"frameTree": tree})))}
-	if name, ok := carrierFrameField(t, out, id, "name"); !ok || name != "" || carrierHas(out, carrierText) {
-		t.Fatalf("frame %s was not blanked before its identity was learned: %v", id, out)
-	}
+	requireFirstChildPlaceholder(t, out, origin)
 }
 
 func TestFrameCarrierBlankChildOriginOnly(t *testing.T) {
 	g := carrierGuard(t)
 	tree := carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared),
 		carrierNode(carrierFrame("B", "P", "about:blank", "https://seven.sliccy.ai", carrierText)))
-	requireUnlearnedCarrierBlanked(t, g, tree, "B")
+	requireUnlearnedCarrierBlanked(t, g, tree, "https://seven.sliccy.ai")
 	out := carrierTreeReply(t, g, 7, "Page.getFrameTree", tree)
 	if carrierHas(out, carrierText) {
 		t.Fatalf("blank child with a protected origin delivered its carrier: %v", out)
@@ -537,7 +554,7 @@ func TestFrameCarrierWindowOpenAndDownload(t *testing.T) {
 func TestFrameCarrierScrubOrder(t *testing.T) {
 	g := carrierGuard(t)
 	tree := carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared), carrierNode(carrierFrame("C", "P", carrierExtWrap, "://", carrierText)))
-	requireUnlearnedCarrierBlanked(t, g, tree, "C")
+	requireUnlearnedCarrierBlanked(t, g, tree, "")
 	if out := carrierTreeReply(t, g, 7, "Page.getFrameTree", tree); carrierHas(out, carrierText) {
 		t.Fatalf("classification must use the value before the url scrub: %v", out)
 	}
@@ -655,8 +672,8 @@ func TestFrameCarrierAncestorNameTree(t *testing.T) {
 			if names["X"] != "" {
 				t.Fatalf("%s %s: the protected frame kept its name: %v", method, pc.name, names)
 			}
-			if names["C"] != carrierText || names["G"] != carrierText+"-grand" || names["P"] != carrierShared || names["O"] != carrierShared {
-				t.Fatalf("%s %s: ordinary frames are judged by their own origin and keep their names: %v", method, pc.name, names)
+			if carrierHas(out, carrierText) || names["P"] != carrierShared || names["O"] != carrierShared || g.stickyFrameLocked("C") || g.stickyFrameLocked("G") {
+				t.Fatalf("%s %s: protected subtree not opaque, ordinary sibling lost, or descendant marked: %v", method, pc.name, names)
 			}
 			if d, _ := carrierFrameField(t, out, "X", "domainAndRegistry"); d != "" {
 				t.Fatalf("%s %s: the protected parent keeps text: %q", method, pc.name, d)
@@ -928,9 +945,7 @@ func TestFrameCarrierQuarantineOrdinaryTree(t *testing.T) {
 		if carrierHas(out, carrierText) || carrierHas(out, "carrier-query") || carrierHas(out, "carrier-fragment") || carrierHas(out, "/os/") {
 			t.Fatalf("%s: protected child text or url survived: %v", method, out)
 		}
-		if u, _ := carrierFrameField(t, out, "C", "url"); u != "https://seven.sliccy.ai" {
-			t.Fatalf("%s: child url not cut to its origin: %q", method, u)
-		}
+		requireFirstChildPlaceholder(t, out, "https://seven.sliccy.ai")
 		if carrierNames(t, out)["P"] != carrierShared {
 			t.Fatalf("%s: ordinary main frame lost its name: %v", method, out)
 		}
