@@ -13,7 +13,6 @@ var frameCarrierKept = map[string]bool{
 }
 
 type carrierScope struct {
-	blocked map[string]bool
 	session string
 	target  string
 }
@@ -44,10 +43,6 @@ func (g *guard) scrubFrameCarriers(m map[string]any) bool {
 func (g *guard) carrierResultLocked(res map[string]any, sc *carrierScope) bool {
 	changed := false
 	if tree, ok := res["frameTree"].(map[string]any); ok {
-		if page := g.targets[sc.target]; page != nil && page.childEvidenceFull {
-			delete(tree, "childFrames")
-			changed = true
-		}
 		if g.carrierTreeLocked(tree, true, sc) {
 			changed = true
 		}
@@ -147,12 +142,9 @@ func (g *guard) carrierLoaded(raw string) bool {
 	return !frameCarrierExtensionExcluded() || !g.o.ExtensionFrame(raw)
 }
 
-func (g *guard) carrierOwnProtected(f map[string]any, sc *carrierScope) bool {
+func (g *guard) carrierOwnProtected(f map[string]any) bool {
 	id, _ := f["id"].(string)
-	if sc.blocked == nil {
-		sc.blocked = g.protectedFrameIDsLocked(sc.target)
-	}
-	if sc.blocked[id] || id != "" && id == sc.target && g.protectedIframeIDLocked(id) {
+	if t := g.targets[id]; g.stickyFrameLocked(id) || t != nil && !t.gone && g.protectedIframeIDLocked(id) {
 		return true
 	}
 	u, _ := f["url"].(string)
@@ -186,56 +178,22 @@ func (g *guard) carrierErrorFrameLocked(f map[string]any, sc *carrierScope) bool
 func (g *guard) carrierTreeLocked(node map[string]any, root bool, sc *carrierScope) bool {
 	changed := false
 	if f, _ := node["frame"].(map[string]any); f != nil {
-		protected := g.carrierOwnProtected(f, sc) || g.carrierErrorFrameLocked(f, sc) || root && carrierInherits(f) && g.targetProtectedLocked(sc.target)
+		protected := g.carrierOwnProtected(f) || g.carrierErrorFrameLocked(f, sc) || root && carrierInherits(f) && g.targetProtectedLocked(sc.target)
 		if protected && blankFrameCarriers(f) {
 			changed = true
 		}
 	}
-	kids, ok := node["childFrames"].([]any)
-	if !ok {
-		return changed
-	}
-	parent, _ := node["frame"].(map[string]any)
-	parentID, _ := parent["id"].(string)
-	var visible []any
-	for i, item := range kids {
-		child, _ := item.(map[string]any)
-		frame, _ := child["frame"].(map[string]any)
-		hidden := frame != nil && g.carrierOwnProtected(frame, sc)
-		if child != nil && g.carrierTreeLocked(child, false, sc) {
+	kids, _ := node["childFrames"].([]any)
+	for _, k := range kids {
+		if child, ok := k.(map[string]any); ok && g.carrierTreeLocked(child, false, sc) {
 			changed = true
 		}
-		if hidden {
-			if visible == nil {
-				visible = append(make([]any, 0, len(kids)), kids[:i]...)
-			}
-			visible = appendVisibleDescendants(visible, child, parentID)
-		} else if visible != nil {
-			visible = append(visible, item)
-		}
-	}
-	if visible != nil {
-		node["childFrames"] = visible
-		return true
 	}
 	return changed
 }
 
-func appendVisibleDescendants(dst []any, child map[string]any, parentID string) []any {
-	kids, _ := child["childFrames"].([]any)
-	for _, k := range kids {
-		node, _ := k.(map[string]any)
-		frame, _ := node["frame"].(map[string]any)
-		if frame != nil {
-			frame["parentId"] = parentID
-			dst = append(dst, node)
-		}
-	}
-	return dst
-}
-
 func (g *guard) carrierEventFrameProtectedLocked(f map[string]any, sc *carrierScope) bool {
-	if g.carrierOwnProtected(f, sc) || g.carrierErrorFrameLocked(f, sc) {
+	if g.carrierOwnProtected(f) || g.carrierErrorFrameLocked(f, sc) {
 		return true
 	}
 	parent, _ := f["parentId"].(string)
@@ -304,7 +262,7 @@ func blankCarrierFields(obj map[string]any, keep string) bool {
 }
 
 func (g *guard) mainFrameLoaded(url, origin string) bool {
-	return !chromeErrorDocument(url) && (g.o.Loaded(url) || g.o.Loaded(origin))
+	return g.o.Loaded(origin) || !chromeErrorDocument(url) && g.o.Loaded(url)
 }
 
 func (g *guard) treeMainProtectedLocked(t *target, raw json.RawMessage) bool {

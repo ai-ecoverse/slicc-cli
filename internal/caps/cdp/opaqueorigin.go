@@ -71,10 +71,10 @@ func (g *guard) recordCommittedOriginLocked(nt *navTarget, m *message) {
 		return
 	}
 	g.observeOwnOrigin(t, nt, p.Frame)
-	if t.ordinaryDocument.current(nt) {
+	if t.ordinaryDocument.current(nt) && nt.observationAt < nt.commits {
 		nt.awaitingFrame = false
 	}
-	if t.ordinaryDocument.current(nt) && nt.confirm != nil && nt.confirm.observeLate {
+	if t.ordinaryDocument.current(nt) && nt.confirm != nil && nt.confirm.done && nt.confirm.observeLate && nt.confirm.observationAt < nt.commits {
 		nt.confirm.observeLate = false
 	}
 }

@@ -418,7 +418,7 @@ func (g *guard) initialTargetInfoLocked(nt *navTarget, info message, state histo
 	g.logf("cdp: confirming a target's initial frame while its setup evidence is incomplete")
 	issued := nt.commits
 	if nt.blankAnnounced && !nt.historyLocked {
-		nt.awaitingFrame = true
+		nt.awaitingFrame, nt.observationAt = true, issued
 		nt.settle(false)
 	}
 	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(frame message) [][]byte {
@@ -438,7 +438,7 @@ func (g *guard) acceptsInitialFrameLocked(nt *navTarget) bool {
 }
 
 func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist historyState, issued int) [][]byte {
-	if !g.acceptsInitialFrameLocked(nt) {
+	if !g.acceptsInitialFrameLocked(nt) || nt.awaitingFrame && nt.observationAt != issued {
 		return nil
 	}
 	nt.awaitingFrame = false
@@ -457,7 +457,7 @@ func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist histor
 	switch status {
 	case historyProtected:
 		g.settleInitialProtectedLocked(nt)
-		if f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {
+		if f, ok := parseInitialFrame(frame); ok && f.id == nt.target && nt.commits == issued && g.mainFrameLoaded(f.url, f.origin) {
 			if t := g.targets[nt.target]; t != nil {
 				return g.markLocked(t)
 			}
@@ -481,10 +481,10 @@ func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist histor
 }
 
 func (g *guard) observeBlankAfterCommitLocked(nt *navTarget) [][]byte {
-	nt.awaitingFrame = true
 	issued := nt.commits
+	nt.awaitingFrame, nt.observationAt = true, issued
 	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
-		if g.navTargets[nt.target] != nt {
+		if g.navTargets[nt.target] != nt || !nt.awaitingFrame || nt.observationAt != issued {
 			return nil
 		}
 		nt.awaitingFrame = false
@@ -492,7 +492,7 @@ func (g *guard) observeBlankAfterCommitLocked(nt *navTarget) [][]byte {
 		if !ok || f.id != nt.target || nt.commits != issued {
 			return nil
 		}
-		if chromeErrorDocument(f.url) {
+		if chromeErrorDocument(f.url) && !g.o.Loaded(f.origin) {
 			g.noteErrorPageSnapshotLocked(nt, f.url, f.origin, f.unreachable)
 			return nil
 		}
