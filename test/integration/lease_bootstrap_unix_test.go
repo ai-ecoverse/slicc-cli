@@ -35,6 +35,13 @@ const coldOrigin = "https://billing.example"
 
 var preDialPin = regexp.MustCompile(`Broker SHA-256 fingerprint for (\S+): ([0-9a-f]{64})\n`)
 
+const (
+	coldHubPrompt       = "Tray hub origin the requester uses (https://www.sliccy.ai for Seven in production; not a page address):"
+	coldNothingDialed   = "Nothing has been dialed yet. Give this fingerprint to the requester over a channel you trust; the requester pins this broker with it."
+	coldRequesterPrompt = "Requester's DTLS SHA-256 fingerprint, as the requester gave it to you over a channel you trust (not from the hub):"
+	coldJoinPrompt      = "Paste the requester's join URL here (hidden; a Seven shows it under Network → Link a device):"
+)
+
 type coldFixture struct {
 	env      []string
 	hub      *fakeHub
@@ -153,6 +160,22 @@ func newColdFixture(t *testing.T, chrome bool) *coldFixture {
 	return fx
 }
 
+func (fx *coldFixture) pinFile(t *testing.T, label string) string {
+	t.Helper()
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(base, "slicc", "lease-pins", label)
+}
+
+func ptyModeError(echo, canonical, want bool) error {
+	if echo != want || canonical != want {
+		return fmt.Errorf("terminal echo on=%v and line mode on=%v, want both %v", echo, canonical, want)
+	}
+	return nil
+}
+
 func coldEntries(t *testing.T) []ctl.Entry {
 	t.Helper()
 	rows, err := ctl.ListLocal(t.Context())
@@ -177,12 +200,12 @@ func (fx *coldFixture) toPin(t *testing.T, p *ttyProc, hub string) (string, stri
 	p.keys(t, fx.endpoint+"\n")
 	p.wait(t, 0, "Local link label:")
 	p.keys(t, "first-pair\n")
-	p.wait(t, 0, "Tray hub origin of the requester's Seven (the hub it joined, https://www.sliccy.ai in production; not the Seven page address):")
+	p.wait(t, 0, coldHubPrompt)
 	p.keys(t, hub+"\n")
-	screen := p.wait(t, 0, "fingerprint from your trusted task conversation")
+	screen := p.wait(t, 0, coldRequesterPrompt)
 	m := preDialPin.FindStringSubmatchIndex(screen)
-	if m == nil || m[1] > strings.Index(screen, "Expected Seven DTLS fingerprint") || !strings.Contains(screen[m[1]:], "Nothing has been dialed yet.") {
-		t.Fatalf("no full broker pin before the Seven pin prompt:\n%s", screen)
+	if m == nil || m[1] > strings.Index(screen, coldRequesterPrompt) || !strings.Contains(screen[m[1]:], coldNothingDialed) {
+		t.Fatalf("no full broker pin before the requester pin prompt:\n%s", screen)
 	}
 	if n := fx.conns.Load(); n != 0 || len(fx.hub.requestLog()) != 0 || len(coldEntries(t)) != 0 {
 		t.Fatalf("before the join URL: %d hub connections, %d sockets", n, len(coldEntries(t)))
@@ -198,7 +221,7 @@ func (fx *coldFixture) toJoin(t *testing.T, p *ttyProc, hub string) string {
 	t.Helper()
 	_, pin := fx.toPin(t, p, hub)
 	p.keys(t, fx.seven+"\n")
-	p.wait(t, 0, "Paste its join URL here (hidden):")
+	p.wait(t, 0, coldJoinPrompt)
 	return pin
 }
 
@@ -375,7 +398,7 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 			t.Fatalf("printed hub origin %q is not canonical", hub)
 		}
 		p.keys(t, fx.seven+"\n")
-		p.wait(t, 0, "Paste its join URL here (hidden):")
+		p.wait(t, 0, coldJoinPrompt)
 		p.keys(t, fx.hub.joinURL(fx.tray)+"\n")
 		p.wait(t, 0, "type REVIEW:")
 		rows := coldEntries(t)
@@ -685,6 +708,26 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 			t.Fatal("review touched the route that appeared during it")
 		}
 		fx.secretsHidden(t, p)
+		again := fx.review(t)
+		again.exit(t, 1, 20*time.Second)
+		if !again.saw("no matching proven request", "A first pair starts only while no lease-only link is running, and one is; slicc tray lists it by PID with offers cdp-lease-v1") || strings.Contains(again.text(), "literal loopback HTTP origin:") {
+			t.Fatalf("review with a running lease-only link did not say why it did not pair:\n%s", again.text())
+		}
+		listing := exec.Command(binary, "tray", "--json")
+		listing.Env = fx.env
+		out, err := listing.Output()
+		var trayRows []ctl.Status
+		if err != nil || json.Unmarshal(out, &trayRows) != nil {
+			t.Fatalf("slicc tray --json: %v %s", err, out)
+		}
+		if !slices.ContainsFunc(trayRows, func(r ctl.Status) bool {
+			return r.PID == warm.Process.Pid && slices.Equal(r.Offers, []string{lease.Cap})
+		}) {
+			t.Fatalf("slicc tray does not list the running lease-only link %d with offers %s: %s", warm.Process.Pid, lease.Cap, out)
+		}
+		if rows := coldEntries(t); len(rows) != 1 || rows[0].PID != warm.Process.Pid {
+			t.Fatal("review with a running lease-only link touched it")
+		}
 	})
 	t.Run("ClaimRace", func(t *testing.T) {
 		fx := newColdFixture(t, false)
@@ -1054,17 +1097,74 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 		p.keys(t, strings.Repeat("ab", 32)+"\n")
 		p.exit(t, 1, 10*time.Second)
 		if !p.saw("choose a new label", "nothing was issued") || fx.conns.Load() != 0 || len(coldEntries(t)) != 0 {
-			t.Fatalf("a different Seven pin under a stored label was accepted:\n%s", p.text())
+			t.Fatalf("a different requester pin under a stored label was accepted:\n%s", p.text())
 		}
 		fx.secretsHidden(t, p)
 		p = fx.review(t)
 		fx.toPin(t, p, other.srv.URL)
 		p.keys(t, fx.seven+"\n")
-		p.wait(t, 0, "Paste its join URL here (hidden):")
+		p.wait(t, 0, coldJoinPrompt)
 		p.keys(t, "\x04")
 		p.exit(t, 1, 10*time.Second)
 		if !p.saw("no valid join URL", "nothing was issued") || fx.conns.Load() != 0 || len(coldEntries(t)) != 0 {
-			t.Fatalf("the retyped Seven pin did not lead to the join URL prompt:\n%s", p.text())
+			t.Fatalf("the retyped requester pin did not lead to the join URL prompt:\n%s", p.text())
+		}
+		fx.secretsHidden(t, p)
+	})
+	t.Run("InterruptAtRequesterPin", func(t *testing.T) {
+		fx := newColdFixture(t, false)
+		p := fx.review(t)
+		fx.toPin(t, p, fx.hub.srv.URL)
+		if _, err := os.Stat(fx.pinFile(t, "first-pair")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a requester pin exists before it was typed: %v", err)
+		}
+		p.keys(t, "\x03")
+		p.exit(t, 1, 10*time.Second)
+		if !p.saw("interrupted; nothing was issued") || strings.Contains(p.text(), coldJoinPrompt) {
+			t.Fatalf("interrupt at the requester pin:\n%s", p.text())
+		}
+		if _, err := os.Stat(fx.pinFile(t, "first-pair")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("an interrupt at the requester pin stored a pin: %v", err)
+		}
+		if n := fx.conns.Load(); n != 0 || len(fx.hub.requestLog()) != 0 || len(coldEntries(t)) != 0 {
+			t.Fatalf("an interrupt at the requester pin left %d hub connections or a broker", n)
+		}
+		fx.secretsHidden(t, p)
+	})
+	t.Run("RequesterPinSlot", func(t *testing.T) {
+		fx := newColdFixture(t, false)
+		p := fx.review(t)
+		for _, row := range []struct{ echo, canonical, want, ok bool }{
+			{false, false, false, true}, {true, true, true, true},
+			{true, false, false, false}, {false, true, false, false},
+			{true, false, true, false}, {false, true, true, false},
+		} {
+			if got := ptyModeError(row.echo, row.canonical, row.want) == nil; got != row.ok {
+				t.Fatalf("terminal mode oracle echo=%v line=%v want=%v passed=%v", row.echo, row.canonical, row.want, got)
+			}
+		}
+		slave := openPTYSlave(t, p)
+		pin := fx.toJoin(t, p, fx.hub.srv.URL)
+		stored, err := os.ReadFile(fx.pinFile(t, "first-pair"))
+		if err != nil || string(stored) != fx.seven || pin == fx.seven {
+			t.Fatalf("the label slot holds %q, want the typed requester pin %s, not the broker pin %s: %v", stored, fx.seven, pin, err)
+		}
+		known := tray.OpenCerts(fx.certs).Known()
+		if len(known) != 1 || known[0].Fingerprint != pin {
+			t.Fatalf("the broker identity store does not hold the shown broker pin %s", pin)
+		}
+		ptyEcho(t, slave, false)
+		if n := fx.conns.Load(); n != 0 || len(fx.hub.requestLog()) != 0 || len(coldEntries(t)) != 0 {
+			t.Fatalf("at the hidden join prompt: %d hub connections or a broker", n)
+		}
+		p.keys(t, "\x03")
+		p.exit(t, 1, 10*time.Second)
+		if !p.saw("interrupted; nothing was issued") {
+			t.Fatalf("interrupt at the hidden join prompt:\n%s", p.text())
+		}
+		ptyEcho(t, slave, true)
+		if n := fx.conns.Load(); n != 0 || len(coldEntries(t)) != 0 {
+			t.Fatalf("an interrupt at the hidden join prompt left %d hub connections or a broker", n)
 		}
 		fx.secretsHidden(t, p)
 	})
