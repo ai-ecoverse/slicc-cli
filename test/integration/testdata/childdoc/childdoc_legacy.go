@@ -54,6 +54,7 @@ const (
 var childDocMethods = map[callKey]string{}
 
 type childDocStripState struct {
+	parentResult      *parentDOMView
 	session           string
 	targetID          string
 	targetURL         string
