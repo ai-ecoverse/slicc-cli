@@ -165,7 +165,7 @@
     "TestCDPDocConfirmObserveStatePrunedOnDestroy": 2.1,
     "TestCDPDocConfirmObserveTabAttachPopupHoldResume": 2,
     "TestCDPDocConfirmObserveUseAfterPruneMutant": 2.2,
-    "TestCDPDocConfirmOrdinaryAnnounceProtectedTwin": 0.5,
+    "TestCDPDocConfirmOrdinaryAnnounceProtectedTwin": 1.1,
     "TestCDPDocConfirmUnparseableOriginFailClosedLatch": 0.6,
     "TestCDPDocIdentityReleaseAtTargetInfoEdges": 2,
     "TestCDPDocIdentityReleaseAtTargetInfoMutationWaitNavCommand": 3.5,
