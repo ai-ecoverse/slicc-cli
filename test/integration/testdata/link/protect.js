@@ -1454,9 +1454,21 @@ export function protectTest(getLink, describe) {
           sevenAttach: await outcome(c.send('Target.attachToTarget', { targetId: 'W-data-seven', flatten: true })),
         };
       }),
+    historyEligibleChild: (browser) => run(browser, async (c) => {
+      await c.send('Target.getTargets');
+      const { sessionId } = await c.send('Target.attachToTarget', { targetId: 'HR-P', flatten: true });
+      const parent = await outcome(c.send('Runtime.evaluate', { expression: '1' }, sessionId));
+      await c.send('Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false, filter: [{ type: 'other', exclude: false }, { exclude: true }] });
+      await c.send('Browser.getHistogram', { name: 'hr-auto' });
+      const event = await c.waitEvent((e) => e.method === 'Target.attachedToTarget' && !e.sessionId && e.params.targetInfo?.targetId === 'HR-A');
+      const explicit = await outcome(c.send('Target.attachToTarget', { targetId: 'HR-E', flatten: true }));
+      return { parent, auto: event.params.sessionId, explicit };
+    }),
     protectedIframeShapes: (browser) =>
       run(browser, async (c) => {
-        const hidden = [
+        const hidden = ['F-own-seven', 'F-own-vault'];
+        const frames = [
+          ...hidden,
           'F-seven-ordinary',
           'F-seven-srcdoc',
           'F-seven-mid',
@@ -1482,10 +1494,10 @@ export function protectTest(getLink, describe) {
         const infos = {};
         const attach = {};
         const evals = {};
-        for (const id of hidden) {
+        for (const id of frames) {
           infos[id] = await outcome(c.send('Target.getTargetInfo', { targetId: id }));
           attach[id] = await outcome(c.send('Target.attachToTarget', { targetId: id, flatten: true }));
-          evals[id] = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true }, `S-${id}`));
+          if (hidden.includes(id)) evals[id] = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true }, `S-${id}`));
         }
         return {
           events: snapshot(c.events.slice(mark)),
@@ -2905,7 +2917,7 @@ export function protectTest(getLink, describe) {
         if (srcdocAttach.ok) {
           childEnable = await outcome(c.send('Page.enable', {}, srcdocAttach.result.sessionId));
         }
-        const contextEval = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true, contextId: 3 }, pageSession));
+        const contextEval = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true, contextId: 2 }, pageSession));
         const events = c.events.slice(mark);
         return {
           list: (await c.send('Target.getTargets')).targetInfos.map((t) => t.targetId),
@@ -2914,6 +2926,7 @@ export function protectTest(getLink, describe) {
           childEnable,
           contextSeen: events.some((e) => e.method === 'Runtime.executionContextCreated' && e.params?.context?.auxData?.frameId === 'FRAME-GC'),
           contextEval,
+          frameTree: tree,
           frameTreeHit: treeText.includes('FRAME-GC') || treeText.includes('F-srcdoc') || treeText.includes('FRAME-MID'),
           childAttach: events.some((e) => e.method === 'Target.attachedToTarget' && e.params?.targetInfo?.targetId === 'F-srcdoc'),
           targetEvents: events.some((e) => e.params?.targetInfo?.targetId === 'F-srcdoc' || e.params?.targetId === 'F-srcdoc'),
