@@ -938,12 +938,6 @@ func (g *guard) frameNavigatedEvent(m *message, data []byte) browserVerdict {
 		} `json:"frame"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	var decided [][]byte
-	if p.Frame.ID != "" {
-		raw := g.frameEvidenceURL(p.Frame.URL, p.Frame.SecurityOrigin, p.Frame.UnreachableURL)
-		decided = g.noteChildFrameLocked(p.Frame.ID, raw)
-		g.queueContextSettleLocked()
-	}
 	var cut [][]byte
 	if page := g.worldTargetLocked(m.SessionID); page != "" && p.Frame.ID != "" && p.Frame.ParentID != "" {
 		raw := p.Frame.URL
@@ -961,12 +955,12 @@ func (g *guard) frameNavigatedEvent(m *message, data []byte) browserVerdict {
 	settle := g.takeContextSettlePageLocked()
 	settleSend := g.takeContextSettleSendLocked()
 	if t == nil || (p.Frame.ParentID != "" && t.typ != "iframe") || p.Frame.ID != t.id {
-		return browserVerdict{forward: data, send: append(append(decided, cut...), settleSend...), page: settle}
+		return browserVerdict{forward: data, send: append(cut, settleSend...), page: settle}
 	}
-	if g.o.Loaded(p.Frame.SecurityOrigin) || g.o.Loaded(p.Frame.URL) {
-		return browserVerdict{send: append(append(decided, g.markLocked(t)...), settleSend...), page: settle}
+	if t.typ != "iframe" && (g.o.Loaded(p.Frame.SecurityOrigin) || g.o.Loaded(p.Frame.URL)) {
+		return browserVerdict{send: append(g.markLocked(t), settleSend...), page: settle}
 	}
-	send := append(append(decided, cut...), settleSend...)
+	send := append(cut, settleSend...)
 	send = append(send, g.failedLoadFrameNavigatedLocked(t, m, p.Type, p.Frame.URL, p.Frame.UnreachableURL)...)
 	return browserVerdict{forward: data, send: send, page: settle}
 }

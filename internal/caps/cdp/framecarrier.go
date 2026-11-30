@@ -143,6 +143,10 @@ func (g *guard) carrierLoaded(raw string) bool {
 }
 
 func (g *guard) carrierOwnProtected(f map[string]any) bool {
+	id, _ := f["id"].(string)
+	if t := g.targets[id]; t != nil && !t.gone && g.protectedIframeIDLocked(id) {
+		return true
+	}
 	u, _ := f["url"].(string)
 	unreachable, _ := f["unreachableUrl"].(string)
 	if g.carrierLoaded(u) || g.carrierLoaded(unreachable) {
