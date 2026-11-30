@@ -131,7 +131,7 @@ func helloGateMutants() []helloGateMutant {
 		follow("ErrorMappingRemoved", all, []string{"TestP3RefusalText", "TestP3ErrorMappingUsesPeerRefused"},
 			helloGateEdit{file: "cmd/slicc/leasefollow.go", anchor: helloGateFailMapping, to: ""}),
 		follow("EmptyLeafAccepted", "^TestP3EmptyLeafFailClosed$", []string{"TestP3EmptyLeafFailClosed"},
-			helloGateEdit{file: "cmd/slicc/leasefollow.go", anchor: helloGateEmptyLeaf, to: "\th := sha256.Sum256(der)\n"}),
+			helloGateEdit{file: "internal/lease/pin.go", anchor: helloGateEmptyLeaf, to: "\th := sha256.Sum256(der)\n"}),
 	}
 }
 

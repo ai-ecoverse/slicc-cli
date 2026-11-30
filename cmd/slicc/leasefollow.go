@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -97,15 +96,7 @@ func pairPin(label, fingerprint string) error {
 	return nil
 }
 func pinMatches(pc *webrtc.PeerConnection, pin string) bool {
-	if pc == nil || pc.SCTP() == nil || pc.SCTP().Transport() == nil {
-		return false
-	}
-	der := pc.SCTP().Transport().GetRemoteCertificate()
-	if len(der) == 0 {
-		return false
-	}
-	h := sha256.Sum256(der)
-	return hex.EncodeToString(h[:]) == pin
+	return lease.PinMatches(pc, pin)
 }
 func peerPinned(l *link.Link, pin string) bool {
 	return pinMatches(l.PeerConnection(), pin)
