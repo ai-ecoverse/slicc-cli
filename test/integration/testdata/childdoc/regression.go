@@ -261,7 +261,7 @@ func TestChildDocKeepOrdinaryChild(t *testing.T) {
 	}
 }
 
-func TestChildDocStripEmptyURL(t *testing.T) {
+func TestChildDocKeepEmptyURL(t *testing.T) {
 	g := cdGuard(t)
 	msg := cdTree("", cdMarker, nil)
 	root := msg["result"].(map[string]any)["root"].(map[string]any)
@@ -269,7 +269,10 @@ func TestChildDocStripEmptyURL(t *testing.T) {
 	doc := owner["contentDocument"].(map[string]any)
 	doc["documentURL"] = ""
 	doc["baseURL"] = ""
-	cdExpectRefused(t, cdScrub(t, g, msg), "empty-url child document")
+	out := cdScrub(t, g, msg)
+	if strings.Contains(out, `"error"`) || !strings.Contains(out, cdMarker) {
+		t.Fatalf("an empty-url child document is judged like about:blank and stays: %s", out)
+	}
 }
 
 func TestChildDocInheritAboutBlank(t *testing.T) {
