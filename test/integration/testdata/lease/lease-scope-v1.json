@@ -497,10 +497,6 @@
     },
     {
       "kind": "origin",
-      "url": "https://ims-na1.adobelogin.com"
-    },
-    {
-      "kind": "origin",
       "url": "chrome-extension://fixture"
     },
     {
