@@ -30,6 +30,7 @@ func (g *guard) confirmTargetLocked(nt *navTarget) [][]byte {
 	g.confirmSeq++
 	issued := g.confirmSeq
 	check.issuedSeq = issued
+	check.observationAt = nt.commits
 	revision := nt.revision
 	g.noteHistoryHoldConfirmIssuedLocked(nt.target, issued)
 	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
@@ -244,7 +245,7 @@ func (g *guard) inheritedParentProtectedLocked(t *target, parentID string) bool 
 	if id == "" || t.typ == "iframe" {
 		return false
 	}
-	if g.targets[id] == nil && g.o.Loaded(g.childFrames[id]) {
+	if g.stickyFrameLocked(id) || g.targets[id] == nil && g.o.Loaded(g.childFrames[id]) {
 		return true
 	}
 	parent := g.inheritedParentLocked(t, parentID)
