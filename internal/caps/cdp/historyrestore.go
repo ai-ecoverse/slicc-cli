@@ -317,7 +317,7 @@ func (g *guard) historyUnresolvedAttachEligibleLocked(info targetInfo, parentSes
 }
 
 func (g *guard) historyHoldAttachLocked(m *message, pSession string, waiting bool, info targetInfo, send [][]byte) (browserVerdict, bool) {
-	if !historyRestoreHoldChildren() || !historyRestoreChildKind(info.Type) {
+	if !historyRestoreHoldChildren() || !historyRestoreChildKind(info.Type) || g.verifiedOwnOrdinaryLocked(g.targets[info.TargetID]) {
 		return browserVerdict{}, false
 	}
 	pageID, nt := g.historyLockedOwnerPageLocked(info, m.SessionID)
@@ -445,7 +445,7 @@ func (g *guard) holdHistoryAttachReplyLocked(attached string, m *message, res ma
 		return false, nil, nil
 	}
 	t := g.targets[attached]
-	if t == nil || !historyRestoreChildKind(t.typ) {
+	if t == nil || !historyRestoreChildKind(t.typ) || g.verifiedOwnOrdinaryLocked(t) {
 		return false, nil, nil
 	}
 	pageID, nt, unresolved, skip := g.historyExplicitOwnerLocked(g.held[sid], t, m.SessionID)
@@ -856,7 +856,7 @@ func (g *guard) redecideHistoryChildrenLocked(page string) [][]byte {
 	}
 	var send [][]byte
 	for _, t := range g.targets {
-		if t == nil || t.gone || t.id == page || !historyRestoreChildKind(t.typ) {
+		if t == nil || t.gone || t.id == page || !historyRestoreChildKind(t.typ) || g.verifiedOwnOrdinaryLocked(t) {
 			continue
 		}
 		owner := ""
