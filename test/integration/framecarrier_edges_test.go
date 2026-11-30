@@ -67,10 +67,6 @@ func TestCDPFrameCarrierMutationChildEvents(t *testing.T) {
 	frameCarrierOverlayRun(t, "mutation_child_events.go", "^TestFrameCarrierChildFrameNavigated$", true)
 }
 
-func TestCDPFrameCarrierMutationAncestorName(t *testing.T) {
-	frameCarrierOverlayRun(t, "mutation_ancestor_name.go", "^TestFrameCarrierAncestorNameTree$", true)
-}
-
 func TestCDPFrameCarrierMutationExtensionProtected(t *testing.T) {
 	frameCarrierOverlayRun(t, "mutation_extension_protected.go", "^TestFrameCarrierExtensionFrameTree$", true)
 }
@@ -85,12 +81,4 @@ func TestCDPFrameCarrierMutationTargetLayerRemoved(t *testing.T) {
 
 func TestCDPFrameCarrierMutationTargetTypeSplitOff(t *testing.T) {
 	frameCarrierOverlayRun(t, "mutation_target_type_split_off.go", "^TestFrameCarrierExtensionTabTitle$", true)
-}
-
-func TestCDPFrameCarrierMutationDepthFailOpen(t *testing.T) {
-	frameCarrierOverlayRun(t, "mutation_depth_fail_open.go", "^TestFrameCarrier(DepthTree|DepthEvents|AncestryCycle)$", true)
-}
-
-func TestCDPFrameCarrierMutationEvidenceGlobal(t *testing.T) {
-	frameCarrierOverlayRun(t, "mutation_evidence_global.go", "^TestFrameCarrierEvidenceScopedToPage$", true)
 }

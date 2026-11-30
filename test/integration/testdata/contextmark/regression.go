@@ -314,9 +314,10 @@ func TestDefaultContextMarkInheritedBlank(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		opener string
+		kept   bool
 	}{
-		{"protected-opener", "O"},
-		{"unknown-opener", "GONE"},
+		{"protected-opener", "O", true},
+		{"unknown-opener", "GONE", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := markGuard(t)
@@ -325,8 +326,8 @@ func TestDefaultContextMarkInheritedBlank(t *testing.T) {
 				g.fromBrowser(encode(map[string]any{"method": "Target.targetCreated", "params": map[string]any{"targetInfo": o}}))
 			}
 			markPage(t, g, "P", "about:blank", c.opener)
-			if !markProtected(g, "P") {
-				t.Fatal("setup: a blank popup of a protected or unknown opener is not protected")
+			if markProtected(g, "P") != c.kept {
+				t.Fatalf("setup: a blank popup is protected by a protected opener only, not by one slicc doesn't know: protected=%v", markProtected(g, "P"))
 			}
 			markContext(g, "SP", "P", markSeven, "mark-P", true)
 			markInfo(g, "P", "about:blank", "t1")

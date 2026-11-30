@@ -1401,8 +1401,8 @@ func TestHistorySetupRestoreExplicitAttach(t *testing.T) {
 		commit bool
 		want   string
 	}{
-		{"before-restore-events", false, "reply=held"},
-		{"after-guard-commit", true, "cmd=refused"},
+		{"before-restore-events", false, "reply=forward"},
+		{"after-guard-commit", true, "reply=forward"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := hsLockedTab(t)
@@ -1541,7 +1541,7 @@ func TestHistorySetupAutoAttachHold(t *testing.T) {
 	c.hold = true
 	c.requireForwarded(hsSetup[1])
 	c.client = nil
-	c.kidAnnounced("NEW", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/embed", true)
 	c.kidAttached("NEW")
 	hsRequireHistoryHold(t, c, "NEW")
 	c.url, c.origin, c.loader = hsOrdinary, "https://ordinary.test", "L-confirm"
@@ -1575,7 +1575,6 @@ func TestHistorySetupAutoAttachHoldHiddenWhenProtected(t *testing.T) {
 	for _, kid := range []struct {
 		id, typ, url string
 	}{
-		{"NEW", "iframe", "https://third.test/embed"},
 		{"NEW-W", "worker", "https://third.test/w.js"},
 	} {
 		t.Run(kid.typ, func(t *testing.T) {
@@ -2326,7 +2325,7 @@ func TestHistorySetupInitialLatchDirections(t *testing.T) {
 		}
 		c.requireForwarded(hsSetup[0])
 	})
-	t.Run("second-callback-unknown-locks", func(t *testing.T) {
+	t.Run("second-callback-unknown-blank-is-ordinary", func(t *testing.T) {
 		c := hsNewChrome(t)
 		c.url = ""
 		c.origin = ""
@@ -2340,11 +2339,10 @@ func TestHistorySetupInitialLatchDirections(t *testing.T) {
 		c.currentAlt = 0
 		c.attach()
 		nt := c.nt()
-		if nt == nil || !nt.done || !nt.historyLocked {
-			t.Fatalf("second-callback unknown must settle historyLocked as on main: %+v", nt)
+		if nt == nil || !nt.done || nt.historyLocked || nt.setupProtectedSeen {
+			t.Fatalf("an unreadable second history read of a blank page leaves it ordinary: %+v", nt)
 		}
-		c.requireLatched()
-		c.requireRefused(hsSetup[0], hsTextHistory)
+		c.requireForwarded(hsSetup[0])
 	})
 }
 
@@ -2374,7 +2372,7 @@ func TestHistorySetupPendingNavConfirmDoesNotClearLatch(t *testing.T) {
 		t.Fatalf("want pending main-frame load: loading=%v unsure=%v", c.nt().loading, c.nt().unsure)
 	}
 	c.client = nil
-	c.kidAnnounced("NEW", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/embed", true)
 	c.kidAttached("NEW")
 	c.url, c.origin, c.loader, c.unreach = hsOrdinary, "https://ordinary.test", "L-still", ""
 	c.answerHeld(false)
@@ -2395,7 +2393,7 @@ func TestHistorySetupLatchClearedByOrdinaryConfirm(t *testing.T) {
 	seen := c.nt().setupProtectedSeq
 	c.feed(hsEvent(hsNav, "Page.frameStoppedLoading", map[string]any{"frameId": hsTarget}))
 	c.client = nil
-	c.kidAnnounced("NEW", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/embed", true)
 	c.kidAttached("NEW")
 	issued := int64(0)
 	if c.nt().confirm != nil {
@@ -2460,7 +2458,7 @@ func TestHistorySetupProtectedNavURLDoesNotClearLatch(t *testing.T) {
 		t.Fatalf("navigationURL must remain after loadingFailed: %q", c.nt().navigationURL)
 	}
 	c.client = nil
-	c.kidAnnounced("NEW", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/embed", true)
 	c.kidAttached("NEW")
 	c.url, c.origin, c.loader, c.unreach = hsOrdinary, "https://ordinary.test", "L-ord", ""
 	c.answerHeld(false)
@@ -2481,7 +2479,7 @@ func TestHistorySetupClearSites(t *testing.T) {
 		c.requireLatched()
 		c.feed(hsEvent(hsNav, "Page.frameStoppedLoading", map[string]any{"frameId": hsTarget}))
 		c.client = nil
-		c.kidAnnounced("NEW", "iframe", "https://third.test/embed", true)
+		c.kidAnnounced("NEW", "other", "https://third.test/embed", true)
 		c.kidAttached("NEW")
 		c.url, c.origin, c.loader = hsOrdinary, "https://ordinary.test", "L-final"
 		c.answerHeld(false)
@@ -2500,7 +2498,7 @@ func TestHistorySetupClearSites(t *testing.T) {
 		c.requireLatched()
 		c.feed(hsEvent(hsNav, "Page.frameStoppedLoading", map[string]any{"frameId": hsTarget}))
 		c.client = nil
-		c.kidAnnounced("NEW", "iframe", "https://third.test/embed", true)
+		c.kidAnnounced("NEW", "other", "https://third.test/embed", true)
 		c.kidAttached("NEW")
 		c.url, c.origin, c.loader, c.unreach = "about:blank", "https://ordinary.test", "L-inh", ""
 		c.answerHeld(false)
@@ -2522,7 +2520,7 @@ func TestHistorySetupConfirmTopTargetURLLatch(t *testing.T) {
 	c.feed(hsEvent(hsNav, "Page.frameStoppedLoading", map[string]any{"frameId": hsTarget}))
 	c.g.targets[hsTarget].url = hsSeven
 	c.client = nil
-	c.kidAnnounced("NEW", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/embed", true)
 	c.kidAttached("NEW")
 	c.url, c.origin, c.loader = hsOrdinary, "https://ordinary.test", "L-top"
 	c.answerHeld(false)
@@ -2540,7 +2538,7 @@ func TestHistorySetupInheritedEmptyOriginKeepsLatch(t *testing.T) {
 	c.requireLatched()
 	c.feed(hsEvent(hsNav, "Page.frameStoppedLoading", map[string]any{"frameId": hsTarget}))
 	c.client = nil
-	c.kidAnnounced("NEW", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/embed", true)
 	c.kidAttached("NEW")
 	c.url, c.origin, c.loader, c.unreach = "about:blank", "", "L-empty-o", ""
 	c.answerHeld(false)

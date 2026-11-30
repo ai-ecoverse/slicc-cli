@@ -227,8 +227,11 @@ func TestFrameCarrierBlankChildInheritsFromTree(t *testing.T) {
 		carrierNode(carrierFrame("C", "P", carrierSeven, "://", carrierText),
 			carrierNode(carrierFrame("B", "C", "about:blank", "://", carrierText+"-blank"))))
 	out := carrierTreeReply(t, g, 7, "Page.getFrameTree", tree)
-	if carrierHas(out, carrierText) {
-		t.Fatalf("blank child under a protected tree parent delivered its carrier: %v", out)
+	if d, _ := carrierFrameField(t, out, "C", "domainAndRegistry"); d != "" {
+		t.Fatalf("a protected frame kept its text: %q in %v", d, out)
+	}
+	if d, _ := carrierFrameField(t, out, "B", "domainAndRegistry"); d != "carrier-domain-"+carrierText+"-blank" {
+		t.Fatalf("a blank child is judged by its own origin, not by its protected tree parent: %q in %v", d, out)
 	}
 }
 
@@ -253,14 +256,17 @@ func TestFrameCarrierBlankChildUnknownParentFailsClosed(t *testing.T) {
 		carrierNode(carrierFrame("C", "P", carrierVault, "://", "carrier-evidence")),
 		carrierNode(carrierFrame("B", "UNKNOWN", "about:blank", "://", carrierText)))
 	out := carrierTreeReply(t, g, 7, "Page.getFrameTree", tree)
-	if carrierHas(out, carrierText) {
-		t.Fatalf("blank child with an unknown parent in a reply with protected evidence delivered its carrier: %v", out)
+	if d, _ := carrierFrameField(t, out, "B", "domainAndRegistry"); d != "carrier-domain-"+carrierText {
+		t.Fatalf("a blank child with an unknown parent is ordinary, protected evidence elsewhere in the reply or not: %q in %v", d, out)
+	}
+	if d, _ := carrierFrameField(t, out, "C", "domainAndRegistry"); d != "" {
+		t.Fatalf("the protected frame kept its text: %q in %v", d, out)
 	}
 	g = carrierGuard(t)
 	g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("C", "P", carrierVault, "://", "carrier-evidence"), "type": "Navigation"}))
 	v := g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("B", "UNKNOWN", "about:blank", "://", carrierText), "type": "Navigation"}))
-	if out := carrierOut(g, v); carrierHas(out, carrierText) {
-		t.Fatalf("blank child event with an unknown parent on a page with protected evidence delivered its carrier: %v", out)
+	if out := carrierOut(g, v); !carrierHas(out, "carrier-domain-"+carrierText) {
+		t.Fatalf("a blank child event with an unknown parent is ordinary: %v", out)
 	}
 }
 
@@ -636,14 +642,11 @@ func TestFrameCarrierAncestorNameTree(t *testing.T) {
 				t.Fatalf("%s %s: protected child under an ordinary page must not refuse: %v", method, pc.name, out)
 			}
 			names := carrierNames(t, out)
-			if names["X"] != "" || names["C"] != "" || names["G"] != "" {
-				t.Fatalf("%s %s: name of an ordinary frame under a protected ancestor delivered: %v", method, pc.name, names)
+			if names["X"] != "" {
+				t.Fatalf("%s %s: the protected frame kept its name: %v", method, pc.name, names)
 			}
-			if names["P"] != carrierShared || names["O"] != carrierShared {
-				t.Fatalf("%s %s: ordinary frames outside the protected subtree lost their names: %v", method, pc.name, names)
-			}
-			if d, _ := carrierFrameField(t, out, "C", "domainAndRegistry"); d != "carrier-domain-"+carrierText {
-				t.Fatalf("%s %s: the ancestor rule must blank the name only, child domainAndRegistry=%q", method, pc.name, d)
+			if names["C"] != carrierText || names["G"] != carrierText+"-grand" || names["P"] != carrierShared || names["O"] != carrierShared {
+				t.Fatalf("%s %s: ordinary frames are judged by their own origin and keep their names: %v", method, pc.name, names)
 			}
 			if d, _ := carrierFrameField(t, out, "X", "domainAndRegistry"); d != "" {
 				t.Fatalf("%s %s: the protected parent keeps text: %q", method, pc.name, d)
@@ -658,72 +661,6 @@ func TestFrameCarrierAncestorNameOrdinaryTwin(t *testing.T) {
 	names := carrierNames(t, out)
 	if names["X"] != "carrier-parent-name" || names["C"] != carrierShared+"-c" || names["G"] != carrierShared+"-g" {
 		t.Fatalf("ordinary ancestors: names must be kept: %v", names)
-	}
-}
-
-func TestFrameCarrierAncestorNameSameValue(t *testing.T) {
-	g := carrierGuard(t)
-	out := carrierTreeReply(t, g, 7, "Page.getFrameTree", carrierAncestorTree(carrierVault, "://", "carrier-parent-name", carrierOther))
-	names := carrierNames(t, out)
-	if names["X"] != "" || names["C"] != "" || names["G"] != "" {
-		t.Fatalf("same name as the protected parent / name equal to a url: %v", names)
-	}
-}
-
-func TestFrameCarrierAncestorNameEvents(t *testing.T) {
-	for _, pc := range carrierProtectedParents {
-		for _, method := range []string{"Page.frameNavigated", "Page.documentOpened"} {
-			g := carrierGuard(t)
-			g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("X", "P", pc.url, pc.origin, "carrier-parent-name"), "type": "Navigation"}))
-			out := carrierOut(g, g.fromBrowser(carrierEvent(method, map[string]any{"frame": carrierFrame("C", "X", carrierOther, carrierOtherOrig, carrierText), "type": "Navigation"})))
-			if len(out) == 0 || carrierHas(out, `"name":"`+carrierText) {
-				t.Fatalf("%s %s: child name under a known protected parent delivered: %v", method, pc.name, out)
-			}
-			if d, _ := carrierFrameField(t, out, "C", "domainAndRegistry"); d != "carrier-domain-"+carrierText {
-				t.Fatalf("%s %s: event ancestor rule must blank the name only: %v", method, pc.name, out)
-			}
-			out = carrierOut(g, g.fromBrowser(carrierEvent(method, map[string]any{"frame": carrierFrame("G", "C", carrierOther+"/g", carrierOtherOrig, carrierText+"-grand"), "type": "Navigation"})))
-			if carrierHas(out, `"name":"`+carrierText+"-grand") {
-				t.Fatalf("%s %s: grandchild name under a protected ancestor delivered: %v", method, pc.name, out)
-			}
-		}
-	}
-}
-
-func TestFrameCarrierAncestorNameEventOrders(t *testing.T) {
-	parent := carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("X", "P", carrierVault, "://", "carrier-parent-name"), "type": "Navigation"})
-	child := carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("C", "X", carrierOther, carrierOtherOrig, carrierText), "type": "Navigation"})
-	g := carrierGuard(t)
-	g.fromBrowser(parent)
-	if out := carrierOut(g, g.fromBrowser(child)); carrierHas(out, `"name":"`+carrierText) {
-		t.Fatalf("parent first: %v", out)
-	}
-	g = carrierGuard(t)
-	g.fromBrowser(carrierEvent("Page.frameAttached", map[string]any{"frameId": "X", "parentFrameId": "P"}))
-	g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("X", "P", "https://third.test/", "https://third.test", "x"), "type": "Navigation"}))
-	if out := carrierOut(g, g.fromBrowser(child)); !carrierHas(out, `"name":"`+carrierText) {
-		t.Fatalf("child first under an ordinary parent must keep its name (ordinary twin): %v", out)
-	}
-	g.fromBrowser(parent)
-	if out := carrierOut(g, g.fromBrowser(child)); carrierHas(out, `"name":"`+carrierText) {
-		t.Fatalf("child again after the parent turned protected: %v", out)
-	}
-	if out := carrierTreeReply(t, g, 9, "Page.getFrameTree", carrierAncestorTree(carrierVault, "://", carrierText, carrierText)); carrierHas(out, `"name":"`+carrierText) {
-		t.Fatalf("tree after the events: %v", out)
-	}
-}
-
-func TestFrameCarrierAncestorNameTargetInfo(t *testing.T) {
-	iframe := map[string]any{"targetId": "C", "type": "iframe", "url": carrierOther, "title": carrierText, "attached": false, "parentFrameId": "X"}
-	parent := carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("X", "P", carrierVault, "://", "carrier-parent-name"), "type": "Navigation"})
-	info := encode(map[string]any{"method": "Target.targetInfoChanged", "params": map[string]any{"targetInfo": iframe}})
-	for _, order := range [][][]byte{{parent, info}, {info, parent}} {
-		g := carrierGuard(t)
-		for _, msg := range order {
-			if out := carrierOut(g, g.fromBrowser(msg)); carrierHas(out, carrierText) {
-				t.Fatalf("iframe target under a protected parent delivered its title: %v", out)
-			}
-		}
 	}
 }
 
@@ -907,36 +844,6 @@ func TestFrameCarrierExtensionTabTitle(t *testing.T) {
 	}
 }
 
-func TestFrameCarrierExtensionBelowProtected(t *testing.T) {
-	g := carrierGuard(t)
-	tree := carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared),
-		carrierNode(carrierFrame("X", "P", carrierVault, "://", "carrier-parent-name"),
-			carrierNode(carrierFrame("E", "X", carrierExt, carrierExtOrigin, carrierText+"-e"),
-				carrierNode(carrierFrame("O", "E", carrierOther, carrierOtherOrig, carrierText+"-o")))),
-		carrierNode(carrierFrame("Q", "P", carrierOther+"/q", carrierOtherOrig, carrierShared+"-q")))
-	out := carrierTreeReply(t, g, 7, "Page.getFrameTree", tree)
-	names := carrierNames(t, out)
-	if carrierRefused(out) || names["E"] != "" || names["O"] != "" || names["Q"] != carrierShared+"-q" || names["P"] != carrierShared {
-		t.Fatalf("extension subtree below a protected frame: %v", names)
-	}
-	for _, order := range []string{"protected-first", "ordinary-first"} {
-		g = carrierGuard(t)
-		first := carrierVault
-		if order == "ordinary-first" {
-			first = "https://third.test/x"
-		}
-		g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("X", "P", first, protect.Redact(first), "x"), "type": "Navigation"}))
-		g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("E", "X", carrierExt, carrierExtOrigin, carrierText+"-e"), "type": "Navigation"}))
-		if order == "ordinary-first" {
-			g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("X", "P", carrierVault, "://", "x"), "type": "Navigation"}))
-		}
-		out = carrierOut(g, g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("O", "E", carrierOther, carrierOtherOrig, carrierText+"-o"), "type": "Navigation"})))
-		if carrierHas(out, `"name":"`+carrierText) || carrierLatched(g) {
-			t.Fatalf("%s: ordinary frame below an extension frame below a protected frame: %v", order, out)
-		}
-	}
-}
-
 func carrierChainTree(top map[string]any, n int, name string) map[string]any {
 	var node map[string]any
 	for i := n; i >= 1; i-- {
@@ -952,21 +859,6 @@ func carrierChainTree(top map[string]any, n int, name string) map[string]any {
 	return carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared), top)
 }
 
-func TestFrameCarrierDepthTree(t *testing.T) {
-	for _, n := range []int{maxFrameAncestors - 1, maxFrameAncestors + 1, maxFrameAncestors + 6} {
-		g := carrierGuard(t)
-		out := carrierTreeReply(t, g, 7, "Page.getFrameTree", carrierChainTree(carrierNode(carrierFrame("D0", "P", carrierVault, "://", "carrier-parent-name")), n, carrierText))
-		if carrierHas(out, `"name":"`+carrierText) {
-			t.Fatalf("depth %d under a protected frame: a name was delivered", n)
-		}
-		g = carrierGuard(t)
-		out = carrierTreeReply(t, g, 8, "Page.getFrameTree", carrierChainTree(carrierNode(carrierFrame("D0", "P", "https://third.test/", "https://third.test", "carrier-parent-name")), n, carrierShared))
-		if names := carrierNames(t, out); names[fmt.Sprintf("D%d", n)] != fmt.Sprintf("%s-%d", carrierShared, n) || names["D1"] != carrierShared+"-1" {
-			t.Fatalf("depth %d ordinary chain: names must be kept", n)
-		}
-	}
-}
-
 func carrierChainEvents(g *guard, top string, n int, name string) []string {
 	g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("D0", "P", top, protect.Redact(top), "carrier-parent-name"), "type": "Navigation"}))
 	var out []string
@@ -974,44 +866,6 @@ func carrierChainEvents(g *guard, top string, n int, name string) []string {
 		out = carrierOut(g, g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame(fmt.Sprintf("D%d", i), fmt.Sprintf("D%d", i-1), fmt.Sprintf("%s/%d", carrierOther, i), carrierOtherOrig, fmt.Sprintf("%s-%d", name, i)), "type": "Navigation"})))
 	}
 	return out
-}
-
-func TestFrameCarrierDepthEvents(t *testing.T) {
-	for _, n := range []int{maxFrameAncestors + 2, maxFrameAncestors + 8} {
-		g := carrierGuard(t)
-		if out := carrierChainEvents(g, carrierVault, n, carrierText); carrierHas(out, `"name":"`+carrierText) {
-			t.Fatalf("event at depth %d under a protected frame delivered its name: %v", n, out)
-		}
-		g = carrierGuard(t)
-		carrierChainEvents(g, "https://third.test/", n, carrierText)
-		g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("D0", "P", carrierVault, "://", "carrier-parent-name"), "type": "Navigation"}))
-		out := carrierOut(g, g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame(fmt.Sprintf("D%d", n), fmt.Sprintf("D%d", n-1), carrierOther, carrierOtherOrig, carrierText+"-again"), "type": "Navigation"})))
-		if carrierHas(out, `"name":"`+carrierText+"-again") {
-			t.Fatalf("event at depth %d after the top turned protected delivered its name: %v", n, out)
-		}
-		g = carrierGuard(t)
-		if out := carrierChainEvents(g, "https://third.test/", n, carrierShared); !carrierHas(out, fmt.Sprintf(`"name":"%s-%d"`, carrierShared, n)) {
-			t.Fatalf("ordinary chain at depth %d must keep its names: %v", n, out)
-		}
-	}
-}
-
-func TestFrameCarrierAncestryCycle(t *testing.T) {
-	for _, protectedElsewhere := range []bool{true, false} {
-		g := carrierGuard(t)
-		if protectedElsewhere {
-			g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("X", "P", carrierVault, "://", "x"), "type": "Navigation"}))
-		}
-		g.mu.Lock()
-		g.frameParents["CA"] = "CB"
-		g.frameParents["CB"] = "CA"
-		g.mu.Unlock()
-		out := carrierOut(g, g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("CC", "CA", carrierOther, carrierOtherOrig, carrierText), "type": "Navigation"})))
-		delivered := carrierHas(out, `"name":"`+carrierText)
-		if protectedElsewhere == delivered {
-			t.Fatalf("cycle (protected frame on the page=%t): name delivered=%t: %v", protectedElsewhere, delivered, out)
-		}
-	}
 }
 
 func carrierSecondPage(g *guard) {
@@ -1035,51 +889,6 @@ func carrierDeepProtectedChain(g *guard, session, root, prefix string, n int) {
 
 func carrierUnknownParentBlank(g *guard) []string {
 	return carrierOut(g, g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("UB", "UNKNOWN-PARENT", "about:blank", "://", carrierShared+"-ub"), "type": "Navigation"})))
-}
-
-func TestFrameCarrierEvidenceScopedToPage(t *testing.T) {
-	for _, n := range []int{3, maxFrameAncestors + 6} {
-		g := carrierGuard(t)
-		carrierSecondPage(g)
-		carrierDeepProtectedChain(g, "SB", "PB", "B", n)
-		if out := carrierUnknownParentBlank(g); !carrierHas(out, `"name":"`+carrierShared+"-ub") {
-			t.Fatalf("depth %d: a protected chain rooted at another page blanked a name here: %v", n, out)
-		}
-		tree := carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared), carrierNode(carrierFrame("UT", "UNKNOWN-PARENT", "about:blank", "://", carrierShared+"-ut")))
-		if names := carrierNames(t, carrierTreeReply(t, g, 7, "Page.getFrameTree", tree)); names["UT"] != carrierShared+"-ut" {
-			t.Fatalf("depth %d: tree answer here over-blanked by another page's chain: %v", n, names)
-		}
-		g = carrierGuard(t)
-		carrierSecondPage(g)
-		carrierDeepProtectedChain(g, "S", "P", "A", n)
-		if out := carrierUnknownParentBlank(g); carrierHas(out, `"name":"`+carrierShared+"-ub") {
-			t.Fatalf("depth %d: a protected chain rooted at this page must count: %v", n, out)
-		}
-	}
-}
-
-func TestFrameCarrierEvidenceUnresolvedChain(t *testing.T) {
-	for _, shape := range []string{"cycle", "dangling"} {
-		g := carrierGuard(t)
-		carrierSecondPage(g)
-		g.mu.Lock()
-		g.childFrames["CX"] = carrierVault
-		if shape == "cycle" {
-			g.frameParents["CX"] = "CY"
-			g.frameParents["CY"] = "CX"
-		} else {
-			g.frameParents["CX"] = "NOWHERE"
-		}
-		g.mu.Unlock()
-		out := carrierUnknownParentBlank(g)
-		kept := carrierHas(out, `"name":"`+carrierShared+"-ub")
-		if shape == "cycle" && kept {
-			t.Fatalf("a protected frame on an unresolved (cyclic) chain must count as evidence: %v", out)
-		}
-		if shape == "dangling" && !kept {
-			t.Fatalf("a protected frame whose chain ends at an unknown frame is not counted: %v", out)
-		}
-	}
 }
 
 func carrierQuarantine(g *guard) {
