@@ -407,6 +407,10 @@ func (g *guard) initialTargetInfoLocked(nt *navTarget, info message, state histo
 	}
 	g.logf("cdp: confirming a target's initial frame while its setup evidence is incomplete")
 	issued := nt.commits
+	if nt.blankAnnounced && !nt.historyLocked {
+		nt.awaitingFrame = true
+		nt.settle(false)
+	}
 	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(frame message) [][]byte {
 		return g.initialFrameTreeLocked(nt, frame, state, issued)
 	})}
@@ -419,10 +423,15 @@ func (g *guard) markBlankProtectedLocked(nt *navTarget, url string, asked int) [
 	return nil
 }
 
+func (g *guard) acceptsInitialFrameLocked(nt *navTarget) bool {
+	return g.navTargets[nt.target] == nt && !nt.failed && (!nt.done || nt.awaitingFrame)
+}
+
 func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist historyState, issued int) [][]byte {
-	if nt.done || g.navTargets[nt.target] != nt {
+	if !g.acceptsInitialFrameLocked(nt) {
 		return nil
 	}
+	nt.awaitingFrame = false
 	if nt.blankAnnounced && nt.commits != issued {
 		if nt.historyLocked {
 			return g.deferInitialLocked(nt)
@@ -462,10 +471,15 @@ func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist histor
 }
 
 func (g *guard) observeBlankAfterCommitLocked(nt *navTarget) [][]byte {
+	nt.awaitingFrame = true
 	issued := nt.commits
 	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
+		if g.navTargets[nt.target] != nt {
+			return nil
+		}
+		nt.awaitingFrame = false
 		f, ok := parseInitialFrame(m)
-		if !ok || f.id != nt.target || nt.commits != issued || g.navTargets[nt.target] != nt {
+		if !ok || f.id != nt.target || nt.commits != issued {
 			return nil
 		}
 		if chromeErrorDocument(f.url) {

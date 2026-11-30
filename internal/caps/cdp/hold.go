@@ -24,6 +24,8 @@ type heldSession struct {
 	waiting              bool
 	resumed              bool
 	at                   time.Time
+	failedCheck          *navTarget
+	failedRevision       int
 	historyParent        string
 	historySnap          docIdentity
 	historyUnresolved    bool
@@ -42,6 +44,7 @@ func (g *guard) holdLocked(parent string, params map[string]any, info targetInfo
 	sid, _ := params["sessionId"].(string)
 	h := &heldSession{id: sid, parent: parent, target: info.TargetID, typ: info.Type, params: params, waiting: waiting, at: time.Now()}
 	if prev := g.held[sid]; prev != nil {
+		h.failedCheck, h.failedRevision = prev.failedCheck, prev.failedRevision
 		h.historyParent = prev.historyParent
 		h.historySnap = prev.historySnap
 		h.historyUnresolved = prev.historyUnresolved
@@ -610,8 +613,7 @@ func (g *guard) expireHold(sessionID string) (page, send [][]byte) {
 	t := g.targets[h.target]
 	if g.expiryDeliversLocked(h, t) && g.heldFailedLoadLocked(h.target) && t != nil && chromeErrorDocument(t.url) {
 		g.logf("cdp: a held failed load got no answer and is delivered as ordinary target=%s session=%s", h.target, h.id)
-		send = g.deliverOrdinaryFailedLoadLocked(h.target)
-		page = g.takePendingPageLocked()
+		page, send = g.expireFailedLoadLocked(h)
 		g.resolveUnknownLocked()
 		return append(page, g.takeAnsweredHeldLocked()...), send
 	}
@@ -635,7 +637,10 @@ func (g *guard) expiryDeliversLocked(h *heldSession, t *target) bool {
 	}
 	if chromeErrorDocument(t.url) {
 		nt := g.navTargets[t.id]
-		if st := g.errorProofOfLocked(t.id); st == errorProofProtected || st == errorProofFailed || (nt != nil && (g.o.Loaded(nt.errorURL) || len(nt.protectedHistory) != 0)) {
+		if t.protected || h.failedCheck != nil && (h.failedCheck.failed || nt == nil || nt.confirm != h.failedCheck || h.failedRevision != nt.revision || h.failedCheck.failedLoadGen != g.errorProofGenOfLocked(t.id)) {
+			return false
+		}
+		if st := g.errorProofOfLocked(t.id); st == errorProofProtected || st == errorProofFailed || (nt != nil && (nt.failed || g.o.Loaded(nt.securityOrigin) || g.o.Loaded(nt.documentURL) || g.o.Loaded(nt.errorURL) || len(nt.protectedHistory) != 0)) {
 			return false
 		}
 	}

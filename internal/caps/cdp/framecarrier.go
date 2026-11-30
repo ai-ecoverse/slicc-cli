@@ -147,6 +147,9 @@ func (g *guard) carrierOwnProtected(f map[string]any) bool {
 	if t := g.targets[id]; t != nil && !t.gone && g.protectedIframeIDLocked(id) {
 		return true
 	}
+	if g.targets[id] == nil && g.carrierLoaded(g.childFrames[id]) {
+		return true
+	}
 	u, _ := f["url"].(string)
 	unreachable, _ := f["unreachableUrl"].(string)
 	if g.carrierLoaded(u) || g.carrierLoaded(unreachable) {
@@ -183,13 +186,47 @@ func (g *guard) carrierTreeLocked(node map[string]any, root bool, sc *carrierSco
 			changed = true
 		}
 	}
-	kids, _ := node["childFrames"].([]any)
-	for _, k := range kids {
-		if child, ok := k.(map[string]any); ok && g.carrierTreeLocked(child, false, sc) {
+	kids, ok := node["childFrames"].([]any)
+	if !ok {
+		return changed
+	}
+	parent, _ := node["frame"].(map[string]any)
+	parentID, _ := parent["id"].(string)
+	var visible []any
+	for i, item := range kids {
+		child, _ := item.(map[string]any)
+		frame, _ := child["frame"].(map[string]any)
+		hidden := frame != nil && g.carrierOwnProtected(frame)
+		if child != nil && g.carrierTreeLocked(child, false, sc) {
 			changed = true
 		}
+		if hidden {
+			if visible == nil {
+				visible = append(make([]any, 0, len(kids)), kids[:i]...)
+			}
+			visible = appendVisibleDescendants(visible, child, parentID)
+		} else if visible != nil {
+			visible = append(visible, item)
+		}
+	}
+	if visible != nil {
+		node["childFrames"] = visible
+		return true
 	}
 	return changed
+}
+
+func appendVisibleDescendants(dst []any, child map[string]any, parentID string) []any {
+	kids, _ := child["childFrames"].([]any)
+	for _, k := range kids {
+		node, _ := k.(map[string]any)
+		frame, _ := node["frame"].(map[string]any)
+		if frame != nil {
+			frame["parentId"] = parentID
+			dst = append(dst, node)
+		}
+	}
+	return dst
 }
 
 func (g *guard) carrierEventFrameProtectedLocked(f map[string]any, sc *carrierScope) bool {

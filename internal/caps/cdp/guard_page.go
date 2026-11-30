@@ -154,6 +154,7 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 	kind := resultKind(c.method)
 	g.setPendingLocked(k, kind, c.method)
 	g.noteTreeCallLocked(k, c.method)
+	g.noteParentDOMCallLocked(c)
 	if kind == kindPaint || framePaintMethods[c.method] || kind == kindStreams && protect.ExtensionPresentMethod(c.method) {
 		g.paintMethods[k] = c.method
 	}
@@ -462,6 +463,9 @@ func (g *guard) checkLocked(c *command) string {
 		return refusedTarget
 	}
 	if reason := g.navCheckLocked(c.session); reason != "" && !g.startsUnheldLocked(c) && !g.errorPageRecoveryLocked(c) {
+		return reason
+	}
+	if reason := g.pendingObservationReasonLocked(c); reason != "" {
 		return reason
 	}
 	if reason := g.errorPageCheckLocked(c); reason != "" {

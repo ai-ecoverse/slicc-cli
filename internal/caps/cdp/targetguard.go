@@ -46,7 +46,7 @@ func (g *guard) confirmedTargetLocked(nt, check *navTarget, revision int, issued
 	}
 	nt.confirming = false
 	if check.done {
-		return nil
+		return g.observeExpiredConfirmLocked(nt, check, revision, m)
 	}
 	if revision != nt.revision {
 		if time.Since(check.start) >= holdTimeout() {
@@ -97,6 +97,34 @@ func (g *guard) confirmedTargetLocked(nt, check *navTarget, revision int, issued
 	return append(send, g.finishFailedLoadAfterConfirmLocked(t, frame)...)
 }
 
+func (g *guard) observeExpiredConfirmLocked(nt, check *navTarget, revision int, m message) [][]byte {
+	if !check.observeLate || nt.revision != revision || check.failedLoadGen != g.errorProofGenOfLocked(nt.target) || m.Error != nil {
+		return nil
+	}
+	var reply struct {
+		Tree struct {
+			Frame confirmFrame `json:"frame"`
+		} `json:"frameTree"`
+	}
+	if json.Unmarshal(m.Result, &reply) != nil {
+		return nil
+	}
+	frame := reply.Tree.Frame
+	t := g.targets[nt.target]
+	if t == nil || t.gone || frame.ID != nt.target || frame.ParentID != "" || frame.URL == "" {
+		return nil
+	}
+	check.observeLate = false
+	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
+	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {
+		return g.markLocked(t)
+	}
+	if g.o.Loaded(frame.UnreachableURL) {
+		g.setErrorProofLocked(t.id, errorProofProtected)
+	}
+	return nil
+}
+
 type confirmFrame struct {
 	ID             string `json:"id"`
 	ParentID       string `json:"parentId"`
@@ -112,6 +140,7 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 	if frame.LoaderID != "" {
 		nt.loaderID = frame.LoaderID
 	}
+	t.recordOpaqueDocument(nt, frame, raw)
 	g.contextMarkBaselineLocked(t, frame.ID, frame.LoaderID)
 	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
 	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {
@@ -147,10 +176,10 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 }
 
 func (g *guard) confirmUnclassifiedLocked(nt *navTarget, t *target) bool {
-	if nt == nil || t == nil || t.gone || t.protected || nt.historyLocked || g.o.Loaded(nt.errorURL) || g.o.Loaded(t.url) {
+	if nt == nil || t == nil || t.gone || t.protected || nt.historyLocked || g.o.Loaded(nt.errorURL) || g.o.Loaded(t.url) || g.o.Loaded(nt.documentURL) || g.o.Loaded(nt.navigationURL) || contextOriginProtected(g.o, nt.defaultOrigin) || g.errorProofOfLocked(t.id) == errorProofProtected {
 		return false
 	}
-	if g.unclassifiedTargetLocked(t) {
+	if g.unclassifiedTargetLocked(t) || t.opaqueDocument.current(nt) {
 		return true
 	}
 	return nt.documentURL != "" && (protect.Inheriting(nt.documentURL) || chromeErrorDocument(nt.documentURL))

@@ -751,6 +751,10 @@ func (g *guard) finishExtensionPaintLocked(k callKey, shown, ok bool) [][]byte {
 		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, protect.ShownReason()))
 		return nil
 	}
+	if g.framesProtectedLocked(g.worldTargetLocked(k.session)) {
+		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, refusedFrameComposite))
+		return nil
+	}
 	g.pendingPage = append(g.pendingPage, h.data)
 	return nil
 }
