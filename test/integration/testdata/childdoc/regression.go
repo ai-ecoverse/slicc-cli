@@ -2100,8 +2100,8 @@ func TestChildDocMarkPageFlagWhenIframeTargetExists(t *testing.T) {
 	if iframe.protected {
 		t.Fatalf("live iframe target must not set protected directly; page flag covers it")
 	}
-	if page == nil || !page.childDocDOMBlocked {
-		t.Fatalf("iframe frameId mark must latch the page so it survives iframe destroy")
+	if page == nil || page.childDocDOMBlocked || page.childDocuments["CD-IFRAME"] == nil || !page.childDocuments["CD-IFRAME"].marked {
+		t.Fatal("expected a named DOM-protection mark for the iframe, not a page mark")
 	}
 }
 
@@ -2129,8 +2129,8 @@ func TestChildDocMarkWorldLatchWhenFrameMissing(t *testing.T) {
 	if wc == nil || wc.protectedFrame != "CD-MISSING" {
 		t.Fatalf("missing iframe target must latch world protectedFrame; got %+v", wc)
 	}
-	if page == nil || !page.childDocDOMBlocked {
-		t.Fatalf("world latch mark must also latch the page")
+	if page == nil || page.childDocDOMBlocked || page.childDocuments["CD-MISSING"] == nil || !page.childDocuments["CD-MISSING"].marked {
+		t.Fatal("world evidence must retain the named child mark")
 	}
 }
 
@@ -2669,10 +2669,10 @@ func TestChildDocIframeDestroyKeepsPageMark(t *testing.T) {
 	g.mu.Lock()
 	g.destroyedLocked("CD-IFRAME")
 	page := g.targets["PAGE"]
-	blocked := page != nil && page.childDocDOMBlocked
+	blocked := page != nil && !page.childDocDOMBlocked && page.childDocuments["CD-IFRAME"] != nil && page.childDocuments["CD-IFRAME"].marked
 	g.mu.Unlock()
 	if !blocked {
-		t.Fatal("page mark must survive iframe target destroy")
+		t.Fatal("target destruction alone must not clear an identified DOM document")
 	}
 }
 
