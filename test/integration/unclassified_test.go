@@ -19,7 +19,7 @@ const (
 	unclassifiedFixture = "test/integration/testdata/unclassified/regression.go"
 	unclassifiedTest    = "internal/caps/cdp/unclassified_test.go"
 	unclassifiedRun     = "^TestUnclassified"
-	unclassifiedRows    = 77
+	unclassifiedRows    = 89
 )
 
 type unclassifiedEdit struct {
@@ -48,8 +48,13 @@ func unclassifiedMutations() []unclassifiedMutation {
 		{name: "UnstampedNonblankIsOpaque", edits: edit("targetguard.go", "t.opaqueDocument.current(nt)", "nt.loaderID != \"\" && !protect.Inheriting(nt.documentURL)"), named: []string{"Ordinary/stale-confirm-opaque-successor", "Ordinary/unreadable-current-origin-missing", "Ordinary/unreadable-current-origin-ordinary"}},
 		{name: "DropDocumentOpenReplacement", edits: edit("frameparents.go", "g.replacedRootLocked(t, f)", "g.rootDocumentLocked(t, f.LoaderID)"), named: []string{"Protected/document-open-UC-CLIENT", "Protected/document-open-NAV-UC-PAGE"}, incidental: []string{"Ordinary/document-open-settles-initial/NAV-UC-PAGE", "Ordinary/document-open-settles-initial/UC-CLIENT"}},
 		{name: "IgnoreFrameLifetimeAtCapacity", edits: edit("frameorigin.go", "_, sticky := g.ownFrames[id]", "if len(g.childFrames)>=4096 {return}; _, sticky := g.ownFrames[id]"), named: []string{"Protected/same-process-sticky/full"}},
-		{name: "RetireOwnOriginOnSwap", edits: edit("frameparents.go", "if p.Reason == \"remove\" {", "if p.Reason != \"\" {"), named: []string{"Protected/same-process-sticky/full", "Protected/same-process-sticky/room"}},
-		{name: "DropIframePageLock", edits: edit("paint.go", "g.localFrameProtectsPageLocked(target) || g.iframeProtectedLocked(target)", "g.localFrameProtectsPageLocked(target)"), named: []string{"Protected/protected-iframe-locks-page"}, incidental: []string{"Protected/late-composite-reply"}},
+		{name: "RetireOwnOriginOnSwap", edits: edit("frameparents.go", "if p.Reason == \"remove\" {", "if p.Reason != \"\" {"), named: []string{"Protected/same-process-sticky/full", "Protected/same-process-sticky/room"}, incidental: []string{"Protected/iframe-handoff/confirmation", "Protected/iframe-handoff/frame-event", "Protected/iframe-handoff/listing", "Protected/iframe-handoff/private-default", "Protected/iframe-handoff/target-url"}},
+		{name: "DropIframePageLock", edits: edit("paint.go", "g.localFrameProtectsPageLocked(target) || g.iframeProtectedLocked(target)", "g.localFrameProtectsPageLocked(target)"), named: []string{"Protected/protected-iframe-locks-page"}, incidental: []string{"Protected/dom-publication/DOM.getDocument/answer", "Protected/dom-publication/DOM.getDocument/release", "Protected/dom-publication/DOMSnapshot.captureSnapshot/answer", "Protected/dom-publication/DOMSnapshot.captureSnapshot/release", "Protected/iframe-handoff/confirmation", "Protected/iframe-handoff/frame-event", "Protected/iframe-handoff/listing", "Protected/iframe-handoff/private-default", "Protected/iframe-handoff/target-url", "Protected/late-composite-reply"}},
+		{name: "DropDiscoveredFrameLifetime", edits: edit("frameorigin.go", "g.rememberFrameOriginLocked(t.id, t.id, t.url, \"\")", "return"), named: []string{"Protected/iframe-handoff/target-url", "Protected/iframe-handoff/listing"}},
+		{name: "DropConfirmedFrameLifetime", edits: edit("targetguard.go", "g.rememberFrameOriginLocked(t.id, t.id, frame.URL, frame.SecurityOrigin)\n\t\tcheck.settle(false)", "check.settle(false)"), named: []string{"Protected/iframe-handoff/confirmation"}},
+		{name: "PromoteFailedFrameDestination", edits: edit("frameorigin.go", "g.rememberFrameOriginLocked(owner, id, url, origin)", "g.bindOwnFrameLocked(owner,id,g.ownFrameOriginProtected(url)||g.ownFrameOriginProtected(origin)||g.ownFrameOriginProtected(failed))"), named: []string{"Protected/failed-destination-not-frame-lifetime"}},
+		{name: "SkipLiveDOMAnswerLock", edits: edit("paint.go", "if frameLockedDOMMethod(method) && g.framesProtectedLocked(target) {", "if false {"), named: []string{"Protected/dom-publication/DOM.getDocument/answer", "Protected/dom-publication/DOMSnapshot.captureSnapshot/answer"}},
+		{name: "SkipBufferedDOMLock", edits: edit("documentidentity.go", "framePaintMethods[h.method] || frameLockedDOMMethod(h.method)", "framePaintMethods[h.method]"), named: []string{"Protected/dom-publication/DOM.getDocument/release", "Protected/dom-publication/DOMSnapshot.captureSnapshot/release"}},
 		{name: "SkipDocumentOpenOrigin", edits: edit("frameparents.go", "g.recordCommittedOriginLocked(nt, m)", "return send"), named: []string{"Ordinary/document-open-settles-initial/NAV-UC-PAGE", "Ordinary/document-open-settles-initial/UC-CLIENT"}},
 		{name: "KeepWorkerProofOnContextLoss", edits: edit("workerorigin.go", "if t.workerWitness.matchesLoss(m) {", "if false && t.workerWitness.matchesLoss(m) {"), named: []string{"Protected/worker-witness-destroy", "Protected/worker-witness-clear"}},
 		{name: "KeepWorkerProofOnGuardDetach", edits: edit("navguard.go", "\tg.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[nt.target])...)\n\tdelete(g.navSessions, sessionID)", "\tdelete(g.navSessions, sessionID)"), named: []string{"Protected/worker-witness-guard-detach"}},
@@ -166,9 +171,10 @@ func unclassifiedMutations() []unclassifiedMutation {
 			incidental: []string{"Ordinary/failed-load-no-reply", "Protected/failed-load-late-protected-destination"},
 		},
 		{
-			name:  "EmptyURLChildDocumentRefused",
-			edits: edit("childdoc.go", "\t\tanyPresent = true\n\t\tif protect.Inheriting(f.u) {\n", "\t\tanyPresent = true\n\t\tif f.u == \"\" {\n\t\t\treturn false\n\t\t}\n\t\tif protect.Inheriting(f.u) {\n"),
-			named: []string{"Ordinary/empty-url-child-document"},
+			name:       "EmptyURLChildDocumentRefused",
+			edits:      edit("childdoc.go", "\t\tanyPresent = true\n\t\tif protect.Inheriting(f.u) {\n", "\t\tanyPresent = true\n\t\tif f.u == \"\" {\n\t\t\treturn false\n\t\t}\n\t\tif protect.Inheriting(f.u) {\n"),
+			named:      []string{"Ordinary/empty-url-child-document"},
+			incidental: []string{"Protected/dom-publication/DOM.getDocument/ordinary", "Protected/dom-publication/DOM.getDocument/release", "Protected/dom-publication/DOMSnapshot.captureSnapshot/ordinary", "Protected/dom-publication/DOMSnapshot.captureSnapshot/release"},
 		},
 		{
 			name:  "BlankChildWorldLatch",
@@ -227,7 +233,7 @@ func unclassifiedMutations() []unclassifiedMutation {
 			name:       "IgnoreOwnIframeNavigationOrigin",
 			edits:      edit("frameparents.go", "g.observeOwnFrameLocked(owner, f.ID, f.URL, f.SecurityOrigin, f.UnreachableURL)", "g.observeOwnFrameLocked(owner, f.ID, f.URL, \"\", f.UnreachableURL)"),
 			named:      []string{"Protected/iframe-origin-private", "Protected/iframe-origin-client"},
-			incidental: []string{"Protected/protected-iframe-locks-page", "Protected/same-process-sticky/full", "Protected/same-process-sticky/room"},
+			incidental: []string{"Protected/iframe-handoff/frame-event", "Protected/protected-iframe-locks-page", "Protected/same-process-sticky/full", "Protected/same-process-sticky/room"},
 		},
 		{
 			name:  "IgnoreStickyFrameCarrier",
@@ -235,9 +241,10 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Protected/sticky-iframe-name-tree", "Protected/sticky-iframe-name-event"},
 		},
 		{
-			name:  "DropConfirmOwnOrigin",
-			edits: edit("targetguard.go", "\tif g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {\n\t\tcheck.settle(false)\n\t\tsend := g.markLocked(t)\n", "\tif g.o.Loaded(frame.URL) {\n\t\tcheck.settle(false)\n\t\tsend := g.markLocked(t)\n"),
-			named: []string{"Protected/blank-iframe-own-protected-origin"},
+			name:       "DropConfirmOwnOrigin",
+			edits:      edit("targetguard.go", "if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {\n\t\tg.rememberFrameOriginLocked(t.id, t.id, frame.URL, frame.SecurityOrigin)\n\t\tcheck.settle(false)", "if g.o.Loaded(frame.URL) {\n\t\tcheck.settle(false)"),
+			named:      []string{"Protected/blank-iframe-own-protected-origin"},
+			incidental: []string{"Protected/iframe-handoff/confirmation"},
 		},
 		{
 			name:  "DropProtectedFrameText",
@@ -271,8 +278,8 @@ func unclassifiedMutations() []unclassifiedMutation {
 		},
 		{
 			name:  "DropIframeOwnURL",
-			edits: edit("guard.go", "\tif g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n", "\tif t.typ != \"iframe\" && g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n"),
-			named: []string{"Protected/protected-iframe-own-url"}, incidental: []string{"Protected/sticky-iframe-name-event", "Protected/sticky-iframe-name-tree"},
+			edits: []unclassifiedEdit{{cdp + "guard.go", "\tif g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n", "\tif t.typ != \"iframe\" && g.o.TargetWith(t.url, t.typ, previous, opener, ev) {\n"}, {cdp + "frameorigin.go", "g.rememberFrameOriginLocked(t.id, t.id, t.url, \"\")", "return"}},
+			named: []string{"Protected/protected-iframe-own-url"}, incidental: []string{"Protected/iframe-handoff/listing", "Protected/iframe-handoff/target-url", "Protected/sticky-iframe-name-event", "Protected/sticky-iframe-name-tree"},
 		},
 		{
 			name:  "DropExpiryProtectedHide",
