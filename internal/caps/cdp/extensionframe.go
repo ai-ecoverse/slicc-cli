@@ -431,7 +431,7 @@ func (g *guard) extensionFrameTargetLocked(t *target) bool {
 }
 
 func (g *guard) extensionFrameURLLocked(raw string) bool {
-	return raw != "" && g.o.ExtensionFrame(raw)
+	return raw != "" && g.o.MaskExtensionFrame(raw)
 }
 
 func (g *guard) noteExtensionFrameURLLocked(page, frame, raw string) {

@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -84,14 +85,13 @@ func ExtensionPresentMethod(method string) bool {
 }
 
 func (o *Origins) URLVerdict(raw string) (protected, unparseable, extensionFrame bool) {
-	defer runtime.KeepAlive(o)
-	e := o.classifier()
-	c, classErr := e.URLClass(raw)
-	extension, extensionErr := e.ExtensionFrame(raw)
-	if classErr != nil || extensionErr != nil {
+	p, protectedOK := o.decide(input{op: readOnlyOp, raw: raw})
+	invalid, parseOK := o.decide(input{op: unparseableOp, raw: raw})
+	ext, classified := o.decide(input{op: extensionOp, raw: raw})
+	if !protectedOK || !parseOK || !classified {
 		return true, true, false
 	}
-	return c.Protected && c.Role != engine.Unparseable, c.Role == engine.Unparseable, extension
+	return p, invalid, ext
 }
 
 func ExtensionScheme(raw string) bool {
@@ -99,31 +99,66 @@ func ExtensionScheme(raw string) bool {
 }
 
 func (o *Origins) ExtensionFrame(raw string) bool {
-	v, err := o.classifier().ExtensionFrame(raw)
-	runtime.KeepAlive(o)
-	return err == nil && v
+	v, ok := o.decide(input{op: extensionOp, raw: raw})
+	return ok && v
 }
 
 func (o *Origins) MaskExtensionFrame(raw string) bool {
-	return o.protected(o.classifier().ExtensionFrame(raw))
+	return o.refuses(input{op: extensionOp, raw: raw})
 }
 
 type Origins struct {
-	extra  []string
-	hosts  []string
-	engine *engine.Engine
+	extra   []string
+	hosts   []string
+	engine  *engine.Engine
+	check   sync.Once
+	invalid bool
+	memo    decisionMemo
 }
 
 func (o *Origins) classifier() *engine.Engine {
 	if o == nil || o.engine == nil {
-		return engine.Default()
+		return defaultClassifier()
 	}
+	o.check.Do(func() {
+		for _, origin := range o.extra {
+			if !acceptsExtra(o.engine, origin) {
+				o.invalid = true
+				_ = o.engine.Close()
+				break
+			}
+		}
+	})
 	return o.engine
 }
 
-func (o *Origins) protected(v bool, err error) bool {
-	runtime.KeepAlive(o)
-	return err != nil || v
+func acceptsExtra(e *engine.Engine, origin string) bool {
+	c, err := e.URLClass(origin)
+	if err != nil || !c.Protected || c.Origin == nil || *c.Origin != origin {
+		return false
+	}
+	if c.Role != engine.Extra {
+		base, err := defaultClassifier().URLClass(origin)
+		if err != nil || !base.Protected || c.Role != base.Role {
+			return false
+		}
+		if c.Role == engine.Extension {
+			foreign, err := e.ExtensionFrame(origin)
+			if err != nil || foreign {
+				return false
+			}
+		}
+	}
+	protected, err := e.CookieDomain(Host(origin))
+	return err == nil && protected
+}
+
+func (o *Origins) invalidExtras() bool {
+	if o == nil || len(o.extra) == 0 {
+		return false
+	}
+	o.classifier()
+	return o.invalid
 }
 
 func New(extra []string) (*Origins, error) {
@@ -142,7 +177,7 @@ func New(extra []string) (*Origins, error) {
 		}
 	}
 	if len(o.extra) > 0 {
-		o.engine = engine.New(engine.Config{ExtraOrigins: o.extra})
+		o.engine = engine.New(engineConfig(o.extra))
 		runtime.AddCleanup(o, func(e *engine.Engine) { _ = e.Close() }, o.engine)
 	}
 	return o, nil
@@ -314,7 +349,7 @@ func unwrap(u *whatwg.Url) *whatwg.Url {
 }
 
 func (o *Origins) URL(raw string) bool {
-	return o.protected(o.classifier().URLReadOnly(raw))
+	return o.refuses(input{op: readOnlyOp, raw: raw})
 }
 
 func vaultHost(host string) bool {
@@ -341,6 +376,9 @@ func (o *Origins) sevenOrExtra(u *whatwg.Url) bool {
 }
 
 func (o *Origins) Kept(raw string) bool {
+	if o.invalidExtras() {
+		return true
+	}
 	u := unwrap(parse(raw))
 	if u == nil {
 		return false
@@ -359,6 +397,9 @@ func (o *Origins) Kept(raw string) bool {
 }
 
 func (o *Origins) SevenOrVaultHost(raw string) bool {
+	if o.invalidExtras() {
+		return true
+	}
 	u := unwrap(parse(raw))
 	if u == nil {
 		return false
@@ -391,6 +432,9 @@ func nonHTTPDocument(raw string) bool {
 }
 
 func (o *Origins) MayNameHost(raw string) bool {
+	if o.invalidExtras() {
+		return true
+	}
 	for i := range len(raw) {
 		if raw[i] >= 0x80 || raw[i] == '%' {
 			return true
@@ -402,12 +446,11 @@ func (o *Origins) MayNameHost(raw string) bool {
 }
 
 func (o *Origins) Loaded(raw string) bool {
-	return o.protected(o.classifier().URL(raw))
+	return o.refuses(input{op: loadedOp, raw: raw})
 }
 
 func Unparseable(raw string) bool {
-	o := (*Origins)(nil)
-	return o.protected(o.classifier().Unparseable(raw))
+	return (*Origins)(nil).refuses(input{op: unparseableOp, raw: raw})
 }
 
 func Parses(raw string) bool {
@@ -439,19 +482,7 @@ func ErrorPage(raw string, ev Evidence) bool {
 }
 
 func (o *Origins) target(raw, typ string, previous bool, opener Opener, ev Evidence) bool {
-	if ev.DocumentURL == rules.ErrorPage.URL && ev.UnreachableURL == raw && !ev.Navigating && o.protected(o.classifier().Unparseable(raw)) {
-		return true
-	}
-	facts := engine.TargetFacts{URL: raw, Type: typ, Previous: previous, ContextOrigin: ev.ContextOrigin, DocumentURL: ev.DocumentURL, UnreachableURL: &ev.UnreachableURL, Navigating: ev.Navigating}
-	switch opener {
-	case OpenerProtected:
-		facts.Opener = sliccbrowsers.OpenerProtected
-	case OpenerUnprotected:
-		facts.Opener = sliccbrowsers.OpenerUnprotected
-	case OpenerUnknown:
-		facts.Opener = sliccbrowsers.OpenerUnknown
-	}
-	return o.protected(o.classifier().Target(facts))
+	return o.refuses(input{op: targetOp, raw: raw, typ: typ, previous: previous, opener: opener, ev: ev})
 }
 
 func (o *Origins) Target(raw string, previous bool, opener Opener) bool {
@@ -459,15 +490,17 @@ func (o *Origins) Target(raw string, previous bool, opener Opener) bool {
 }
 
 func (o *Origins) CookieDomain(domain string) bool {
-	return o.protected(o.classifier().CookieDomain(domain))
+	return o.refuses(input{op: cookieOp, raw: domain})
 }
 
 func (o *Origins) StorageKey(key string) bool {
-	v, err := o.classifier().StorageKey(key)
-	return o.protected(v.Protected, err)
+	return o.refuses(input{op: storageOp, raw: key})
 }
 
 func (o *Origins) DocumentPatterns() []string {
+	if o.invalidExtras() {
+		return []string{"*"}
+	}
 	var out []string
 	add := func(prefix, host, port string) {
 		hosts := []string{host}
