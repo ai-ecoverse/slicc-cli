@@ -283,6 +283,7 @@ func (g *guard) docConfirmObserveLatchSendLocked(target, announced, frameURL, fr
 	if t == nil || t.gone {
 		return nil
 	}
+	g.rememberFrameOriginLocked(t.id, t.id, frameURL, frameOrigin)
 	return g.markLocked(t)
 }
 

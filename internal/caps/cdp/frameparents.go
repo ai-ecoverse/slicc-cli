@@ -75,6 +75,9 @@ func (g *guard) iframeProtectedLocked(id string) bool {
 }
 
 func (g *guard) rememberFrameLocked(owner, frame string) {
+	if w, ok := g.ownFrames[frame]; ok && w.owner == nil && owner != frame {
+		g.bindOwnFrameLocked(owner, frame, false)
+	}
 	if g.frames[owner] == nil {
 		g.frames[owner] = map[string]bool{}
 	}

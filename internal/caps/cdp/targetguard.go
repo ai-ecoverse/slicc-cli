@@ -121,6 +121,7 @@ func (g *guard) observeExpiredConfirmLocked(nt, check *navTarget, revision int, 
 	}
 	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
 	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {
+		g.rememberFrameOriginLocked(t.id, t.id, frame.URL, frame.SecurityOrigin)
 		return g.markLocked(t)
 	}
 	if g.o.Loaded(frame.UnreachableURL) {
@@ -148,6 +149,7 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 	g.contextMarkBaselineLocked(t, frame.ID, frame.LoaderID)
 	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
 	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {
+		g.rememberFrameOriginLocked(t.id, t.id, frame.URL, frame.SecurityOrigin)
 		check.settle(false)
 		send := g.markLocked(t)
 		return append(send, g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)...)

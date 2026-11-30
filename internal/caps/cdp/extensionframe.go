@@ -830,7 +830,7 @@ func (g *guard) markExtensionCaptureDirtyLocked(session string) {
 	if g.extensionCaptureDirty == nil {
 		g.extensionCaptureDirty = map[callKey]bool{}
 	}
-	for k, method := range g.paintMethods {
+	for k, method := range g.frameReplyMethods {
 		if k.session == session && method == "Page.captureScreenshot" {
 			g.extensionCaptureDirty[k] = true
 		}
