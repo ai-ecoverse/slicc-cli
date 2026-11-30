@@ -66,29 +66,15 @@ func TestCDPQuarantinedTreeRepliesRedactProtectedDocumentURLs(t *testing.T) {
 				Frame struct {
 					URL string `json:"url"`
 				} `json:"frame"`
-				ChildFrames []struct {
-					Frame struct {
-						URL      string `json:"url"`
-						Fragment string `json:"urlFragment"`
-						Name     string `json:"name"`
-					} `json:"frame"`
-					Resources []struct {
-						URL string `json:"url"`
-					} `json:"resources"`
-				} `json:"childFrames"`
+				ChildFrames []json.RawMessage `json:"childFrames"`
 			} `json:"frameTree"`
 		}
 		if json.Unmarshal(raw, &tree) != nil || tree.FrameTree.Frame.URL != "about:blank" || len(tree.FrameTree.ChildFrames) != 1 {
 			t.Fatalf("ordinary root or protected child missing: %s", raw)
 		}
-		child := tree.FrameTree.ChildFrames[0]
-		if child.Frame.URL != origin || child.Frame.Fragment != "" || child.Frame.Name != "" {
-			t.Fatalf("protected child frame not cut to its origin with fragment and name blanked: %s", raw)
-		}
-		for _, resource := range child.Resources {
-			if resource.URL != origin {
-				t.Fatalf("protected resource not origin-redacted: %s", raw)
-			}
+		want, _ := json.Marshal(map[string]any{"frame": map[string]string{"securityOrigin": origin}})
+		if string(tree.FrameTree.ChildFrames[0]) != string(want) {
+			t.Fatalf("want origin-only child %s; got %s", want, raw)
 		}
 	}
 }

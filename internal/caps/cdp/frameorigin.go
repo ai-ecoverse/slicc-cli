@@ -71,7 +71,7 @@ func (g *guard) observeOwnFrameLocked(owner, id, url, origin, failed string) [][
 	} else if url != "" || g.ownFrameOriginProtected(origin) {
 		delete(g.failedFrameURLs, id)
 	}
-	if t := g.targets[id]; t != nil && t.typ == "iframe" && t.originProbe != nil && (t.protected || url == t.url && origin != "") {
+	if t := g.targets[id]; t != nil && t.typ == "iframe" && t.originProbe != nil && (t.protected || origin != "") {
 		g.finishIframeOriginLocked(t, true)
 	}
 	return send

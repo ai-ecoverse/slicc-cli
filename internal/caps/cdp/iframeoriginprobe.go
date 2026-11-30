@@ -54,7 +54,11 @@ func (g *guard) closeIframeProbeLocked(sid string) []byte {
 }
 
 func (g *guard) inheritedOriginNeededLocked(t *target) bool {
-	return g.relaySession != "" && t != nil && !t.gone && t.typ == "iframe" && !t.protected && !t.originChecked && t.url != "" && protect.Inheriting(t.url) && g.creatorProtectedLocked(g.frameParentOfLocked(t.id))
+	if g.relaySession == "" || t == nil || t.gone || t.typ != "iframe" || t.protected || t.originChecked || t.url == "" || !protect.Inheriting(t.url) {
+		return false
+	}
+	parent := g.frameParentOfLocked(t.id)
+	return g.targetProtectedLocked(parent) || g.stickyFrameLocked(parent) || g.creatorProtectedLocked(parent)
 }
 
 func (g *guard) probeInheritedFrameLocked(t *target) [][]byte {
