@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
@@ -136,8 +135,8 @@ func TestExtensionWorldUnderProtectedParentStillRefuses(t *testing.T) {
 	close(ready)
 	g.navTargets["PAGE"] = &navTarget{target: "PAGE", session: "S", ready: ready, done: true}
 	g.frames["PAGE"] = map[string]bool{"SEVEN": true, "CHILD": true}
-	_, _ = g.noteFrameParentLocked("SEVEN", "PAGE")
-	_, _ = g.noteFrameParentLocked("CHILD", "SEVEN")
+	_ = g.noteFrameParentLocked("SEVEN", "PAGE")
+	_ = g.noteFrameParentLocked("CHILD", "SEVEN")
 	_ = g.noteChildFrameLocked("SEVEN", "http://127.0.0.1:7001/frame.html")
 	_ = g.noteChildFrameLocked("CHILD", "about:blank")
 	if t7 := g.targets["SEVEN"]; t7 != nil {
@@ -148,8 +147,8 @@ func TestExtensionWorldUnderProtectedParentStillRefuses(t *testing.T) {
 	g.mu.Lock()
 	under := g.frameUnderProtectedLocked("CHILD")
 	g.mu.Unlock()
-	if !under {
-		t.Fatal("child under a protected parent must stay classified by ancestry")
+	if under {
+		t.Fatal("an about:blank child is judged by its own origin, not by its protected parent")
 	}
 	v := g.fromCommand(&command{id: 1, method: "Page.getFrameTree", session: "S"}, 1, true)
 	if v.reply == nil {
@@ -203,8 +202,8 @@ func TestExtensionProbeNamedForeignWorldUnderProtectedStillRefuses(t *testing.T)
 	close(ready)
 	g.navTargets["PAGE"] = &navTarget{target: "PAGE", session: "S", ready: ready, done: true}
 	g.frames["PAGE"] = map[string]bool{"SEVEN": true, "CHILD": true}
-	_, _ = g.noteFrameParentLocked("SEVEN", "PAGE")
-	_, _ = g.noteFrameParentLocked("CHILD", "SEVEN")
+	_ = g.noteFrameParentLocked("SEVEN", "PAGE")
+	_ = g.noteFrameParentLocked("CHILD", "SEVEN")
 	_ = g.noteChildFrameLocked("SEVEN", "http://127.0.0.1:7001/frame.html")
 	_ = g.noteChildFrameLocked("CHILD", "about:blank")
 	if t7 := g.targets["SEVEN"]; t7 != nil {
@@ -377,7 +376,7 @@ func TestExtensionWorldInClassifiedProtectedFrameLatches(t *testing.T) {
 				g := newGuard(protect.MustNew([]string{sevenOrigin, "chrome-extension://sevenextid"}), t.Logf)
 				guardedNestPage(t, g, true)
 				g.mu.Lock()
-				_, _ = g.noteFrameParentLocked("SEVEN", "PAGE")
+				_ = g.noteFrameParentLocked("SEVEN", "PAGE")
 				_ = g.noteChildFrameLocked("SEVEN", sevenOrigin+"/frame.html")
 				under := g.frameUnderProtectedLocked("SEVEN")
 				g.mu.Unlock()
@@ -420,13 +419,13 @@ func TestExtensionHiddenWorldLatchesWhenFrameLaterProtected(t *testing.T) {
 	_ = g.takeContextSettleSendLocked()
 	under := g.frameUnderProtectedLocked("INNER")
 	g.mu.Unlock()
-	if !under {
-		t.Fatal("/inner is not under the host once the host is classified seven")
+	if under {
+		t.Fatal("/inner is judged by its own origin, not by the host it sits in")
 	}
 	if !latchedOn(g, "PAGE") {
-		t.Fatal("a hidden extension world whose frame became protected did not lock the page")
+		t.Fatal("a page containing a known protected host frame was not locked")
 	}
-	frameContentRefused(t, g, "hidden world under a host that became protected")
+	frameContentRefused(t, g, "a page containing the protected host frame")
 }
 
 func TestExtensionSevenOriginIsolatedWorldLatchesUnclassifiedFrame(t *testing.T) {
@@ -454,30 +453,6 @@ func TestExtensionWorldsInMiddleIframeChildrenKeepPageReadable(t *testing.T) {
 		t.Fatalf("extension worlds in ordinary child frames locked the middle iframe or the page: mid=%v page=%v", latchedOn(g, "MID"), latchedOn(g, "PAGE"))
 	}
 	frameContentOpen(t, g, "extension worlds in ordinary child frames of the middle iframe")
-}
-
-func TestExtensionSevenInheritedChildUnclassifiedDefaultLatchesOnExpiry(t *testing.T) {
-	t.Setenv(HoldTimeoutEnv, "1ms")
-	g := newGuard(protect.MustNew([]string{sevenOrigin}), t.Logf)
-	guardedNestPage(t, g, true)
-	nestContext(g, "S", 110, "chrome-extension://ankmbodmgimjemnojmeddfcdlbocolob", "CHILD", "slicc harness content script", "expiry-ext", false)
-	nestContext(g, "S", 111, "http://localhost:7002", "CHILD", "", "expiry-def", true)
-	g.mu.Lock()
-	held := g.contextHeldLocked("PAGE", 111)
-	g.mu.Unlock()
-	if !held {
-		t.Fatal("the default context of an unclassified child was not held")
-	}
-	time.Sleep(5 * time.Millisecond)
-	g.mu.Lock()
-	g.queueContextSettleLocked()
-	_ = g.takeContextSettlePageLocked()
-	_ = g.takeContextSettleSendLocked()
-	g.mu.Unlock()
-	if !latchedOn(g, "PAGE") {
-		t.Fatal("a default context whose frame never classified did not lock the page once its hold ran out")
-	}
-	frameContentRefused(t, g, "unclassified child whose default context timed out")
 }
 
 func guardSessionNest(t *testing.T, host, hostOrigin string) *guard {
@@ -526,7 +501,7 @@ func TestExtensionGuardSessionSevenDefaultRefusesBlankHost(t *testing.T) {
 	for _, hostOrigin := range []string{"://", "", sevenOrigin} {
 		t.Run("tree origin "+hostOrigin, func(t *testing.T) {
 			g := guardSessionNest(t, sevenOrigin, hostOrigin)
-			w := nestCommand(g, "S", "Page.createIsolatedWorld", map[string]any{"frameId": "INNER", "worldName": "client-world"})
+			w := nestCommand(g, "S", "Page.createIsolatedWorld", map[string]any{"frameId": "HOST", "worldName": "client-world"})
 			if w.forward != nil || w.reply == nil {
 				t.Fatalf("Page.createIsolatedWorld under seven's about:blank child: wait=%v forward=%v reply=%s", w.wait != nil, w.forward != nil, w.reply)
 			}

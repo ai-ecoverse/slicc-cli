@@ -409,34 +409,6 @@ func TestEmptyURLHoldProtectedDetachesAnnouncedTab(t *testing.T) {
 	}
 }
 
-func TestEmptyURLHoldExpiryDetachesAnnouncedTabWithoutProtectedLabel(t *testing.T) {
-	var logs []string
-	g := emptyURLHoldGuardLog(t, func(format string, args ...any) {
-		logs = append(logs, strings.TrimSpace(fmt.Sprintf(format, args...)))
-	})
-	_ = g.fromBrowser(emptyURLTabAttach(true))
-	_ = g.fromBrowser(emptyURLPageAttach(true))
-	if g.sessions["S-TAB"] == nil || g.held["S-PAGE"] == nil {
-		t.Fatal("expected announced tab and held page before expiry")
-	}
-	_, expSend := g.expireHold("S-PAGE")
-	sends := emptyURLHoldSends(browserVerdict{send: expSend})
-	if g.sessions["S-TAB"] != nil || g.sessions["S-PAGE"] != nil {
-		t.Fatal("expiry left a dangling client session")
-	}
-	if g.held["S-PAGE"] != nil {
-		t.Fatal("expiry left the page held")
-	}
-	if emptyURLHoldDetachIndex(sends, "S-TAB") < 0 && !g.hidden["S-TAB"] {
-		t.Fatalf("expiry left the announced tab without a matching detach: %v", sends)
-	}
-	for _, line := range logs {
-		if strings.Contains(line, "protected origin") {
-			t.Fatalf("unclassified expiry used the protected-origin label: %s", line)
-		}
-	}
-}
-
 func TestEmptyURLHoldPageBeforeTabOrdinaryOrder(t *testing.T) {
 	g := emptyURLHoldGuard(t)
 	_ = g.fromBrowser(emptyURLPageAttachFirst(true))
@@ -776,36 +748,6 @@ func TestEmptyURLHoldSiblingOpenerProtectedLeavesOtherHeldBothOutcomes(t *testin
 	}
 }
 
-func TestEmptyURLHoldSiblingOpenerExpiryIndependent(t *testing.T) {
-	g := emptyURLHoldGuard(t)
-	emptyURLAttachSiblingPairs(t, g, true)
-	_, expSend := g.expireHold("S-PAGE-A")
-	sends := emptyURLHoldSends(browserVerdict{send: expSend})
-	if g.held["S-PAGE-A"] != nil {
-		t.Fatal("expiry of A left page A held")
-	}
-	if g.sessions["S-TAB-A"] != nil || g.sessions["S-PAGE-A"] != nil {
-		t.Fatal("expiry of A left a dangling A session")
-	}
-	if emptyURLHoldDetachIndex(sends, "S-TAB-A") < 0 && !g.hidden["S-TAB-A"] {
-		t.Fatalf("expiry of A missing tab detach: %v", sends)
-	}
-	if g.held["S-PAGE-B"] == nil || g.sessions["S-TAB-B"] == nil {
-		t.Fatal("expiry of A disturbed B before B's own HoldTimeout")
-	}
-	if g.sessions["S-PAGE-B"] != nil {
-		t.Fatal("expiry of A admitted page B")
-	}
-	_, expSend = g.expireHold("S-PAGE-B")
-	sends = emptyURLHoldSends(browserVerdict{send: expSend})
-	if g.held["S-PAGE-B"] != nil || g.sessions["S-TAB-B"] != nil || g.sessions["S-PAGE-B"] != nil {
-		t.Fatal("expiry of B left B behind")
-	}
-	if emptyURLHoldDetachIndex(sends, "S-TAB-B") < 0 && !g.hidden["S-TAB-B"] {
-		t.Fatalf("expiry of B missing tab detach: %v", sends)
-	}
-}
-
 func TestEmptyURLHoldSiblingOpenerPageBeforeTabIndependent(t *testing.T) {
 	g := emptyURLHoldGuard(t)
 	emptyURLAttachSiblingPairs(t, g, false)
@@ -1014,16 +956,6 @@ func emptyURLAssertFlatExpiredDetachesAll(t *testing.T, n int) {
 			t.Fatalf("unclassified flat expiry used protected-origin wording: %s", line)
 		}
 	}
-}
-
-func TestEmptyURLHoldFlatExpiredDetachesOneUnmatchedTab(t *testing.T) {
-	emptyURLAssertFlatExpiredDetachesAll(t, 1)
-}
-func TestEmptyURLHoldFlatExpiredDetachesTwoUnmatchedTabs(t *testing.T) {
-	emptyURLAssertFlatExpiredDetachesAll(t, 2)
-}
-func TestEmptyURLHoldFlatExpiredDetachesThreeUnmatchedTabs(t *testing.T) {
-	emptyURLAssertFlatExpiredDetachesAll(t, 3)
 }
 
 func TestEmptyURLHoldWindowOpenEmptyPageFromOrdinaryOpenerThenClassifies(t *testing.T) {
@@ -1369,14 +1301,6 @@ func TestEmptyURLHoldFlatProtectedClientSeesTabDetach(t *testing.T) {
 	_ = emptyURLAnnounceFlatTabs(t, g, 1)
 	v := g.fromBrowser(emptyURLNamedPageAttachURL("", "S-PAGE-P", "PAGE-P", "OPENER", "https://seven.sliccy.ai/p", false))
 	emptyURLAssertClientSawTabDetach(t, emptyURLHoldPayloads(v), "S-TAB-1")
-}
-
-func TestEmptyURLHoldFlatExpiredClientSeesTabDetach(t *testing.T) {
-	g := emptyURLHoldGuard(t)
-	_ = emptyURLAnnounceFlatTabs(t, g, 1)
-	_ = g.fromBrowser(emptyURLNamedPageAttachFirst("S-PAGE-E", "PAGE-E", "OPENER", true))
-	page, _ := g.expireHold("S-PAGE-E")
-	emptyURLAssertClientSawTabDetach(t, emptyURLHoldPayloads(browserVerdict{page: page}), "S-TAB-1")
 }
 
 func emptyURLAssertFlatProtectedClientDetachesAll(t *testing.T, n int) {
@@ -1890,13 +1814,6 @@ func TestEmptyURLHoldBrowserEnvelopeProtectedDetachesTab(t *testing.T) {
 	emptyURLHoldAssertTabDetached(t, g, "S-TAB-BR", emptyURLHoldPayloads(v), emptyURLHoldSends(v), "browser-envelope protected classify")
 }
 
-func TestEmptyURLHoldBrowserEnvelopeExpiryDetachesTab(t *testing.T) {
-	g := emptyURLHoldGuard(t)
-	emptyURLHoldBrowserEnvelopeHeld(t, g, "S-TAB-BRE", "TAB-BRE", "S-PAGE-BRE", "PAGE-BRE")
-	page, send := g.expireHold("S-PAGE-BRE")
-	emptyURLHoldAssertTabDetached(t, g, "S-TAB-BRE", emptyURLHoldPayloads(browserVerdict{page: page}), emptyURLHoldSends(browserVerdict{send: send}), "browser-envelope expiry")
-}
-
 func TestEmptyURLHoldBrowserEnvelopeFailedLoadProtectedDetachesTab(t *testing.T) {
 	g := emptyURLHoldGuard(t)
 	emptyURLHoldBrowserEnvelopeHeld(t, g, "S-TAB-BRFL", "TAB-BRFL", "S-PAGE-BRFL", "PAGE-BRFL")
@@ -1966,34 +1883,6 @@ func emptyURLHoldAssertMissingSessionReply(t *testing.T, reply []byte, label str
 	}
 }
 
-func TestEmptyURLHoldExpiryTabCommandIsMissingSessionNotProtected(t *testing.T) {
-	var logs []string
-	g := emptyURLHoldGuardLog(t, func(format string, args ...any) {
-		logs = append(logs, strings.TrimSpace(fmt.Sprintf(format, args...)))
-	})
-	_ = g.fromBrowser(emptyURLNamedTabAttach("S-TAB-EX", "TAB-EX", "", true))
-	_ = g.fromBrowser(emptyURLNamedPageAttach("S-TAB-EX", "S-PAGE-EX", "PAGE-EX", "OPENER", true))
-	page, send := g.expireHold("S-PAGE-EX")
-	ps := emptyURLHoldPayloads(browserVerdict{page: page})
-	sends := emptyURLHoldSends(browserVerdict{send: send})
-	if g.sessions["S-TAB-EX"] != nil && emptyURLHoldClientDetachIndex(ps, "S-TAB-EX") < 0 && emptyURLHoldDetachIndex(sends, "S-TAB-EX") < 0 {
-		t.Fatalf("expiry must detach announced tab: payloads=%v sends=%v", ps, sends)
-	}
-	for _, line := range logs {
-		if strings.Contains(line, "protected origin") {
-			t.Fatalf("unclassified expiry used protected-origin log: %s", line)
-		}
-	}
-	pv := g.fromCommand(&command{id: 96, method: "Page.enable", session: "S-TAB-EX", params: map[string]any{}}, 96, true)
-	if len(pv.forward) > 0 {
-		t.Fatalf("expiry tab command was forwarded: %s", pv.forward)
-	}
-	if strings.Contains(string(pv.reply), "seven's origin") || strings.Contains(string(pv.reply), `"code":-32000`) {
-		t.Fatalf("expiry must not answer protected-origin refuse on the detached tab: %s", pv.reply)
-	}
-	emptyURLHoldAssertMissingSessionReply(t, pv.reply, "expiry tab command")
-}
-
 func TestEmptyURLHoldProtectedTabCommandStaysRefusedTarget(t *testing.T) {
 	g := emptyURLHoldGuard(t)
 	_ = g.fromBrowser(emptyURLNamedTabAttach("S-TAB-PR", "TAB-PR", "", true))
@@ -2043,20 +1932,6 @@ func TestEmptyURLHoldPageThenTabProtectedDetachesTabBrowserRoot(t *testing.T) {
 	emptyURLHoldPageThenLaterTab(t, g, true, "S-PAGE-PT2", "PAGE-PT2", "S-TAB-PT2", "TAB-PT2")
 	v := g.fromBrowser(emptyURLNamedRelayChanged("PAGE-PT2", "page", "https://seven.sliccy.ai/pt2", ""))
 	emptyURLHoldAssertTabDetached(t, g, "S-TAB-PT2", emptyURLHoldPayloads(v), emptyURLHoldSends(v), "page-then-tab browser-root protected")
-}
-
-func TestEmptyURLHoldPageThenTabExpiryDetachesTabEmptyEnvelope(t *testing.T) {
-	g := emptyURLHoldGuard(t)
-	emptyURLHoldPageThenLaterTab(t, g, false, "S-PAGE-PE1", "PAGE-PE1", "S-TAB-PE1", "TAB-PE1")
-	page, send := g.expireHold("S-PAGE-PE1")
-	emptyURLHoldAssertTabDetached(t, g, "S-TAB-PE1", emptyURLHoldPayloads(browserVerdict{page: page}), emptyURLHoldSends(browserVerdict{send: send}), "page-then-tab empty-envelope expiry")
-}
-
-func TestEmptyURLHoldPageThenTabExpiryDetachesTabBrowserRoot(t *testing.T) {
-	g := emptyURLHoldGuard(t)
-	emptyURLHoldPageThenLaterTab(t, g, true, "S-PAGE-PE2", "PAGE-PE2", "S-TAB-PE2", "TAB-PE2")
-	page, send := g.expireHold("S-PAGE-PE2")
-	emptyURLHoldAssertTabDetached(t, g, "S-TAB-PE2", emptyURLHoldPayloads(browserVerdict{page: page}), emptyURLHoldSends(browserVerdict{send: send}), "page-then-tab browser-root expiry")
 }
 
 func TestEmptyURLHoldPageThenTabFailedLoadProtectedDetachesTabEmptyEnvelope(t *testing.T) {

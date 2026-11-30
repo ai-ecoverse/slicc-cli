@@ -104,7 +104,7 @@ func navContextOriginReadmeRow(readme string) string {
 	targets, unparseable := bullet("- **Targets.** "), bullet("- **URLs slicc can't parse** ")
 	for _, want := range []string{
 		"exactly `://` and exactly `about://` are opaque reports: they protect nothing by themselves, so the URL, opener and previous rules above decide",
-		"a blank page whose default context reports `about://` is protected only when its opener is protected or unknown or it was protected before",
+		"a blank page whose default context reports `about://` is protected only when its opener is protected or it was protected before",
 		"Any other value that starts with `about:` in any case protects the page, such as `about:blank`, `about:newtab`, `ABOUT://` or `about:///`",
 		"and so does a protected origin or one slicc can't parse, such as a bare `about`",
 		"The node also reads the main frame's default context on its own guard session",

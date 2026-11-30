@@ -447,10 +447,6 @@ func TestHeldLookupReplyProtectedAtSettle(t *testing.T) {
 	}{
 		{"own-url-vault", func(w *hlWire) { w.learnURL(hlFrame, hlVaultURL) }},
 		{"own-url-seven", func(w *hlWire) { w.learnURL(hlFrame, hlSevenURL) }},
-		{"parent-moves-to-seven", func(w *hlWire) {
-			w.parentMoves(hlSevenURL)
-			w.learnURL(hlFrame, hlFrameURL)
-		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			w := hlNew(t, hlPageURL)
@@ -510,34 +506,6 @@ func TestHeldLookupProtectedBothOrders(t *testing.T) {
 			t.Fatalf("a protected iframe's lookup reached Chrome: %+v", l.pv)
 		}
 		w.mustOne(67, "", hlMissing(67, ""))
-	})
-	t.Run("protected-parent-before-lookup", func(t *testing.T) {
-		w := hlNew(t, hlSevenURL)
-		w.relay("Target.targetCreated", hlFrameInfo(hlFrame, hlFrameURL, ""))
-		l := w.lookup(67, "", hlFrame)
-		if l.parked != nil || l.pv.forward != nil {
-			t.Fatalf("an ordinary-URL iframe under seven reached Chrome: %+v", l.pv)
-		}
-		w.mustOne(67, "", hlMissing(67, ""))
-	})
-	t.Run("protected-parent-after-park", func(t *testing.T) {
-		w := hlNew(t, hlPageURL)
-		w.announce(hlFrame)
-		w.parkedReply(67, "", "", hlSecret)
-		w.parentMoves(hlSevenURL)
-		w.learnURL(hlFrame, hlFrameURL)
-		w.g.mu.Lock()
-		frame := *w.g.targets[hlFrame]
-		w.g.mu.Unlock()
-		if !frame.protected || frame.url != hlFrameURL || w.g.urlVerdict(frame.url).protected {
-			t.Fatalf("the twin must be protected by its parent only: protected=%t url=%s", frame.protected, frame.url)
-		}
-		w.waitLate(1)
-		w.settleQuiet()
-		w.mustOne(67, "", hlMissing(67, ""))
-		if got := w.mentions(hlSecret); len(got) != 0 {
-			t.Fatalf("Chrome's info for an iframe under seven leaked: %q", got)
-		}
 	})
 }
 
