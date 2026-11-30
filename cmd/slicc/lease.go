@@ -256,7 +256,7 @@ func ownerLease(args []string, out, errOut io.Writer) error {
 	}
 	_, e = f.decide(choices, rd, errOut)
 	if len(choices) == 0 && f.op == "review" {
-		return fmt.Errorf("%w. A first pair starts only while no lease-only link is running, and one is; slicc lease status lists it. Review on that link, or stop it first", e)
+		return fmt.Errorf("%w. A first pair starts only while no lease-only link is running, and one is; slicc tray lists it by PID with offers cdp-lease-v1. Review on that link, or stop that process first", e)
 	}
 	return e
 }

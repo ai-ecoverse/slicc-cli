@@ -703,8 +703,20 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 		fx.secretsHidden(t, p)
 		again := fx.review(t)
 		again.exit(t, 1, 20*time.Second)
-		if !again.saw("no matching proven request", "A first pair starts only while no lease-only link is running, and one is; slicc lease status lists it") || strings.Contains(again.text(), "literal loopback HTTP origin:") {
+		if !again.saw("no matching proven request", "A first pair starts only while no lease-only link is running, and one is; slicc tray lists it by PID with offers cdp-lease-v1") || strings.Contains(again.text(), "literal loopback HTTP origin:") {
 			t.Fatalf("review with a running lease-only link did not say why it did not pair:\n%s", again.text())
+		}
+		listing := exec.Command(binary, "tray", "--json")
+		listing.Env = fx.env
+		out, err := listing.Output()
+		var trayRows []ctl.Status
+		if err != nil || json.Unmarshal(out, &trayRows) != nil {
+			t.Fatalf("slicc tray --json: %v %s", err, out)
+		}
+		if !slices.ContainsFunc(trayRows, func(r ctl.Status) bool {
+			return r.PID == warm.Process.Pid && slices.Equal(r.Offers, []string{lease.Cap})
+		}) {
+			t.Fatalf("slicc tray does not list the running lease-only link %d with offers %s: %s", warm.Process.Pid, lease.Cap, out)
 		}
 		if rows := coldEntries(t); len(rows) != 1 || rows[0].PID != warm.Process.Pid {
 			t.Fatal("review with a running lease-only link touched it")
