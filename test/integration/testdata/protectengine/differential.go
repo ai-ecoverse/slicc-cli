@@ -2,6 +2,7 @@ package protect
 
 import (
 	"bufio"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -71,8 +72,8 @@ func checkOrdinaryOrigin(t *testing.T, raw, origin string, extras []string) {
 		t.Fatalf("%q widened to missing, extra or malformed origin %q", raw, origin)
 	}
 	r := browsers.Default().ProtectedOrigins
-	host, _, _ := strings.Cut(authority, ":")
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	u := url.URL{Scheme: scheme, Host: authority}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	if slices.Contains(r.ProtectedSchemes, scheme) || slices.Contains(r.AnySchemes, scheme) || slices.Contains(r.Hosts, host) {
 		t.Fatalf("%q widened to privileged scheme or protected host %q", raw, origin)
 	}
@@ -83,8 +84,24 @@ func checkOrdinaryOrigin(t *testing.T, raw, origin string, extras []string) {
 	}
 }
 
+func checkMemo(t *testing.T, o *Origins, k input) {
+	t.Helper()
+	fresh, err := k.evaluate(o.classifier())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if got, ok := o.decide(k); !ok || got != fresh {
+			t.Fatalf("memoized %+v = %t (ok=%t), fresh=%t", k, got, ok, fresh)
+		}
+	}
+}
+
 func checkURLDelta(t *testing.T, old *legacy.Origins, o *Origins, raw string, d parserDelta, listed bool) {
 	t.Helper()
+	for _, op := range []operation{loadedOp, readOnlyOp, unparseableOp, cookieOp, storageOp, extensionOp, targetOp} {
+		checkMemo(t, o, input{op: op, raw: raw})
+	}
 	p, invalid, ext := o.URLVerdict(raw)
 	if p != o.URL(raw) || invalid != Unparseable(raw) || ext != o.ExtensionFrame(raw) {
 		t.Errorf("cached URL verdict differs for %q", raw)
@@ -144,16 +161,19 @@ func checkEngineVectors(t *testing.T, v *browsers.ProtectedVectors, old *legacy.
 	for _, r := range v.Targets {
 		op, known := openers[r.Opener]
 		ev := Evidence{r.DocumentURL, r.UnreachableURL, r.Navigating, r.ContextOrigin}
+		checkMemo(t, o, input{op: targetOp, raw: r.URL, typ: r.Type, previous: r.Previous, opener: op, ev: ev})
 		if !known || o.TargetWith(r.URL, r.Type, r.Previous, op, ev) != r.Protected || old.TargetWith(r.URL, r.Type, r.Previous, legacy.Opener(op), legacy.Evidence(ev)) != r.Protected {
 			t.Errorf("target %+v", r)
 		}
 	}
 	for _, r := range v.CookieDomains {
+		checkMemo(t, o, input{op: cookieOp, raw: r.Domain})
 		if old.CookieDomain(r.Domain) != r.Protected || o.CookieDomain(r.Domain) != r.Protected {
 			t.Errorf("cookie %+v", r)
 		}
 	}
 	for _, r := range v.StorageKeys {
+		checkMemo(t, o, input{op: storageOp, raw: r.Key})
 		if old.StorageKey(r.Key) != r.Protected || o.StorageKey(r.Key) != r.Protected {
 			t.Errorf("storage key %+v", r)
 		}
@@ -178,6 +198,83 @@ func checkEngineVectors(t *testing.T, v *browsers.ProtectedVectors, old *legacy.
 	failed := Evidence{DocumentURL: v.ErrorPage.URL, UnreachableURL: "not a URL"}
 	if !o.TargetWith(failed.UnreachableURL, "page", false, NoOpener, failed) {
 		t.Fatal("unparseable failed URL accepted via previous target")
+	}
+}
+
+func BenchmarkGuardInterpreterURL(b *testing.B) {
+	benchmarkInterpreter(b, false)
+}
+
+func BenchmarkGuardInterpreterWarmURL(b *testing.B) {
+	benchmarkInterpreter(b, true)
+}
+
+func benchmarkInterpreter(b *testing.B, cached bool) {
+	e := engine.New(engine.Config{RuntimeConfig: wazero.NewRuntimeConfigInterpreter()})
+	b.Cleanup(func() { _ = e.Close() })
+	o := &Origins{engine: e}
+	const raw = "https://seven.sliccy.ai/os/"
+	if !o.Loaded(raw) {
+		b.Fatal("expected protected URL")
+	}
+	if cached {
+		for b.Loop() {
+			o.Loaded(raw)
+		}
+	} else {
+		for b.Loop() {
+			if _, err := e.URL(raw); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestGuardEngineMemoBounds(t *testing.T) {
+	var m decisionMemo
+	for i := range memoSize * 2 {
+		k := input{op: loadedOp, raw: strconv.Itoa(i)}
+		m.put(k, i%2 == 0)
+		m.put(k, i%2 == 0)
+		if v, ok := m.get(k); !ok || v != (i%2 == 0) {
+			t.Fatalf("memo lost %q", k.raw)
+		}
+	}
+	if len(m.slots) != memoSize || len(m.entries) != memoSize {
+		t.Fatal("unbounded memo")
+	}
+	o := MustNew([]string{"https://extra.example"})
+	long := "https://ordinary.example/" + strings.Repeat("a", 2048)
+	if o.Loaded(long) || len(o.memo.entries) != 0 {
+		t.Fatal("oversize string retained")
+	}
+	if o.Loaded("https://ordinary.example") || len(o.memo.entries) != 1 {
+		t.Fatal("ordinary decision not memoized")
+	}
+}
+
+func TestGuardEngineExtraRoles(t *testing.T) {
+	for origin, role := range map[string]engine.Role{"https://extra.example": engine.Extra, "https://seven.sliccy.ai": engine.Seven, "https://vault.sliccy.ai": engine.Slicc, "chrome-extension://our-extension": engine.Extension} {
+		o := MustNew([]string{origin})
+		c, err := o.classifier().URLClass(origin)
+		if err != nil || c.Origin == nil || *c.Origin != origin || c.Role != role || !o.CookieDomain(Host(origin)) || o.Loaded("https://ordinary.example") || o.ExtensionFrame(origin) {
+			t.Fatalf("configured %q: %+v %v", origin, c, err)
+		}
+	}
+	for _, intrinsic := range []string{"https://seven.sliccy.ai", "https://vault.sliccy.ai"} {
+		o := MustNew([]string{intrinsic})
+		if o.Loaded("https://ordinary.example") || !o.CookieDomain("sliccy.ai") {
+			t.Fatalf("extra host parent cookie scope lost for %q", intrinsic)
+		}
+	}
+	for _, omitted := range []string{"https://extra.example", "not a URL", "chrome-extension://our-extension", "https://extra.example/wrong-origin"} {
+		o := &Origins{extra: []string{omitted}, engine: engine.New(engineConfig(nil))}
+		raw := "https://ordinary.example"
+		for range 2 {
+			if !o.Loaded(raw) || !o.URL(raw) || !o.Target(raw, false, NoOpener) || !o.CookieDomain("ordinary.example") || !o.StorageKey(raw) || !o.Kept(raw) || !o.KeptInherited(raw, raw) || !o.SevenOrVaultHost(raw) || !o.MayNameHost(raw) || !slices.Equal(o.DocumentPatterns(), []string{"*"}) || o.ExtensionFrame(raw) || !o.MaskExtensionFrame(raw) || !o.invalid || len(o.memo.entries) != 0 {
+				t.Fatalf("missing or unusable extra %q did not latch refusals", omitted)
+			}
+		}
 	}
 }
 

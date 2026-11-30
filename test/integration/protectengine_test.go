@@ -1,6 +1,9 @@
 package integration
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 func TestProtectEngineDifferential(t *testing.T) {
 	target := protectOverlayRun{pkg: "./internal/protect", file: "internal/protect/differential_test.go", regress: "test/integration/testdata/protectengine/differential.go", run: "^TestGuardEngine"}
@@ -9,9 +12,19 @@ func TestProtectEngineDifferential(t *testing.T) {
 	}
 }
 
+func TestProtectDarwinUsesInterpreter(t *testing.T) {
+	run := protectOverlayRun{pkg: "./internal/protect", file: "internal/protect/platform_test.go", regress: "test/integration/testdata/protectengine/platform.go", run: "^TestGuardEngineDarwin$"}
+	if runtime.GOOS != "darwin" {
+		run.extra = map[string]string{"internal/protect/runtime_other.go": "internal/protect/runtime_darwin.go"}
+	}
+	if out, err := protectOverlay(t, run, nil, nil); err != nil {
+		t.Fatalf("darwin guard runtime: %v\n%s", err, out)
+	}
+}
+
 func TestProtectEngineErrorRefusesCommand(t *testing.T) {
 	target := protectOverlayRun{pkg: "./internal/caps/cdp", file: "internal/caps/cdp/engine_error_test.go", regress: "test/integration/testdata/protectengine/command.go", run: "^TestGuardEngineError$"}
-	mutant := map[string]string{"engine.Config{ExtraOrigins: o.extra}": "engine.Config{ExtraOrigins: o.extra, Catalog: \"{}\"}"}
+	mutant := map[string]string{"engine.New(engineConfig(o.extra))": "engine.New(func() engine.Config { cfg := engineConfig(o.extra); cfg.Catalog = \"{}\"; return cfg }())"}
 	if out, err := protectOverlay(t, target, mutant, nil); err != nil {
 		t.Fatalf("guard error: %v\n%s", err, out)
 	}
