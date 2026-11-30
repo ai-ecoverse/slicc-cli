@@ -113,6 +113,7 @@ type navTarget struct {
 	failedLoadGen      int
 	observeLate        bool
 	awaitingFrame      bool
+	observationAt      int
 	revision           int
 	documentsOnly      bool
 	documentsAsked     bool

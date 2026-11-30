@@ -22,8 +22,6 @@ type docIdentityAdmit struct {
 }
 
 type docIdentityHold struct {
-	mixed           bool
-	parentView      *parentDOMView
 	taint           uint64
 	seq             uint64
 	data            []byte
