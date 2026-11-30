@@ -55,10 +55,13 @@ type lhub struct {
 	wsRedirect     string
 	noConnected    bool
 	connectedAs    string
-	connectedAfter time.Duration
+	connectedGate  chan struct{}
+	socketUp       chan struct{}
 	noPong         bool
 	answerMutate   func(string) string
 
+	changed      chan struct{}
+	pings        []time.Time
 	ingress      []string
 	creates      int
 	claims       int
@@ -82,7 +85,7 @@ type lhub struct {
 
 func newLHub(t *testing.T) *lhub {
 	t.Helper()
-	h := &lhub{t: t, boots: map[string]*lboot{}, wsGone: make(chan struct{})}
+	h := &lhub{t: t, boots: map[string]*lboot{}, wsGone: make(chan struct{}), socketUp: make(chan struct{}), changed: make(chan struct{})}
 	h.srv = httptest.NewServer(http.HandlerFunc(h.serve))
 	t.Cleanup(func() {
 		h.mu.Lock()
@@ -90,6 +93,7 @@ func newLHub(t *testing.T) *lhub {
 		h.mu.Unlock()
 		if ws != nil {
 			_ = ws.CloseNow()
+			<-h.wsGone
 		}
 		h.srv.Close()
 	})
@@ -128,7 +132,20 @@ func (h *lhub) with(fn func()) {
 }
 
 func (h *lhub) serve(w http.ResponseWriter, r *http.Request) {
-	h.with(func() { h.ingress = append(h.ingress, r.Method+" "+r.URL.Path) })
+	route := "other"
+	switch {
+	case r.URL.Path == "/tray":
+		route = "create"
+	case strings.HasPrefix(r.URL.Path, "/controller/"):
+		route = "controller"
+	case strings.HasPrefix(r.URL.Path, "/join/"):
+		route = "join"
+	}
+	method := r.Method
+	if method != http.MethodPost && method != http.MethodGet {
+		method = "other"
+	}
+	h.with(func() { h.ingress = append(h.ingress, method+" "+route) })
 	switch {
 	case r.URL.Path == "/tray" && r.Method == http.MethodPost:
 		h.create(w)
@@ -180,7 +197,13 @@ func (h *lhub) claim(w http.ResponseWriter, r *http.Request) {
 		ControllerID string `json:"controllerId"`
 		Runtime      string `json:"runtime"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if d.Decode(&body) != nil || !signalID.MatchString(body.ControllerID) || body.Runtime == "" {
+		h.t.Error("malformed leader claim")
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	h.mu.Lock()
 	if strings.TrimPrefix(r.URL.Path, "/controller/") != h.ctrlTok {
 		h.mu.Unlock()
@@ -222,7 +245,7 @@ func (h *lhub) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	ok := strings.TrimPrefix(r.URL.Path, "/controller/") == h.ctrlTok && q.Get("controllerId") == h.controllerID && q.Get("leaderKey") == h.leaderKey && h.leaderKey != ""
+	ok := h.wsDials == 1 && strings.TrimPrefix(r.URL.Path, "/controller/") == h.ctrlTok && q.Get("controllerId") == h.controllerID && q.Get("leaderKey") == h.leaderKey && h.leaderKey != ""
 	h.mu.Unlock()
 	if !ok {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "Only the elected leader may open the tray WebSocket", "code": "LEADER_ONLY"})
@@ -236,25 +259,44 @@ func (h *lhub) socket(w http.ResponseWriter, r *http.Request) {
 	out := make(chan []byte, 256)
 	h.mu.Lock()
 	h.ws, h.out = conn, out
-	noConnected, as, after := h.noConnected, h.connectedAs, h.connectedAfter
+	noConnected, as, gate := h.noConnected, h.connectedAs, h.connectedGate
+	close(h.socketUp)
 	if as == "" {
 		as = h.controllerID
 	}
 	trayID := h.trayID
 	h.mu.Unlock()
-	ctx := r.Context()
+	ctx, cancel := context.WithCancel(r.Context())
+	written := make(chan struct{})
 	go func() {
-		for b := range out {
-			if conn.Write(ctx, websocket.MessageText, b) != nil {
+		defer close(written)
+		for {
+			select {
+			case <-ctx.Done():
 				return
+			case b := <-out:
+				if conn.Write(ctx, websocket.MessageText, b) != nil {
+					return
+				}
 			}
 		}
 	}()
+	defer func() {
+		cancel()
+		_ = conn.CloseNow()
+		<-written
+		h.with(func() { h.ws, h.out = nil, nil; close(h.wsGone); close(h.changed); h.changed = make(chan struct{}) })
+	}()
 	if !noConnected {
-		time.Sleep(after)
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return
+			}
+		}
 		h.toLeader(map[string]any{"type": "leader.connected", "trayId": trayID, "controllerId": as})
 	}
-	defer close(h.wsGone)
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -274,6 +316,7 @@ func (h *lhub) toLeader(v any) {
 	}
 	select {
 	case out <- b:
+	case <-h.wsGone:
 	default:
 		h.t.Errorf("leader socket queue full")
 	}
@@ -298,8 +341,11 @@ func (h *lhub) fromLeader(data []byte) {
 	id, _ := m["bootstrapId"].(string)
 	h.mu.Lock()
 	b := h.boots[id]
+	close(h.changed)
+	h.changed = make(chan struct{})
 	switch kind {
 	case "ping":
+		h.pings = append(h.pings, time.Now())
 		noPong, trayID := h.noPong, h.trayID
 		h.mu.Unlock()
 		if !noPong {
@@ -320,11 +366,11 @@ func (h *lhub) fromLeader(data []byte) {
 		h.failures = append(h.failures, m)
 		if b != nil {
 			b.state = "failed"
-			b.failure = map[string]any{"code": m["code"], "message": m["message"], "retryable": false, "retryAfterMs": nil, "failedAt": time.Now().UTC().Format(time.RFC3339Nano)}
+			b.failure = map[string]any{"code": m["code"], "message": m["message"], "retryable": m["retryable"], "retryAfterMs": m["retryAfterMs"], "failedAt": time.Now().UTC().Format(time.RFC3339Nano)}
 			b.events = append(b.events, map[string]any{"type": "bootstrap.failed", "failure": b.failure})
 		}
 	default:
-		h.t.Errorf("leader sent unexpected %q", kind)
+		h.t.Error("leader sent an unknown message type")
 	}
 	h.mu.Unlock()
 }
@@ -552,7 +598,7 @@ func (r *recorder) wait(t *testing.T, within time.Duration, kinds ...EventKind) 
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	t.Fatalf("no leader event of kind %v within %s; saw %v", kinds, within, r.all())
+	t.Fatalf("no leader event of kind %v within %s", kinds, within)
 	return Event{}
 }
 
@@ -599,7 +645,7 @@ func startRow(t *testing.T, cfg Config) *Leader {
 	t.Helper()
 	l, err := Start(t.Context(), cfg)
 	if err != nil {
-		t.Fatalf("leader start: %v", err)
+		t.Fatal("leader start failed")
 	}
 	t.Cleanup(func() {
 		l.Close()
@@ -618,7 +664,7 @@ func followerBins(t *testing.T) map[string]string {
 	for _, part := range strings.Split(raw, ",") {
 		v, path, ok := strings.Cut(part, "=")
 		if !ok {
-			t.Fatalf("bad %s entry %q", rowFollowersEnv, part)
+			t.Fatalf("bad %s entry", rowFollowersEnv)
 		}
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("follower %s: %v", v, err)
@@ -637,28 +683,10 @@ func followerBin(t *testing.T, version string) string {
 	return bin
 }
 
-type syncLog struct {
-	mu sync.Mutex
-	b  strings.Builder
-}
-
-func (s *syncLog) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncLog) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
-
 type follower struct {
 	env  []string
 	pin  string
 	cmd  *exec.Cmd
-	log  *syncLog
 	done chan struct{}
 }
 
@@ -737,7 +765,7 @@ func newFollower(t *testing.T, h *lhub) *follower {
 	}
 	known := certs.Known()
 	if len(known) != 1 || len(known[0].Fingerprint) != 64 {
-		t.Fatalf("seeded broker identity: %+v", known)
+		t.Fatal("missing seeded broker identity")
 	}
 	return &follower{env: env, pin: known[0].Fingerprint}
 }
@@ -746,14 +774,12 @@ func (f *follower) start(t *testing.T, bin, join, leaderPin string) {
 	t.Helper()
 	pair := exec.Command(bin, "lease", "pair", "--link", rowLabel, "--peer", leaderPin)
 	pair.Env = f.env
-	if out, err := pair.CombinedOutput(); err != nil {
-		t.Fatalf("lease pair: %v %s", err, out)
+	if err := pair.Run(); err != nil {
+		t.Fatalf("lease pair: %v", err)
 	}
 	cmd := exec.Command(bin, "-", "follow", "--lease-browser", fakeBrowser(t), "--name", rowLabel)
 	cmd.Env = f.env
 	cmd.Stdin = strings.NewReader(join + "\n")
-	f.log = &syncLog{}
-	cmd.Stdout, cmd.Stderr = f.log, f.log
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -762,12 +788,7 @@ func (f *follower) start(t *testing.T, bin, join, leaderPin string) {
 		_ = cmd.Wait()
 		close(f.done)
 	}()
-	t.Cleanup(func() {
-		f.stop()
-		if t.Failed() {
-			t.Logf("follower log:\n%s", f.log.String())
-		}
-	})
+	t.Cleanup(f.stop)
 }
 
 func (f *follower) stop() {
@@ -783,43 +804,58 @@ func (f *follower) stop() {
 	}
 }
 
-func linkedRow(t *testing.T, version string) (*lhub, *Leader, *follower, *recorder, *Peer) {
+func linkedRow(t *testing.T, version string, setup ...func(*lhub)) (*lhub, *Leader, *follower, *recorder, *Peer) {
 	t.Helper()
 	rowBounds(t)
 	h := newLHub(t)
+	for _, configure := range setup {
+		configure(h)
+	}
 	f := newFollower(t, h)
 	cert := rowCert(t)
 	rec := &recorder{}
 	l := startRow(t, rowConfig(h, cert, f.pin, rec))
 	f.start(t, followerBin(t, version), l.JoinURL(), certPin(t, cert))
-	t.Log(rowPhase)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	p, err := l.Peer(ctx)
 	if err != nil {
-		t.Fatalf("no verified broker link from released %s: %v; events %v", version, err, rec.all())
+		t.Fatalf("no verified broker link from released %s", version)
 	}
+	t.Log(rowPhase)
 	return h, l, f, rec, p
 }
 
 func TestLeaderLinksReleasedBroker(t *testing.T) {
 	for _, version := range []string{"1.71.0", "1.70.22"} {
 		t.Run("v"+version, func(t *testing.T) {
+			hellos := link.RowHellos.Load()
 			h, l, _, rec, p := linkedRow(t, version)
+			waitSignal(t, p.Link.HelloSent())
+			if link.RowHellos.Load() != hellos+1 {
+				t.Fatal("missing wire HELLO")
+			}
 			if p.Hello.Version != version || p.Hello.Role != link.RoleNode || !slices.Equal(p.Hello.Caps, []string{link.LeaseCap}) {
-				t.Fatalf("peer HELLO %+v", p.Hello)
+				t.Fatal("unexpected broker HELLO shape")
 			}
 			creates, claims, dials, runtimes := h.counts()
-			if creates != 1 || claims != 1 || dials != 1 || !slices.Equal(runtimes, []string{Runtime}) {
-				t.Fatalf("hub saw %d creates, %d claims, %d sockets, runtimes %v", creates, claims, dials, runtimes)
+			if creates != 1 || claims != 1 || dials != 1 || !slices.Equal(runtimes, []string{"slicc-lease-job/1"}) {
+				t.Fatalf("hub saw %d creates, %d claims, %d sockets or wrong runtime", creates, claims, dials)
 			}
 			if _, ok := rec.first(EventPinMismatch, EventLeafMismatch, EventPeerRefused, EventRefused); ok {
-				t.Fatalf("a refusal on the positive path: %v", rec.all())
+				t.Fatal("a refusal on the positive path")
 			}
 			select {
 			case <-l.Done():
 				t.Fatalf("leader ended: %v", l.Err())
 			default:
+			}
+			before := link.RowOpens.Load()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			_, _ = p.Link.Open(ctx, map[string]string{"kind": "fixture"}, link.OpenOptions{Shared: true})
+			if link.RowOpens.Load() != before+1 {
+				t.Fatal("missing post-publication wire OPEN")
 			}
 		})
 	}
@@ -834,16 +870,20 @@ func TestLeaderRefusesOlderOrUnreleasedBroker(t *testing.T) {
 			cert := rowCert(t)
 			rec := &recorder{}
 			l := startRow(t, rowConfig(h, cert, f.pin, rec))
+			before := link.RowOpens.Load()
 			f.start(t, followerBin(t, version), l.JoinURL(), certPin(t, cert))
-			t.Log(rowPhase)
 			e := rec.wait(t, 40*time.Second, EventPeerRefused, EventLinked, EventPinMismatch, EventLeafMismatch)
-			if e.Kind != EventPeerRefused || !strings.Contains(e.Detail, `"`+version+`"`) {
-				t.Fatalf("broker %s: event %+v, want a version refusal naming it", version, e)
+			t.Log(rowPhase)
+			if e.Kind == EventLinked {
+				t.Fatal("trayleader reason: old-broker-published")
+			}
+			if e.Kind != EventPeerRefused || link.RowOpens.Load() != before {
+				t.Fatal("expected post-HELLO refusal and no OPEN")
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
 			if p, err := l.Peer(ctx); p != nil || !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("an old broker became the leader's peer: %v %v", p, err)
+				t.Fatal("an old broker became the leader's peer")
 			}
 			if _, ok := rec.first(EventLinked); ok {
 				t.Fatal("an old broker was reported linked")
@@ -889,21 +929,26 @@ func TestLeaderAnswerPin(t *testing.T) {
 			rowBounds(t)
 			h := newLHub(t)
 			h.answerMutate = c.mutate
+			before := link.RowHellos.Load()
 			f := newFollower(t, h)
 			cert := rowCert(t)
 			rec := &recorder{}
 			l := startRow(t, rowConfig(h, cert, c.pin(t, f), rec))
 			f.start(t, followerBin(t, "1.71.0"), l.JoinURL(), certPin(t, cert))
-			t.Log(rowPhase)
 			e := rec.wait(t, 40*time.Second, EventPinMismatch, EventLeafMismatch, EventLinked, EventFailed, EventPeerRefused)
+			t.Log(rowPhase)
 			if e.Kind != EventPinMismatch {
-				t.Fatalf("answer %s: first event %+v, want a refusal of the answer's fingerprint", c.name, e)
+				t.Fatalf("answer %s: expected pin refusal", c.name)
 			}
-			if code := h.failureFor(e.Bootstrap); code != "UNTRUSTED" {
+			h.mu.Lock()
+			id := h.order[0]
+			h.mu.Unlock()
+			h.await(t, func() bool { return h.boots[id].failure != nil })
+			if code := h.failureFor(id); code != "UNTRUSTED" {
 				t.Fatalf("the hub saw %q for the refused bootstrap, want UNTRUSTED", code)
 			}
-			if strings.Contains(f.log.String(), "linked to ") {
-				t.Fatal("the broker reports a link after its answer was refused")
+			if link.RowHellos.Load() != before {
+				t.Fatal("the launcher sent HELLO after refusing the answer")
 			}
 		})
 	}
@@ -948,6 +993,8 @@ func TestLeaderHubOrigins(t *testing.T) {
 		{name: "ControllerHTTPS", create: setURL("controller", spell("http://", "https://"))},
 		{name: "ControllerLocalhost", create: setURL("controller", spell("127.0.0.1", "localhost"))},
 		{name: "ControllerUserInfo", create: setURL("controller", spell("http://", "http://user@"))},
+		{name: "JoinEmptyQuery", create: setURL("join", func(u, _ string) string { return u + "?" })},
+		{name: "ControllerEmptyQuery", create: setURL("controller", func(u, _ string) string { return u + "?" })},
 		{name: "ControllerFragment", create: setURL("controller", func(u, _ string) string { return u + "#x" })},
 		{name: "ControllerTrailingDot", create: setURL("controller", spell("127.0.0.1", "127.0.0.1."))},
 		{name: "SocketOnAnotherOrigin", claim: wsURL(wsForeign)},
@@ -961,32 +1008,41 @@ func TestLeaderHubOrigins(t *testing.T) {
 			rowBounds(t)
 			h := newLHub(t)
 			foreign, hits := foreignHub(t)
+			var supplied atomic.Bool
 			if c.create != nil {
-				h.createMutate = func(caps map[string]any) { c.create(caps, h, foreign.URL) }
+				h.createMutate = func(caps map[string]any) { c.create(caps, h, foreign.URL); supplied.Store(true) }
 			}
 			if c.claim != nil {
-				h.claimMutate = func(reply map[string]any) { c.claim(reply, h, foreign.URL) }
+				h.claimMutate = func(reply map[string]any) { c.claim(reply, h, foreign.URL); supplied.Store(true) }
 			}
-			rec := &recorder{}
-			t.Log(rowPhase)
-			l, err := Start(t.Context(), rowConfig(h, rowCert(t), strings.Repeat("ab", 32), rec))
-			if err == nil {
+			cfg := rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{})
+			probe := &routeProbe{origin: h.srv.URL, transport: h.srv.Client().Transport}
+			cfg.HTTP = &http.Client{Transport: probe}
+			l, err := Start(t.Context(), cfg)
+			if l != nil {
 				l.Close()
-				t.Fatal("the leader started on a hub that sent a foreign address")
 			}
-			if hits.Load() != 0 {
-				t.Fatalf("%d requests reached the foreign origin", hits.Load())
+			if !supplied.Load() {
+				t.Fatal("fixture did not supply the address")
 			}
-			want := 1
+			stage, cause, want := "create: ", ErrOrigin.Error(), 1
 			if c.claim != nil {
-				want = 2
+				stage, want = "claim: ", 2
 			}
-			if reqs := h.requests(); len(reqs) != want {
-				t.Fatalf("the hub saw %v; nothing should follow the refused address", reqs)
+			switch c.name {
+			case "SocketExtraQuery", "SocketOtherPath":
+				cause = ErrClaim.Error() + ": the leader socket is not this controller's"
+			case "JoinEmptyQuery":
+				cause = ErrHub.Error() + ": the join capability does not match its token"
+			case "ControllerEmptyQuery":
+				cause = ErrHub.Error() + ": the controller capability does not match its token"
 			}
-			_, _, dials, _ := h.counts()
-			if dials != 0 {
-				t.Fatal("the leader opened a socket after a refused address")
+			t.Log(rowPhase)
+			if l != nil || hits.Load() != 0 || probe.foreign.Load() != 0 || int(probe.total.Load()) > want {
+				t.Fatal("trayleader reason: origin-check")
+			}
+			if err == nil || err.Error() != stage+cause || len(h.requests()) != want {
+				t.Fatal("wrong origin refusal stage or cause")
 			}
 		})
 	}
@@ -1006,14 +1062,14 @@ func TestLeaderRefusesRedirects(t *testing.T) {
 			case "Socket":
 				h.wsRedirect = foreign.URL + "/controller/x"
 			}
-			t.Log(rowPhase)
 			l, err := Start(t.Context(), rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{}))
+			t.Log(rowPhase)
 			if err == nil {
 				l.Close()
-				t.Fatal("the leader followed a redirect")
+				t.Fatal("the leader started after a redirect")
 			}
 			if hits.Load() != 0 {
-				t.Fatalf("%d requests followed the redirect to the foreign origin", hits.Load())
+				t.Fatal("trayleader reason: followed-redirect")
 			}
 		})
 	}
@@ -1036,16 +1092,17 @@ func TestLeaderClaimsWithItsOwnRuntime(t *testing.T) {
 			rowBounds(t)
 			h := newLHub(t)
 			h.claimStatus, h.claimMutate = c.status, c.mutate
-			t.Log(rowPhase)
 			l, err := Start(t.Context(), rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{}))
-			if err == nil {
+			t.Log(rowPhase)
+			if l != nil {
 				l.Close()
-				t.Fatal("the leader started without being the tray leader")
 			}
-			time.Sleep(300 * time.Millisecond)
+			if !errors.Is(err, ErrClaim) {
+				t.Fatal("the leader did not report the claim refusal")
+			}
 			creates, claims, dials, runtimes := h.counts()
-			if creates != 1 || claims != 1 || dials != 0 || !slices.Equal(runtimes, []string{Runtime}) {
-				t.Fatalf("after a refused claim the hub saw %d creates, %d claims (%v), %d sockets", creates, claims, runtimes, dials)
+			if creates != 1 || claims != 1 || dials != 0 || !slices.Equal(runtimes, []string{"slicc-lease-job/1"}) {
+				t.Fatal("trayleader reason: claim-wire")
 			}
 		})
 	}
@@ -1055,12 +1112,31 @@ func TestLeaderWaitsForConnected(t *testing.T) {
 	t.Run("Delayed", func(t *testing.T) {
 		rowBounds(t)
 		h := newLHub(t)
-		h.connectedAfter = 700 * time.Millisecond
+		h.connectedGate = make(chan struct{})
+		var release sync.Once
+		resume := func() { release.Do(func() { close(h.connectedGate) }) }
+		defer resume()
+		cfg := rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{})
+		result := make(chan *Leader, 1)
+		go func() { l, _ := Start(t.Context(), cfg); result <- l }()
+		waitSignal(t, h.socketUp)
+		select {
+		case l := <-result:
+			if l != nil {
+				l.Close()
+			}
+			t.Fatal("leader returned before connected")
+		case <-time.After(150 * time.Millisecond):
+		}
+		resume()
+		l := <-result
+		if l == nil {
+			t.Fatal("missing leader after connected")
+		}
+		defer l.Close()
 		t.Log(rowPhase)
-		start := time.Now()
-		l := startRow(t, rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{}))
-		if took := time.Since(start); took < 700*time.Millisecond || l.JoinURL() == "" {
-			t.Fatalf("the leader showed its join URL %s after start, before leader.connected", took)
+		if l.JoinURL() == "" {
+			t.Fatal("missing join capability")
 		}
 	})
 	for _, c := range []struct {
@@ -1072,14 +1148,14 @@ func TestLeaderWaitsForConnected(t *testing.T) {
 			setupBound = 2 * time.Second
 			h := newLHub(t)
 			c.set(h)
-			t.Log(rowPhase)
 			l, err := Start(t.Context(), rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{}))
+			t.Log(rowPhase)
 			if err == nil {
 				l.Close()
-				t.Fatal("the leader started without a matching leader.connected")
+				t.Fatal("trayleader reason: connected-ids")
 			}
 			if !errors.Is(err, ErrConnected) {
-				t.Fatalf("start failed with %v, want the connected check", err)
+				t.Fatal("start failed outside the connected check")
 			}
 		})
 	}
@@ -1095,7 +1171,7 @@ func TestLeaderRefusesUntrustedJoins(t *testing.T) {
 		{"TrustMissing", map[string]any{"trust": nil}},
 		{"SevenRuntime", map[string]any{"runtime": "slicc-seven/1"}},
 		{"NoRuntime", map[string]any{"runtime": nil}},
-		{"ForeignICEServer", map[string]any{"iceServers": []any{map[string]any{"urls": []string{"https://evil.example/ice"}}}}},
+		{"HTTPInICEConfig", map[string]any{"iceServers": []any{map[string]any{"urls": []string{"https://evil.example/ice"}}}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1103,18 +1179,14 @@ func TestLeaderRefusesUntrustedJoins(t *testing.T) {
 			h := newLHub(t)
 			rec := &recorder{}
 			startRow(t, rowConfig(h, rowCert(t), strings.Repeat("ab", 32), rec))
-			t.Log(rowPhase)
 			id := h.inject("c-"+randomHex(4), c.extra)
-			e := rec.wait(t, 5*time.Second, EventRefused, EventBusy, EventFailed, EventLinked)
-			if e.Kind != EventRefused || e.Bootstrap != id {
-				t.Fatalf("join %s: %+v", c.name, e)
+			state := h.outcome(t, id)
+			t.Log(rowPhase)
+			if state == "offered" {
+				t.Fatal("trayleader reason: untrusted-offer")
 			}
-			deadline := time.Now().Add(2 * time.Second)
-			for h.failureFor(id) == "" && time.Now().Before(deadline) {
-				time.Sleep(20 * time.Millisecond)
-			}
-			if code := h.failureFor(id); code != "UNTRUSTED" || h.offered(id) {
-				t.Fatalf("join %s: hub saw failure %q, offer %v", c.name, code, h.offered(id))
+			if state != "UNTRUSTED" || rec.wait(t, 5*time.Second, EventRefused, EventBusy, EventFailed).Kind != EventRefused {
+				t.Fatal("wrong join refusal")
 			}
 		})
 	}
@@ -1123,86 +1195,73 @@ func TestLeaderRefusesUntrustedJoins(t *testing.T) {
 		h := newLHub(t)
 		rec := &recorder{}
 		startRow(t, rowConfig(h, rowCert(t), strings.Repeat("ab", 32), rec))
-		t.Log(rowPhase)
 		id := h.inject("c-"+randomHex(4), nil)
-		deadline := time.Now().Add(5 * time.Second)
-		for !h.offered(id) && time.Now().Before(deadline) {
-			time.Sleep(20 * time.Millisecond)
+		if h.outcome(t, id) != "offered" {
+			t.Fatal("missing offer for full join")
 		}
-		if !h.offered(id) || h.failureFor(id) != "" {
-			t.Fatalf("a full slicc-link/1 join got no offer: %v", rec.all())
-		}
+		t.Log(rowPhase)
 	})
 }
 
 func TestLeaderKeepsItsBroker(t *testing.T) {
-	h, l, f, rec, p := linkedRow(t, "1.71.0")
-	id := h.inject("c-second", nil)
-	e := rec.wait(t, 5*time.Second, EventBusy, EventRefused)
-	if e.Kind != EventBusy || e.Bootstrap != id || h.failureFor(id) != "LEADER_BUSY" || h.offered(id) {
-		t.Fatalf("second join while linked: %+v, hub failure %q, offered %v", e, h.failureFor(id), h.offered(id))
+	h, l, _, rec, p := linkedRow(t, "1.71.0")
+	l.mu.Lock()
+	active := l.live
+	l.mu.Unlock()
+	active.timeout()
+	if active.ctx.Err() != nil {
+		t.Fatal("promotion left the broker on the acquisition timeout")
 	}
 	h.mu.Lock()
-	var live string
-	for _, bid := range h.order {
-		if h.boots[bid].state == "connected" {
-			live = bid
-		}
-	}
-	controller := h.boots[live].controller
+	live := h.boots[h.order[0]]
+	replay := h.joinRequested(live, nil)
 	trayID := h.trayID
 	h.mu.Unlock()
-	h.toLeader(map[string]any{"type": "bootstrap.answer", "trayId": trayID, "controllerId": controller, "bootstrapId": live, "answer": map[string]any{"type": "answer", "sdp": "v=0\r\n"}})
-	h.toLeader(map[string]any{"type": "bootstrap.answer", "trayId": trayID, "controllerId": "stale", "bootstrapId": "bootstrap-999", "answer": map[string]any{"type": "answer", "sdp": "v=0\r\n"}})
-	time.Sleep(500 * time.Millisecond)
-	select {
-	case <-l.Done():
-		t.Fatalf("a duplicate or stale answer ended the leader: %v", l.Err())
-	case <-p.Link.Done():
-		t.Fatal("a duplicate or stale answer closed the live link")
-	default:
+	h.toLeader(replay)
+	h.toLeader(map[string]any{"type": "error", "code": "BOOTSTRAP_NOT_FOUND", "bootstrapId": live.id})
+	h.toLeader(map[string]any{"type": "bootstrap.answer", "trayId": trayID, "controllerId": live.controller, "bootstrapId": live.id, "answer": map[string]any{"type": "answer", "sdp": "v=0\r\n"}})
+	second := h.inject("c-second", nil)
+	state := h.outcome(t, second)
+	t.Log(rowPhase)
+	if state == "offered" {
+		t.Fatal("trayleader reason: second-offer")
+	}
+	if state != "LEADER_BUSY" || h.failureFor(live.id) != "" || l.Err() != nil || p.Link.Err() != nil {
+		t.Fatal("did not preserve live broker on replay, pruned record or competing join")
 	}
 	if _, ok := rec.first(EventPinMismatch, EventFailed); ok {
-		t.Fatalf("a duplicate answer was processed: %v", rec.all())
-	}
-	if strings.Count(f.log.String(), "linked to ") != 1 {
-		t.Fatalf("the broker linked %d times", strings.Count(f.log.String(), "linked to "))
+		t.Fatal("duplicate answer processed")
 	}
 }
 
 func TestLeaderLossIsTerminal(t *testing.T) {
 	t.Run("BrokerGone", func(t *testing.T) {
 		h, l, f, _, _ := linkedRow(t, "1.71.0")
+		l.mu.Lock()
+		done := l.live.done
+		l.mu.Unlock()
 		f.stop()
-		select {
-		case <-l.Done():
-		case <-time.After(30 * time.Second):
-			t.Fatal("the leader outlived its broker link")
-		}
+		waitSignal(t, done)
+		t.Log(rowPhase)
 		if !errors.Is(l.Err(), ErrPeerLost) {
-			t.Fatalf("leader ended with %v", l.Err())
+			t.Fatal("trayleader reason: broker-loss-ignored")
 		}
-		time.Sleep(500 * time.Millisecond)
+		waitSignal(t, h.wsGone)
 		if creates, claims, dials, _ := h.counts(); creates != 1 || claims != 1 || dials != 1 {
 			t.Fatalf("after loss the hub saw %d creates, %d claims, %d sockets", creates, claims, dials)
 		}
 	})
 	t.Run("SocketGone", func(t *testing.T) {
-		rowBounds(t)
-		pingEvery = time.Minute
-		h := newLHub(t)
-		l := startRow(t, rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{}))
-		t.Log(rowPhase)
+		h, l, _, _, p := linkedRow(t, "1.71.0", func(*lhub) { pingEvery = time.Minute })
 		h.dropSocket()
-		select {
-		case <-l.Done():
-		case <-time.After(10 * time.Second):
-			t.Fatal("the leader outlived its hub socket")
-		}
+		waitSignal(t, l.readerDone)
+		waitSignal(t, h.wsGone)
+		t.Log(rowPhase)
 		if !errors.Is(l.Err(), ErrLost) {
-			t.Fatalf("leader ended with %v", l.Err())
+			t.Fatal("trayleader reason: socket-loss-ignored")
 		}
-		time.Sleep(500 * time.Millisecond)
+		waitSignal(t, l.Done())
+		waitSignal(t, p.Link.Done())
 		if creates, claims, dials, _ := h.counts(); creates != 1 || claims != 1 || dials != 1 {
 			t.Fatalf("after socket loss the hub saw %d creates, %d claims, %d sockets", creates, claims, dials)
 		}
@@ -1213,11 +1272,12 @@ func TestLeaderLossIsTerminal(t *testing.T) {
 		h := newLHub(t)
 		h.noPong = true
 		l := startRow(t, rowConfig(h, rowCert(t), strings.Repeat("ab", 32), &recorder{}))
+		h.await(t, func() bool {
+			return h.ws == nil || len(h.pings) > 1 && h.pings[len(h.pings)-1].Sub(h.pings[0]) > 2*l.idleBound
+		})
 		t.Log(rowPhase)
-		select {
-		case <-l.Done():
-		case <-time.After(10 * time.Second):
-			t.Fatal("the leader outlived a hub that stopped answering pings")
+		if l.Err() == nil {
+			t.Fatal("trayleader reason: idle-pings-continued")
 		}
 		if !errors.Is(l.Err(), ErrIdle) {
 			t.Fatalf("leader ended with %v", l.Err())

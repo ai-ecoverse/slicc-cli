@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -122,17 +124,26 @@ func sourceSliccProof(t *testing.T) {
 	t.Logf("ci-proof artifact=slicc-source source=build root=none sha256=%s head=%s", hex.EncodeToString(sum[:]), strings.TrimSpace(string(head)))
 }
 
-const leaderRowLeaves = "TestLeaderAnswerPin/NoFingerprint TestLeaderAnswerPin/OtherAlgorithm TestLeaderAnswerPin/OtherBroker TestLeaderAnswerPin/SecondFingerprint " +
-	"TestLeaderClaimsWithItsOwnRuntime/Conflict TestLeaderClaimsWithItsOwnRuntime/Follower TestLeaderClaimsWithItsOwnRuntime/Forbidden TestLeaderClaimsWithItsOwnRuntime/NoSocket TestLeaderClaimsWithItsOwnRuntime/OtherController " +
-	"TestLeaderHubOrigins/ControllerFragment TestLeaderHubOrigins/ControllerHTTPS TestLeaderHubOrigins/ControllerLocalhost TestLeaderHubOrigins/ControllerOnAnotherOrigin TestLeaderHubOrigins/ControllerTrailingDot TestLeaderHubOrigins/ControllerUserInfo " +
-	"TestLeaderHubOrigins/ExtraCapabilityOnAnotherOrigin TestLeaderHubOrigins/JoinOnAnotherOrigin TestLeaderHubOrigins/SocketExtraQuery TestLeaderHubOrigins/SocketHTTPScheme TestLeaderHubOrigins/SocketOnAnotherOrigin TestLeaderHubOrigins/SocketOtherPath " +
-	"TestLeaderHubOrigins/SocketSecureScheme TestLeaderHubOrigins/WebhookOnAnotherOrigin TestLeaderKeepsItsBroker TestLeaderLinksReleasedBroker/v1.70.22 TestLeaderLinksReleasedBroker/v1.71.0 " +
-	"TestLeaderLossIsTerminal/BrokerGone TestLeaderLossIsTerminal/HubAnswers TestLeaderLossIsTerminal/HubQuiet TestLeaderLossIsTerminal/SocketGone " +
-	"TestLeaderRefusesOlderOrUnreleasedBroker/v1.2.3-test TestLeaderRefusesOlderOrUnreleasedBroker/v1.70.18 TestLeaderRefusesOlderOrUnreleasedBroker/v1.70.21 " +
-	"TestLeaderRefusesRedirects/Claim TestLeaderRefusesRedirects/Create TestLeaderRefusesRedirects/Socket " +
-	"TestLeaderRefusesUntrustedJoins/ForeignICEServer TestLeaderRefusesUntrustedJoins/FullJoinIsOffered TestLeaderRefusesUntrustedJoins/GuestMetadataOnFull TestLeaderRefusesUntrustedJoins/GuestSeat " +
-	"TestLeaderRefusesUntrustedJoins/NoRuntime TestLeaderRefusesUntrustedJoins/SevenRuntime TestLeaderRefusesUntrustedJoins/TrustMissing " +
-	"TestLeaderVersionFloor TestLeaderWaitsForConnected/Delayed TestLeaderWaitsForConnected/Missing TestLeaderWaitsForConnected/OtherController"
+const leaderRowLeaves = `TestLeaderAdmissionDeadline
+TestLeaderAnswerPin/NoFingerprint TestLeaderAnswerPin/OtherAlgorithm TestLeaderAnswerPin/OtherBroker TestLeaderAnswerPin/SecondFingerprint
+TestLeaderClaimsWithItsOwnRuntime/Conflict TestLeaderClaimsWithItsOwnRuntime/Follower TestLeaderClaimsWithItsOwnRuntime/Forbidden TestLeaderClaimsWithItsOwnRuntime/NoSocket TestLeaderClaimsWithItsOwnRuntime/OtherController
+TestLeaderDiagnostics/CapabilityName TestLeaderDiagnostics/Certificate TestLeaderDiagnostics/Claim TestLeaderDiagnostics/Create TestLeaderDiagnostics/Socket TestLeaderDiagnostics/Typed
+TestLeaderHelloWire/Caps TestLeaderHelloWire/Duplicate TestLeaderHelloWire/Protocol TestLeaderHelloWire/Role TestLeaderHelloWire/Version
+TestLeaderHubErrors
+TestLeaderHubOrigins/ControllerEmptyQuery TestLeaderHubOrigins/ControllerFragment TestLeaderHubOrigins/ControllerHTTPS TestLeaderHubOrigins/ControllerLocalhost TestLeaderHubOrigins/ControllerOnAnotherOrigin TestLeaderHubOrigins/ControllerTrailingDot TestLeaderHubOrigins/ControllerUserInfo TestLeaderHubOrigins/ExtraCapabilityOnAnotherOrigin TestLeaderHubOrigins/JoinEmptyQuery TestLeaderHubOrigins/JoinOnAnotherOrigin TestLeaderHubOrigins/SocketExtraQuery TestLeaderHubOrigins/SocketHTTPScheme TestLeaderHubOrigins/SocketOnAnotherOrigin TestLeaderHubOrigins/SocketOtherPath TestLeaderHubOrigins/SocketSecureScheme TestLeaderHubOrigins/WebhookOnAnotherOrigin
+TestLeaderKeepsItsBroker
+TestLeaderLinksReleasedBroker/v1.70.22 TestLeaderLinksReleasedBroker/v1.71.0
+TestLeaderLossIsTerminal/BrokerGone TestLeaderLossIsTerminal/HubAnswers TestLeaderLossIsTerminal/HubQuiet TestLeaderLossIsTerminal/SocketGone
+TestLeaderOfferOutbox
+TestLeaderPublication
+TestLeaderRefusesOlderOrUnreleasedBroker/v1.2.3-test TestLeaderRefusesOlderOrUnreleasedBroker/v1.70.18 TestLeaderRefusesOlderOrUnreleasedBroker/v1.70.21
+TestLeaderRefusesRedirects/Claim TestLeaderRefusesRedirects/Create TestLeaderRefusesRedirects/Socket
+TestLeaderRefusesUntrustedJoins/FullJoinIsOffered TestLeaderRefusesUntrustedJoins/GuestMetadataOnFull TestLeaderRefusesUntrustedJoins/GuestSeat TestLeaderRefusesUntrustedJoins/HTTPInICEConfig TestLeaderRefusesUntrustedJoins/NoRuntime TestLeaderRefusesUntrustedJoins/SevenRuntime TestLeaderRefusesUntrustedJoins/TrustMissing
+TestLeaderRelayConfig
+TestLeaderRemoteDescription/Match TestLeaderRemoteDescription/NoFingerprint TestLeaderRemoteDescription/OtherAlgorithm TestLeaderRemoteDescription/OtherBroker TestLeaderRemoteDescription/SecondFingerprint
+TestLeaderTypedOrigin
+TestLeaderVersionFloor
+TestLeaderWaitsForConnected/Delayed TestLeaderWaitsForConnected/Missing TestLeaderWaitsForConnected/OtherController`
 
 func leaderRowEnv(t *testing.T) string {
 	t.Helper()
@@ -148,6 +159,30 @@ func leaderRowRun(t *testing.T, root, env, run string, race bool, mutated map[st
 	t.Helper()
 	scratch := t.TempDir()
 	replace := map[string]string{filepath.Join(root, "internal/signal/trayleader/rows_test.go"): filepath.Join(root, "test/integration/testdata/trayleader/rows.go")}
+	replace[filepath.Join(root, "internal/signal/trayleader/checks_test.go")] = filepath.Join(root, "test/integration/testdata/trayleader/checks.go")
+	const linkFile = "internal/link/link.go"
+	data, err := os.ReadFile(filepath.Join(root, linkFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkBody := string(data)
+	for from, to := range map[string]string{
+		"close(l.sentHello)":   "RowHellos.Add(1)\n\tclose(l.sentHello)",
+		"return ch.dc.Send(b)": "err := ch.dc.Send(b)\n\tif err == nil && len(b) >= HeaderSize && FrameType(b[0]) == FrameOpen { RowOpens.Add(1) }; return err",
+	} {
+		if strings.Count(linkBody, from) != 1 {
+			t.Fatal("wire counter anchor changed")
+		}
+		linkBody = strings.Replace(linkBody, from, to, 1)
+	}
+	if mutated == nil {
+		mutated = map[string]string{}
+	}
+	mutated[linkFile] = linkBody
+	mutated["internal/link/row_counts.go"] = `package link
+import "sync/atomic"
+var RowHellos, RowOpens atomic.Uint64
+`
 	for file, body := range mutated {
 		dest := filepath.Join(scratch, strings.ReplaceAll(file, "/", "_"))
 		if err := os.WriteFile(dest, []byte(body), 0o600); err != nil {
@@ -155,7 +190,7 @@ func leaderRowRun(t *testing.T, root, env, run string, race bool, mutated map[st
 		}
 		replace[filepath.Join(root, file)] = dest
 	}
-	data, err := json.Marshal(map[string]any{"Replace": replace})
+	data, err = json.Marshal(map[string]any{"Replace": replace})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +213,15 @@ func leaderRowRun(t *testing.T, root, env, run string, race bool, mutated map[st
 type leaderLeaf struct {
 	outcome string
 	phase   bool
+	reason  string
+}
+
+var rowLocation = regexp.MustCompile(`(?:rows_test|checks_test|rows|checks|hub|leader|link|origin)\.go:[0-9]+`)
+
+func rowLocations(out []byte) []string {
+	locations := rowLocation.FindAllString(string(out), -1)
+	slices.Sort(locations)
+	return slices.Compact(locations)
 }
 
 func leaderRowLeavesOf(t *testing.T, out []byte, err error) map[string]leaderLeaf {
@@ -188,10 +232,10 @@ func leaderRowLeavesOf(t *testing.T, out []byte, err error) map[string]leaderLea
 	for s.Scan() {
 		var ev struct{ Action, Test, Output string }
 		if json.Unmarshal(s.Bytes(), &ev) != nil {
-			t.Fatalf("not go test JSON: %s\n%s", s.Bytes(), out)
+			t.Fatalf("not go test JSON; locations %v", rowLocations(out))
 		}
 		if strings.Contains(ev.Output, "panic:") || strings.Contains(ev.Output, "DATA RACE") || strings.Contains(ev.Output, "[build failed]") {
-			t.Fatalf("unclean child run\n%s", out)
+			t.Fatalf("unclean child run; locations %v", rowLocations(out))
 		}
 		if ev.Test == "" {
 			continue
@@ -199,6 +243,9 @@ func leaderRowLeavesOf(t *testing.T, out []byte, err error) map[string]leaderLea
 		row := seen[ev.Test]
 		if ev.Action == "output" && strings.Contains(ev.Output, "trayleader phase reached") {
 			row.phase = true
+		}
+		if _, reason, ok := strings.Cut(ev.Output, "trayleader reason: "); ok && ev.Action == "output" && row.phase {
+			row.reason = strings.TrimSpace(reason)
 		}
 		switch ev.Action {
 		case "pass", "fail", "skip":
@@ -223,19 +270,19 @@ func leaderRowLeavesOf(t *testing.T, out []byte, err error) map[string]leaderLea
 			continue
 		}
 		switch {
-		case row.outcome == "pass":
-		case row.outcome == "fail" && row.phase:
+		case row.outcome == "pass" && row.phase:
+		case row.outcome == "fail" && row.phase && row.reason != "":
 			reds++
 		case row.outcome == "fail":
-			t.Fatalf("leaf %s failed before its phase\n%s", name, out)
+			t.Fatalf("leaf %s failed without its phase and reason; locations %v", name, rowLocations(out))
 		default:
-			t.Fatalf("leaf %s ended %q\n%s", name, row.outcome, out)
+			t.Fatalf("leaf %s ended %q; locations %v", name, row.outcome, rowLocations(out))
 		}
 		leaves[name] = row
 	}
 	var exit *exec.ExitError
 	if len(leaves) == 0 || reds == 0 && err != nil || reds > 0 && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-		t.Fatalf("child result %v with %d leaves, %d red\n%s", err, len(leaves), reds, out)
+		t.Fatalf("child result %v with %d leaves, %d red; locations %v", err, len(leaves), reds, rowLocations(out))
 	}
 	return leaves
 }
@@ -267,47 +314,48 @@ func TestLeaseLeaderRows(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if strings.Join(names, " ") != leaderRowLeaves {
+	if !slices.Equal(names, strings.Fields(leaderRowLeaves)) {
 		t.Fatalf("leaves\n%s\nwant\n%s", strings.Join(names, " "), leaderRowLeaves)
 	}
 	if t.Failed() {
-		t.Logf("%s", out)
+		t.Logf("row locations: %v", rowLocations(out))
 	}
 }
 
 type leaderMutant struct {
-	name, file, from, to, run string
-	named                     []string
+	name, reason, file, from, to, run string
+	named                             []string
 }
 
 func leaderMutants() []leaderMutant {
 	const hub, leader = "internal/signal/trayleader/hub.go", "internal/signal/trayleader/leader.go"
 	return []leaderMutant{
-		{"NoAnswerPin", leader, `if text == "" || len(text) > maxBody || !answerPinned(text, a.l.pin) {`, `if text == "" || len(text) > maxBody {`, "^(TestLeaderAnswerPin|TestLeaderLinksReleasedBroker)$",
-			[]string{"TestLeaderAnswerPin/OtherBroker", "TestLeaderAnswerPin/SecondFingerprint", "TestLeaderAnswerPin/OtherAlgorithm", "TestLeaderAnswerPin/NoFingerprint"}},
-		{"NoCreateOriginCheck", hub, "\t\tif _, err := tray.SameHub(hub.String(), cp.URL, false); err != nil {\n\t\t\treturn nil, ErrOrigin\n\t\t}\n", "", "^TestLeaderHubOrigins$",
+		{"NoLeafCheck", "unverified-leaf", leader, "if !leafMatches {", "if false && !leafMatches {", "^TestLeaderPublication$", []string{"TestLeaderPublication"}},
+		{"NoAnswerPin", "remote-description", leader, `if text == "" || len(text) > maxBody || !answerPinned(text, pin) {`, `if text == "" || len(text) > maxBody {`, "^TestLeaderRemoteDescription$",
+			[]string{"TestLeaderRemoteDescription/OtherBroker", "TestLeaderRemoteDescription/SecondFingerprint", "TestLeaderRemoteDescription/OtherAlgorithm", "TestLeaderRemoteDescription/NoFingerprint"}},
+		{"NoCreateOriginCheck", "origin-check", hub, "\t\tif _, err := hub.Capability(cp.URL, false); err != nil {\n\t\t\treturn nil, ErrOrigin\n\t\t}\n", "", "^TestLeaderHubOrigins$",
 			[]string{"TestLeaderHubOrigins/JoinOnAnotherOrigin", "TestLeaderHubOrigins/ControllerOnAnotherOrigin", "TestLeaderHubOrigins/WebhookOnAnotherOrigin", "TestLeaderHubOrigins/ExtraCapabilityOnAnotherOrigin"}},
-		{"NoSocketOriginCheck", hub, "\tws, err := tray.SameHub(hub.String(), r.Websocket.URL, true)\n", "\tws, err := url.Parse(r.Websocket.URL)\n", "^TestLeaderHubOrigins$",
+		{"NoSocketOriginCheck", "origin-check", hub, "\tws, err := hub.Capability(r.Websocket.URL, true)\n", "\tws, err := url.Parse(r.Websocket.URL)\n", "^TestLeaderHubOrigins$",
 			[]string{"TestLeaderHubOrigins/SocketOnAnotherOrigin"}},
-		{"FollowRedirect", hub, "c := &http.Client{CheckRedirect: refuseRedirect, Timeout: setupBound}", "c := &http.Client{Timeout: setupBound}", "^TestLeaderRefusesRedirects$",
+		{"FollowRedirect", "followed-redirect", hub, "c := &http.Client{CheckRedirect: refuseRedirect, Timeout: setupBound}", "c := &http.Client{Timeout: setupBound}", "^TestLeaderRefusesRedirects$",
 			[]string{"TestLeaderRefusesRedirects/Create", "TestLeaderRefusesRedirects/Claim", "TestLeaderRefusesRedirects/Socket"}},
-		{"RuntimeFallback", hub, `map[string]string{"controllerId": controllerID, "runtime": Runtime}, http.StatusOK, &r); err != nil {`,
+		{"RuntimeFallback", "claim-wire", hub, `map[string]string{"controllerId": controllerID, "runtime": Runtime}, http.StatusOK, &r); err != nil {`,
 			`map[string]string{"controllerId": controllerID, "runtime": Runtime}, http.StatusOK, &r); err != nil && postJSON(ctx, c, t.controller.String(), map[string]string{"controllerId": controllerID, "runtime": "slicc-seven/1"}, http.StatusOK, &r) != nil {`,
 			"^TestLeaderClaimsWithItsOwnRuntime$", []string{"TestLeaderClaimsWithItsOwnRuntime/Forbidden", "TestLeaderClaimsWithItsOwnRuntime/Conflict"}},
-		{"NoVersionGate", leader, " || !releasedAtLeast(h.Version, MinFollower) {", " {", "^(TestLeaderRefusesOlderOrUnreleasedBroker|TestLeaderLinksReleasedBroker)$",
+		{"NoVersionGate", "old-broker-published", leader, " || !releasedAtLeast(h.Version, MinFollower) {", " {", "^(TestLeaderRefusesOlderOrUnreleasedBroker|TestLeaderLinksReleasedBroker)$",
 			[]string{"TestLeaderRefusesOlderOrUnreleasedBroker/v1.70.21", "TestLeaderRefusesOlderOrUnreleasedBroker/v1.70.18", "TestLeaderRefusesOlderOrUnreleasedBroker/v1.2.3-test"}},
-		{"EvictLive", leader, "\tif l.live != nil || l.pending != nil {\n", "\tif l.pending != nil {\n", "^TestLeaderKeepsItsBroker$", []string{"TestLeaderKeepsItsBroker"}},
-		{"TrustIgnored", leader, `if j.Runtime != FollowerRuntime || j.Trust == nil || *j.Trust != "full" || guest {`, `if _ = guest; j.Runtime != FollowerRuntime {`, "^TestLeaderRefusesUntrustedJoins$",
+		{"EvictLive", "second-offer", leader, "\tif l.live != nil || l.pending != nil {\n", "\tif l.pending != nil {\n", "^TestLeaderKeepsItsBroker$", []string{"TestLeaderKeepsItsBroker"}},
+		{"TrustIgnored", "untrusted-offer", leader, `if j.Runtime != FollowerRuntime || j.Trust == nil || *j.Trust != "full" || guest {`, `if _ = guest; j.Runtime != FollowerRuntime {`, "^TestLeaderRefusesUntrustedJoins$",
 			[]string{"TestLeaderRefusesUntrustedJoins/GuestSeat", "TestLeaderRefusesUntrustedJoins/GuestMetadataOnFull", "TestLeaderRefusesUntrustedJoins/TrustMissing"}},
-		{"RuntimeIgnored", leader, `if j.Runtime != FollowerRuntime || j.Trust == nil`, `if j.Trust == nil`, "^TestLeaderRefusesUntrustedJoins$",
+		{"RuntimeIgnored", "untrusted-offer", leader, `if j.Runtime != FollowerRuntime || j.Trust == nil`, `if j.Trust == nil`, "^TestLeaderRefusesUntrustedJoins$",
 			[]string{"TestLeaderRefusesUntrustedJoins/SevenRuntime", "TestLeaderRefusesUntrustedJoins/NoRuntime"}},
-		{"ConnectedIDsIgnored", leader, `first.Type != "leader.connected" || first.TrayID != t.trayID || first.ControllerID != id {`, `first.Type != "leader.connected" {`, "^TestLeaderWaitsForConnected$",
+		{"ConnectedIDsIgnored", "connected-ids", leader, `first.Type != "leader.connected" || first.TrayID != t.trayID || first.ControllerID != id {`, `first.Type != "leader.connected" {`, "^TestLeaderWaitsForConnected$",
 			[]string{"TestLeaderWaitsForConnected/OtherController"}},
-		{"SocketLossIgnored", leader, "\t\tif err != nil {\n\t\t\tl.fail(ErrLost)\n\t\t\treturn\n\t\t}\n\t\tl.handle(data)", "\t\tif err != nil {\n\t\t\treturn\n\t\t}\n\t\tl.handle(data)", "^TestLeaderLossIsTerminal$",
+		{"SocketLossIgnored", "socket-loss-ignored", leader, "\t\tif err != nil {\n\t\t\tl.fail(ErrLost)\n\t\t\treturn\n\t\t}\n\t\tl.handle(data)", "\t\tif err != nil {\n\t\t\treturn\n\t\t}\n\t\tl.handle(data)", "^TestLeaderLossIsTerminal$",
 			[]string{"TestLeaderLossIsTerminal/SocketGone"}},
-		{"PeerLossIgnored", leader, "\t\tcase <-a.link.Done():\n\t\t\tl.fail(ErrPeerLost)\n", "\t\tcase <-a.link.Done():\n", "^TestLeaderLossIsTerminal$",
+		{"PeerLossIgnored", "broker-loss-ignored", leader, "\tcase <-a.link.Done():\n\t\tl.fail(ErrPeerLost)\n", "\tcase <-a.link.Done():\n", "^TestLeaderLossIsTerminal$",
 			[]string{"TestLeaderLossIsTerminal/BrokerGone"}},
-		{"NoIdleBound", leader, "\t\tif quiet > l.idleBound {\n", "\t\tif false && quiet > l.idleBound {\n", "^TestLeaderLossIsTerminal$",
+		{"NoIdleBound", "idle-pings-continued", leader, "\t\tif quiet > l.idleBound {\n", "\t\tif false && quiet > l.idleBound {\n", "^TestLeaderLossIsTerminal$",
 			[]string{"TestLeaderLossIsTerminal/HubQuiet"}},
 	}
 }
@@ -329,6 +377,11 @@ func TestLeaseLeaderCatchesMutants(t *testing.T) {
 			t.Fatalf("mutant %s anchor appears %d times in %s", m.name, n, m.file)
 		}
 	}
+	baseOut, baseErr := leaderRowRun(t, root, env, "^TestLeader", false, nil)
+	base := leaderRowLeavesOf(t, baseOut, baseErr)
+	if baseErr != nil || !slices.Equal(slices.Sorted(maps.Keys(base)), strings.Fields(leaderRowLeaves)) {
+		t.Fatal("mutant baseline failed or incomplete")
+	}
 	gate := make(chan struct{}, 3)
 	for _, m := range mutants {
 		t.Run(m.name, func(t *testing.T) {
@@ -337,9 +390,25 @@ func TestLeaseLeaderCatchesMutants(t *testing.T) {
 			defer func() { <-gate }()
 			out, err := leaderRowRun(t, root, env, m.run, false, map[string]string{m.file: strings.Replace(sources[m.file], m.from, m.to, 1)})
 			var red, named, incidental []string
-			for name, row := range leaderRowLeavesOf(t, out, err) {
+			leaves := leaderRowLeavesOf(t, out, err)
+			re := regexp.MustCompile(m.run)
+			var wantGroup []string
+			for name := range base {
+				parent, _, _ := strings.Cut(name, "/")
+				if re.MatchString(parent) {
+					wantGroup = append(wantGroup, name)
+				}
+			}
+			slices.Sort(wantGroup)
+			if !slices.Equal(slices.Sorted(maps.Keys(leaves)), wantGroup) {
+				t.Fatalf("mutant %s changed its baseline inventory", m.name)
+			}
+			for name, row := range leaves {
 				if row.outcome != "fail" {
 					continue
+				}
+				if row.reason != m.reason {
+					t.Fatalf("mutant %s failed %s for an unexpected reason", m.name, name)
 				}
 				red = append(red, name)
 				if slices.Contains(m.named, name) {
@@ -354,7 +423,7 @@ func TestLeaseLeaderCatchesMutants(t *testing.T) {
 			t.Logf("ci-proof mutant=%s file=%s group=%s red=%v named=%v incidental=%v", m.name, m.file, m.run, red, named, incidental)
 			for _, want := range m.named {
 				if !slices.Contains(named, want) {
-					t.Errorf("named row %s survived mutant %s\n%s", want, m.name, out)
+					t.Errorf("named row %s survived mutant %s", want, m.name)
 				}
 			}
 		})

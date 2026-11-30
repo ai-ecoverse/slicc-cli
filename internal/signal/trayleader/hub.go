@@ -9,11 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -41,43 +39,6 @@ var (
 
 var setupBound = 20 * time.Second
 
-func canonicalHub(raw string) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	bad := err != nil || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Path != "" || u.RawPath != ""
-	if bad {
-		return nil, fmt.Errorf("trayleader: %q is not a hub origin", raw)
-	}
-	host := u.Hostname()
-	switch {
-	case u.Scheme == "https":
-	case u.Scheme == "http" && loopback(host):
-	default:
-		return nil, fmt.Errorf("trayleader: %q is not an https origin (http only on a loopback host)", raw)
-	}
-	if host == "" || host != strings.ToLower(host) || strings.HasSuffix(host, ".") || strings.Contains(host, "%") || !canonicalPort(u) || u.String() != raw {
-		return nil, fmt.Errorf("trayleader: %q is not a canonical hub origin", raw)
-	}
-	return u, nil
-}
-
-func canonicalPort(u *url.URL) bool {
-	p := u.Port()
-	if p == "" {
-		return true
-	}
-	n, err := strconv.Atoi(p)
-	defaultPort := u.Scheme == "https" && n == 443 || u.Scheme == "http" && n == 80
-	return err == nil && n >= 1 && n <= 65535 && strconv.Itoa(n) == p && !defaultPort
-}
-
-func loopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
 func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 func hubClient(base *http.Client) *http.Client {
@@ -95,7 +56,7 @@ func hubClient(base *http.Client) *http.Client {
 func postJSON(ctx context.Context, c *http.Client, target string, body any, want int, out any) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return ErrHub
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(raw))
 	if err != nil {
@@ -105,7 +66,7 @@ func postJSON(ctx context.Context, c *http.Client, target string, body any, want
 	req.Header.Set("Accept", "application/json")
 	res, err := c.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %s", ErrHub, scrubErr(err))
+		return fmt.Errorf("%w: request failed", ErrHub)
 	}
 	defer func() { _ = res.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
@@ -124,14 +85,6 @@ func postJSON(ctx context.Context, c *http.Client, target string, body any, want
 	return nil
 }
 
-func scrubErr(err error) string {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Op + " failed: " + ue.Err.Error()
-	}
-	return err.Error()
-}
-
 type capability struct {
 	Token string `json:"token"`
 	URL   string `json:"url"`
@@ -148,7 +101,7 @@ type created struct {
 	controller *url.URL
 }
 
-func createTray(ctx context.Context, c *http.Client, hub *url.URL) (*created, error) {
+func createTray(ctx context.Context, c *http.Client, hub tray.Origin) (*created, error) {
 	var r createReply
 	if err := postJSON(ctx, c, hub.String()+"/tray", map[string]any{}, http.StatusCreated, &r); err != nil {
 		return nil, err
@@ -160,9 +113,9 @@ func createTray(ctx context.Context, c *http.Client, hub *url.URL) (*created, er
 	for name, raw := range r.Capabilities {
 		var cp capability
 		if json.Unmarshal(raw, &cp) != nil || cp.URL == "" {
-			return nil, fmt.Errorf("%w: capability %q has no address", ErrHub, name)
+			return nil, fmt.Errorf("%w: capability has no address", ErrHub)
 		}
-		if _, err := tray.SameHub(hub.String(), cp.URL, false); err != nil {
+		if _, err := hub.Capability(cp.URL, false); err != nil {
 			return nil, ErrOrigin
 		}
 		caps[name] = cp
@@ -173,7 +126,7 @@ func createTray(ctx context.Context, c *http.Client, hub *url.URL) (*created, er
 		return nil, fmt.Errorf("%w: no join capability", ErrHub)
 	}
 	ju, err := tray.ParseJoinURL(join.URL)
-	if err != nil || tray.JoinToken(ju) != join.Token || ju.EscapedPath() != "/join/"+join.Token || ju.RawQuery != "" {
+	if err != nil || tray.JoinToken(ju) != join.Token || ju.EscapedPath() != "/join/"+join.Token || ju.RawQuery != "" || ju.ForceQuery {
 		return nil, fmt.Errorf("%w: the join capability does not match its token", ErrHub)
 	}
 	ctrl, ok := caps["controller"]
@@ -209,7 +162,7 @@ func newControllerID() string {
 	return hex.EncodeToString(b)
 }
 
-func claim(ctx context.Context, c *http.Client, hub *url.URL, t *created, controllerID string) (*url.URL, error) {
+func claim(ctx context.Context, c *http.Client, hub tray.Origin, t *created, controllerID string) (*url.URL, error) {
 	var r claimReply
 	if err := postJSON(ctx, c, t.controller.String(), map[string]string{"controllerId": controllerID, "runtime": Runtime}, http.StatusOK, &r); err != nil {
 		if errors.Is(err, ErrHub) {
@@ -220,7 +173,7 @@ func claim(ctx context.Context, c *http.Client, hub *url.URL, t *created, contro
 	if r.TrayID != t.trayID || r.ControllerID != controllerID || r.Role != "leader" || !keyPattern.MatchString(r.LeaderKey) || r.Websocket == nil {
 		return nil, ErrClaim
 	}
-	ws, err := tray.SameHub(hub.String(), r.Websocket.URL, true)
+	ws, err := hub.Capability(r.Websocket.URL, true)
 	if err != nil {
 		return nil, ErrOrigin
 	}

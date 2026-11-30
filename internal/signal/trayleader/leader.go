@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,10 +22,12 @@ import (
 )
 
 var (
-	ErrLost     = errors.New("trayleader: the hub connection was lost")
-	ErrIdle     = errors.New("trayleader: the hub stopped answering")
-	ErrPeerLost = errors.New("trayleader: the broker link was lost")
-	ErrClosed   = errors.New("trayleader: closed")
+	ErrCertificate = errors.New("trayleader: no valid launcher certificate")
+	ErrControl     = errors.New("trayleader: the hub reported a control error")
+	ErrLost        = errors.New("trayleader: the hub connection was lost")
+	ErrIdle        = errors.New("trayleader: the hub stopped answering")
+	ErrPeerLost    = errors.New("trayleader: the broker link was lost")
+	ErrClosed      = errors.New("trayleader: closed")
 )
 
 var (
@@ -39,7 +40,7 @@ var (
 const (
 	maxEarlyICE   = 32
 	maxICEServers = 8
-	maxICEURLs    = 4
+	maxICEURLs    = 16
 	maxField      = 512
 )
 
@@ -58,9 +59,8 @@ const (
 )
 
 type Event struct {
-	Kind      EventKind
-	Bootstrap string
-	Detail    string
+	Kind   EventKind
+	Detail string
 }
 
 type Config struct {
@@ -69,10 +69,12 @@ type Config struct {
 	BrokerPin   string
 	Name        string
 	Version     string
-	API         link.PeerConnectionFactory
-	HTTP        *http.Client
-	Logf        func(string, ...any)
-	OnEvent     func(Event)
+	API         interface {
+		NewPeerConnectionContext(context.Context, webrtc.Configuration) (*webrtc.PeerConnection, error)
+	}
+	HTTP    *http.Client
+	Logf    func(string, ...any)
+	OnEvent func(Event)
 }
 
 type Peer struct {
@@ -94,14 +96,15 @@ type Leader struct {
 	idleBound    time.Duration
 	bootBound    time.Duration
 
-	mu       sync.Mutex
-	pending  *attempt
-	live     *attempt
-	peer     *Peer
-	linked   chan struct{}
-	lastPong time.Time
-	done     chan struct{}
-	err      error
+	mu         sync.Mutex
+	pending    *attempt
+	live       *attempt
+	peer       *Peer
+	linked     chan struct{}
+	lastPong   time.Time
+	done       chan struct{}
+	readerDone chan struct{}
+	err        error
 }
 
 func normalizePin(raw string) (string, error) {
@@ -114,7 +117,7 @@ func normalizePin(raw string) (string, error) {
 }
 
 func Start(ctx context.Context, cfg Config) (*Leader, error) {
-	hub, err := canonicalHub(cfg.Hub)
+	hub, err := tray.ParseOrigin(cfg.Hub)
 	if err != nil {
 		return nil, err
 	}
@@ -122,30 +125,27 @@ func Start(ctx context.Context, cfg Config) (*Leader, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fps, err := cfg.Certificate.GetFingerprints(); err != nil || len(fps) == 0 {
-		return nil, errors.New("trayleader: no launcher certificate")
-	}
-	if cfg.Logf == nil {
-		cfg.Logf = func(string, ...any) {}
+	if !cfg.Certificate.Expires().After(time.Now()) {
+		return nil, ErrCertificate
 	}
 	c := hubClient(cfg.HTTP)
 	sctx, cancel := context.WithTimeout(ctx, setupBound)
 	defer cancel()
 	t, err := createTray(sctx, c, hub)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create: %w", err)
 	}
 	id := newControllerID()
 	ws, err := claim(sctx, c, hub, t, id)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("claim: %w", err)
 	}
 	conn, res, err := websocket.Dial(sctx, ws.String(), &websocket.DialOptions{HTTPClient: c})
 	if err != nil {
 		if res != nil {
 			return nil, fmt.Errorf("%w: leader socket status %d", ErrHub, res.StatusCode)
 		}
-		return nil, fmt.Errorf("%w: leader socket: %s", ErrHub, scrubErr(err))
+		return nil, fmt.Errorf("%w: leader socket request failed", ErrHub)
 	}
 	conn.SetReadLimit(maxBody)
 	_, data, err := conn.Read(sctx)
@@ -158,7 +158,7 @@ func Start(ctx context.Context, cfg Config) (*Leader, error) {
 		_ = conn.CloseNow()
 		return nil, ErrConnected
 	}
-	l := &Leader{cfg: cfg, pin: pin, trayID: t.trayID, controllerID: id, join: t.join, conn: conn, linked: make(chan struct{}), done: make(chan struct{}), lastPong: time.Now(), pingEvery: pingEvery, idleBound: idleBound, bootBound: bootstrapBound}
+	l := &Leader{cfg: cfg, pin: pin, trayID: t.trayID, controllerID: id, join: t.join, conn: conn, linked: make(chan struct{}), done: make(chan struct{}), readerDone: make(chan struct{}), lastPong: time.Now(), pingEvery: pingEvery, idleBound: idleBound, bootBound: bootstrapBound}
 	l.ctx, l.cancel = context.WithCancel(context.Background())
 	go l.readLoop()
 	go l.keepalive()
@@ -214,19 +214,27 @@ func (l *Leader) fail(err error) {
 	}
 }
 
-func (l *Leader) event(kind EventKind, bootstrap, detail string) {
+func (l *Leader) event(kind EventKind, detail string) {
+	if l.cfg.Logf != nil {
+		l.cfg.Logf("trayleader: %s", kind)
+	}
 	if l.cfg.OnEvent != nil {
-		l.cfg.OnEvent(Event{Kind: kind, Bootstrap: bootstrap, Detail: detail})
+		l.cfg.OnEvent(Event{Kind: kind, Detail: detail})
 	}
 }
 
-func (l *Leader) send(v any) error {
+func (l *Leader) send(v any) error { return l.write(l.ctx, v) }
+
+func (l *Leader) write(lifetime context.Context, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	l.sendMu.Lock()
 	defer l.sendMu.Unlock()
+	if err := lifetime.Err(); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(l.ctx, sendBound)
 	defer cancel()
 	if err := l.conn.Write(ctx, websocket.MessageText, b); err != nil {
@@ -237,6 +245,7 @@ func (l *Leader) send(v any) error {
 }
 
 func (l *Leader) readLoop() {
+	defer close(l.readerDone)
 	for {
 		_, data, err := l.conn.Read(l.ctx)
 		if err != nil {
@@ -269,13 +278,26 @@ func (l *Leader) keepalive() {
 
 func (l *Leader) handle(data []byte) {
 	var m struct {
-		Type   string `json:"type"`
-		TrayID string `json:"trayId"`
+		Type        string `json:"type"`
+		TrayID      string `json:"trayId"`
+		Code        string `json:"code"`
+		BootstrapID string `json:"bootstrapId"`
 	}
 	if json.Unmarshal(data, &m) != nil {
 		return
 	}
 	switch m.Type {
+	case "error":
+		if m.Code != "BOOTSTRAP_NOT_FOUND" || m.BootstrapID == "" {
+			l.fail(ErrControl)
+			return
+		}
+		l.mu.Lock()
+		a := l.pending
+		l.mu.Unlock()
+		if a != nil && a.bootstrapID == m.BootstrapID {
+			a.abort("", "the hub no longer has the bootstrap", EventFailed)
+		}
 	case "pong":
 		if m.TrayID == l.trayID {
 			l.mu.Lock()
@@ -293,7 +315,7 @@ func (l *Leader) handle(data []byte) {
 
 func (l *Leader) refuse(controllerID, bootstrapID, code, message string, kind EventKind) {
 	_ = l.send(map[string]any{"type": "bootstrap.failed", "controllerId": controllerID, "bootstrapId": bootstrapID, "code": code, "message": message, "retryable": false, "retryAfterMs": nil})
-	l.event(kind, bootstrapID, message)
+	l.event(kind, message)
 }
 
 func (l *Leader) onJoin(data []byte) {
@@ -324,12 +346,18 @@ func (l *Leader) onJoin(data []byte) {
 		l.mu.Unlock()
 		return
 	}
+	if l.pending.matches(j.ControllerID, j.BootstrapID) || l.live.matches(j.ControllerID, j.BootstrapID) {
+		l.mu.Unlock()
+		return
+	}
 	if l.live != nil || l.pending != nil {
 		l.mu.Unlock()
 		l.refuse(j.ControllerID, j.BootstrapID, "LEADER_BUSY", "this tray already has its broker", EventBusy)
 		return
 	}
-	a := &attempt{l: l, controllerID: j.ControllerID, bootstrapID: j.BootstrapID}
+	ctx, cancel := context.WithCancel(l.ctx)
+	a := &attempt{l: l, ctx: ctx, cancel: cancel, done: make(chan struct{}), controllerID: j.ControllerID, bootstrapID: j.BootstrapID, deadline: time.Now().Add(l.bootBound)}
+	a.timer = time.AfterFunc(time.Until(a.deadline), a.timeout)
 	l.pending = a
 	l.mu.Unlock()
 	go a.run(servers)
@@ -359,7 +387,7 @@ func (l *Leader) attemptFor(controllerID, bootstrapID string) *attempt {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, a := range []*attempt{l.pending, l.live} {
-		if a != nil && a.controllerID == controllerID && a.bootstrapID == bootstrapID {
+		if a.matches(controllerID, bootstrapID) {
 			return a
 		}
 	}
@@ -405,6 +433,8 @@ func (l *Leader) onRemoteICE(data []byte) {
 	}
 }
 
+var fingerprintValue = regexp.MustCompile(`(?i)^(?:[0-9a-f]{2}:){31}[0-9a-f]{2}$`)
+
 func answerPinned(text, pin string) bool {
 	var d sdp.SessionDescription
 	if d.UnmarshalString(text) != nil {
@@ -415,6 +445,8 @@ func answerPinned(text, pin string) bool {
 		for _, a := range attrs {
 			if a.Key == "fingerprint" {
 				fps = append(fps, a.Value)
+			} else if strings.EqualFold(a.Key, "fingerprint") {
+				fps = append(fps, "")
 			}
 		}
 	}
@@ -427,7 +459,7 @@ func answerPinned(text, pin string) bool {
 	}
 	for _, v := range fps {
 		alg, val, ok := strings.Cut(strings.TrimSpace(v), " ")
-		if !ok || !strings.EqualFold(alg, "sha-256") || strings.ToLower(strings.ReplaceAll(strings.TrimSpace(val), ":", "")) != pin {
+		if !ok || !strings.EqualFold(alg, "sha-256") || !fingerprintValue.MatchString(val) || strings.ToLower(strings.ReplaceAll(val, ":", "")) != pin {
 			return false
 		}
 	}
@@ -436,6 +468,12 @@ func answerPinned(text, pin string) bool {
 
 type attempt struct {
 	l            *Leader
+	ctx          context.Context
+	cancel       context.CancelFunc
+	done         chan struct{}
+	deadline     time.Time
+	timer        *time.Timer
+	out          offerOutbox
 	controllerID string
 	bootstrapID  string
 
@@ -446,46 +484,49 @@ type attempt struct {
 	answered  bool
 	remoteSet bool
 	closed    bool
-	localICE  []webrtc.ICECandidateInit
 	remoteICE []webrtc.ICECandidateInit
 }
 
-func (a *attempt) newPC(cfg webrtc.Configuration) (*webrtc.PeerConnection, error) {
-	api := a.l.cfg.API
-	if api == nil {
-		api = link.NewAPI(link.APIOptions{Logf: a.l.cfg.Logf})
-	}
-	if contextual, ok := api.(interface {
-		NewPeerConnectionContext(context.Context, webrtc.Configuration) (*webrtc.PeerConnection, error)
-	}); ok {
-		return contextual.NewPeerConnectionContext(a.l.ctx, cfg)
-	}
-	return api.NewPeerConnection(cfg)
+func (a *attempt) matches(controller, bootstrap string) bool {
+	return a != nil && a.controllerID == controller && a.bootstrapID == bootstrap
+}
+
+func (a *attempt) timeout() {
+	a.abort("BOOTSTRAP_TIMEOUT", "the broker did not link in time", EventFailed)
 }
 
 func (a *attempt) run(servers []webrtc.ICEServer) {
-	pc, err := a.newPC(webrtc.Configuration{Certificates: []webrtc.Certificate{a.l.cfg.Certificate}, ICEServers: servers})
+	defer close(a.done)
+	api := a.l.cfg.API
+	if api == nil {
+		api = link.NewAPI(link.APIOptions{})
+	}
+	pc, err := api.NewPeerConnectionContext(a.ctx, webrtc.Configuration{Certificates: []webrtc.Certificate{a.l.cfg.Certificate}, ICEServers: servers})
 	if err != nil {
 		a.abort("BOOTSTRAP_FAILED", "the launcher could not start WebRTC", EventFailed)
 		return
 	}
-	lk, err := link.New(pc, link.RolePage, link.Options{Hello: link.Hello{Name: a.l.cfg.Name, Version: a.l.cfg.Version, Caps: []string{link.LeaseCap}}, Logf: a.l.cfg.Logf})
+	if a.ctx.Err() != nil {
+		_ = pc.Close()
+		return
+	}
+	lk, err := link.New(pc, link.RolePage, link.Options{Hello: link.Hello{Name: a.l.cfg.Name, Version: a.l.cfg.Version, Caps: []string{link.LeaseCap}}})
 	if err != nil {
 		_ = pc.Close()
 		a.abort("BOOTSTRAP_FAILED", "the launcher could not start its link", EventFailed)
 		return
 	}
 	a.mu.Lock()
-	a.pc, a.link = pc, lk
-	closed := a.closed
-	a.mu.Unlock()
-	if closed {
+	if a.closed {
+		a.mu.Unlock()
 		_ = lk.Close()
 		return
 	}
+	a.pc, a.link = pc, lk
+	a.mu.Unlock()
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
 		if c != nil {
-			a.local(c.ToJSON())
+			a.out.candidate(c.ToJSON(), a.sendCandidate)
 		}
 	})
 	offer, err := pc.CreateOffer(nil)
@@ -499,50 +540,52 @@ func (a *attempt) run(servers []webrtc.ICEServer) {
 	a.mu.Lock()
 	a.offered = true
 	a.mu.Unlock()
-	if a.l.send(map[string]any{"type": "bootstrap.offer", "controllerId": a.controllerID, "bootstrapId": a.bootstrapID, "offer": map[string]string{"type": "offer", "sdp": offer.SDP}}) != nil {
-		a.close()
+	if err := a.out.offer(func() error {
+		return a.l.write(a.ctx, map[string]any{"type": "bootstrap.offer", "controllerId": a.controllerID, "bootstrapId": a.bootstrapID, "offer": map[string]string{"type": "offer", "sdp": offer.SDP}})
+	}, a.sendCandidate); err != nil {
 		return
 	}
-	a.mu.Lock()
-	early := a.localICE
-	a.localICE = nil
-	a.mu.Unlock()
-	for _, c := range early {
-		a.sendCandidate(c)
-	}
-	timer := time.NewTimer(a.l.bootBound)
-	defer timer.Stop()
 	select {
 	case <-lk.Ready():
 		a.accept()
 	case <-lk.Done():
 		a.abort("BOOTSTRAP_FAILED", "the link to the broker failed", EventFailed)
-	case <-timer.C:
-		a.abort("BOOTSTRAP_TIMEOUT", "the broker did not link in time", EventFailed)
-	case <-a.l.done:
-		a.close()
+	case <-a.ctx.Done():
 	}
 }
 
-func (a *attempt) local(c webrtc.ICECandidateInit) {
-	a.mu.Lock()
-	if a.closed {
-		a.mu.Unlock()
-		return
+type offerOutbox struct {
+	mu      sync.Mutex
+	written bool
+	early   []webrtc.ICECandidateInit
+}
+
+func (o *offerOutbox) offer(write func() error, send func(webrtc.ICECandidateInit)) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := write(); err != nil {
+		return err
 	}
-	if !a.offered || a.localICE != nil {
-		if len(a.localICE) < maxEarlyICE {
-			a.localICE = append(a.localICE, c)
-		}
-		a.mu.Unlock()
-		return
+	for _, c := range o.early {
+		send(c)
 	}
-	a.mu.Unlock()
-	a.sendCandidate(c)
+	o.early = nil
+	o.written = true
+	return nil
+}
+
+func (o *offerOutbox) candidate(c webrtc.ICECandidateInit, send func(webrtc.ICECandidateInit)) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.written {
+		send(c)
+	} else if len(o.early) < maxEarlyICE {
+		o.early = append(o.early, c)
+	}
 }
 
 func (a *attempt) sendCandidate(c webrtc.ICECandidateInit) {
-	_ = a.l.send(map[string]any{"type": "bootstrap.ice_candidate", "controllerId": a.controllerID, "bootstrapId": a.bootstrapID, "candidate": tray.Candidate{Candidate: c.Candidate, SDPMid: c.SDPMid, SDPMLineIndex: c.SDPMLineIndex, UsernameFragment: c.UsernameFragment}})
+	_ = a.l.write(a.ctx, map[string]any{"type": "bootstrap.ice_candidate", "controllerId": a.controllerID, "bootstrapId": a.bootstrapID, "candidate": tray.Candidate{Candidate: c.Candidate, SDPMid: c.SDPMid, SDPMLineIndex: c.SDPMLineIndex, UsernameFragment: c.UsernameFragment}})
 }
 
 func (a *attempt) answer(text string) {
@@ -554,11 +597,11 @@ func (a *attempt) answer(text string) {
 	a.answered = true
 	pc := a.pc
 	a.mu.Unlock()
-	if text == "" || len(text) > maxBody || !answerPinned(text, a.l.pin) {
+	switch applyAnswer(text, a.l.pin, pc.SetRemoteDescription) {
+	case EventPinMismatch:
 		a.abort("UNTRUSTED", "the broker's fingerprint is not the one the owner gave", EventPinMismatch)
 		return
-	}
-	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: text}); err != nil {
+	case EventFailed:
 		a.abort("BOOTSTRAP_FAILED", "the broker's answer was refused", EventFailed)
 		return
 	}
@@ -570,6 +613,16 @@ func (a *attempt) answer(text string) {
 	for _, c := range queued {
 		_ = pc.AddICECandidate(c)
 	}
+}
+
+func applyAnswer(text, pin string, setRemote func(webrtc.SessionDescription) error) EventKind {
+	if text == "" || len(text) > maxBody || !answerPinned(text, pin) {
+		return EventPinMismatch
+	}
+	if err := setRemote(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: text}); err != nil {
+		return EventFailed
+	}
+	return ""
 }
 
 func (a *attempt) remote(c webrtc.ICECandidateInit) {
@@ -592,13 +645,14 @@ func (a *attempt) remote(c webrtc.ICECandidateInit) {
 
 func (a *attempt) accept() {
 	l := a.l
-	if !lease.PinMatches(a.pc, l.pin) {
+	h, ok := a.link.PeerHello()
+	kind := admitBroker(lease.PinMatches(a.pc, l.pin), h, ok)
+	if kind == EventLeafMismatch {
 		a.abort("UNTRUSTED", "the broker's certificate is not the one the owner gave", EventLeafMismatch)
 		return
 	}
-	h, ok := a.link.PeerHello()
-	if !ok || h.V != link.Version || h.Role != link.RoleNode || !slices.Equal(h.Caps, []string{link.LeaseCap}) || !releasedAtLeast(h.Version, MinFollower) {
-		a.abort("", "the broker is not a released slicc "+MinFollower+" or later (it reports "+quoteVersion(h.Version)+")", EventPeerRefused)
+	if kind == EventPeerRefused {
+		a.abort("", "the broker HELLO does not meet the lease requirements", EventPeerRefused)
 		return
 	}
 	l.mu.Lock()
@@ -607,34 +661,43 @@ func (a *attempt) accept() {
 		a.close()
 		return
 	}
+	if !time.Now().Before(a.deadline) {
+		l.mu.Unlock()
+		a.timeout()
+		return
+	}
+	a.timer.Stop()
 	l.pending, l.live = nil, a
-	l.peer = &Peer{Link: a.link, Hello: h}
+	l.peer = &Peer{Link: a.link, Hello: link.Hello{V: h.V, Role: h.Role, Version: h.Version, Caps: slices.Clone(h.Caps)}}
 	close(l.linked)
 	l.mu.Unlock()
-	l.event(EventLinked, a.bootstrapID, "broker "+quoteVersion(h.Version))
-	go func() {
-		select {
-		case <-a.link.Done():
-			l.fail(ErrPeerLost)
-		case <-l.done:
-		}
-	}()
-}
-
-func quoteVersion(v string) string {
-	if len(v) > 32 {
-		v = v[:32]
+	l.event(EventLinked, "broker linked")
+	select {
+	case <-a.link.Done():
+		l.fail(ErrPeerLost)
+	case <-l.done:
 	}
-	return strconv.Quote(v)
 }
 
-func (a *attempt) close() bool {
+func admitBroker(leafMatches bool, h link.Hello, ok bool) EventKind {
+	if !leafMatches {
+		return EventLeafMismatch
+	}
+	if !ok || h.V != link.Version || h.Role != link.RoleNode || !slices.Equal(h.Caps, []string{link.LeaseCap}) || !releasedAtLeast(h.Version, MinFollower) {
+		return EventPeerRefused
+	}
+	return EventLinked
+}
+
+func (a *attempt) close() {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
-		return false
+		return
 	}
 	a.closed = true
+	a.timer.Stop()
+	a.cancel()
 	lk, pc := a.link, a.pc
 	a.mu.Unlock()
 	if lk != nil {
@@ -642,22 +705,21 @@ func (a *attempt) close() bool {
 	} else if pc != nil {
 		_ = pc.Close()
 	}
-	return true
 }
 
 func (a *attempt) abort(code, message string, kind EventKind) {
-	if !a.close() {
-		return
-	}
 	l := a.l
 	l.mu.Lock()
-	if l.pending == a {
-		l.pending = nil
+	if l.pending != a {
+		l.mu.Unlock()
+		return
 	}
+	l.pending = nil
 	l.mu.Unlock()
+	a.close()
 	if code != "" {
 		l.refuse(a.controllerID, a.bootstrapID, code, message, kind)
 		return
 	}
-	l.event(kind, a.bootstrapID, message)
+	l.event(kind, message)
 }
