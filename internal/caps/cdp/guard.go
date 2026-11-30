@@ -82,7 +82,11 @@ type target struct {
 	gone               bool
 	document           string
 	documentRevision   uint64
-	opaqueDocument     opaqueDocument
+	opaqueDocument     documentStamp
+	ordinaryDocument   documentStamp
+	ownMarkLoader      string
+	workerOrdinary     bool
+	workerOwnProtected bool
 	framePage          *target
 	frameDocument      string
 	frameOwner         *frameOwnership
@@ -597,6 +601,12 @@ func (g *guard) decideReasonLocked(t *target, previous bool) (bool, string) {
 	if t.contextMark != nil {
 		return true, "default-context-origin"
 	}
+	if workerTypes[t.typ] && t.workerOwnProtected {
+		return true, "worker-own-origin"
+	}
+	if t.typ != "iframe" && g.verifiedOwnOrdinaryLocked(t) {
+		return false, ""
+	}
 	if (workerTypes[t.typ] || t.typ == "iframe") && previous {
 		return true, "sticky"
 	}
@@ -1001,7 +1011,7 @@ func (g *guard) workerCreatorClassifiedLocked(t *target) bool {
 }
 
 func (g *guard) workerUnresolvedLocked(t *target) bool {
-	if t == nil || t.gone || !workerTypes[t.typ] || t.protected || g.explicit[t.id] > 0 {
+	if t == nil || t.gone || !workerTypes[t.typ] || t.protected || t.workerOrdinary || g.explicit[t.id] > 0 {
 		return false
 	}
 	if g.targetLoadedLocked(t) {
@@ -1070,7 +1080,13 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		nt.revision++
 	}
 	if t.url != info.URL {
-		t.opaqueDocument = opaqueDocument{}
+		if t.opaqueDocument.url != info.URL {
+			t.opaqueDocument = documentStamp{}
+		}
+		if t.ordinaryDocument.url != info.URL {
+			t.ordinaryDocument = documentStamp{}
+		}
+		t.workerOrdinary = false
 		t.frameOwner = nil
 		delete(g.frameProbeAttempts, t.id)
 		delete(g.frameProbed, t.id)
@@ -1101,7 +1117,10 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 	}
 	t.parentFrame = parent
 	t.typ, t.url, t.opener, t.openerFrame, t.ctx = info.Type, info.URL, info.OpenerID, info.OpenerFrameID, info.BrowserContextID
-	g.targetVerdictLocked(t)
+	verdict := g.targetVerdictLocked(t)
+	if workerTypes[t.typ] && verdict.loaded() {
+		t.workerOwnProtected = true
+	}
 	g.bindIframeDocumentLocked(t)
 	return t, send
 }
@@ -1183,6 +1202,12 @@ func (g *guard) observeAll(infos []targetInfo) {
 }
 
 func (g *guard) markLocked(t *target) [][]byte {
+	if workerTypes[t.typ] {
+		t.workerOwnProtected = true
+	}
+	if nt := g.navTargets[t.id]; nt != nil {
+		t.ownMarkLoader = nt.loaderID
+	}
 	var send [][]byte
 	if !t.protected {
 		t.protected = true

@@ -140,7 +140,7 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 	if frame.LoaderID != "" {
 		nt.loaderID = frame.LoaderID
 	}
-	t.recordOpaqueDocument(nt, frame, raw)
+	g.recordConfirmedOriginLocked(t, nt, frame, raw)
 	g.contextMarkBaselineLocked(t, frame.ID, frame.LoaderID)
 	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
 	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {
@@ -155,7 +155,7 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 		return g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)
 	}
 	if !errorPage && protect.Inheriting(frame.URL) {
-		if g.o.Target(frame.URL, t.protected, g.openerState(t)) || g.inheritedParentProtectedLocked(t, frame.ParentID) {
+		if !g.verifiedOwnOrdinaryLocked(t) && (g.o.Target(frame.URL, t.protected, g.openerState(t)) || g.inheritedParentProtectedLocked(t, frame.ParentID)) {
 			check.reason = g.frameParentReasonLocked(t, frame.ParentID)
 			check.settle(true)
 			return g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)
