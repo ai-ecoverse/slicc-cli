@@ -2,6 +2,7 @@ package cdp
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
@@ -152,13 +153,74 @@ func flRefusal(id int64) string {
 	return string(refusal(id, "S", "a protected iframe cannot be excluded from this capture or routed input"))
 }
 
-func flExpectMixed(t *testing.T, id int64, method string, v pageVerdict) {
+func flRequireProjection(t *testing.T, g *guard, id int64, method, child string) {
+	t.Helper()
+	const marker = "fl-child-only"
+	var result any
+	switch method {
+	case "Page.getFrameTree":
+		result = map[string]any{"frameTree": map[string]any{"frame": map[string]any{"id": "PAGE", "url": "https://ordinary.test/", "name": "fl-parent"}, "childFrames": []any{map[string]any{"frame": map[string]any{"id": child, "parentId": "PAGE", "url": "about:blank", "securityOrigin": "null", "name": marker}}}}}
+	case "DOM.getDocument":
+		result = map[string]any{"root": map[string]any{"nodeId": 1, "nodeName": "#document", "documentURL": "https://ordinary.test/", "children": []any{map[string]any{"nodeId": 2, "nodeName": "IFRAME", "frameId": child, "contentDocument": map[string]any{"nodeName": "#document", "documentURL": "about:blank", "nodeValue": marker}}}}}
+	}
+	v := g.fromBrowser(encode(map[string]any{"id": id, "sessionId": "S", "result": result}))
+	msgs := append(v.page, v.forward)
+	for _, raw := range v.send {
+		var call flCall
+		if json.Unmarshal(raw, &call) != nil || call.Method != "Target.getTargetInfo" {
+			continue
+		}
+		settled := g.fromBrowser(encode(map[string]any{"id": call.ID, "sessionId": call.SessionID, "result": map[string]any{"targetInfo": map[string]any{"targetId": "PAGE", "type": "page", "url": "https://ordinary.test/"}}}))
+		msgs = append(msgs, settled.page...)
+		msgs = append(msgs, settled.forward)
+	}
+	n := 0
+	for _, raw := range msgs {
+		var m message
+		if len(raw) == 0 || json.Unmarshal(g.scrub(raw), &m) != nil || m.ID == nil || *m.ID != id || m.SessionID != "S" {
+			continue
+		}
+		n++
+		var out struct {
+			Root struct {
+				ID       int    `json:"nodeId"`
+				URL      string `json:"documentURL"`
+				Children []struct {
+					Frame string          `json:"frameId"`
+					Doc   json.RawMessage `json:"contentDocument"`
+				} `json:"children"`
+			} `json:"root"`
+			Tree struct {
+				Frame struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				} `json:"frame"`
+				Children []any `json:"childFrames"`
+			} `json:"frameTree"`
+		}
+		if messageHasError(&m) || json.Unmarshal(m.Result, &out) != nil || strings.Contains(string(m.Result), marker) {
+			t.Fatalf("%s: wrong projection: %s", method, raw)
+		}
+		if method == "DOM.getDocument" && (out.Root.ID != 1 || out.Root.URL != "https://ordinary.test/" || len(out.Root.Children) != 1 || out.Root.Children[0].Frame != child || len(out.Root.Children[0].Doc) != 0) {
+			t.Fatalf("invalid parent DOM: %s", m.Result)
+		}
+		if method == "Page.getFrameTree" && (out.Tree.Frame.ID != "PAGE" || out.Tree.Frame.Name != "fl-parent" || len(out.Tree.Children) != 0) {
+			t.Fatalf("invalid parent frame tree: %s", m.Result)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%s: expected exactly one successful projected parent response, got %d", method, n)
+	}
+}
+
+func flExpectMixed(t *testing.T, g *guard, child string, id int64, method string, v pageVerdict) {
 	t.Helper()
 	switch method {
 	case "DOM.getDocument", "Page.getFrameTree":
 		if v.forward == nil || v.reply != nil {
 			t.Fatalf("%s must return a filtered parent view: %s", method, v.reply)
 		}
+		flRequireProjection(t, g, id, method, child)
 	case "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree":
 		if v.forward != nil || string(v.reply) != string(refusal(id, "S", "this operation cannot be scoped to the parent document without including a protected iframe")) {
 			t.Fatalf("%s: expected an unscoped-operation refusal, got %s", method, v.reply)
@@ -207,8 +269,8 @@ func flMark(t *testing.T, g *guard, frame string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.applyChildDocMarksLocked("S", &childDocStripState{origins: g.o, session: "S", hitProtected: true, markFrames: []string{frame}})
-	if !g.targets["PAGE"].childDocDOMBlocked {
-		t.Fatal("mark did not block the page")
+	if d := g.targets["PAGE"].childDocuments[frame]; d == nil || !d.marked || g.targets["PAGE"].childDocDOMBlocked {
+		t.Fatal("expected only the named child document to be marked")
 	}
 }
 
@@ -250,11 +312,12 @@ func TestFrameLatchMarkClearsOnTopLevelCommit(t *testing.T) {
 				t.Fatalf("mark did not latch its frame: %q", latch)
 			}
 			for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree", "Page.getFrameTree"} {
-				flExpectMixed(t, int64(70+i), method, flAsk(t, g, int64(70+i), method))
+				flExpectMixed(t, g, "MCHILD", int64(70+i), method, flAsk(t, g, int64(70+i), method))
 			}
 			flCommit(t, g, commit.loader)
 			g.mu.Lock()
-			blocked := g.targets["PAGE"].childDocDOMBlocked
+			doc := g.targets["PAGE"].childDocuments["MCHILD"]
+			blocked := doc != nil && doc.marked
 			g.mu.Unlock()
 			if blocked {
 				t.Fatal("page-level mark must clear on a top-level commit")
@@ -291,7 +354,8 @@ func TestFrameLatchMarkSurvivesShownProbe(t *testing.T) {
 	}
 	g.mu.Lock()
 	document := g.targets["PAGE"].document
-	blocked := g.targets["PAGE"].childDocDOMBlocked
+	doc := g.targets["PAGE"].childDocuments["MCHILD"]
+	blocked := doc != nil && doc.marked
 	g.mu.Unlock()
 	if document != "L2" {
 		t.Fatalf("probe did not record the root document: %q", document)
@@ -330,7 +394,7 @@ func TestFrameLatchOlderSurvivesTopLevelCommit(t *testing.T) {
 					t.Fatal("page must stay protected")
 				}
 				for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Page.getFrameTree", "Input.dispatchMouseEvent"} {
-					flExpectMixed(t, int64(90+i), method, flAsk(t, g, int64(90+i), method))
+					flExpectMixed(t, g, "CHILD", int64(90+i), method, flAsk(t, g, int64(90+i), method))
 				}
 			})
 		}
@@ -359,7 +423,8 @@ func TestFrameLatchMarkSurvivesSameDocumentCommit(t *testing.T) {
 			}
 			flCommit(t, g, "L1")
 			g.mu.Lock()
-			blocked := g.targets["PAGE"].childDocDOMBlocked
+			doc := g.targets["PAGE"].childDocuments["MCHILD"]
+			blocked := doc != nil && doc.marked
 			g.mu.Unlock()
 			if !blocked {
 				t.Fatal("page-level mark must survive a commit of the same document")
@@ -368,7 +433,7 @@ func TestFrameLatchMarkSurvivesSameDocumentCommit(t *testing.T) {
 				t.Fatalf("mark latch must survive a commit of the same document: %q", latch)
 			}
 			for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree", "Page.getFrameTree", "Page.captureScreenshot", "Input.dispatchMouseEvent"} {
-				flExpectMixed(t, int64(100+i), method, flAsk(t, g, int64(100+i), method))
+				flExpectMixed(t, g, "MCHILD", int64(100+i), method, flAsk(t, g, int64(100+i), method))
 			}
 		})
 	}
@@ -435,7 +500,8 @@ func flMarkKeepsOlder(t *testing.T, kind, path string) {
 			flRunProbe(t, g, c, "L2")
 		}
 		g.mu.Lock()
-		blocked := g.targets["PAGE"].childDocDOMBlocked
+		doc := g.targets["PAGE"].childDocuments["CHILD"]
+		blocked := doc != nil && doc.marked
 		g.mu.Unlock()
 		if blocked != (path == "probe") {
 			t.Fatalf("page-level mark after %s: blocked=%t", path, blocked)
@@ -514,7 +580,7 @@ func TestFrameLatchMarkLeavesOlderValue(t *testing.T) {
 func TestFrameLatchShownProbeRefusesChild(t *testing.T) {
 	for _, kind := range flKinds {
 		for _, document := range []string{"", "L1"} {
-			flProbeRefuses(t, kind+"/document="+document, document, func(t *testing.T, g *guard) { flOlderLatch(t, g, kind) })
+			flProbeRefuses(t, kind+"/document="+document, document, "CHILD", func(t *testing.T, g *guard) { flOlderLatch(t, g, kind) })
 		}
 	}
 	if !t.Failed() {
@@ -524,7 +590,7 @@ func TestFrameLatchShownProbeRefusesChild(t *testing.T) {
 
 func TestFrameLatchMarkShownProbeRefuses(t *testing.T) {
 	for _, document := range []string{"", "L1"} {
-		flProbeRefuses(t, "document="+document, document, func(t *testing.T, g *guard) {
+		flProbeRefuses(t, "document="+document, document, "MCHILD", func(t *testing.T, g *guard) {
 			flMarkable(t, g, 9, "MCHILD")
 			flMark(t, g, "MCHILD")
 		})
@@ -534,12 +600,12 @@ func TestFrameLatchMarkShownProbeRefuses(t *testing.T) {
 	}
 }
 
-func flProbeRefuses(t *testing.T, name, document string, setup func(*testing.T, *guard)) {
+func flProbeRefuses(t *testing.T, name, document, child string, setup func(*testing.T, *guard)) {
 	t.Run(name, func(t *testing.T) {
 		g := flGuard(t, document)
 		setup(t, g)
 		pre := flCommand(40, "DOM.getDocument", nil)
-		flExpectMixed(t, pre.id, pre.method, g.fromCommand(pre, pre.id, true))
+		flExpectMixed(t, g, child, pre.id, pre.method, g.fromCommand(pre, pre.id, true))
 		shown := []*command{
 			flCommand(41, "Page.captureScreenshot", nil),
 			flCommand(42, "Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}),
@@ -560,7 +626,7 @@ func flProbeRefuses(t *testing.T, name, document string, setup func(*testing.T, 
 			if v.extension != nil {
 				v, _ = flRunProbe(t, g, c, "L2")
 			}
-			flExpectMixed(t, c.id, method, v)
+			flExpectMixed(t, g, child, c.id, method, v)
 		}
 	})
 }

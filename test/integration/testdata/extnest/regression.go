@@ -291,17 +291,22 @@ var frameContentReads = []struct {
 	{"Page.startScreencast", nil},
 }
 
-func frameContentRefused(t *testing.T, g *guard, why string) {
-	frameContentBoundary(t, g, why, true)
+func frameContentRefused(t *testing.T, g *guard, why, frame, kind string) {
+	frameContentBoundary(t, g, why, frame, kind)
 }
 
-func frameContentBoundary(t *testing.T, g *guard, why string, parentReadable bool) {
+func frameContentBoundary(t *testing.T, g *guard, why, frame, kind string) {
 	t.Helper()
 	for _, r := range frameContentReads {
 		v := nestCommand(g, "S", r.method, r.params)
-		if parentReadable && (r.method == "Page.getFrameTree" || r.method == "DOM.getDocument") {
+		if frame != "" && (r.method == "Page.getFrameTree" || r.method == "DOM.getDocument") {
 			if v.forward == nil || v.reply != nil {
-				t.Errorf("%s: parent projection refused on %s: %s", why, r.method, v.reply)
+				t.Fatalf("%s: parent projection refused on %s: %s", why, r.method, v.reply)
+			}
+			if r.method == "DOM.getDocument" {
+				nestRequireDocument(t, g, nestCalls, frame, kind, false)
+			} else {
+				nestRequireTree(t, g, nestCalls, frame, kind)
 			}
 			continue
 		}
@@ -351,7 +356,7 @@ func TestExtensionSevenInheritedChildLatchesThroughDefaultBesideExtensionWorld(t
 					if !latchedOn(g, "PAGE") {
 						t.Fatalf("the default context of seven's unclassified %s child did not lock the page", kind)
 					}
-					frameContentRefused(t, g, "seven's "+kind+" child with an extension world")
+					frameContentRefused(t, g, "seven's "+kind+" child with an extension world", frame, kind)
 				})
 			}
 		}
@@ -374,7 +379,7 @@ func TestExtensionSevenInheritedChildInMiddleIframeLatchesThroughDefault(t *test
 			if !latchedOn(g, "MID") || !latchedOn(g, "PAGE") {
 				t.Fatalf("seven's %s child inside the middle iframe did not lock it and the page: mid=%v page=%v", kind, latchedOn(g, "MID"), latchedOn(g, "PAGE"))
 			}
-			frameContentRefused(t, g, "seven's "+kind+" child in the middle iframe")
+			frameContentRefused(t, g, "seven's "+kind+" child in the middle iframe", frame, kind)
 		})
 	}
 }
@@ -397,7 +402,7 @@ func TestExtensionWorldInClassifiedProtectedFrameLatches(t *testing.T) {
 				if !latchedOn(g, "PAGE") {
 					t.Fatalf("a non-default world of %s in a frame classified protected did not lock the page", origin)
 				}
-				frameContentRefused(t, g, "non-default world in a classified protected frame")
+				frameContentRefused(t, g, "non-default world in a classified protected frame", "SEVEN", "blank")
 			})
 		}
 	}
@@ -407,12 +412,12 @@ func TestExtensionGuardRuntimeEnablePendingStaysRefused(t *testing.T) {
 	g := newGuard(protect.MustNew([]string{sevenOrigin}), t.Logf)
 	nt := guardedNestPage(t, g, false)
 	nestContext(g, "N", 80, "chrome-extension://ankmbodmgimjemnojmeddfcdlbocolob", "CHILD", "slicc harness content script", "pending-ext", false)
-	frameContentBoundary(t, g, "the guard's own Runtime.enable on the page has not answered", false)
+	frameContentBoundary(t, g, "the guard's own Runtime.enable on the page has not answered", "", "")
 	g.mu.Lock()
 	nt.settle(false)
 	g.mu.Unlock()
 	nestContext(g, "N", 81, sevenOrigin, "CHILD", "", "pending-def", true)
-	frameContentRefused(t, g, "the default context arrived with seven's origin")
+	frameContentRefused(t, g, "the default context arrived with seven's origin", "CHILD", "blank")
 }
 
 func TestExtensionHiddenWorldLatchesWhenFrameLaterProtected(t *testing.T) {
@@ -435,7 +440,7 @@ func TestExtensionHiddenWorldLatchesWhenFrameLaterProtected(t *testing.T) {
 	if !latchedOn(g, "PAGE") {
 		t.Fatal("a page containing a known protected host frame was not locked")
 	}
-	frameContentRefused(t, g, "a page containing the protected host frame")
+	frameContentRefused(t, g, "a page containing the protected host frame", "HOST", "blank")
 }
 
 func TestExtensionSevenOriginIsolatedWorldLatchesUnclassifiedFrame(t *testing.T) {
@@ -518,18 +523,18 @@ func TestExtensionGuardSessionSevenDefaultRefusesBlankHost(t *testing.T) {
 			if !latchedOn(g, "PAGE") {
 				t.Fatal("seven's about:blank child did not lock the page")
 			}
-			frameContentRefused(t, g, "seven's about:blank child seen on the guard session")
+			frameContentRefused(t, g, "seven's about:blank child seen on the guard session", "HOST", "blank")
 		})
 	}
 }
 
 const delayedChildText = "seven-child-secret-7f3a"
 
-func delayedChildDocument(id int64, frame string) []byte {
+func delayedChildDocument(id int64, frame, kind string) []byte {
 	return encode(map[string]any{"id": id, "sessionId": "S", "result": map[string]any{"root": map[string]any{
 		"nodeId": 1, "backendNodeId": 1, "nodeType": 9, "nodeName": "#document", "documentURL": "http://localhost:7002/nest", "frameId": "PAGE",
 		"children": []any{map[string]any{"nodeId": 2, "backendNodeId": 2, "nodeType": 1, "nodeName": "IFRAME", "frameId": frame,
-			"contentDocument": map[string]any{"nodeId": 3, "backendNodeId": 3, "nodeType": 9, "nodeName": "#document", "documentURL": "about:blank", "frameId": frame,
+			"contentDocument": map[string]any{"nodeId": 3, "backendNodeId": 3, "nodeType": 9, "nodeName": "#document", "documentURL": "about:" + kind, "frameId": frame,
 				"children": []any{map[string]any{"nodeId": 4, "backendNodeId": 4, "nodeType": 3, "nodeName": "#text", "nodeValue": delayedChildText}}}}},
 	}}})
 }
@@ -546,8 +551,59 @@ func clientSees(v browserVerdict, text string) bool {
 	return false
 }
 
-func nestClientSeesDocument(g *guard, id int64, frame, text string) bool {
-	return clientSees(nestSettle(g, g.fromBrowser(delayedChildDocument(id, frame)), nestOrdinaryURL), text)
+func nestRequireTree(t *testing.T, g *guard, id int64, frame, kind string) {
+	t.Helper()
+	tree := map[string]any{"frame": map[string]any{"id": "PAGE", "url": nestOrdinaryURL, "name": "ordinary-parent"}, "childFrames": []any{map[string]any{"frame": map[string]any{"id": frame, "parentId": "PAGE", "url": "about:" + kind, "securityOrigin": "null", "name": delayedChildText}}}}
+	v := g.fromBrowser(encode(map[string]any{"id": id, "sessionId": "S", "result": map[string]any{"frameTree": tree}}))
+	var reply message
+	if v.forward == nil || json.Unmarshal(g.scrub(v.forward), &reply) != nil || messageHasError(&reply) || reply.ID == nil || *reply.ID != id || reply.SessionID != "S" {
+		t.Fatalf("missing successful parent frame tree for %s", frame)
+	}
+	var res struct {
+		Tree struct {
+			Frame struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"frame"`
+			Children []any `json:"childFrames"`
+		} `json:"frameTree"`
+	}
+	if json.Unmarshal(reply.Result, &res) != nil || res.Tree.Frame.ID != "PAGE" || res.Tree.Frame.Name != "ordinary-parent" || len(res.Tree.Children) != 0 {
+		t.Fatalf("wrong parent frame tree: %s", reply.Result)
+	}
+}
+
+func nestRequireDocument(t *testing.T, g *guard, id int64, frame, kind string, childVisible bool) {
+	t.Helper()
+	v := nestSettle(g, g.fromBrowser(delayedChildDocument(id, frame, kind)), nestOrdinaryURL)
+	count := 0
+	for _, raw := range append(v.page, v.forward) {
+		var reply message
+		if json.Unmarshal(raw, &reply) != nil || reply.ID == nil || *reply.ID != id || reply.SessionID != "S" {
+			continue
+		}
+		count++
+		var res struct {
+			Root struct {
+				ID       int    `json:"nodeId"`
+				URL      string `json:"documentURL"`
+				Children []struct {
+					Frame string          `json:"frameId"`
+					Doc   json.RawMessage `json:"contentDocument"`
+				} `json:"children"`
+			} `json:"root"`
+		}
+		if messageHasError(&reply) || json.Unmarshal(reply.Result, &res) != nil || res.Root.ID != 1 || res.Root.URL != nestOrdinaryURL || len(res.Root.Children) != 1 || res.Root.Children[0].Frame != frame {
+			t.Fatalf("missing successful parent DOM reply: %s", raw)
+		}
+		doc := res.Root.Children[0].Doc
+		if (len(doc) != 0) != childVisible || strings.Contains(string(raw), delayedChildText) != childVisible {
+			t.Fatalf("wrong child projection for %s: %s", kind, raw)
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected exactly one matching parent DOM reply, got %d", count)
+	}
 }
 
 func TestExtensionDelayedDefaultProtectedChildCommandsRefused(t *testing.T) {
@@ -562,13 +618,10 @@ func TestExtensionDelayedDefaultProtectedChildCommandsRefused(t *testing.T) {
 					t.Fatal("a non-default world in a frame with no known parent, origin or default context did not lock the page")
 				}
 				doc := nestCommand(g, "S", "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
-				if doc.forward != nil {
-					if nestClientSeesDocument(g, nestCalls, frame, delayedChildText) {
-						t.Errorf("DOM.getDocument pierce showed the child's text before its default context arrived")
-					}
-				} else if doc.reply == nil || !strings.Contains(string(doc.reply), "refused") {
-					t.Errorf("DOM.getDocument pierce must be refused before the child's default context arrives: reply=%s", doc.reply)
+				if doc.forward == nil {
+					t.Fatalf("parent DOM was not forwarded: %s", doc.reply)
 				}
+				nestRequireDocument(t, g, nestCalls, frame, kind, false)
 				for _, method := range []string{"Page.captureScreenshot", "Page.startScreencast", "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree"} {
 					v := nestCommand(g, "S", method, nil)
 					if v.forward != nil || v.reply == nil || !strings.Contains(string(v.reply), "refused") {
@@ -579,7 +632,7 @@ func TestExtensionDelayedDefaultProtectedChildCommandsRefused(t *testing.T) {
 				if !latchedOn(g, "PAGE") {
 					t.Fatal("the delayed default context with seven's origin did not lock the page")
 				}
-				frameContentRefused(t, g, "after the delayed default context arrived")
+				frameContentRefused(t, g, "after the delayed default context arrived", frame, kind)
 			})
 		}
 	}
@@ -717,9 +770,7 @@ func TestExtensionSoftLatchOrdinaryDefaultRebuildsDOM(t *testing.T) {
 				if doc.reply != nil || doc.forward == nil {
 					t.Fatalf("DOM.getDocument after ordinary release: forward=%v reply=%s", doc.forward != nil, doc.reply)
 				}
-				if !nestClientSeesDocument(g, nestCalls, frame, delayedChildText) {
-					t.Fatal("DOM.getDocument pierce after ordinary release did not show the child's text")
-				}
+				nestRequireDocument(t, g, nestCalls, frame, kind, true)
 			})
 		}
 	}
@@ -743,9 +794,10 @@ func TestExtensionSoftLatchProtectedDefaultSkipsRebuild(t *testing.T) {
 					t.Fatal("a protected default emitted a DOM/AX rebuild event")
 				}
 				doc := nestCommand(g, "S", "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
-				if doc.forward == nil || nestClientSeesDocument(g, nestCalls, frame, delayedChildText) {
-					t.Fatal("parent DOM must remain available without the protected child document")
+				if doc.forward == nil {
+					t.Fatal("parent DOM did not forward")
 				}
+				nestRequireDocument(t, g, nestCalls, frame, kind, false)
 			})
 		}
 	}

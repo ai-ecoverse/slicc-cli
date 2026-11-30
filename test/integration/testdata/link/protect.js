@@ -161,12 +161,13 @@ export function protectTest(getLink, describe) {
         const events = c.events.slice(start).filter((e) => JSON.stringify(e).includes(to)).map((e) => e.method);
         return { targetId, events, tree: tree.ok ? JSON.stringify(tree.result).includes(to) : null };
       }),
-    unconfirmedPage: (browser, method, params, url) =>
+    unconfirmedPage: (browser, method, params, url, protectedOrigin) =>
       run(browser, async (c) => {
         const { targetId } = await c.send('Target.createTarget', { url });
         const attached = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'UNCONFIRMED');
         await c.send('Browser.getBrowserCommandLine');
         const { params: { sessionId } } = await attached;
+        if (protectedOrigin) await c.send('Browser.getHistogram', { name: 'observe-current-origin' });
         const [command, attach] = await Promise.all([
           outcome(c.send(method, params, sessionId)),
           outcome(c.send('Target.attachToTarget', { targetId, flatten: true })),

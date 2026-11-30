@@ -81,7 +81,7 @@ func withoutFrameTree(script fakeScript) fakeScript {
 	}
 }
 
-func TestCDPBlankPageRequiresFrameEvidence(t *testing.T) {
+func TestCDPBlankPageControlAndProtectedEvidence(t *testing.T) {
 	browser := launchBrowser(t)
 	for _, tc := range []struct {
 		name, method string
@@ -104,6 +104,7 @@ func TestCDPBlankPageRequiresFrameEvidence(t *testing.T) {
 		{"call-bookkeeping", "Page.navigateToHistoryEntry", map[string]any{"entryId": 8}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			protected := tc.name != "guard-timing"
 			env, fake := setupFakeProtectEnvOn(t, browser, nil, func(seven, _ string) fakeScript {
 				base := guardWaitScript("{}")
 				switch tc.name {
@@ -113,6 +114,11 @@ func TestCDPBlankPageRequiresFrameEvidence(t *testing.T) {
 					base = outlivedScript(seven)
 				}
 				return withoutFrameTree(func(method string, params json.RawMessage) (string, []string) {
+					if method == "Browser.getHistogram" && protected && strings.Contains(string(params), "observe-current-origin") {
+						event := fmt.Sprintf(`{"method":"Page.documentOpened","sessionId":"UNCONFIRMED","params":{"frame":{"id":"T1","loaderId":"L1","url":"about:blank","securityOrigin":%q}}}`, seven)
+						ahead, _ := json.Marshal([]string{event})
+						return "#ahead:" + string(ahead) + "|{}", nil
+					}
 					if method == "Browser.getBrowserCommandLine" {
 						return "{}", []string{`{"method":"Target.attachedToTarget","params":{"sessionId":"UNCONFIRMED","targetInfo":{"targetId":"T1","type":"page","url":"about:blank"},"waitingForDebugger":false}}`}
 					}
@@ -121,28 +127,44 @@ func TestCDPBlankPageRequiresFrameEvidence(t *testing.T) {
 			})
 			var result struct {
 				Command cdpOutcome
-				Attach  cdpOutcome
+				Attach  struct {
+					cdpOutcome
+					Result struct {
+						SessionID string `json:"sessionId"`
+					} `json:"result"`
+				}
 			}
 			params := tc.params
 			if params == nil {
 				params = map[string]any{}
 			}
-			env.evalJSON(t, "linkTest.protect.unconfirmedPage("+jsArgs("chrome-2", tc.method, params, "about:blank")+")", &result)
-			for _, answer := range []cdpOutcome{result.Command, result.Attach} {
-				const want = "slicc: refused: slicc can't keep seven's origin out of this target: its origin isn't confirmed yet"
-				if !answer.refused() || answer.Error.Message != want {
-					t.Fatalf("%s: got %+v, want %q", tc.method, answer, want)
+			env.evalJSON(t, "linkTest.protect.unconfirmedPage("+jsArgs("chrome-2", tc.method, params, "about:blank", protected)+")", &result)
+			for _, answer := range []cdpOutcome{result.Command, result.Attach.cdpOutcome} {
+				if protected && (!answer.refused() || answer.Error.Message != refusedText) {
+					t.Fatalf("%s: expected refusal for the reported protected origin, got %+v", tc.method, answer)
+				}
+				if !protected && !answer.OK {
+					t.Fatalf("unclassified Page.enable and explicit attach must succeed: %+v", answer)
 				}
 			}
-			reads, attaches := 0, 0
+			if !protected && result.Attach.Result.SessionID == "" {
+				t.Fatal("ordinary attach returned no session")
+			}
+			reads, attaches, controls, observations := 0, 0, 0, 0
 			for _, raw := range fake.received() {
 				var m struct {
 					Method  string `json:"method"`
 					Session string `json:"sessionId"`
 				}
 				_ = json.Unmarshal([]byte(raw), &m)
+				if m.Method == "Browser.getHistogram" && strings.Contains(raw, "observe-current-origin") {
+					observations++
+				}
 				if m.Session == "UNCONFIRMED" {
-					t.Fatalf("command on unconfirmed session reached Chrome: %s", m.Method)
+					if protected || m.Method != "Page.enable" {
+						t.Fatalf("unexpected command on session: %s", m.Method)
+					}
+					controls++
 				}
 				if m.Method == "Page.getFrameTree" && m.Session == "S1" {
 					reads++
@@ -151,8 +173,8 @@ func TestCDPBlankPageRequiresFrameEvidence(t *testing.T) {
 					attaches++
 				}
 			}
-			if reads == 0 || attaches != 0 {
-				t.Fatalf("commands at Chrome: %d setup frame reads, %d browser attaches", reads, attaches)
+			if protected && (attaches != 0 || observations != 1) || !protected && (reads == 0 || attaches != 1 || controls != 1 || observations != 0) {
+				t.Fatalf("protected=%t: %d setup reads, %d explicit attaches, %d controls, %d observations", protected, reads, attaches, controls, observations)
 			}
 		})
 	}
