@@ -82,6 +82,7 @@ type target struct {
 	gone               bool
 	document           string
 	documentRevision   uint64
+	opaqueDocument     opaqueDocument
 	framePage          *target
 	frameDocument      string
 	frameOwner         *frameOwnership
@@ -126,6 +127,9 @@ func (g *guard) infoVerdictLocked(info targetInfo) urlVerdict {
 }
 
 type session struct {
+	domGen          uint64
+	parentDOM       *parentDOMView
+	parentCalls     map[int64]parentDOMCall
 	id              string
 	target          string
 	parent          string
@@ -1066,6 +1070,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		nt.revision++
 	}
 	if t.url != info.URL {
+		t.opaqueDocument = opaqueDocument{}
 		t.frameOwner = nil
 		delete(g.frameProbeAttempts, t.id)
 		delete(g.frameProbed, t.id)

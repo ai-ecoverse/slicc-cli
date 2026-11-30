@@ -1,13 +1,17 @@
 package cdp
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
+const refusedFrameComposite = "a protected iframe cannot be excluded from this capture or routed input"
+
 var framePaintMethods = map[string]bool{
 	"Page.captureScreenshot":          true,
+	"Page.printToPDF":                 true,
 	"Page.startScreencast":            true,
 	"HeadlessExperimental.beginFrame": true,
 	"Cast.startTabMirroring":          true,
@@ -249,7 +253,10 @@ func (g *guard) answerPaintGateLocked(k callKey, m *message, method, target stri
 	}
 	if paint && g.framesProtectedLocked(target) {
 		g.logf("cdp: dropped a rendering that finished after a protected frame appeared")
-		v.forward = refusal(*m.ID, m.SessionID, refusedTarget)
+		v.forward = refusal(*m.ID, m.SessionID, refusedFrameComposite)
+		if stream {
+			v.send = append(v.send, g.dropProtectedPrintLocked(m)...)
+		}
 		g.dropDocIdentityCallLocked(k)
 		return v, true
 	}
@@ -282,12 +289,26 @@ func (g *guard) answerPaintGateLocked(k callKey, m *message, method, target stri
 	return v, false
 }
 
+func (g *guard) dropProtectedPrintLocked(m *message) [][]byte {
+	var res struct {
+		Stream string `json:"stream"`
+	}
+	if json.Unmarshal(m.Result, &res) != nil || res.Stream == "" {
+		return nil
+	}
+	delete(g.streams, res.Stream)
+	return g.closeStreamLocked(bodyCall{stream: true}, m)
+}
+
 func (g *guard) answerIdentityOrExtensionLocked(k callKey, m *message, method, target string, v browserVerdict) browserVerdict {
 	if v.forward == nil {
 		g.dropDocIdentityCallLocked(k)
 		return v
 	}
 	if send, page, held := g.holdDocIdentityReplyLocked(k, m, v.forward); held {
+		if h := g.docIdentityHolds[k]; h != nil {
+			h.method = method
+		}
 		if method != "" && protect.ExtensionShownMethod(method) && g.extensionFramesPresentLocked(target) {
 			if h := g.docIdentityHolds[k]; h != nil {
 				h.method = method

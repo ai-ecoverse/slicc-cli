@@ -156,11 +156,21 @@ func (g *guard) armFailedLoadProofLocked(t *target) [][]byte {
 	if g.relaySession == "" {
 		return nil
 	}
+	var send [][]byte
 	if nt := g.navTargets[t.id]; nt != nil {
 		g.beginConfirmLocked(nt)
-		return g.confirmTargetLocked(nt)
+		send = g.confirmTargetLocked(nt)
+	} else {
+		send = g.touchLocked(t.id, t.typ)
 	}
-	return g.touchLocked(t.id, t.typ)
+	if nt := g.navTargets[t.id]; nt != nil {
+		for _, h := range g.held {
+			if h.target == t.id && h.failedCheck == nil {
+				h.failedCheck, h.failedRevision = nt.confirm, nt.revision
+			}
+		}
+	}
+	return send
 }
 
 func (g *guard) holdFailedLoadAttachLocked(m *message, pSession string, waiting bool, info targetInfo, send [][]byte) (browserVerdict, bool) {
@@ -262,6 +272,36 @@ func (g *guard) deliverOrdinaryFailedLoadLocked(id string) [][]byte {
 		}
 	}
 	return g.finishFailedLoadHeldLocked(t.id, false)
+}
+
+func (g *guard) pendingObservationReasonLocked(c *command) string {
+	t := g.sessionTargetLocked(c.session)
+	if t == nil {
+		return ""
+	}
+	nt := g.navTargets[t.id]
+	if nt == nil || !nt.awaitingFrame && (nt.confirm == nil || !nt.confirm.observeLate) {
+		return ""
+	}
+	switch c.method {
+	case "Page.enable", "Page.disable", "Page.close", "Page.navigate", "Target.detachFromTarget":
+		return ""
+	default:
+		return "the current frame has not reported its origin for this operation"
+	}
+}
+
+func (g *guard) expireFailedLoadLocked(h *heldSession) (page, send [][]byte) {
+	if check := h.failedCheck; check != nil && !check.done {
+		check.observeLate = true
+		check.settle(false)
+	}
+	g.setErrorProofLocked(h.target, errorProofOrdinary)
+	if obj, _ := h.params["targetInfo"].(map[string]any); obj != nil {
+		obj["title"] = g.errorTitles[h.target]
+	}
+	part := g.deliverHeldLocked(h)
+	return part.page, part.send
 }
 
 func (g *guard) blankHeldFailedLoadTitleLocked(targetID string) {
