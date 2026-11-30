@@ -207,7 +207,7 @@ func (g *guard) storageEventDropped(m *message) bool {
 		return false
 	}
 	p, ok := decodeObject(m.Params)
-	return ok && g.eventProtected(p, 0)
+	return ok && (g.eventProtected(p, 0) || tooDeep(p, 0))
 }
 
 func (g *guard) ownsClientAnswerLocked(k callKey) bool {
@@ -382,6 +382,10 @@ func (g *guard) applyResultKindLocked(kind callKind, attached, session string, r
 		return send, hide
 	case kindCookies:
 		res["cookies"] = g.filterCookies(res["cookies"])
+	case kindTrustTokens:
+		res["tokens"] = g.filterTrustTokens(res["tokens"])
+	case kindAffectedURLs:
+		res["matchedUrls"] = filterStrings(res["matchedUrls"], g.o.Loaded)
 	case kindStreams:
 		g.recordStreamsLocked(res)
 	case kindBrowserSession:

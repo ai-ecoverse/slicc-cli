@@ -73,8 +73,88 @@ func (g *guard) socketCreatedEvent(m *message, data []byte) browserVerdict {
 func (g *guard) markedDropEvent(m *message, data []byte) browserVerdict {
 	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
 		id, _ := p["requestId"].(string)
-		return !g.requestMarkedLocked(m.SessionID, id), false, nil
+		if g.requestMarkedLocked(m.SessionID, id) {
+			return false, false, nil
+		}
+		changed := false
+		if req, _ := p["request"].(map[string]any); req != nil && setCookieAmbiguous(req["headers"]) {
+			changed = stripHeaders(req["headers"], requestCookies...)
+		}
+		if r, _ := p["response"].(map[string]any); r != nil && setCookieAmbiguous(r["headers"]) {
+			changed = stripCookieResponse(r) || changed
+		}
+		return true, changed, nil
 	})
+}
+
+var (
+	requestCookies  = []string{"cookie"}
+	responseCookies = []string{"set-cookie", "set-cookie2"}
+)
+
+func stripCookieResponse(r map[string]any) bool {
+	if r == nil {
+		return false
+	}
+	changed := stripHeaders(r["headers"], responseCookies...)
+	changed = stripHeaders(r["requestHeaders"], requestCookies...) || changed
+	changed = stripHeaderLines(r, "headersText", responseCookies...) || changed
+	return stripHeaderLines(r, "requestHeadersText", requestCookies...) || changed
+}
+
+func setCookieValueAmbiguous(value string) bool {
+	for _, line := range strings.Split(value, "\n") {
+		if cookieLineAmbiguous(line) {
+			return true
+		}
+	}
+	return false
+}
+
+func setCookieAmbiguous(headers any) bool {
+	switch h := headers.(type) {
+	case map[string]any:
+		for k, v := range h {
+			s, _ := v.(string)
+			for _, n := range responseCookies {
+				if strings.EqualFold(k, n) && setCookieValueAmbiguous(s) {
+					return true
+				}
+			}
+		}
+	case []any:
+		for _, item := range h {
+			e, _ := item.(map[string]any)
+			n, _ := e["name"].(string)
+			s, _ := e["value"].(string)
+			for _, want := range responseCookies {
+				if strings.EqualFold(n, want) && setCookieValueAmbiguous(s) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func setCookieLinesAmbiguous(p map[string]any, field string) bool {
+	text, _ := p[field].(string)
+	for _, line := range strings.Split(text, "\r\n") {
+		name, v, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		for _, n := range responseCookies {
+			if strings.EqualFold(strings.TrimSpace(name), n) && setCookieValueAmbiguous(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func responseAmbiguous(r map[string]any) bool {
+	return r != nil && (setCookieAmbiguous(r["headers"]) || setCookieLinesAmbiguous(r, "headersText"))
 }
 
 var requestCredentials = []string{"cookie", "authorization", "proxy-authorization"}
@@ -166,7 +246,11 @@ func (g *guard) requestEvent(m *message, data []byte) browserVerdict {
 			g.markRequestLocked(m.SessionID, id)
 		}
 		if !g.requestMarkedLocked(m.SessionID, id) {
-			return true, world, nil
+			if !responseAmbiguous(redirect) {
+				return true, world, nil
+			}
+			changed := stripHeaders(req["headers"], requestCookies...) || world
+			return true, stripCookieResponse(redirect) || changed, nil
 		}
 		changed := stripHeaders(req["headers"], requestCredentials...) || world
 		return true, stripResponse(redirect) || changed, nil
@@ -175,15 +259,18 @@ func (g *guard) requestEvent(m *message, data []byte) browserVerdict {
 
 func (g *guard) requestExtra(p map[string]any, marked bool) bool {
 	d := g.dropAssociated(p, "associatedCookies")
-	changed := d.seven
-	if d.sentSeven || marked {
+	changed := d.seven || d.ambiguous
+	switch {
+	case d.sentSeven || marked:
 		changed = stripHeaders(p["headers"], requestCredentials...) || changed
+	case d.ambiguous:
+		changed = stripHeaders(p["headers"], requestCookies...) || changed
 	}
 	return changed
 }
 
 type associatedDrop struct {
-	seven, sentSeven bool
+	seven, sentSeven, ambiguous bool
 }
 
 func associatedSent(e map[string]any) bool {
@@ -199,8 +286,9 @@ func associatedSent(e map[string]any) bool {
 	return len(reasons) == 0
 }
 
-func (g *guard) filterAssociated(p map[string]any, field string) bool {
-	return g.dropAssociated(p, field).seven
+func (g *guard) filterAssociated(p map[string]any, field string) (bool, bool) {
+	d := g.dropAssociated(p, field)
+	return d.seven, d.ambiguous
 }
 
 func (g *guard) dropAssociated(p map[string]any, field string) associatedDrop {
@@ -213,11 +301,16 @@ func (g *guard) dropAssociated(p map[string]any, field string) associatedDrop {
 	for _, item := range list {
 		e, _ := item.(map[string]any)
 		c, _ := e["cookie"].(map[string]any)
-		line, isString := e["cookieLine"].(string)
+		raw, hasLine := e["cookieLine"]
+		line, isString := raw.(string)
 		sent := associatedSent(e)
 		if g.sevenCookie(c) || isString && g.sevenCookieLine(line) {
 			d.seven = true
 			d.sentSeven = d.sentSeven || sent
+			continue
+		}
+		if hasLine && (!isString || cookieLineAmbiguous(line)) {
+			d.ambiguous = true
 			continue
 		}
 		kept = append(kept, item)
@@ -235,6 +328,9 @@ func (g *guard) responseEvent(m *message, data []byte) browserVerdict {
 			g.markRequestLocked(m.SessionID, id)
 		}
 		if !g.requestMarkedLocked(m.SessionID, id) {
+			if responseAmbiguous(r) {
+				return true, stripCookieResponse(r), nil
+			}
 			return true, false, nil
 		}
 		return true, stripResponse(r), nil
@@ -242,10 +338,10 @@ func (g *guard) responseEvent(m *message, data []byte) browserVerdict {
 }
 
 func (g *guard) responseExtra(p map[string]any, marked bool) bool {
-	s1 := g.filterAssociated(p, "blockedCookies")
-	s2 := g.filterAssociated(p, "exemptedCookies")
-	changed := s1 || s2
-	if !marked {
+	s1, a1 := g.filterAssociated(p, "blockedCookies")
+	s2, a2 := g.filterAssociated(p, "exemptedCookies")
+	changed := s1 || a1 || s2 || a2
+	if !marked && !responseAmbiguous(p) {
 		return changed
 	}
 	changed = stripHeaders(p["headers"], "set-cookie", "set-cookie2") || changed
@@ -284,13 +380,19 @@ func (g *guard) pausedEvent(m *message, data []byte) browserVerdict {
 			g.markRequestLocked(m.SessionID, other)
 			return false, false, g.settlePausedLocked(m, p, id)
 		}
-		g.handOutLocked(requestKey{m.SessionID, id}, u)
+		g.handOutLocked(requestKey{m.SessionID, id})
 		if g.requestMarkedLocked(m.SessionID, other) || g.namesProtectedLocked(p["responseHeaders"]) {
 			g.markRequestLocked(m.SessionID, id)
 			g.markRequestLocked(m.SessionID, other)
 		}
 		if !g.requestMarkedLocked(m.SessionID, id) {
-			return true, false, nil
+			if !setCookieAmbiguous(p["responseHeaders"]) {
+				return true, false, nil
+			}
+			changed := stripHeaderList(p, "responseHeaders", responseCookies...)
+			changed = stripHeaders(p["responseHeaders"], responseCookies...) || changed
+			changed = stripHeaders(req["headers"], requestCookies...) || changed
+			return true, changed, nil
 		}
 		changed := stripHeaderList(p, "responseHeaders", "set-cookie", "set-cookie2")
 		changed = stripHeaders(p["responseHeaders"], "set-cookie", "set-cookie2") || changed
@@ -373,16 +475,14 @@ type handedPause struct {
 
 func (g *guard) dropHandedLocked(k requestKey) {
 	delete(g.handed, k)
-	delete(g.pauseURLs, k)
 }
 
-func (g *guard) handOutLocked(k requestKey, url string) {
+func (g *guard) handOutLocked(k requestKey) {
 	if k.request == "" {
 		return
 	}
 	g.pauses++
 	g.handed[k] = g.pauses
-	g.pauseURLs[k] = url
 	g.handedOrder = append(g.handedOrder, handedPause{k, g.pauses})
 	for len(g.handedOrder) > maxSettled {
 		if old := g.handedOrder[0]; g.handed[old.req] == old.pause {
