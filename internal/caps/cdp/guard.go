@@ -86,7 +86,7 @@ type target struct {
 	ordinaryDocument   documentStamp
 	ownMarked          bool
 	ownMarkedContext   *contextMark
-	workerOrdinary     bool
+	workerWitness      *workerWitness
 	workerOwnProtected bool
 	framePage          *target
 	frameDocument      string
@@ -94,6 +94,12 @@ type target struct {
 	verdict            urlVerdict
 	contextMark        *contextMark
 	childDocDOMBlocked bool
+	childEvidenceFull  bool
+	childDocuments     map[string]*childDocument
+	childGeneration    uint64
+	childRootEpoch     uint64
+	removedOwner       *target
+	removedEpoch       uint64
 }
 
 type urlVerdict struct {
@@ -134,7 +140,7 @@ func (g *guard) infoVerdictLocked(info targetInfo) urlVerdict {
 type session struct {
 	domGen          uint64
 	parentDOM       *parentDOMView
-	parentCalls     map[int64]parentDOMCall
+	parentCalls     map[int64]parentDOMRequest
 	id              string
 	target          string
 	parent          string
@@ -299,6 +305,7 @@ type guard struct {
 	pendingPage           [][]byte
 	answeredHeld          [][]byte
 	paintMethods          map[callKey]string
+	mixedPaint            map[callKey]bool
 	extensionShownCleared bool
 	extensionProbeWorlds  map[string]bool
 	extensionProbeCache   map[extensionWorldKey]*extensionProbeWorld
@@ -1012,7 +1019,7 @@ func (g *guard) workerCreatorClassifiedLocked(t *target) bool {
 }
 
 func (g *guard) workerUnresolvedLocked(t *target) bool {
-	if t == nil || t.gone || !workerTypes[t.typ] || t.protected || t.workerOrdinary || g.explicit[t.id] > 0 {
+	if t == nil || t.gone || !workerTypes[t.typ] || t.protected || g.currentWorkerWitnessLocked(t) || g.explicit[t.id] > 0 {
 		return false
 	}
 	if g.targetLoadedLocked(t) {
@@ -1087,7 +1094,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		if t.ordinaryDocument.url != info.URL {
 			t.ordinaryDocument = documentStamp{}
 		}
-		t.workerOrdinary = false
+		t.workerWitness = nil
 		t.frameOwner = nil
 		delete(g.frameProbeAttempts, t.id)
 		delete(g.frameProbed, t.id)
@@ -1300,7 +1307,9 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 	}
 	t.childDocDOMBlocked = false
 	t.gone = true
-	t.workerOrdinary = false
+	g.resetChildDocumentsLocked(t)
+	t.removedOwner = nil
+	t.workerWitness = nil
 	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
 	t.ownMarkedContext = nil
 	forgetContextMark(t)
@@ -1316,6 +1325,9 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 }
 
 func (g *guard) forgetSessionLocked(id string) {
+	if t := g.sessionTargetLocked(id); t != nil && t.workerWitness != nil && t.workerWitness.session == id {
+		g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(t)...)
+	}
 	g.pruneDocConfirmSessionLocked(id)
 	g.pruneDocIdentitySessionLocked(id)
 	g.goneLocked(id)
@@ -1340,6 +1352,7 @@ func (g *guard) forgetSessionLocked(id string) {
 		if k.session == id {
 			g.clearPendingLocked(k)
 			delete(g.paintMethods, k)
+			delete(g.mixedPaint, k)
 			delete(g.commitMarks, k)
 			delete(g.bodyCalls, k)
 			g.attachDoneLocked(k)

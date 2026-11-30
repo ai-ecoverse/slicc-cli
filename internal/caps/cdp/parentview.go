@@ -12,17 +12,25 @@ type parentDOMCall struct {
 	epoch    uint64
 }
 
+type parentDOMRequest struct {
+	parentDOMCall
+	childGeneration uint64
+}
+
 type parentDOMView struct {
-	call     parentDOMCall
-	nodes    map[int64]bool
-	children map[string]bool
+	call       parentDOMCall
+	nodes      map[int64]bool
+	children   map[string]*childDocument
+	inheriting map[string]bool
+	generation uint64
 }
 
 type parentDOMSnapshot struct {
-	call     parentDOMCall
-	blocked  map[string]bool
-	observed map[string]bool
-	mixed    bool
+	call       parentDOMCall
+	blocked    map[string]bool
+	documents  map[string]*childDocument
+	generation uint64
+	mixed      bool
 }
 
 func (g *guard) parentDocumentLocked(session string) (*session, *target) {
@@ -68,21 +76,13 @@ func (g *guard) noteParentDOMCallLocked(c *command) {
 		return
 	}
 	if s.parentCalls == nil {
-		s.parentCalls = map[int64]parentDOMCall{}
+		s.parentCalls = map[int64]parentDOMRequest{}
 	}
-	s.parentCalls[c.id] = parentDOMCall{page, page.documentRevision, s.domGen}
-}
-
-func (g *guard) parentChildProtectedLocked(id string) bool {
-	if t := g.targets[id]; t != nil && !t.gone && t.typ == "iframe" && t.protected && !g.extensionFrameTargetLocked(t) {
-		return true
-	}
-	raw := g.childFrames[id]
-	return g.o.Loaded(raw) && !g.o.ExtensionFrame(raw)
+	s.parentCalls[c.id] = parentDOMRequest{parentDOMCall{page, page.documentRevision, s.domGen}, page.childGeneration}
 }
 
 func (g *guard) parentDOMSnapshotLocked(session string, id int64) *parentDOMSnapshot {
-	s, _ := g.parentDocumentLocked(session)
+	s, page := g.parentDocumentLocked(session)
 	if s == nil {
 		return nil
 	}
@@ -90,20 +90,11 @@ func (g *guard) parentDOMSnapshotLocked(session string, id int64) *parentDOMSnap
 	if !ok {
 		return nil
 	}
-	out := &parentDOMSnapshot{call: call, blocked: map[string]bool{}, observed: map[string]bool{}, mixed: g.framesProtectedLocked(s.target)}
-	for id := range g.targets {
-		if g.parentChildProtectedLocked(id) {
-			out.blocked[id] = true
-		}
+	docs := make(map[string]*childDocument, len(page.childDocuments))
+	for id, document := range page.childDocuments {
+		docs[id] = document
 	}
-	for id, raw := range g.childFrames {
-		if g.parentChildProtectedLocked(id) {
-			out.blocked[id] = true
-		} else if !protect.Inheriting(raw) && !g.o.ExtensionFrame(raw) {
-			out.observed[id] = true
-		}
-	}
-	return out
+	return &parentDOMSnapshot{call: call.parentDOMCall, blocked: g.protectedFrameIDsLocked(page.id), documents: docs, generation: page.childGeneration, mixed: g.framesProtectedLocked(page.id)}
 }
 
 func parentDOMAdmittedNode(c *command) bool {
@@ -186,7 +177,7 @@ func (g *guard) acceptParentDOMLocked(m *message, st *childDocStripState) bool {
 	}
 	delete(s.parentCalls, *m.ID)
 	page := g.targets[s.target]
-	if page != call.page || page.gone || page.documentRevision != call.revision || s.domGen != call.epoch {
+	if page != call.page || page.gone || page.documentRevision != call.revision || s.domGen != call.epoch || page.childGeneration != call.childGeneration || page.childEvidenceFull {
 		return false
 	}
 	if st == nil || st.parentResult == nil {
@@ -206,8 +197,10 @@ func (g *guard) parentViewCurrentLocked(session string, v *parentDOMView) bool {
 	if s == nil || v.call != (parentDOMCall{page, page.documentRevision, s.domGen}) {
 		return false
 	}
-	for id := range v.children {
-		if g.parentChildProtectedLocked(id) || id == "" && g.framesProtectedLocked(s.target) {
+	blocked := g.protectedFrameIDsLocked(s.target)
+	mixed := g.framesProtectedLocked(s.target)
+	for id, witness := range v.children {
+		if blocked[id] || page.childDocuments[id] != witness || witness == nil && page.childGeneration != v.generation || mixed && (id == "" || v.inheriting[id] && (witness == nil || !witness.ordinary)) {
 			return false
 		}
 	}
