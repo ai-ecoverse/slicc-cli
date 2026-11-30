@@ -91,6 +91,8 @@ type target struct {
 	framePage          *target
 	frameDocument      string
 	frameOwner         *frameOwnership
+	originProbe        *iframeOriginProbe
+	originChecked      bool
 	verdict            urlVerdict
 	contextMark        *contextMark
 	childDocDOMBlocked bool
@@ -151,6 +153,7 @@ type guard struct {
 	scheduleInitial func(*navTarget)
 
 	relaySession          string
+	leaseFrameReads       bool
 	documentsOnly         bool
 	verifiesInput         bool
 	lost                  bool
@@ -258,6 +261,7 @@ type guard struct {
 	reads                 readClock
 	frameProbeAttempts    map[string]int
 	frameProbed           map[string]bool
+	originProbeCount      int
 	frames                map[string]map[string]bool
 	worlds                map[string]*worldSet
 	worldUniques          map[string]string
@@ -820,7 +824,7 @@ func (g *guard) iframeParentTargetLocked(t *target) *target {
 }
 
 func (g *guard) iframePendingLocked(t *target) bool {
-	return t != nil && !t.gone && t.typ == "iframe" && !t.protected && g.explicit[t.id] == 0 && t.url == ""
+	return t != nil && !t.gone && t.typ == "iframe" && !t.protected && (t.originProbe != nil || g.inheritedOriginNeededLocked(t) || g.explicit[t.id] == 0 && t.url == "")
 }
 
 func (g *guard) iframeHeldLocked(id string) bool {
@@ -845,7 +849,7 @@ func (g *guard) iframeConcealedLocked(id string) bool {
 	if t := g.targets[id]; t != nil && g.extensionFrameTargetLocked(t) {
 		return false
 	}
-	return g.iframeHeldLocked(id)
+	return g.iframeHeldLocked(id) || g.probingFrameOriginLocked(id) || g.inheritedOriginNeededLocked(g.targets[id])
 }
 
 func (g *guard) workerFromProtectedCreatorLocked(t *target) bool {
@@ -1115,6 +1119,9 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 			}
 		}
 	}
+	if t.url != info.URL || t.parentFrame != parent || t.ctx != info.BrowserContextID {
+		g.finishIframeOriginLocked(t, false)
+	}
 	if t.parentFrame != parent || t.ctx != info.BrowserContextID {
 		t.framePage, t.frameDocument, t.frameOwner = nil, "", nil
 	}
@@ -1302,6 +1309,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 	if !ok || t.gone {
 		return page, send
 	}
+	g.finishIframeOriginLocked(t, false)
 	t.childDocDOMBlocked = false
 	t.gone = true
 	g.retireFrameOwnerLocked(t)
@@ -1468,6 +1476,9 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 func (g *guard) releaseAllocations() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for _, t := range g.targets {
+		g.finishIframeOriginLocked(t, false)
+	}
 	for _, list := range g.heldExtras {
 		for _, h := range list {
 			h.reservation.Release()

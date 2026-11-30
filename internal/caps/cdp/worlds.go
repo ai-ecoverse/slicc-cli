@@ -441,7 +441,7 @@ func (g *guard) worldContextLocked(target, session string, c execContext) bool {
 		g.hideContextLocked(target, session, c)
 		return true
 	}
-	if g.frameUnderProtectedLocked(c.AuxData.FrameID) {
+	if g.frameUnderProtectedLocked(c.AuxData.FrameID) || g.probingFrameOriginLocked(c.AuxData.FrameID) {
 		g.hideContextLocked(target, session, c)
 		return true
 	}
@@ -580,7 +580,7 @@ func (g *guard) frameContentCheckLocked(c *command, target string) string {
 		}
 	}
 	if frame := c.str("frameId"); frame != "" {
-		if g.stickyFrameLocked(frame) {
+		if g.stickyFrameLocked(frame) || g.probingFrameOriginLocked(frame) {
 			return refusedTarget
 		}
 		if t := g.targets[frame]; t != nil && !t.gone && t.typ == "iframe" && (t.protected || g.targetLoadedLocked(t)) && !g.extensionFrameTargetLocked(t) {
