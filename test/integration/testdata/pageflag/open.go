@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -124,13 +125,23 @@ func pageFlagOwnControlFiles(r pageFlagChildResult) bool {
 	return true
 }
 
+func pageFlagListenAny() (net.Listener, error) {
+	for range 8 {
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			return ln, err
+		}
+	}
+	return net.Listen("tcp4", "127.0.0.1:0")
+}
+
 func pageFlagClosedPorts(t *testing.T) (listen, cdp string, release func()) {
 	t.Helper()
-	a, err := net.Listen("tcp4", "127.0.0.1:0")
+	a, err := pageFlagListenAny()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := net.Listen("tcp4", "127.0.0.1:0")
+	b, err := pageFlagListenAny()
 	if err != nil {
 		_ = a.Close()
 		t.Fatal(err)
@@ -146,7 +157,7 @@ func pageFlagClosedPorts(t *testing.T) (listen, cdp string, release func()) {
 
 func pageFlagLoopbackRange(t *testing.T) (first, last int) {
 	t.Helper()
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	ln, err := pageFlagListenAny()
 	if err != nil {
 		t.Fatal(err)
 	}
