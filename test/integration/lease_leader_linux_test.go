@@ -45,6 +45,8 @@ type stageVerifier func(context.Context, string, string) error
 
 var errReviewedDigest = errors.New("staged binary does not match the reviewed digest")
 
+const downloadAttempts = 4
+
 func pinnedStage(want string, measured *string, next stageVerifier) stageVerifier {
 	return func(ctx context.Context, path, version string) error {
 		data, err := os.ReadFile(path)
@@ -64,7 +66,15 @@ func pinnedStage(want string, measured *string, next stageVerifier) stageVerifie
 func applyPinned(ctx context.Context, c *update.Checker, rel *update.Release, dest, want string) (string, error) {
 	var measured string
 	c.Verify = pinnedStage(want, &measured, c.Verify)
-	if err := c.Apply(ctx, rel, dest); err != nil {
+	var err error
+	for attempt := 1; attempt <= downloadAttempts; attempt++ {
+		err = c.Apply(ctx, rel, dest)
+		if err == nil || errors.Is(err, errReviewedDigest) || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(time.Duration(attempt) * 10 * time.Second)
+	}
+	if err != nil {
 		return "", err
 	}
 	if measured == "" || measured != want {
