@@ -74,16 +74,6 @@ func leaseJobClient(t *testing.T) string {
 	return ""
 }
 
-func leaseJobSlicc(t *testing.T) string {
-	t.Helper()
-	out := filepath.Join(t.TempDir(), "slicc")
-	build := exec.Command("go", "build", "-ldflags", "-X main.version=1.999.0", "-o", out, "../../cmd/slicc")
-	if b, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build a release-shaped slicc: %v\n%s", err, b)
-	}
-	return out
-}
-
 func jobLog(t *testing.T, log *syncBuffer, re *regexp.Regexp) []string {
 	t.Helper()
 	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
@@ -97,7 +87,7 @@ func jobLog(t *testing.T, log *syncBuffer, re *regexp.Regexp) []string {
 
 func TestLeaseJobJourney(t *testing.T) {
 	client := leaseJobClient(t)
-	bin := leaseJobSlicc(t)
+	bin := binary
 	var foreign atomic.Int64
 	site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.Host, "other.example.test") {
