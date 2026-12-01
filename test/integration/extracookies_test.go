@@ -50,23 +50,16 @@ func extraCookiesMutations() []extraCookiesMutation {
 			incidental:  extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/seven-url-blocked-seven")),
 		},
 		{
-			name:        "CredentialBlockedStrips",
-			anchor:      "\tcase d.sentCredential || cred:\n",
-			replacement: "\tcase d.credential || cred:\n",
-			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/ordinary/credential-blocked")),
-		},
-		{
-			name:        "CredentialSentKeeps",
-			anchor:      "\tcase d.sentCredential || cred:\n",
-			replacement: "\tcase cred:\n",
-			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/credential-sent"), extraCookiesOrders("TestExtraCookies/protected-first/credential-parent-sent")),
-			incidental:  extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/credential-sent-then-blocked"), extraCookiesOrders("TestExtraCookies/protected-first/ambiguous-line-blocked")),
+			name:        "AmbiguousKeepsCookie",
+			anchor:      "\tcase d.ambiguous:\n",
+			replacement: "\tcase false && d.ambiguous:\n",
+			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/ambiguous-line-blocked")),
 		},
 		{
 			name:        "LineBlocked",
 			anchor:      "\tif _, hasLine := e[\"cookieLine\"]; hasLine {\n\t\treturn true\n\t}\n",
 			replacement: "",
-			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/seven-line-blocked"), extraCookiesOrders("TestExtraCookies/protected-first/ambiguous-line-blocked")),
+			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/seven-line-blocked")),
 		},
 		{
 			name:        "EmptyReasonBlocked",
@@ -87,12 +80,6 @@ func extraCookiesMutations() []extraCookiesMutation {
 			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/seven-sent-then-blocked")),
 		},
 		{
-			name:        "CredentialLastEntryWins",
-			anchor:      "\t\t\td.sentCredential = d.sentCredential || sent\n",
-			replacement: "\t\t\td.sentCredential = sent\n",
-			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/credential-sent-then-blocked")),
-		},
-		{
 			name:        "BlockedSevenListed",
 			anchor:      "\t\tif g.sevenCookie(c) || isString && g.sevenCookieLine(line) {\n",
 			replacement: "\t\tif (g.sevenCookie(c) || isString && g.sevenCookieLine(line)) && sent {\n",
@@ -100,11 +87,10 @@ func extraCookiesMutations() []extraCookiesMutation {
 			incidental:  extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/seven-blocked-then-sent"), extraCookiesOrders("TestExtraCookies/protected-first/seven-sent-then-blocked"), extraCookiesOrders("TestExtraCookies/protected-first/seven-url-blocked-seven"), []string{"TestExtraCookiesUnknown/protected-first/expired"}, []string{"TestExtraCookiesUnknown/protected-first/no-request-id"}),
 		},
 		{
-			name:        "BlockedCredentialListed",
-			anchor:      "\t\tif credentialCookie(c) || hasLine && (!isString || credentialCookieLine(line)) {\n",
-			replacement: "\t\tif (credentialCookie(c) || hasLine && (!isString || credentialCookieLine(line))) && sent {\n",
-			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/ordinary/credential-blocked")),
-			incidental:  extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/credential-sent-then-blocked")),
+			name:        "AmbiguousListed",
+			anchor:      "\t\tif hasLine && (!isString || cookieLineAmbiguous(line)) {\n",
+			replacement: "\t\tif hasLine && false && (!isString || cookieLineAmbiguous(line)) {\n",
+			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/ambiguous-line-blocked")),
 		},
 	}
 }

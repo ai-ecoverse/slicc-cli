@@ -201,7 +201,7 @@
     "TestCDPExtensionFrameSiblingProbeDirtiesInFlight": 1.1,
     "TestCDPExtensionOwnerReplyPathRaces": 2,
     "TestCDPExtensionWorldOnAboutBlankHostDoesNotLockPage": 2.1,
-    "TestCDPExtraCookiesRowsAndMutants": 28.4,
+    "TestCDPExtraCookiesRowsAndMutants": 22.0,
     "TestCDPExtraSelfNavigationErrorTargetRecovery": 1.4,
     "TestCDPFailedLoadAnnounceEdges": 2.1,
     "TestCDPFailsClosedOnUnparseableURLs": 129,

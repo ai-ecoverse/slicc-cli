@@ -60,8 +60,8 @@ func cookieLinesMutations() []cookieLinesMutation {
 		},
 		{
 			name: "AssociatedAmbiguousKeepsCookieHeader", file: "internal/caps/cdp/guard_net.go",
-			anchor:      "\tcase ambiguous:\n",
-			replacement: "\tcase false && ambiguous:\n",
+			anchor:      "\tcase d.ambiguous:\n",
+			replacement: "\tcase false && d.ambiguous:\n",
 			red:         []string{"Associated/protected-first/ambiguous-line", "Associated/protected-first/non-string-line"},
 		},
 		{

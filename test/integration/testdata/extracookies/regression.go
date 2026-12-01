@@ -253,6 +253,7 @@ func extraCookiesRows() []extraCookiesRow {
 	ord := extraCookiesOrdinary
 	e := extraCookiesEntry
 	ok := extraCookiesOrdinaryKey
+	k := extraCookiesKey
 	return []extraCookiesRow{
 		{"protected-first/seven-host-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("canary-t", "seven.guard.test")}, false, false, []string{ok("response-t")}},
 		{"protected-first/seven-parent-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("shared", ".guard.test")}, false, false, []string{ok("response-t")}},
@@ -272,15 +273,15 @@ func extraCookiesRows() []extraCookiesRow {
 		{"protected-first/seven-non-string-reason", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("x", "seven.guard.test", "DomainMismatch", 7)}, false, false, []string{ok("response-t")}},
 		{"protected-first/seven-line-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), map[string]any{"cookieLine": "x=1; Domain=seven.guard.test", "blockedReasons": []any{"DomainMismatch"}}}, false, false, []string{ok("response-t")}},
 		{"protected-first/ambiguous-line-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), map[string]any{"cookieLine": 5, "blockedReasons": []any{"DomainMismatch"}}}, false, true, []string{ok("response-t")}},
-		{"protected-first/credential-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", "ims-na1.adobelogin.com")}, false, true, []string{ok("response-t")}},
-		{"protected-first/credential-parent-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", ".adobelogin.com")}, false, true, []string{ok("response-t")}},
-		{"protected-first/credential-sent-then-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("a", ".adobelogin.com"), e("b", "ims-na1.adobelogin.com", "DomainMismatch")}, false, true, []string{ok("response-t")}},
 		{"protected-first/seven-url", extraCookiesSeven + "/x", []any{ord()}, false, false, []string{ok("response-t")}},
 		{"protected-first/seven-url-blocked-seven", extraCookiesSeven + "/x", []any{ord(), e("b", "seven.guard.test", "DomainMismatch")}, false, false, []string{ok("response-t")}},
 		{"ordinary/seven-host-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("canary-t", "seven.guard.test", "DomainMismatch"), e("del", "seven.guard.test", "DomainMismatch")}, true, true, []string{ok("response-t")}},
 		{"ordinary/seven-parent-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("shared", ".guard.test", "SameSiteStrict")}, true, true, []string{ok("response-t")}},
 		{"ordinary/vault-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("v", ".sliccy.ai", "SameSiteLax", "SecureOnly")}, true, true, []string{ok("response-t")}},
-		{"ordinary/credential-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", "ims-na1.adobelogin.com", "DomainMismatch")}, true, true, []string{ok("response-t")}},
+		{"ordinary/idp-host-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", "ims-na1.adobelogin.com")}, true, true, []string{ok("response-t"), k("ims", "ims-na1.adobelogin.com", "")}},
+		{"ordinary/idp-parent-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", ".adobelogin.com")}, true, true, []string{ok("response-t"), k("ims", ".adobelogin.com", "")}},
+		{"ordinary/idp-sent-then-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("a", ".adobelogin.com"), e("b", "ims-na1.adobelogin.com", "DomainMismatch")}, true, true, []string{ok("response-t"), k("a", ".adobelogin.com", ""), k("b", "ims-na1.adobelogin.com", "")}},
+		{"ordinary/idp-host-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", "ims-na1.adobelogin.com", "DomainMismatch")}, true, true, []string{ok("response-t"), k("ims", "ims-na1.adobelogin.com", "")}},
 		{"ordinary/no-protected-cookie", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("keep-t", "ordinary.guard.test")}, true, true, []string{ok("response-t"), ok("keep-t")}},
 	}
 }
