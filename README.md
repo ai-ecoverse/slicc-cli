@@ -50,6 +50,23 @@ For GUI enablement require `commands.follow.cdpLeaseV1:true` in `slicc capabilit
 
 Run `go test -count=1 -run '^TestSignedLease' ./test/integration` with `SLICC_TEST_CHROME` set to Chrome for Testing only; the harness creates separate disposable profiles. Optional `SLICC_TEST_LEASE_PAGE` points at the slicc-browsers development branch's local `lease-page.mjs` fixture with a synthetic Strict cookie, HTTPS CDN, API, font, WebSocket and cross-origin frame. Before enabling element actions, independently verify a current document/frame-bound ref, visibility, overlays, input type/side effects and dispatch/reply rechecks under replacement, expiry, navigation and revocation. Never substitute native coordinates, keyboard input or unscoped script execution.
 
+### A native job on this machine: `slicc lease job`
+
+`slicc lease job` is the requester for a native agent on macOS or Linux. It is a cooperative tool, not an OS sandbox: its job socket sits in a private `0700` directory but answers any process of this OS user, and any process of the owner's OS user can reach the owner's lease control sockets (and approve through them, as above). Run an agent you don't trust as another OS user or in a sandbox. On other systems it prints `The lease launcher runs on macOS and Linux; it isn't available on <os>.` and exits 1.
+
+	slicc lease job --hub https://www.sliccy.ai --allow https://billing.example --for 1h
+
+The launcher makes one holder key and one DTLS certificate in memory (never written to disk or passed to a child), prints a notice, its `Launcher SHA-256 fingerprint`, and the review line built from its own `--allow` and `--for` (`slicc lease review --to jkt:<thumbprint> --allow https://billing.example --for 1h`; a rule with characters outside a plain URL set is single-quoted). The owner pastes that line into a terminal and runs the first-pair review above: they enter the launcher fingerprint at the requester prompt and give back the broker fingerprint, which the launcher reads as one line from standard input. Nothing is dialed before that. Then the launcher leads a fresh tray on `--hub` (runtime `slicc-lease-job/1`; the broker must be a release from 1.70.22 on), prints the join URL (a reusable bearer: give it only to the owner, for the hidden prompt), and, once the broker links, sends the one request. The owner types `REVIEW`, checks holder, rules and TTL against the line they pasted, and types `APPROVE`. The launcher then prints `Approved: lease L1 is broker lease <id> until <time>` and the `slicc lease revoke <id>` line. Anything else writing to the same terminal could print look-alike lines; the review's own rows are what count.
+
+The job keeps that one key and lease, handle `L1`, for every client run until it stops. Clients reach it through `slicc lease exec`, which starts the command with a fresh socket pair on fd 3 and `SLICC_LEASE_FD=3` and relays its one record to the socket the launcher printed in `SLICC_LEASE_JOB`:
+
+	SLICC_LEASE_JOB=<socket> slicc lease exec -- playwright-cli --lease L1 goto https://billing.example/invoices
+	SLICC_LEASE_JOB=<socket> slicc lease exec -- playwright-cli --lease L1 snapshot
+
+The job answers `Slicc.leaseRequest` only for its own declared request (`R1`, `L1`, its thumbprint) and relays `Slicc.leaseAction` for `goto` and `snapshot` only; other operations and expansions get `E_UNSUPPORTED`. A goto outside the `--allow` rules gets `E_SCOPE` before anything is sent to the broker. Before approval calls get `E_PENDING`; after a denial `E_DENIED`; after `slicc lease revoke` or expiry, `E_REVOKED` or `E_EXPIRED`; when the link is gone, or with no job at `SLICC_LEASE_JOB`, `E_UNAVAILABLE`. A call that was sent but got no answer is `E_OUTCOME_UNKNOWN` and is not retried. Calls run one at a time. Stopping the launcher (Ctrl-C) ends the link; an approved lease stays valid on the broker until it expires or the owner revokes it.
+
+Run `SLICC_TEST_CHROME=<Chrome for Testing> go test -count=1 -run '^TestLeaseJobJourney$' ./test/integration` for the whole journey: a released `playwright-cli` (pinned by digest), a source-built `slicc` at a release-shaped version, a disposable Chrome profile with a synthetic session cookie, a local fake hub and a real PTY review.
+
 ## Install
 
 ```
