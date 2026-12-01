@@ -1438,6 +1438,64 @@ func TestUnclassifiedOrdinary(t *testing.T) {
 			t.Fatal("popup with confirmed ordinary own origin was marked on a later blank URL announcement")
 		}
 	})
+	for _, parent := range []struct{ name, url string }{{"seven", ucSeven}, {"vault", "https://vault.sliccy.ai/"}} {
+		t.Run("parked-browser-calls/"+parent.name, func(t *testing.T) {
+			c := ucNew(t)
+			c.target("P", "page", parent.url, nil)
+			c.attach("S-P", "P", "")
+			if !c.g.sessionRefusedLocked("S-P") || c.attachedSeen("S-P") != "" {
+				t.Fatal("expected a refused parent session")
+			}
+			info := c.target("F", "iframe", "", map[string]any{"parentFrameId": "P"})
+			if parent.name == "seven" {
+				c.feed(ucEvent("", "Target.targetCreated", map[string]any{"targetInfo": info}))
+			}
+			c.feed(ucEvent("S-P", "Target.attachedToTarget", map[string]any{"sessionId": "AUTO-F", "waitingForDebugger": true, "targetInfo": info}))
+			if c.g.held["AUTO-F"] == nil || c.attachedSeen("AUTO-F") != "" {
+				t.Fatal("URL-less child must be held without exposing its parent session")
+			}
+			lookup := c.command("", "Target.getTargetInfo", map[string]any{"targetId": "F"})
+			attach := c.command("", "Target.attachToTarget", map[string]any{"targetId": "F", "flatten": true})
+			for _, cmd := range []*command{lookup, attach} {
+				if !ucOpen(c.g.commandWait(cmd)) {
+					t.Fatalf("%s did not park while the child URL was missing", cmd.method)
+				}
+			}
+			info["url"] = ucOrdinary
+			c.feed(ucEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
+			if c.attachedSeen("AUTO-F") != "" || !slices.Contains(c.detached, "AUTO-F") || !c.g.sessionRefusedLocked("AUTO-F") {
+				t.Fatal("must discard the child session on the refused route")
+			}
+			c.refused("S-P", "Page.enable", refusedTarget)
+			if c.g.listingHiddenLocked(targetInfo{TargetID: "F", Type: "iframe", URL: ucOrdinary}) {
+				t.Fatal("ordinary target absent from listing after URL resolution")
+			}
+			for _, cmd := range []*command{lookup, attach} {
+				if ucOpen(c.g.commandWait(cmd)) {
+					t.Fatalf("%s still parked after ordinary URL", cmd.method)
+				}
+				v := c.g.fromCommand(cmd, cmd.id, true)
+				if v.forward == nil {
+					t.Errorf("parked %s refused for a listed ordinary target: %s", cmd.method, v.reply)
+					continue
+				}
+				switch cmd.method {
+				case "Target.getTargetInfo":
+					got := c.feed(ucReply(cmd.id, "", map[string]any{"targetInfo": info}))
+					if len(got) != 1 || !strings.Contains(got[0], ucOrdinary) {
+						t.Fatalf("ordinary lookup failed: %q", got)
+					}
+				case "Target.attachToTarget":
+					c.attach("FRESH-F", "F", "")
+					c.feed(ucReply(cmd.id, "", map[string]any{"sessionId": "FRESH-F"}))
+					if c.g.sessions["FRESH-F"] == nil || c.g.sessions["FRESH-F"].target != "F" || c.g.sessions["FRESH-F"].parent != "" {
+						t.Fatal("missing independent browser-level child session")
+					}
+					c.forwarded("FRESH-F", "Page.enable", nil)
+				}
+			}
+		})
+	}
 	t.Run("iframe-of-protected-page", func(t *testing.T) {
 		c := ucNew(t)
 		c.target("SEVEN", "page", ucSeven, nil)
