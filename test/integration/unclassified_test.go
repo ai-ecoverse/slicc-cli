@@ -19,7 +19,7 @@ const (
 	unclassifiedFixture = "test/integration/testdata/unclassified/regression.go"
 	unclassifiedTest    = "internal/caps/cdp/unclassified_test.go"
 	unclassifiedRun     = "^TestUnclassified"
-	unclassifiedRows    = 97
+	unclassifiedRows    = 99
 )
 
 type unclassifiedEdit struct {
@@ -41,6 +41,7 @@ func unclassifiedMutations() []unclassifiedMutation {
 		return []unclassifiedEdit{{cdp + file, anchor, replacement}}
 	}
 	return []unclassifiedMutation{
+		{name: "ParentSessionRefusesParkedCalls", edits: edit("hold.go", "h.typ == \"iframe\" && g.ordinaryIframeForLookupLocked(h.target)", "false"), named: []string{"Ordinary/parked-browser-calls/seven", "Ordinary/parked-browser-calls/vault"}},
 		{name: "IgnoreRefusedCreatorReport", edits: edit("guard_browser.go", "if send := g.noteRefusedChildOriginLocked(owner, m); len(send) > 0 {", "if send := [][]byte(nil); len(send)>0 {"), named: []string{"Protected/refused-creator-reports-origin/Page.frameNavigated", "Protected/refused-creator-reports-origin/Runtime.executionContextCreated"}},
 		{name: "IgnoreInheritedFrameRead", edits: edit("iframeoriginprobe.go", "g.observeOwnFrameLocked(t.id, t.id, f.url, f.origin, f.unreachable)", "g.observeOwnFrameLocked(t.id,t.id,f.url,\"\",f.unreachable)"), named: []string{"Protected/inherited-effective-origin/srcdoc", "Protected/inherited-effective-origin/blank"}},
 		{name: "KeepProtectedFrameEnvelope", edits: edit("framecarrier.go", "clear(node)", "delete(node,\"frame\")"), named: []string{"Protected/origin-only-tree-placeholder"}, incidental: []string{"Ordinary/blank-child-of-protected-frame"}},
@@ -197,7 +198,7 @@ func unclassifiedMutations() []unclassifiedMutation {
 		{
 			name:  "IframeParentProtects",
 			edits: edit("guard.go", "\tif g.workerFromProtectedCreatorLocked(t) {\n\t\treturn true, \"worker-creator-protected\"\n\t}\n", "\tif g.workerFromProtectedCreatorLocked(t) {\n\t\treturn true, \"worker-creator-protected\"\n\t}\n\tif p := g.targets[t.parentFrame]; t.typ == \"iframe\" && p != nil && p.protected {\n\t\treturn true, \"parent\"\n\t}\n"),
-			named: []string{"Ordinary/iframe-of-protected-page"}, incidental: []string{"Protected/inherited-effective-origin/blank", "Protected/inherited-effective-origin/data", "Protected/inherited-effective-origin/sandbox", "Protected/inherited-effective-origin/srcdoc", "Protected/refused-creator-reports-origin/Page.frameNavigated", "Protected/refused-creator-reports-origin/Runtime.executionContextCreated"},
+			named: []string{"Ordinary/iframe-of-protected-page"}, incidental: []string{"Ordinary/parked-browser-calls/seven", "Ordinary/parked-browser-calls/vault", "Protected/inherited-effective-origin/blank", "Protected/inherited-effective-origin/data", "Protected/inherited-effective-origin/sandbox", "Protected/inherited-effective-origin/srcdoc", "Protected/refused-creator-reports-origin/Page.frameNavigated", "Protected/refused-creator-reports-origin/Runtime.executionContextCreated"},
 		},
 		{
 			name:  "HistoryLockedIframeHold",
