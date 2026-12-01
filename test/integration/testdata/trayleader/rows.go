@@ -820,14 +820,14 @@ func linkedRow(t *testing.T, version string, setup ...func(*lhub)) (*lhub, *Lead
 	defer cancel()
 	p, err := l.Peer(ctx)
 	if err != nil {
-		t.Fatalf("no verified broker link from released %s", version)
+		t.Fatalf("no verified broker link from %s", version)
 	}
 	t.Log(rowPhase)
 	return h, l, f, rec, p
 }
 
-func TestLeaderLinksReleasedBroker(t *testing.T) {
-	for _, version := range []string{"1.71.0", "1.70.22"} {
+func TestLeaderLinksBroker(t *testing.T) {
+	for _, version := range []string{"1.71.0", "1.70.22", "1.2.3-test"} {
 		t.Run("v"+version, func(t *testing.T) {
 			hellos := link.RowHellos.Load()
 			h, l, _, rec, p := linkedRow(t, version)
@@ -861,8 +861,8 @@ func TestLeaderLinksReleasedBroker(t *testing.T) {
 	}
 }
 
-func TestLeaderRefusesOlderOrUnreleasedBroker(t *testing.T) {
-	for _, version := range []string{"1.70.21", "1.70.18", "1.2.3-test"} {
+func TestLeaderRefusesOlderBroker(t *testing.T) {
+	for _, version := range []string{"1.70.21", "1.70.18"} {
 		t.Run("v"+version, func(t *testing.T) {
 			rowBounds(t)
 			h := newLHub(t)
@@ -894,9 +894,9 @@ func TestLeaderRefusesOlderOrUnreleasedBroker(t *testing.T) {
 
 func TestLeaderVersionFloor(t *testing.T) {
 	t.Log(rowPhase)
-	for v, want := range map[string]bool{"1.70.22": true, "1.70.23": true, "1.71.0": true, "1.70.100": true, "2.0.0": true, "1.100.0": true, "1.70.21": false, "1.70.9": false, "1.69.99": false, "0.99.99": false, "": false, "dev": false, "1.2.3-test": false, "1.71.0-rc.1": false, "v1.71.0": false, "01.71.0": false, "1.71": false, "1.71.0.1": false, " 1.71.0": false} {
-		if got := releasedAtLeast(v, MinFollower); got != want {
-			t.Errorf("releasedAtLeast(%q) = %v, want %v", v, got, want)
+	for v, want := range map[string]bool{"1.70.22": false, "1.70.23": false, "1.71.0": false, "1.70.100": false, "2.0.0": false, "1.100.0": false, "1.70.21": true, "1.70.9": true, "1.69.99": true, "0.99.99": true, "": false, "dev": false, "1.2.3-test": false, "1.0.0-rc.1": false, "v1.0.0": false, "01.0.0": false, "1.0": false, "1.0.0.1": false, " 1.0.0": false} {
+		if got := releasedBefore(v, MinFollower); got != want {
+			t.Errorf("releasedBefore(%q) = %v, want %v", v, got, want)
 		}
 	}
 }

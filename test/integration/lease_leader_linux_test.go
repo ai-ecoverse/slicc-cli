@@ -192,15 +192,15 @@ const leaderRowLeaves = `TestLeaderAdmissionDeadline
 TestLeaderAnswerPin/NoFingerprint TestLeaderAnswerPin/OtherAlgorithm TestLeaderAnswerPin/OtherBroker TestLeaderAnswerPin/SecondFingerprint
 TestLeaderClaimsWithItsOwnRuntime/Conflict TestLeaderClaimsWithItsOwnRuntime/Follower TestLeaderClaimsWithItsOwnRuntime/Forbidden TestLeaderClaimsWithItsOwnRuntime/NoSocket TestLeaderClaimsWithItsOwnRuntime/OtherController
 TestLeaderDiagnostics/CapabilityName TestLeaderDiagnostics/Certificate TestLeaderDiagnostics/Claim TestLeaderDiagnostics/Create TestLeaderDiagnostics/MismatchedKey TestLeaderDiagnostics/MissingKey TestLeaderDiagnostics/Socket TestLeaderDiagnostics/Typed
-TestLeaderHelloWire/Caps TestLeaderHelloWire/Duplicate TestLeaderHelloWire/Protocol TestLeaderHelloWire/Role TestLeaderHelloWire/Version
+TestLeaderHelloWire/Caps TestLeaderHelloWire/DevVersion TestLeaderHelloWire/Duplicate TestLeaderHelloWire/Protocol TestLeaderHelloWire/Role TestLeaderHelloWire/Version
 TestLeaderHubErrors
 TestLeaderHubOrigins/ControllerEmptyQuery TestLeaderHubOrigins/ControllerFragment TestLeaderHubOrigins/ControllerHTTPS TestLeaderHubOrigins/ControllerLocalhost TestLeaderHubOrigins/ControllerOnAnotherOrigin TestLeaderHubOrigins/ControllerTrailingDot TestLeaderHubOrigins/ControllerUserInfo TestLeaderHubOrigins/ExtraCapabilityOnAnotherOrigin TestLeaderHubOrigins/JoinEmptyQuery TestLeaderHubOrigins/JoinOnAnotherOrigin TestLeaderHubOrigins/SocketExtraQuery TestLeaderHubOrigins/SocketHTTPScheme TestLeaderHubOrigins/SocketOnAnotherOrigin TestLeaderHubOrigins/SocketOtherPath TestLeaderHubOrigins/SocketSecureScheme TestLeaderHubOrigins/WebhookOnAnotherOrigin
 TestLeaderKeepsItsBroker
-TestLeaderLinksReleasedBroker/v1.70.22 TestLeaderLinksReleasedBroker/v1.71.0
+TestLeaderLinksBroker/v1.2.3-test TestLeaderLinksBroker/v1.70.22 TestLeaderLinksBroker/v1.71.0
 TestLeaderLossIsTerminal/BrokerGone TestLeaderLossIsTerminal/HubAnswers TestLeaderLossIsTerminal/HubQuiet TestLeaderLossIsTerminal/SocketGone
 TestLeaderOfferOutbox
 TestLeaderPublication
-TestLeaderRefusesOlderOrUnreleasedBroker/v1.2.3-test TestLeaderRefusesOlderOrUnreleasedBroker/v1.70.18 TestLeaderRefusesOlderOrUnreleasedBroker/v1.70.21
+TestLeaderRefusesOlderBroker/v1.70.18 TestLeaderRefusesOlderBroker/v1.70.21
 TestLeaderRefusesRedirects/Claim TestLeaderRefusesRedirects/Create TestLeaderRefusesRedirects/Socket
 TestLeaderRefusesUntrustedJoins/FullJoinIsOffered TestLeaderRefusesUntrustedJoins/GuestMetadataOnFull TestLeaderRefusesUntrustedJoins/GuestSeat TestLeaderRefusesUntrustedJoins/HTTPInICEConfig TestLeaderRefusesUntrustedJoins/NoRuntime TestLeaderRefusesUntrustedJoins/SevenRuntime TestLeaderRefusesUntrustedJoins/TrustMissing
 TestLeaderRelayConfig
@@ -406,8 +406,8 @@ func leaderMutants() []leaderMutant {
 		{"RuntimeFallback", "claim-wire", hub, `map[string]string{"controllerId": controllerID, "runtime": Runtime}, http.StatusOK, &r); err != nil {`,
 			`map[string]string{"controllerId": controllerID, "runtime": Runtime}, http.StatusOK, &r); err != nil && postJSON(ctx, c, t.controller.String(), map[string]string{"controllerId": controllerID, "runtime": "slicc-seven/1"}, http.StatusOK, &r) != nil {`,
 			"^TestLeaderClaimsWithItsOwnRuntime$", []string{"TestLeaderClaimsWithItsOwnRuntime/Forbidden", "TestLeaderClaimsWithItsOwnRuntime/Conflict"}},
-		{"NoVersionGate", "old-broker-published", leader, " || !releasedAtLeast(h.Version, MinFollower) {", " {", "^(TestLeaderRefusesOlderOrUnreleasedBroker|TestLeaderLinksReleasedBroker)$",
-			[]string{"TestLeaderRefusesOlderOrUnreleasedBroker/v1.70.21", "TestLeaderRefusesOlderOrUnreleasedBroker/v1.70.18", "TestLeaderRefusesOlderOrUnreleasedBroker/v1.2.3-test"}},
+		{"NoVersionGate", "old-broker-published", leader, " || releasedBefore(h.Version, MinFollower) {", " {", "^(TestLeaderRefusesOlderBroker|TestLeaderLinksBroker)$",
+			[]string{"TestLeaderRefusesOlderBroker/v1.70.21", "TestLeaderRefusesOlderBroker/v1.70.18"}},
 		{"EvictLive", "second-offer", leader, "\tif l.live != nil || l.pending != nil {\n", "\tif l.pending != nil {\n", "^TestLeaderKeepsItsBroker$", []string{"TestLeaderKeepsItsBroker"}},
 		{"TrustIgnored", "untrusted-offer", leader, `if j.Runtime != FollowerRuntime || j.Trust == nil || *j.Trust != "full" || guest {`, `if _ = guest; j.Runtime != FollowerRuntime {`, "^TestLeaderRefusesUntrustedJoins$",
 			[]string{"TestLeaderRefusesUntrustedJoins/GuestSeat", "TestLeaderRefusesUntrustedJoins/GuestMetadataOnFull", "TestLeaderRefusesUntrustedJoins/TrustMissing"}},
