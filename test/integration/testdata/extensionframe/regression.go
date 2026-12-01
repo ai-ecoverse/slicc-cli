@@ -31,6 +31,22 @@ func extensionFrameFixGuard(t *testing.T) *guard {
 	return g
 }
 
+func TestExtensionFrameOpaqueScrubMatchesEngine(t *testing.T) {
+	g := extensionFrameFixGuard(t)
+	for _, raw := range []string{extensionFrameFixForeignURL, extensionFrameFixNode, "chrome-extension://abcdefghijklmnopabcdefghijklmnop/own", "\tCHROME-Exten\nsion://foreign/frame", "view-source:" + extensionFrameFixForeignURL, "about:blank", "chrome-extension", "chrome-extensionX:", "chrome-extension:", strings.Repeat("x", 4096)} {
+		want := raw
+		if g.o.MaskExtensionFrame(raw) {
+			want = redactURL(raw)
+		}
+		nested := []any{raw, map[string]any{"nested": raw}}
+		m := map[string]any{"value": raw, "preview": nested}
+		g.scrubValue(m)
+		if m["value"] != want || nested[0] != want || nested[1].(map[string]any)["nested"] != want {
+			t.Fatalf("opaque scrub differs from unfiltered engine: raw %q, want %q, got %v", raw, want, m)
+		}
+	}
+}
+
 func TestExtensionFrameEvaluateResultStaysUnmarked(t *testing.T) {
 	g := extensionFrameFixGuard(t)
 	raw := []byte(`{"id":9,"sessionId":"S","result":{"result":{"type":"object","value":` + extensionFrameFixNode + `}}}`)

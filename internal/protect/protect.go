@@ -107,6 +107,40 @@ func (o *Origins) MaskExtensionFrame(raw string) bool {
 	return o.refuses(input{op: extensionOp, raw: raw})
 }
 
+func (o *Origins) MaskOpaqueExtensionFrame(raw string) bool {
+	candidate := raw
+	for len(candidate) > 0 && candidate[0] <= ' ' {
+		candidate = candidate[1:]
+	}
+	for _, scheme := range rules.ExtensionFrames.Schemes {
+		if schemePrefix(candidate, scheme) {
+			return o.MaskExtensionFrame(raw)
+		}
+	}
+	return o.invalidExtras()
+}
+
+func schemePrefix(raw, scheme string) bool {
+	i := 0
+	for j := range len(raw) {
+		c := raw[j]
+		switch c {
+		case '\t', '\r', '\n':
+			continue
+		case ':':
+			return i == len(scheme)
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if i == len(scheme) || c != scheme[i] {
+			return false
+		}
+		i++
+	}
+	return false
+}
+
 type Origins struct {
 	extra   []string
 	hosts   []string

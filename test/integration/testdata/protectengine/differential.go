@@ -102,6 +102,9 @@ func checkURLDelta(t *testing.T, old *legacy.Origins, o *Origins, raw string, d 
 	for _, op := range []operation{loadedOp, readOnlyOp, unparseableOp, cookieOp, storageOp, extensionOp, targetOp} {
 		checkMemo(t, o, input{op: op, raw: raw})
 	}
+	if got, want := o.MaskOpaqueExtensionFrame(raw), o.MaskExtensionFrame(raw); got != want {
+		t.Fatalf("opaque extension prefilter(%q) = %t, unfiltered engine = %t", raw, got, want)
+	}
 	p, invalid, ext := o.URLVerdict(raw)
 	if p != o.URL(raw) || invalid != Unparseable(raw) || ext != o.ExtensionFrame(raw) {
 		t.Errorf("cached URL verdict differs for %q", raw)
@@ -253,6 +256,23 @@ func TestGuardEngineMemoBounds(t *testing.T) {
 	}
 }
 
+func TestGuardEngineOpaquePrefilter(t *testing.T) {
+	o := MustNew([]string{"https://extra.example"})
+	for _, raw := range []string{"", "plain text", "https://ordinary.test/path", "a string containing chrome-extension://ext/frame", strings.Repeat("x", 2049)} {
+		if o.MaskOpaqueExtensionFrame(raw) || len(o.memo.entries) != 0 {
+			t.Fatalf("ordinary opaque value sent for extension classification: %q", raw)
+		}
+	}
+	for _, scheme := range browsers.Default().ProtectedOrigins.ExtensionFrames.Schemes {
+		for i := 0; i <= len(scheme); i++ {
+			raw := "\x00 \t" + strings.ToUpper(scheme[:i]) + "\r\n\t" + scheme[i:] + "://ext/frame"
+			if !o.MaskOpaqueExtensionFrame(raw) || !o.MaskExtensionFrame(raw) {
+				t.Fatalf("missed catalog scheme %q", raw)
+			}
+		}
+	}
+}
+
 func TestGuardEngineExtraRoles(t *testing.T) {
 	for origin, role := range map[string]engine.Role{"https://extra.example": engine.Extra, "https://seven.sliccy.ai": engine.Seven, "https://vault.sliccy.ai": engine.Slicc, "chrome-extension://our-extension": engine.Extension} {
 		o := MustNew([]string{origin})
@@ -271,7 +291,7 @@ func TestGuardEngineExtraRoles(t *testing.T) {
 		o := &Origins{extra: []string{omitted}, engine: engine.New(engineConfig(nil))}
 		raw := "https://ordinary.example"
 		for range 2 {
-			if !o.Loaded(raw) || !o.URL(raw) || !o.Target(raw, false, NoOpener) || !o.CookieDomain("ordinary.example") || !o.StorageKey(raw) || !o.Kept(raw) || !o.KeptInherited(raw, raw) || !o.SevenOrVaultHost(raw) || !o.MayNameHost(raw) || !slices.Equal(o.DocumentPatterns(), []string{"*"}) || o.ExtensionFrame(raw) || !o.MaskExtensionFrame(raw) || !o.invalid || len(o.memo.entries) != 0 {
+			if !o.Loaded(raw) || !o.URL(raw) || !o.Target(raw, false, NoOpener) || !o.CookieDomain("ordinary.example") || !o.StorageKey(raw) || !o.Kept(raw) || !o.KeptInherited(raw, raw) || !o.SevenOrVaultHost(raw) || !o.MayNameHost(raw) || !slices.Equal(o.DocumentPatterns(), []string{"*"}) || o.ExtensionFrame(raw) || !o.MaskExtensionFrame(raw) || !o.MaskOpaqueExtensionFrame(raw) || !o.invalid || len(o.memo.entries) != 0 {
 				t.Fatalf("missing or unusable extra %q did not latch refusals", omitted)
 			}
 		}
