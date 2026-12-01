@@ -700,7 +700,7 @@ func admitBroker(leafMatches bool, h link.Hello, ok bool) EventKind {
 	if !leafMatches {
 		return EventLeafMismatch
 	}
-	if !ok || h.V != link.Version || h.Role != link.RoleNode || !slices.Equal(h.Caps, []string{link.LeaseCap}) || !releasedAtLeast(h.Version, MinFollower) {
+	if !ok || h.V != link.Version || h.Role != link.RoleNode || !slices.Equal(h.Caps, []string{link.LeaseCap}) || releasedBefore(h.Version, MinFollower) {
 		return EventPeerRefused
 	}
 	return EventLinked

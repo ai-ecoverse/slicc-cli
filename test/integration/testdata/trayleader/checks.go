@@ -356,7 +356,7 @@ func TestLeaderHelloWire(t *testing.T) {
 		change func(*link.Hello)
 		want   EventKind
 	}{
-		{"Role", func(h *link.Hello) { h.Role = "page" }, EventFailed}, {"Protocol", func(h *link.Hello) { h.V = 2 }, EventPeerRefused}, {"Caps", func(h *link.Hello) { h.Caps = append(h.Caps, "net") }, EventFailed}, {"Version", func(h *link.Hello) { h.Version = canary }, EventPeerRefused}, {"Duplicate", func(*link.Hello) {}, EventLinked},
+		{"Role", func(h *link.Hello) { h.Role = "page" }, EventFailed}, {"Protocol", func(h *link.Hello) { h.V = 2 }, EventPeerRefused}, {"Caps", func(h *link.Hello) { h.Caps = append(h.Caps, "net") }, EventFailed}, {"Version", func(h *link.Hello) { h.Version = "1.70.21" }, EventPeerRefused}, {"DevVersion", func(h *link.Hello) { h.Version = canary }, EventLinked}, {"Duplicate", func(*link.Hello) {}, EventLinked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rowBounds(t)

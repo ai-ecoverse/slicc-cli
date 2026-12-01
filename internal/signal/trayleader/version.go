@@ -25,7 +25,7 @@ func parseRelease(v string) ([3]int, bool) {
 	return out, true
 }
 
-func releasedAtLeast(v, floor string) bool {
+func releasedBefore(v, floor string) bool {
 	got, ok := parseRelease(v)
 	min, okMin := parseRelease(floor)
 	if !ok || !okMin {
@@ -33,8 +33,8 @@ func releasedAtLeast(v, floor string) bool {
 	}
 	for i := range got {
 		if got[i] != min[i] {
-			return got[i] > min[i]
+			return got[i] < min[i]
 		}
 	}
-	return true
+	return false
 }
