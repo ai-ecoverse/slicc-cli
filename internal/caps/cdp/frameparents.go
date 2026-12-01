@@ -206,6 +206,7 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		delete(g.frames[id], p.FrameID)
 		g.forgetExtensionFrameURLLocked(id, p.FrameID)
 		if p.Reason == "remove" {
+			g.noteFrameRemovalLocked(p.FrameID)
 			if t := g.targets[p.FrameID]; t != nil {
 				g.finishIframeOriginLocked(t, false)
 			}

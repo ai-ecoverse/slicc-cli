@@ -39,6 +39,9 @@ func (g *guard) rootDocumentLocked(page *target, loader string) {
 	for _, t := range g.targets {
 		g.bindIframeDocumentLocked(t)
 	}
+	if page.document != loader {
+		g.forgetFrameEventOwnerLocked(page)
+	}
 	page.document = loader
 	page.documentRevision++
 	g.forgetExtensionProbeWorldsForTargetLocked(page.id)

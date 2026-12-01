@@ -217,6 +217,9 @@ type guard struct {
 	childFrames           map[string]string
 	failedFrameURLs       map[string]bool
 	ownFrames             map[string]frameOrigin
+	eventFrames           map[string]*target
+	ordinaryRemovals      map[string]bool
+	frameAttaches         map[frameAttachKey]*heldFrameAttach
 	frameParents          map[string]string
 	blockedChildren       map[string]string
 	explicit              map[string]int
@@ -924,6 +927,7 @@ func (g *guard) forgetChildFrameLocked(id string) {
 	if id == "" {
 		return
 	}
+	delete(g.eventFrames, id)
 	delete(g.childFrames, id)
 	delete(g.failedFrameURLs, id)
 }
@@ -1337,6 +1341,11 @@ func (g *guard) forgetSessionLocked(id string) {
 	if t := g.sessionTargetLocked(id); t != nil && t.workerWitness != nil && t.workerWitness.session == id {
 		g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(t)...)
 	}
+	for k := range g.frameAttaches {
+		if k.session == id {
+			g.discardFrameAttachLocked(k)
+		}
+	}
 	g.pruneDocConfirmSessionLocked(id)
 	g.pruneDocIdentitySessionLocked(id)
 	g.goneLocked(id)
@@ -1454,6 +1463,9 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 func (g *guard) releaseAllocations() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for k := range g.frameAttaches {
+		g.discardFrameAttachLocked(k)
+	}
 	for _, t := range g.targets {
 		g.finishIframeOriginLocked(t, false)
 	}

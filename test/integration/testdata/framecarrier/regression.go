@@ -399,8 +399,8 @@ func TestFrameCarrierChildFrameNavigated(t *testing.T) {
 		for range 2 {
 			v := g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("C", "P", u, "://", carrierText), "type": "Navigation"}))
 			out := carrierOut(g, v)
-			if len(out) == 0 || carrierHas(out, carrierText) {
-				t.Fatalf("child frameNavigated %s: want forwarded and blanked, got %v", u, out)
+			if len(out) != 0 {
+				t.Fatalf("executing protected child frameNavigated %s was published: %v", u, out)
 			}
 		}
 		if carrierLatched(g) {
@@ -412,8 +412,8 @@ func TestFrameCarrierChildFrameNavigated(t *testing.T) {
 func TestFrameCarrierChildDocumentOpened(t *testing.T) {
 	g := carrierGuard(t)
 	v := g.fromBrowser(carrierEvent("Page.documentOpened", map[string]any{"frame": carrierFrame("C", "P", carrierVault, "://", carrierText)}))
-	if out := carrierOut(g, v); len(out) == 0 || carrierHas(out, carrierText) {
-		t.Fatalf("child documentOpened: %v", out)
+	if out := carrierOut(g, v); len(out) != 0 {
+		t.Fatalf("protected child documentOpened was published: %v", out)
 	}
 }
 
@@ -434,6 +434,9 @@ func TestFrameCarrierMainEventLatch(t *testing.T) {
 
 func TestFrameCarrierFrameAttachedStack(t *testing.T) {
 	g := carrierGuard(t)
+	for _, id := range []string{"G", "H"} {
+		g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame(id, "C", carrierPage, carrierOrigin, carrierShared)}))
+	}
 	v := g.fromBrowser(carrierEvent("Page.frameAttached", map[string]any{"frameId": "G", "parentFrameId": "C", "stack": carrierStack(carrierSeven)}))
 	out := carrierOut(g, v)
 	if len(out) == 0 || carrierHas(out, carrierText) || !carrierHas(out, `"frameId":"G"`) {
@@ -586,7 +589,7 @@ func TestFrameCarrierStockCost(t *testing.T) {
 		carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("P", "", carrierPage+"?2", carrierOrigin, carrierShared), "type": "Navigation"}),
 		carrierEvent("Page.documentOpened", map[string]any{"frame": carrierFrame("P", "", carrierPage+"?3", carrierOrigin, carrierShared)}),
 		carrierEvent("Page.frameNavigated", map[string]any{"frame": carrierFrame("A", "P", "https://other.test/2", "https://other.test", carrierShared), "type": "Navigation"}),
-		carrierEvent("Page.frameAttached", map[string]any{"frameId": "Z", "parentFrameId": "P", "stack": map[string]any{"callFrames": []any{map[string]any{"functionName": carrierShared, "scriptId": "1", "url": carrierPage, "lineNumber": 1, "columnNumber": 1}}}}),
+		carrierEvent("Page.frameAttached", map[string]any{"frameId": "A", "parentFrameId": "P", "stack": map[string]any{"callFrames": []any{map[string]any{"functionName": carrierShared, "scriptId": "1", "url": carrierPage, "lineNumber": 1, "columnNumber": 1}}}}),
 	} {
 		v := g.fromBrowser(msg)
 		if string(v.forward) != string(msg) || string(g.scrub(v.forward)) != string(msg) {
@@ -756,7 +759,7 @@ func TestFrameCarrierExtensionFrameEvents(t *testing.T) {
 	if carrierLatched(g) {
 		t.Fatal("extension frame events latched the page")
 	}
-	v := g.fromBrowser(carrierEvent("Page.frameAttached", map[string]any{"frameId": "EZ", "parentFrameId": "E", "stack": carrierStack(carrierExt)}))
+	v := g.fromBrowser(carrierEvent("Page.frameAttached", map[string]any{"frameId": "EC", "parentFrameId": "E", "stack": carrierStack(carrierExt)}))
 	if out := carrierOut(g, v); !carrierHas(out, `"stack"`) {
 		t.Fatalf("frameAttached with an extension-frame stack must keep its stack shape: %v", out)
 	}
