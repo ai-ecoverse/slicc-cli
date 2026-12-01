@@ -17,6 +17,7 @@ const (
 	fpIdp      = "https://ims-na1.adobelogin.com"
 	fpStg      = "https://ims-na1-stg1.adobelogin.com"
 	fpRefusal  = "slicc: refused: " + refusedPaused
+	fpPlantNo  = "slicc: refused: this origin holds sign-in credentials"
 	fpBodyText = "e30="
 )
 
@@ -49,7 +50,7 @@ func fpHeaders(pairs ...string) []any {
 }
 
 func fpBinary(pairs ...string) string {
-	parts := []string{"HTTP/1.1 200 OK"}
+	var parts []string
 	for i := 0; i+1 < len(pairs); i += 2 {
 		parts = append(parts, pairs[i]+": "+pairs[i+1])
 	}
@@ -140,27 +141,72 @@ func fpCommand(g *guard, id int64, method string, params map[string]any) pageVer
 }
 
 type fpPlant struct {
-	name   string
-	method string
-	params func(id string, pairs []string) map[string]any
+	name     string
+	method   string
+	response bool
+	params   func(id string, pairs []string) map[string]any
+}
+
+func fpCookieHeader(pairs []string) string {
+	var out []string
+	for i := 1; i < len(pairs); i += 2 {
+		pair, _, _ := strings.Cut(pairs[i], ";")
+		out = append(out, pair)
+	}
+	return strings.Join(out, "; ")
+}
+
+func fpPauseFor(t *testing.T, g *guard, plant fpPlant, url string, response []any) browserVerdict {
+	t.Helper()
+	if !plant.response {
+		response = nil
+	}
+	return fpPause(t, g, "I1", url, response)
+}
+
+func fpPausedList(t *testing.T, v browserVerdict) []any {
+	t.Helper()
+	events := fpPageEvents(t, v)
+	if len(events) != 1 || events[0].Method != "Fetch.requestPaused" || events[0].Params["requestId"] != "I1" {
+		t.Fatalf("the page got %+v, want the paused event of I1", events)
+	}
+	list, ok := events[0].Params["responseHeaders"].([]any)
+	if !ok {
+		t.Fatalf("the paused event lost its responseHeaders list: %v", events[0].Params)
+	}
+	kept := false
+	for _, h := range list {
+		e, _ := h.(map[string]any)
+		n, _ := e["name"].(string)
+		if strings.EqualFold(n, "set-cookie") || strings.EqualFold(n, "set-cookie2") {
+			t.Fatalf("the paused event kept a %s header: %v", n, list)
+		}
+		if strings.EqualFold(n, "content-type") && e["value"] == "application/json" {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Fatalf("the paused event lost its Content-Type: %v", list)
+	}
+	return list
 }
 
 func fpPlants() []fpPlant {
 	return []fpPlant{
-		{"fulfill", "Fetch.fulfillRequest", func(id string, pairs []string) map[string]any {
+		{"fulfill", "Fetch.fulfillRequest", true, func(id string, pairs []string) map[string]any {
 			return map[string]any{"requestId": id, "responseCode": 200, "responseHeaders": fpHeaders(append([]string{"Content-Type", "application/json"}, pairs...)...), "body": fpBodyText}
 		}},
-		{"fulfill-binary", "Fetch.fulfillRequest", func(id string, pairs []string) map[string]any {
+		{"fulfill-binary", "Fetch.fulfillRequest", true, func(id string, pairs []string) map[string]any {
 			return map[string]any{"requestId": id, "responseCode": 200, "binaryResponseHeaders": fpBinary(append([]string{"Content-Type", "application/json"}, pairs...)...), "body": fpBodyText}
 		}},
-		{"continue-response", "Fetch.continueResponse", func(id string, pairs []string) map[string]any {
+		{"continue-response", "Fetch.continueResponse", true, func(id string, pairs []string) map[string]any {
 			return map[string]any{"requestId": id, "responseCode": 200, "responseHeaders": fpHeaders(append([]string{"Content-Type", "application/json"}, pairs...)...)}
 		}},
-		{"continue-response-binary", "Fetch.continueResponse", func(id string, pairs []string) map[string]any {
+		{"continue-response-binary", "Fetch.continueResponse", true, func(id string, pairs []string) map[string]any {
 			return map[string]any{"requestId": id, "responseCode": 200, "binaryResponseHeaders": fpBinary(append([]string{"Content-Type", "application/json"}, pairs...)...)}
 		}},
-		{"continue-request", "Fetch.continueRequest", func(id string, pairs []string) map[string]any {
-			return map[string]any{"requestId": id, "headers": fpHeaders(append([]string{"Accept", "*/*"}, pairs...)...), "interceptResponse": false}
+		{"continue-request-headers", "Fetch.continueRequest", false, func(id string, pairs []string) map[string]any {
+			return map[string]any{"requestId": id, "headers": fpHeaders("Accept", "*/*", "Cookie", fpCookieHeader(pairs)), "interceptResponse": false}
 		}},
 	}
 }
@@ -211,7 +257,7 @@ func TestFetchPlantProtected(t *testing.T) {
 		for _, plant := range fpPlants() {
 			t.Run("protected-first/"+target.name+"/"+plant.name, func(t *testing.T) {
 				g := fpGuard(t)
-				fpPause(t, g, "I1", target.url, fpHeaders(target.pairs...))
+				fpPauseFor(t, g, plant, target.url, fpHeaders(target.pairs...))
 				v := fpCommand(g, 41, plant.method, plant.params("I1", target.pairs))
 				if v.forward != nil || len(v.send) != 0 {
 					t.Fatalf("%s for a protected pause reached the browser: forward=%s send=%d", plant.method, v.forward, len(v.send))
@@ -227,20 +273,115 @@ func TestFetchPlantProtected(t *testing.T) {
 	}
 	t.Run("protected-first/location-into-seven", func(t *testing.T) {
 		g := fpGuard(t)
-		response := fpHeaders("Location", fpSeven+"/x", "Set-Cookie", "a=m-redirect; Path=/", "Content-Type", "text/html")
+		response := fpHeaders("Location", fpSeven+"/x", "set-cookie", "a=m-redirect; Path=/", "SET-COOKIE2", "b=m-redirect2", "Content-Type", "application/json")
 		v := fpPause(t, g, "I1", fpBase+"/go", response)
-		events := fpPageEvents(t, v)
-		if len(events) != 1 {
-			t.Fatalf("the page got %d events for an ordinary pause that redirects into seven, want 1", len(events))
-		}
-		list, _ := events[0].Params["responseHeaders"].([]any)
-		for _, h := range list {
-			e, _ := h.(map[string]any)
-			if n, _ := e["name"].(string); strings.EqualFold(n, "set-cookie") {
-				t.Fatalf("a pause that redirects into seven kept its Set-Cookie: %v", list)
-			}
+		if list := fpPausedList(t, v); len(list) != 2 {
+			t.Fatalf("a pause that redirects into seven kept %d headers, want Location and Content-Type: %v", len(list), list)
 		}
 	})
+}
+
+func fpB64(raw string) string {
+	return base64.StdEncoding.EncodeToString([]byte(raw))
+}
+
+func fpRefused(t *testing.T, v pageVerdict, method string) {
+	t.Helper()
+	if v.forward != nil || len(v.send) != 0 {
+		t.Fatalf("%s reached the browser: forward=%s send=%d", method, v.forward, len(v.send))
+	}
+	if v.reply == nil {
+		t.Fatalf("%s got no answer", method)
+	}
+	if w := fpDecode(t, v.reply); w.ID != 41 || w.Error == nil || w.Error.Message != fpPlantNo {
+		t.Fatalf("%s: %s, want the refusal %q", method, v.reply, fpPlantNo)
+	}
+}
+
+func fpResponsePlants() []fpPlant {
+	var out []fpPlant
+	for _, p := range fpPlants() {
+		if p.response {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func TestFetchPlantRefused(t *testing.T) {
+	lines := []struct{ name, line string }{
+		{"control-character", "a=m-ctl\x01; Path=/"},
+		{"control-in-domain", "a=m-ctl; Domain=ordinary\x7f.guard.test"},
+		{"non-ascii-domain", "a=m-idn; Domain=ordinary.guärd.test"},
+		{"full-width-domain", "a=m-idn; Domain=ｏrdinary.guard.test"},
+		{"second-domain-ambiguous", "a=m-two; Domain=ordinary.guard.test; Domain=exa mple.test"},
+	}
+	for _, target := range []struct{ name, url string }{{"ordinary", fpBase + "/x"}, {"idp", fpIdp + "/ims/authorize"}, {"stg", fpStg + "/ims/token"}} {
+		for _, l := range lines {
+			for _, plant := range fpResponsePlants() {
+				t.Run("refused/"+target.name+"/"+l.name+"/"+plant.name, func(t *testing.T) {
+					g := fpGuard(t)
+					fpPause(t, g, "I1", target.url, fpHeaders("Content-Type", "application/json"))
+					fpRefused(t, fpCommand(g, 41, plant.method, plant.params("I1", []string{"Set-Cookie", "ok=m-ok; Path=/", "set-cookie", l.line})), plant.method)
+				})
+			}
+		}
+	}
+	envelopes := []struct {
+		name   string
+		params map[string]any
+	}{
+		{"headers-not-a-list", map[string]any{"responseHeaders": map[string]any{"Set-Cookie": "a=1"}}},
+		{"header-not-an-object", map[string]any{"responseHeaders": []any{"Set-Cookie: a=1"}}},
+		{"header-value-not-a-string", map[string]any{"responseHeaders": []any{map[string]any{"name": "Set-Cookie", "value": 7}}}},
+		{"header-name-not-a-string", map[string]any{"responseHeaders": []any{map[string]any{"name": 7, "value": "a=1"}}}},
+		{"header-name-with-space", map[string]any{"responseHeaders": []any{map[string]any{"name": "Set Cookie", "value": "a=1"}}}},
+		{"header-value-with-newline", map[string]any{"responseHeaders": []any{map[string]any{"name": "X-Note", "value": "a\r\nSet-Cookie: b=1"}}}},
+		{"binary-not-base64", map[string]any{"binaryResponseHeaders": "%%%"}},
+		{"binary-not-a-string", map[string]any{"binaryResponseHeaders": []any{"Set-Cookie: a=1"}}},
+		{"binary-folded-line", map[string]any{"binaryResponseHeaders": fpB64("Content-Type: text/plain\x00 Set-Cookie: a=1\x00")}},
+		{"binary-part-without-colon", map[string]any{"binaryResponseHeaders": fpB64("Content-Type: text/plain\x00Set-Cookie a=1\x00")}},
+		{"binary-control-character", map[string]any{"binaryResponseHeaders": fpB64("Content-Type: text/plain\x00Set-Cookie: a=1\x01\x00")}},
+		{"binary-ambiguous-line", map[string]any{"binaryResponseHeaders": fpB64("Content-Type: text/plain\x00set-cookie2: a=1; Domain=ordinary.guärd.test\x00")}},
+		{"code-not-a-number", map[string]any{"responseCode": "200"}},
+		{"code-not-an-integer", map[string]any{"responseCode": 200.5}},
+		{"phrase-not-a-string", map[string]any{"responseCode": 200, "responsePhrase": 7}},
+		{"phrase-with-newline", map[string]any{"responseCode": 200, "responsePhrase": "OK\r\nSet-Cookie: a=1"}},
+		{"phrase-with-ambiguous-line", map[string]any{"responseCode": 200, "responsePhrase": "OK: a=1; Domain=ordinary.guärd.test"}},
+	}
+	for _, e := range envelopes {
+		for _, method := range []string{"Fetch.fulfillRequest", "Fetch.continueResponse"} {
+			short := map[string]string{"Fetch.fulfillRequest": "fulfill", "Fetch.continueResponse": "continue-response"}[method]
+			t.Run("refused/envelope/"+e.name+"/"+short, func(t *testing.T) {
+				g := fpGuard(t)
+				fpPause(t, g, "I1", fpBase+"/x", fpHeaders("Content-Type", "application/json"))
+				params := map[string]any{"requestId": "I1"}
+				for k, v := range e.params {
+					params[k] = v
+				}
+				fpRefused(t, fpCommand(g, 41, method, params), method)
+			})
+		}
+	}
+	for _, plant := range fpResponsePlants() {
+		t.Run("refused/no-pause-url/"+plant.name, func(t *testing.T) {
+			g := fpGuard(t)
+			fpPause(t, g, "I1", "", fpHeaders("Content-Type", "application/json"))
+			fpRefused(t, fpCommand(g, 41, plant.method, plant.params("I1", []string{"Set-Cookie", "ok=m-ok; Path=/"})), plant.method)
+		})
+		t.Run("ordinary/no-pause-url-no-cookie/"+plant.name, func(t *testing.T) {
+			g := fpGuard(t)
+			fpPause(t, g, "I1", "", fpHeaders("Content-Type", "application/json"))
+			params := plant.params("I1", nil)
+			v := fpCommand(g, 41, plant.method, params)
+			if v.reply != nil || v.forward == nil {
+				t.Fatalf("%s without a Set-Cookie: reply=%s forward=%v", plant.method, v.reply, v.forward != nil)
+			}
+			if got, want := fpNormal(t, fpDecode(t, v.forward).Params), fpNormal(t, params); !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s without a Set-Cookie changed:\n got %v\nwant %v", plant.method, got, want)
+			}
+		})
+	}
 }
 
 func TestFetchPlantSignIn(t *testing.T) {
@@ -261,7 +402,7 @@ func TestFetchPlantSignIn(t *testing.T) {
 		for _, plant := range fpPlants() {
 			t.Run("ordinary/"+target.name+"/"+plant.name, func(t *testing.T) {
 				g := fpGuard(t)
-				fpPause(t, g, "I1", target.url, fpHeaders("Content-Type", "application/json"))
+				fpPauseFor(t, g, plant, target.url, fpHeaders("Content-Type", "application/json"))
 				params := plant.params("I1", target.pairs)
 				v := fpCommand(g, 41, plant.method, params)
 				if v.reply != nil {
@@ -288,23 +429,7 @@ func TestFetchPlantSignIn(t *testing.T) {
 		t.Run("ambiguous/"+c.name+"/response-pause", func(t *testing.T) {
 			g := fpGuard(t)
 			v := fpPause(t, g, "I1", c.url, fpHeaders("Content-Type", "application/json", "Set-Cookie", c.line, "set-cookie", "ok=m-ok; Secure"))
-			events := fpPageEvents(t, v)
-			if len(events) != 1 {
-				t.Fatalf("the page got %d events, want the paused event", len(events))
-			}
-			list, _ := events[0].Params["responseHeaders"].([]any)
-			kept := false
-			for _, h := range list {
-				e, _ := h.(map[string]any)
-				n, _ := e["name"].(string)
-				if strings.EqualFold(n, "set-cookie") || strings.EqualFold(n, "set-cookie2") {
-					t.Fatalf("an unclassifiable Set-Cookie left the response its Set-Cookie headers: %v", list)
-				}
-				kept = kept || n == "Content-Type"
-			}
-			if !kept {
-				t.Fatalf("the other response headers went with the Set-Cookie: %v", list)
-			}
+			fpPausedList(t, v)
 		})
 	}
 }
@@ -313,7 +438,7 @@ func TestFetchPlantOrdinaryControl(t *testing.T) {
 	for _, plant := range fpPlants() {
 		t.Run("ordinary/plain/"+plant.name, func(t *testing.T) {
 			g := fpGuard(t)
-			fpPause(t, g, "I1", fpBase+"/x", fpHeaders("Content-Type", "application/json"))
+			fpPauseFor(t, g, plant, fpBase+"/x", fpHeaders("Content-Type", "application/json"))
 			params := plant.params("I1", []string{"Set-Cookie", "plain=m-plain; Path=/"})
 			v := fpCommand(g, 41, plant.method, params)
 			if v.reply != nil || v.forward == nil {

@@ -380,7 +380,7 @@ func (g *guard) pausedEvent(m *message, data []byte) browserVerdict {
 			g.markRequestLocked(m.SessionID, other)
 			return false, false, g.settlePausedLocked(m, p, id)
 		}
-		g.handOutLocked(requestKey{m.SessionID, id})
+		g.handOutLocked(requestKey{m.SessionID, id}, u)
 		if g.requestMarkedLocked(m.SessionID, other) || g.namesProtectedLocked(p["responseHeaders"]) {
 			g.markRequestLocked(m.SessionID, id)
 			g.markRequestLocked(m.SessionID, other)
@@ -475,14 +475,16 @@ type handedPause struct {
 
 func (g *guard) dropHandedLocked(k requestKey) {
 	delete(g.handed, k)
+	delete(g.pauseURLs, k)
 }
 
-func (g *guard) handOutLocked(k requestKey) {
+func (g *guard) handOutLocked(k requestKey, url string) {
 	if k.request == "" {
 		return
 	}
 	g.pauses++
 	g.handed[k] = g.pauses
+	g.pauseURLs[k] = url
 	g.handedOrder = append(g.handedOrder, handedPause{k, g.pauses})
 	for len(g.handedOrder) > maxSettled {
 		if old := g.handedOrder[0]; g.handed[old.req] == old.pause {

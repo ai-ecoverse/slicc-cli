@@ -18,13 +18,21 @@ const (
 	fetchPlantFixture = "test/integration/testdata/fetchplant/regression.go"
 	fetchPlantTest    = "internal/caps/cdp/fetch_plant_test.go"
 	fetchPlantRun     = "^TestFetchPlant"
-	fetchPlantRows    = 47
+	fetchPlantRows    = 149
 )
 
 type fetchPlantMutation struct {
 	name, file, anchor, replacement string
 	named, incidental               []string
 }
+
+var (
+	fetchPlantResponses = []string{"fulfill", "fulfill-binary", "continue-response", "continue-response-binary"}
+	fetchPlantCommands  = append(append([]string{}, fetchPlantResponses...), "continue-request-headers")
+	fetchPlantSignIn    = []string{"idp-host-only", "idp-domain", "stg-host-only", "stg-domain"}
+	fetchPlantLines     = []string{"control-character", "control-in-domain", "non-ascii-domain", "full-width-domain", "second-domain-ambiguous"}
+	fetchPlantEnvelopes = []string{"headers-not-a-list", "header-not-an-object", "header-value-not-a-string", "header-name-not-a-string", "header-name-with-space", "header-value-with-newline", "binary-not-base64", "binary-not-a-string", "binary-folded-line", "binary-part-without-colon", "binary-control-character", "binary-ambiguous-line", "code-not-a-number", "code-not-an-integer", "phrase-not-a-string", "phrase-with-newline", "phrase-with-ambiguous-line"}
+)
 
 func fetchPlantMutations() []fetchPlantMutation {
 	return []fetchPlantMutation{
@@ -33,52 +41,85 @@ func fetchPlantMutations() []fetchPlantMutation {
 			file:        "internal/caps/cdp/guard_net.go",
 			anchor:      "\t\tif g.o.Loaded(u) {\n\t\t\tg.dropHandedLocked(requestKey{m.SessionID, id})\n",
 			replacement: "\t\tif false && g.o.Loaded(u) {\n\t\t\tg.dropHandedLocked(requestKey{m.SessionID, id})\n",
-			named:       fetchPlantCross("TestFetchPlantProtected/protected-first/", []string{"seven", "vault"}, []string{"request-pause", "response-pause", "fulfill", "fulfill-binary", "continue-response", "continue-response-binary", "continue-request"}),
+			named:       fetchPlantCross("TestFetchPlantProtected/protected-first", []string{"seven", "vault"}, append([]string{"request-pause", "response-pause"}, fetchPlantCommands...)),
 		},
 		{
 			name:        "PauseHandOutSignIn",
 			file:        "internal/caps/cdp/guard_net.go",
-			anchor:      "\t\tg.handOutLocked(requestKey{m.SessionID, id})\n",
-			replacement: "\t\tif !strings.Contains(u, \"adobelogin.com\") {\n\t\t\tg.handOutLocked(requestKey{m.SessionID, id})\n\t\t}\n",
-			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary/", []string{"idp-host-only", "idp-domain", "stg-host-only", "stg-domain"}, []string{"fulfill", "fulfill-binary", "continue-response", "continue-response-binary", "continue-request"}),
+			anchor:      "\t\tg.handOutLocked(requestKey{m.SessionID, id}, u)\n",
+			replacement: "\t\tif !strings.Contains(u, \"adobelogin.com\") {\n\t\t\tg.handOutLocked(requestKey{m.SessionID, id}, u)\n\t\t}\n",
+			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary", fetchPlantSignIn, fetchPlantCommands),
+			incidental:  fetchPlantCross("TestFetchPlantRefused/refused", []string{"idp", "stg"}, fetchPlantLines, fetchPlantResponses),
 		},
 		{
 			name:        "PauseSetCookieSignIn",
 			file:        "internal/caps/cdp/guard_net.go",
 			anchor:      "\t\t\tif !setCookieAmbiguous(p[\"responseHeaders\"]) {\n",
 			replacement: "\t\t\tif !setCookieAmbiguous(p[\"responseHeaders\"]) && !strings.Contains(u, \"adobelogin.com\") {\n",
-			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary/", []string{"idp-host-only", "idp-domain", "stg-host-only", "stg-domain"}, []string{"response-pause"}),
+			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary", fetchPlantSignIn, []string{"response-pause"}),
 		},
 		{
 			name:        "FulfillSignIn",
 			file:        "internal/caps/cdp/guard_page.go",
-			anchor:      "\tcase continueOK[c.method]:\n\t\tif clientMutation(c) {\n",
-			replacement: "\tcase c.method == \"Fetch.fulfillRequest\" && strings.Contains(strings.ToLower(string(c.bytes())), \"adobelogin.com\"):\n\t\treturn \"this origin holds sign-in credentials\"\n\tcase continueOK[c.method]:\n\t\tif clientMutation(c) {\n",
-			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary/", []string{"idp-domain", "stg-domain"}, []string{"fulfill"}),
+			anchor:      "\tcase continueOK[c.method]:\n\t\tif reason := g.plantCookieRuleLocked(c, id); reason != \"\" {\n",
+			replacement: "\tcase c.method == \"Fetch.fulfillRequest\" && strings.Contains(g.pauseURLs[requestKey{c.session, id}], \"adobelogin.com\"):\n\t\treturn \"this origin holds sign-in credentials\"\n\tcase continueOK[c.method]:\n\t\tif reason := g.plantCookieRuleLocked(c, id); reason != \"\" {\n",
+			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary", fetchPlantSignIn, []string{"fulfill", "fulfill-binary"}),
 		},
 		{
 			name:        "ContinueResponseSignIn",
 			file:        "internal/caps/cdp/guard_page.go",
-			anchor:      "\tcase continueOK[c.method]:\n\t\tif clientMutation(c) {\n",
-			replacement: "\tcase c.method == \"Fetch.continueResponse\" && strings.Contains(strings.ToLower(string(c.bytes())), \"adobelogin.com\"):\n\t\treturn \"this origin holds sign-in credentials\"\n\tcase continueOK[c.method]:\n\t\tif clientMutation(c) {\n",
-			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary/", []string{"idp-domain", "stg-domain"}, []string{"continue-response"}),
+			anchor:      "\tcase continueOK[c.method]:\n\t\tif reason := g.plantCookieRuleLocked(c, id); reason != \"\" {\n",
+			replacement: "\tcase c.method == \"Fetch.continueResponse\" && strings.Contains(g.pauseURLs[requestKey{c.session, id}], \"adobelogin.com\"):\n\t\treturn \"this origin holds sign-in credentials\"\n\tcase continueOK[c.method]:\n\t\tif reason := g.plantCookieRuleLocked(c, id); reason != \"\" {\n",
+			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary", fetchPlantSignIn, []string{"continue-response", "continue-response-binary"}),
 		},
 		{
 			name:        "ContinueRequestSignIn",
 			file:        "internal/caps/cdp/guard_page.go",
-			anchor:      "\tcase continueOK[c.method]:\n\t\tif clientMutation(c) {\n",
-			replacement: "\tcase c.method == \"Fetch.continueRequest\" && strings.Contains(strings.ToLower(string(c.bytes())), \"adobelogin.com\"):\n\t\treturn \"this origin holds sign-in credentials\"\n\tcase continueOK[c.method]:\n\t\tif clientMutation(c) {\n",
-			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary/", []string{"idp-domain", "stg-domain"}, []string{"continue-request"}),
+			anchor:      "\tcase continueOK[c.method]:\n\t\tif reason := g.plantCookieRuleLocked(c, id); reason != \"\" {\n",
+			replacement: "\tcase c.method == \"Fetch.continueRequest\" && strings.Contains(g.pauseURLs[requestKey{c.session, id}], \"adobelogin.com\"):\n\t\treturn \"this origin holds sign-in credentials\"\n\tcase continueOK[c.method]:\n\t\tif reason := g.plantCookieRuleLocked(c, id); reason != \"\" {\n",
+			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary", fetchPlantSignIn, []string{"continue-request-headers"}),
+		},
+		{
+			name:        "FulfillUnchecked",
+			file:        "internal/caps/cdp/guard_plant.go",
+			anchor:      "\tif c.method != \"Fetch.fulfillRequest\" && c.method != \"Fetch.continueResponse\" {\n",
+			replacement: "\tif c.method != \"Fetch.continueResponse\" {\n",
+			named:       append(append(fetchPlantCross("TestFetchPlantRefused/refused", []string{"ordinary", "idp", "stg"}, fetchPlantLines, []string{"fulfill", "fulfill-binary"}), fetchPlantCross("TestFetchPlantRefused/refused/envelope", fetchPlantEnvelopes, []string{"fulfill"})...), fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url", []string{"fulfill", "fulfill-binary"})...),
+		},
+		{
+			name:        "ContinueResponseUnchecked",
+			file:        "internal/caps/cdp/guard_plant.go",
+			anchor:      "\tif c.method != \"Fetch.fulfillRequest\" && c.method != \"Fetch.continueResponse\" {\n",
+			replacement: "\tif c.method != \"Fetch.fulfillRequest\" {\n",
+			named:       append(append(fetchPlantCross("TestFetchPlantRefused/refused", []string{"ordinary", "idp", "stg"}, fetchPlantLines, []string{"continue-response", "continue-response-binary"}), fetchPlantCross("TestFetchPlantRefused/refused/envelope", fetchPlantEnvelopes, []string{"continue-response"})...), fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url", []string{"continue-response", "continue-response-binary"})...),
+		},
+		{
+			name:        "AmbiguousLineForwarded",
+			file:        "internal/caps/cdp/guard_plant.go",
+			anchor:      "\t\tif cookieLineAmbiguous(line) {\n\t\t\treturn refusedPlant\n",
+			replacement: "\t\tif false && cookieLineAmbiguous(line) {\n\t\t\treturn refusedPlant\n",
+			named:       append(fetchPlantCross("TestFetchPlantRefused/refused", []string{"ordinary", "idp", "stg"}, []string{"non-ascii-domain", "full-width-domain", "second-domain-ambiguous"}, fetchPlantResponses), fetchPlantCross("TestFetchPlantRefused/refused/envelope/binary-ambiguous-line", []string{"fulfill", "continue-response"})...),
+		},
+		{
+			name:        "PauseURLMissingForwarded",
+			file:        "internal/caps/cdp/guard_plant.go",
+			anchor:      "\tif !known || url == \"\" {\n",
+			replacement: "\tif false && (!known || url == \"\") {\n",
+			named:       fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url", fetchPlantResponses),
 		},
 	}
 }
 
-func fetchPlantCross(prefix string, targets, legs []string) []string {
-	var out []string
-	for _, target := range targets {
-		for _, leg := range legs {
-			out = append(out, prefix+target+"/"+leg)
+func fetchPlantCross(prefix string, parts ...[]string) []string {
+	out := []string{prefix}
+	for _, part := range parts {
+		var next []string
+		for _, head := range out {
+			for _, p := range part {
+				next = append(next, head+"/"+p)
+			}
 		}
+		out = next
 	}
 	return out
 }

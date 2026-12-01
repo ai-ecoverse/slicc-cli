@@ -202,7 +202,7 @@
     "TestCDPExtensionOwnerReplyPathRaces": 2,
     "TestCDPExtensionWorldOnAboutBlankHostDoesNotLockPage": 2.1,
     "TestCDPExtraCookiesRowsAndMutants": 22.0,
-    "TestCDPFetchSetCookieRowsAndMutants": 16.0,
+    "TestCDPFetchSetCookieRowsAndMutants": 21.0,
     "TestCDPExtraSelfNavigationErrorTargetRecovery": 1.4,
     "TestCDPFailedLoadAnnounceEdges": 2.1,
     "TestCDPFailsClosedOnUnparseableURLs": 129,

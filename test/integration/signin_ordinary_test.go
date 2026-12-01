@@ -184,18 +184,25 @@ func TestCDPProtectedCookieWritesStayRefused(t *testing.T) {
 		{"Network.setCookie", map[string]any{"name": "w", "value": "secret-w1", "domain": ".sliccy.ai", "path": "/"}},
 		{"Network.setCookie", map[string]any{"name": "w", "value": "secret-w2", "url": "https://vault.sliccy.ai/"}},
 		{"Network.deleteCookies", map[string]any{"name": "secret-w3", "domain": "sliccy.ai"}},
+		{"Network.clearBrowserCookies", map[string]any{}},
+		{"Storage.clearCookies", map[string]any{}},
 		{"Network.setCookie", map[string]any{"name": "plain", "value": "kept", "url": env.allowed + "/"}},
 	}
 	out, b := outcomesOf(t, env, calls)
 	for i, o := range out {
-		if i < 3 && (o.OK || o.Error.Message != "slicc: refused: cookies on seven's origin") {
+		if i < 5 && (o.OK || o.Error.Message != "slicc: refused: cookies on seven's origin") {
 			t.Errorf("call %d %s: want the protected refusal, got %s", i, o.Method, b)
 		}
-		if i == 3 && !o.OK {
+		if i == 5 && !o.OK {
 			t.Errorf("call %d %s: the control was refused: %s", i, o.Method, b)
 		}
 	}
 	got := fake.received()
+	for _, method := range []string{"Network.clearBrowserCookies", "Storage.clearCookies"} {
+		if n := transcriptCount(got, method); n != 0 {
+			t.Errorf("%s reached the browser %d times", method, n)
+		}
+	}
 	if n := transcriptCount(got, "Network.setCookie"); n != 1 {
 		t.Errorf("Network.setCookie reached the browser %d times, want only the control", n)
 	}
