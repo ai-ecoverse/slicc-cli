@@ -16,13 +16,14 @@ var heldIframeMethods = map[string]bool{
 }
 
 type heldWait struct {
-	target  string
-	page    string
-	ch      chan struct{}
-	timer   *time.Timer
-	calls   map[callKey]bool
-	refused bool
-	expired bool
+	target         string
+	page           string
+	ch             chan struct{}
+	timer          *time.Timer
+	calls          map[callKey]bool
+	refused        bool
+	ordinaryTarget bool
+	expired        bool
 }
 
 func (g *guard) heldDeadlineLocked(id string) time.Time {
@@ -219,6 +220,14 @@ func (g *guard) settleHeldWaitLocked(w *heldWait, settled bool) {
 	}
 }
 
+func (g *guard) ordinaryIframeForLookupLocked(id string) bool {
+	t := g.targets[id]
+	if t == nil || t.gone || t.typ != "iframe" || t.protected || g.stickyFrameLocked(id) || g.targetUnconfirmedLocked(id) || g.iframePendingLocked(t) {
+		return false
+	}
+	return g.ordinaryOwnOrigin(t.url) || g.verifiedOwnOrdinaryLocked(t)
+}
+
 func (g *guard) resolveHeldWaitsLocked() {
 	for id, w := range g.heldWaits {
 		t := g.targets[id]
@@ -239,7 +248,8 @@ func (g *guard) resolveHeldWaitsLocked() {
 			continue
 		}
 		delete(g.heldWaits, id)
-		g.settleHeldWaitLocked(w, t != nil && !t.gone && (t.protected || !w.refused && t.shown))
+		resolved := w.ordinaryTarget && g.ordinaryIframeForLookupLocked(id)
+		g.settleHeldWaitLocked(w, t != nil && !t.gone && (t.protected || !w.refused && (t.shown || resolved)))
 	}
 }
 

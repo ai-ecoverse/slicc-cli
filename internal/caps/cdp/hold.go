@@ -392,6 +392,13 @@ func (g *guard) deliverHeldLocked(h *heldSession) browserVerdict {
 		return g.hideHeldPageAndTabsLocked(h, true, "protected hide")
 	}
 	if h.parent != "" && g.sessionRefusedLocked(h.parent) {
+		if h.typ == "iframe" && g.ordinaryIframeForLookupLocked(h.target) {
+			if w := g.heldWaits[h.target]; w != nil {
+				w.ordinaryTarget = true
+			}
+			g.logf("cdp: detached a held ordinary iframe session whose parent session is refused target=%s session=%s parent=%s", h.target, h.id, h.parent)
+			return browserVerdict{send: g.detachHeldSessionLocked(h)}
+		}
 		return g.hideHeldPageAndTabsLocked(h, false, "refused parent session")
 	}
 	waiting := false
@@ -578,8 +585,12 @@ func (g *guard) clearNeverSeenHeldPageLocked(id string) {
 
 func (g *guard) expireDetachLocked(h *heldSession) [][]byte {
 	g.refuseHeldWaitLocked(h.target)
-	g.noteHiddenLocked(h.id, h.target)
 	g.logf("cdp: detached an auto-attached session that never got a URL target=%s session=%s parent=%s waiting=%t", h.target, h.id, h.parent, h.waiting)
+	return g.detachHeldSessionLocked(h)
+}
+
+func (g *guard) detachHeldSessionLocked(h *heldSession) [][]byte {
+	g.noteHiddenLocked(h.id, h.target)
 	var send [][]byte
 	if h.waiting && !h.resumed {
 		h.resumed = true
