@@ -273,7 +273,7 @@ func connect(ctx context.Context, b Bootstrap, verify Verifier, audit Audit, dea
 	c.mu.Unlock()
 	go c.writer(ctx)
 	go c.reader()
-	go c.images()
+	go c.images(privateConn{c.frames})
 	go c.watchdog(ctx)
 	return c.awaitReady(ctx, deadline)
 }
@@ -721,11 +721,10 @@ func (c *Client) watchdog(ctx context.Context) {
 		}
 	}
 }
-func (c *Client) images() {
+func (c *Client) images(frames net.Conn) {
 	for {
 		var frame Frame
-		var started time.Time
-		body, e := readRecord(privateConn{c.frames}, &frame, FrameBytes, 2*time.Second, func(now time.Time) { started = now })
+		r, e := readRecord(frames, &frame, FrameBytes, 2*time.Second)
 		if e != nil {
 			c.Close()
 			return
@@ -734,10 +733,7 @@ func (c *Client) images() {
 			c.Close()
 			return
 		}
-		if time.Since(started) > 500*time.Millisecond {
-			continue
-		}
-		if e = c.broker.Frame(frame, body); e != nil {
+		if e = c.broker.frame(frame, r.body, r.header, time.Since(r.started) > 500*time.Millisecond); e != nil && !errors.Is(e, errLate) {
 			c.Close()
 			return
 		}
