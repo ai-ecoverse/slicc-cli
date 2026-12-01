@@ -64,6 +64,9 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	defer func() { verdict.releases = g.takeReleasesLocked() }()
 	defer func() { verdict.page = append(verdict.page, g.takeAnsweredHeldLocked()...) }()
 	defer g.resolveUnknownLocked()
+	subject := g.frameEventSubjectLocked(&m)
+	prior := g.frameEventStateLocked(subject)
+	defer g.publishFrameEventLocked(&m, subject, prior, &verdict)
 	frameSend := g.frameEventLocked(&m)
 	frameSend = append(frameSend, g.observeWorkerOriginLocked(&m)...)
 	defer func() {

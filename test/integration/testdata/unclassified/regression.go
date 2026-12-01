@@ -476,6 +476,64 @@ func (c *ucChrome) requireBothRevoked() {
 }
 
 func TestUnclassifiedProtected(t *testing.T) {
+	t.Run("own-frame-page-events", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		attached := func(id string) []string {
+			return c.feed(ucEvent(ucClient, "Page.frameAttached", map[string]any{"frameId": id, "parentFrameId": "MID"}))
+		}
+		context := func(id, origin string, n int) []string {
+			return c.feed(ucEvent(ucNav(ucPage), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": n, "origin": origin, "auxData": map[string]any{"isDefault": true, "frameId": id}}}))
+		}
+		nav := func(id, origin string) []string {
+			return c.feed(ucEvent(ucClient, "Page.frameNavigated", map[string]any{"frame": ucFrame(id, "MID", "about:srcdoc", origin, "witness")}))
+		}
+		quiet := func(where string, got []string) {
+			t.Helper()
+			if len(got) != 0 {
+				t.Fatalf("%s published an unclassified or protected frame event: %s", where, got)
+			}
+		}
+		quiet("early protected attach", attached("CHILD"))
+		quiet("early ordinary attach", attached("SIB"))
+		quiet("early loading", c.feed(ucEvent(ucClient, "Page.frameStartedLoading", map[string]any{"frameId": "CHILD"})))
+		quiet("private protected origin", context("CHILD", ucSevenOrig, 40))
+		quiet("classified child lifecycle", c.feed(ucEvent(ucClient, "Page.lifecycleEvent", map[string]any{"frameId": "CHILD"})))
+		quiet("same-process commit", nav("CHILD", ucSevenOrig))
+		got := nav("SIB", "://")
+		if len(got) != 2 || !strings.Contains(got[0], "Page.frameAttached") || !strings.Contains(got[1], "Page.frameNavigated") {
+			t.Fatalf("ordinary opaque sibling lost ordered attach/commit: %s", got)
+		}
+		for _, method := range []string{"Page.lifecycleEvent", "Page.frameStartedLoading", "Page.frameStoppedLoading", "Page.frameRequestedNavigation", "Page.navigatedWithinDocument", "Page.frameResized", "Page.frameSubtreeWillBeDetached"} {
+			quiet(method, c.feed(ucEvent(ucClient, method, map[string]any{"frameId": "CHILD"})))
+			msg := ucEvent(ucClient, method, map[string]any{"frameId": "SIB"})
+			if out := c.feed(msg); len(out) != 1 || out[0] != string(msg) {
+				t.Fatalf("ordinary sibling event lost or changed: %s", method)
+			}
+		}
+		quiet("new navigation of ordinary sibling", c.feed(ucEvent(ucClient, "Page.frameStartedNavigating", map[string]any{"frameId": "SIB", "url": "about:srcdoc"})))
+		quiet("old ordinary proof", c.feed(ucEvent(ucClient, "Page.lifecycleEvent", map[string]any{"frameId": "SIB"})))
+		quiet("new protected sibling", nav("SIB", ucSevenOrig))
+		for _, reason := range []string{"swap", "remove"} {
+			quiet(reason, c.feed(ucEvent(ucClient, "Page.frameDetached", map[string]any{"frameId": "CHILD", "reason": reason})))
+		}
+		quiet("reused id without a verdict", attached("CHILD"))
+		got = context("CHILD", ucOrigin, 41)
+		if len(got) != 1 || !strings.Contains(got[0], "Page.frameAttached") {
+			t.Fatalf("new ordinary lifetime was not independently delivered: %s", got)
+		}
+		for _, id := range []string{"CHILD", "SIB"} {
+			p := map[string]any{"frameId": id, "reason": "remove"}
+			quiet("private detach", c.feed(ucEvent(ucNav(ucPage), "Page.frameDetached", p)))
+			msg := ucEvent(ucClient, "Page.frameDetached", p)
+			out := c.feed(msg)
+			if id == "SIB" {
+				quiet("protected client detach after private removal", out)
+			} else if len(out) != 1 || out[0] != string(msg) {
+				t.Fatalf("ordinary client lost detach after private removal: %s", out)
+			}
+		}
+	})
 	for _, session := range []string{ucClient, ucNav(ucPage)} {
 		t.Run("document-open-"+session, func(t *testing.T) {
 			c := ucNew(t)
