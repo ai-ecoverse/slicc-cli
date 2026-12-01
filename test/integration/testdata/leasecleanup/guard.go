@@ -310,6 +310,14 @@ func cleanupEvent(t *testing.T, ctx context.Context, ws *websocket.Conn, method,
 	}
 }
 
+func cleanupGuardBarrier(t *testing.T, ctx context.Context, c *cdp.Client) {
+	t.Helper()
+	var version struct{ Product string }
+	if err := c.Call(ctx, "", "Browser.getVersion", nil, &version); err != nil || version.Product != "Chrome/999" {
+		t.Fatalf("fake browser barrier: product=%q err=%v", version.Product, err)
+	}
+}
+
 func cleanupProtectedCommit(t *testing.T, f cleanupFixture, browser *cleanupGuardBrowser, ws *websocket.Conn, dest string) {
 	t.Helper()
 	if f.a.tab.target != "T1" || f.a.tab.session != "S1" {
@@ -353,12 +361,14 @@ func TestLeaseCleanupRealGuard(t *testing.T) {
 		}
 		cleanupPhase(t)
 		cleanupEvent(t, ctx, ws, "Fetch.requestPaused", "N1", map[string]any{"requestId": "BLOCKED-DOC", "frameId": "LOCAL", "resourceType": "Document", "request": map[string]any{"url": "https://vault.sliccy.ai/destination"}})
+		cleanupGuardBarrier(t, ctx, f.b.bs.c)
 		var treeBefore json.RawMessage
 		err := f.b.bs.c.Call(ctx, "S1", "Page.getFrameTree", nil, &treeBefore)
 		if err == nil || !strings.Contains(err.Error(), "target is on seven's origin") || len(treeBefore) != 0 {
 			t.Fatalf("blocked child request did not lock holder before the frame tree changed: %v %q", err, treeBefore)
 		}
 		cleanupEvent(t, ctx, ws, "Page.frameDetached", "N1", map[string]any{"frameId": "LOCAL", "reason": "remove"})
+		cleanupGuardBarrier(t, ctx, f.b.bs.c)
 		if _, err := f.b.bs.frame(ctx, f.a.tab); err != nil {
 			t.Fatalf("removed child still blocks parent: %v", err)
 		}
