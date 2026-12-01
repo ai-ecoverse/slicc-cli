@@ -3,6 +3,7 @@ package cdp
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
@@ -11,8 +12,8 @@ import (
 const (
 	extraCookiesBase  = "http://ordinary.guard.test:7002"
 	extraCookiesSeven = "http://seven.guard.test:7002"
-	extraCookiesLine  = "response-t=t; ordinary-t=t"
 	extraCookiesAuth  = "Bearer ordinary"
+	extraCookiesProxy = "Basic b3JkaW5hcnk="
 )
 
 func extraCookiesGuard(t *testing.T) *guard {
@@ -33,24 +34,84 @@ func extraCookiesGuard(t *testing.T) *guard {
 	return g
 }
 
-func extraCookiesEntry(name, domain string, reasons ...any) map[string]any {
+func extraCookiesKey(name, domain, site string) string {
+	if site == "" {
+		return name + "@" + domain
+	}
+	return name + "@" + domain + "#" + site
+}
+
+func extraCookiesOrdinaryKey(name string) string {
+	return extraCookiesKey(name, "ordinary.guard.test", "")
+}
+
+func extraCookiesMarker(key string) string {
+	return "m-" + key
+}
+
+func extraCookiesEntryIn(name, domain, site string, reasons []any) map[string]any {
 	if reasons == nil {
 		reasons = []any{}
 	}
-	return map[string]any{
-		"cookie":         map[string]any{"name": name, "value": "t", "domain": domain, "path": "/", "httpOnly": true, "secure": false, "session": true, "sameSite": "Lax", "priority": "Medium", "sourceScheme": "NonSecure", "sourcePort": 7002},
-		"blockedReasons": reasons,
+	c := map[string]any{"name": name, "value": extraCookiesMarker(extraCookiesKey(name, domain, site)), "domain": domain, "path": "/", "httpOnly": true, "secure": false, "session": true, "sameSite": "Lax", "priority": "Medium", "sourceScheme": "NonSecure", "sourcePort": 7002}
+	if site != "" {
+		c["partitionKey"] = map[string]any{"topLevelSite": site, "hasCrossSiteAncestor": false}
 	}
+	return map[string]any{"cookie": c, "blockedReasons": reasons}
+}
+
+func extraCookiesEntry(name, domain string, reasons ...any) map[string]any {
+	return extraCookiesEntryIn(name, domain, "", reasons)
+}
+
+func extraCookiesPartitioned(name, domain, site string, reasons ...any) map[string]any {
+	return extraCookiesEntryIn(name, domain, site, reasons)
 }
 
 func extraCookiesOrdinary() map[string]any {
 	return extraCookiesEntry("response-t", "ordinary.guard.test")
 }
 
+func extraCookiesEntryKey(e map[string]any) (string, string) {
+	c, _ := e["cookie"].(map[string]any)
+	if c == nil {
+		return "", ""
+	}
+	name, _ := c["name"].(string)
+	domain, _ := c["domain"].(string)
+	value, _ := c["value"].(string)
+	site := ""
+	switch pk := c["partitionKey"].(type) {
+	case string:
+		site = pk
+	case map[string]any:
+		site, _ = pk["topLevelSite"].(string)
+	}
+	return extraCookiesKey(name, domain, site), value
+}
+
+func extraCookiesLine(entries []any) string {
+	var pairs []string
+	for _, item := range entries {
+		e, _ := item.(map[string]any)
+		reasons, isList := e["blockedReasons"].([]any)
+		c, _ := e["cookie"].(map[string]any)
+		if c == nil || !isList || len(reasons) != 0 {
+			continue
+		}
+		name, _ := c["name"].(string)
+		value, _ := c["value"].(string)
+		pairs = append(pairs, name+"="+value)
+	}
+	return strings.Join(pairs, "; ")
+}
+
 type extraCookiesSeen struct {
 	found  bool
+	line   string
 	header map[string]any
 	names  []string
+	values []string
 }
 
 func extraCookiesCollect(t *testing.T, seen *extraCookiesSeen, out ...[]byte) {
@@ -78,9 +139,9 @@ func extraCookiesCollect(t *testing.T, seen *extraCookiesSeen, out ...[]byte) {
 		seen.found = true
 		seen.header = m.Params.Headers
 		for _, e := range m.Params.Associated {
-			c, _ := e["cookie"].(map[string]any)
-			name, _ := c["name"].(string)
-			seen.names = append(seen.names, name)
+			key, value := extraCookiesEntryKey(e)
+			seen.names = append(seen.names, key)
+			seen.values = append(seen.values, value)
 		}
 	}
 }
@@ -101,9 +162,14 @@ func extraCookiesRequest(url string) map[string]any {
 	}}
 }
 
-func extraCookiesExtra(id any, entries []any) map[string]any {
+func extraCookiesExtra(seen *extraCookiesSeen, id any, entries []any, lower bool) map[string]any {
+	seen.line = extraCookiesLine(entries)
+	names := []string{"Cookie", "Authorization", "Proxy-Authorization"}
+	if lower {
+		names = []string{"cookie", "authorization", "proxy-authorization"}
+	}
 	p := map[string]any{
-		"headers":             map[string]any{"Accept": "*/*", "Cookie": extraCookiesLine, "Authorization": extraCookiesAuth, "Host": "ordinary.guard.test:7002"},
+		"headers":             map[string]any{"Accept": "*/*", names[0]: seen.line, names[1]: extraCookiesAuth, names[2]: extraCookiesProxy, "Host": "ordinary.guard.test:7002"},
 		"connectTiming":       map[string]any{"requestTime": 1.5},
 		"clientSecurityState": map[string]any{"initiatorIsSecureContext": true, "initiatorIPAddressSpace": "Local", "privateNetworkRequestPolicy": "PermissionWarn"},
 	}
@@ -127,11 +193,11 @@ func extraCookiesFlow(t *testing.T, g *guard, url string, entries []any, extraFi
 	t.Helper()
 	var seen extraCookiesSeen
 	if extraFirst {
-		extraCookiesSend(t, g, &seen, extraCookiesExtra("R1", entries))
+		extraCookiesSend(t, g, &seen, extraCookiesExtra(&seen, "R1", entries, true))
 		extraCookiesSend(t, g, &seen, extraCookiesRequest(url))
 	} else {
 		extraCookiesSend(t, g, &seen, extraCookiesRequest(url))
-		extraCookiesSend(t, g, &seen, extraCookiesExtra("R1", entries))
+		extraCookiesSend(t, g, &seen, extraCookiesExtra(&seen, "R1", entries, false))
 	}
 	extraCookiesSettle(t, g, &seen, url)
 	if !seen.found {
@@ -140,26 +206,38 @@ func extraCookiesFlow(t *testing.T, g *guard, url string, entries []any, extraFi
 	return seen
 }
 
-func extraCookiesHeader(h map[string]any, name string) (string, bool) {
-	v, ok := h[name].(string)
-	return v, ok
+func extraCookiesHeader(t *testing.T, h map[string]any, name string, want bool, value string) {
+	t.Helper()
+	var found []any
+	for k, v := range h {
+		if strings.EqualFold(k, name) {
+			found = append(found, v)
+		}
+	}
+	switch {
+	case !want && len(found) != 0:
+		t.Errorf("%s header: %d left (%v), want none", name, len(found), found)
+	case want && (len(found) != 1 || found[0] != value):
+		t.Errorf("%s header: %v, want exactly %q", name, found, value)
+	}
 }
 
 func extraCookiesWant(t *testing.T, seen extraCookiesSeen, cookie, auth bool, names []string) {
 	t.Helper()
-	got, has := extraCookiesHeader(seen.header, "Cookie")
-	if cookie != has || has && got != extraCookiesLine {
-		t.Errorf("Cookie header: %q present=%v, want present=%v unchanged", got, has, cookie)
+	if seen.line == "" {
+		t.Fatal("setup: the request extra-info carried an empty Cookie header")
 	}
-	gotAuth, hasAuth := extraCookiesHeader(seen.header, "Authorization")
-	if auth != hasAuth || hasAuth && gotAuth != extraCookiesAuth {
-		t.Errorf("Authorization header: %q present=%v, want present=%v unchanged", gotAuth, hasAuth, auth)
-	}
-	if host, _ := extraCookiesHeader(seen.header, "Host"); host != "ordinary.guard.test:7002" {
-		t.Errorf("Host header: %q", host)
-	}
+	extraCookiesHeader(t, seen.header, "Cookie", cookie, seen.line)
+	extraCookiesHeader(t, seen.header, "Authorization", auth, extraCookiesAuth)
+	extraCookiesHeader(t, seen.header, "Proxy-Authorization", auth, extraCookiesProxy)
+	extraCookiesHeader(t, seen.header, "Host", true, "ordinary.guard.test:7002")
 	if !slices.Equal(seen.names, names) {
 		t.Errorf("associatedCookies: %q, want %q", seen.names, names)
+	}
+	for i, key := range seen.names {
+		if seen.values[i] != extraCookiesMarker(key) {
+			t.Errorf("associatedCookies entry %q carries the value of another cookie: %q", key, seen.values[i])
+		}
 	}
 }
 
@@ -174,36 +252,67 @@ type extraCookiesRow struct {
 func extraCookiesRows() []extraCookiesRow {
 	ord := extraCookiesOrdinary
 	e := extraCookiesEntry
+	ok := extraCookiesOrdinaryKey
 	return []extraCookiesRow{
-		{"protected-first/seven-host-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("canary-t", "seven.guard.test")}, false, false, []string{"response-t"}},
-		{"protected-first/seven-parent-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("shared", ".guard.test")}, false, false, []string{"response-t"}},
-		{"protected-first/seven-bare-parent-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("shared", "guard.test")}, false, false, []string{"response-t"}},
-		{"protected-first/vault-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("v", "vault.sliccy.ai")}, false, false, []string{"response-t"}},
-		{"protected-first/sliccy-apex-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("b", ".sliccy.ai")}, false, false, []string{"response-t"}},
-		{"protected-first/seven-exempted-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), func() map[string]any { x := e("x", ".guard.test"); x["exemptionReason"] = "TPCDHeuristics"; return x }()}, false, false, []string{"response-t"}},
-		{"protected-first/seven-sent-then-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("a", ".guard.test"), e("b", "seven.guard.test", "DomainMismatch")}, false, false, []string{"response-t"}},
-		{"protected-first/seven-blocked-then-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("b", "seven.guard.test", "DomainMismatch"), e("a", ".guard.test")}, false, false, []string{"response-t"}},
-		{"protected-first/seven-missing-reasons", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), func() map[string]any { x := e("x", "seven.guard.test"); delete(x, "blockedReasons"); return x }()}, false, false, []string{"response-t"}},
+		{"protected-first/seven-host-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("canary-t", "seven.guard.test")}, false, false, []string{ok("response-t")}},
+		{"protected-first/seven-parent-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("shared", ".guard.test")}, false, false, []string{ok("response-t")}},
+		{"protected-first/seven-bare-parent-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("shared", "guard.test")}, false, false, []string{ok("response-t")}},
+		{"protected-first/vault-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("v", "vault.sliccy.ai")}, false, false, []string{ok("response-t")}},
+		{"protected-first/sliccy-apex-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("b", ".sliccy.ai")}, false, false, []string{ok("response-t")}},
+		{"protected-first/seven-exempted-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), func() map[string]any { x := e("x", ".guard.test"); x["exemptionReason"] = "TPCDHeuristics"; return x }()}, false, false, []string{ok("response-t")}},
+		{"protected-first/seven-sent-then-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("a", ".guard.test"), e("b", "seven.guard.test", "DomainMismatch")}, false, false, []string{ok("response-t")}},
+		{"protected-first/seven-blocked-then-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("b", "seven.guard.test", "DomainMismatch"), e("a", ".guard.test")}, false, false, []string{ok("response-t")}},
+		{"protected-first/seven-missing-reasons", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), func() map[string]any { x := e("x", "seven.guard.test"); delete(x, "blockedReasons"); return x }()}, false, false, []string{ok("response-t")}},
 		{"protected-first/seven-reasons-not-a-list", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), func() map[string]any {
 			x := e("x", "seven.guard.test")
 			x["blockedReasons"] = "DomainMismatch"
 			return x
-		}()}, false, false, []string{"response-t"}},
-		{"protected-first/seven-empty-reason", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("x", "seven.guard.test", "")}, false, false, []string{"response-t"}},
-		{"protected-first/seven-non-string-reason", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("x", "seven.guard.test", "DomainMismatch", 7)}, false, false, []string{"response-t"}},
-		{"protected-first/seven-line-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), map[string]any{"cookieLine": "x=1; Domain=seven.guard.test", "blockedReasons": []any{"DomainMismatch"}}}, false, false, []string{"response-t"}},
-		{"protected-first/ambiguous-line-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), map[string]any{"cookieLine": 5, "blockedReasons": []any{"DomainMismatch"}}}, false, true, []string{"response-t"}},
-		{"protected-first/credential-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", "ims-na1.adobelogin.com")}, false, true, []string{"response-t"}},
-		{"protected-first/credential-parent-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", ".adobelogin.com")}, false, true, []string{"response-t"}},
-		{"protected-first/credential-sent-then-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("a", ".adobelogin.com"), e("b", "ims-na1.adobelogin.com", "DomainMismatch")}, false, true, []string{"response-t"}},
-		{"protected-first/seven-url", extraCookiesSeven + "/x", []any{ord()}, false, false, []string{"response-t"}},
-		{"protected-first/seven-url-blocked-seven", extraCookiesSeven + "/x", []any{ord(), e("b", "seven.guard.test", "DomainMismatch")}, false, false, []string{"response-t"}},
-		{"ordinary/seven-host-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("canary-t", "seven.guard.test", "DomainMismatch"), e("del", "seven.guard.test", "DomainMismatch")}, true, true, []string{"response-t"}},
-		{"ordinary/seven-parent-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("shared", ".guard.test", "SameSiteStrict")}, true, true, []string{"response-t"}},
-		{"ordinary/vault-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("v", ".sliccy.ai", "SameSiteLax", "SecureOnly")}, true, true, []string{"response-t"}},
-		{"ordinary/credential-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", "ims-na1.adobelogin.com", "DomainMismatch")}, true, true, []string{"response-t"}},
-		{"ordinary/no-protected-cookie", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("keep-t", "ordinary.guard.test")}, true, true, []string{"response-t", "keep-t"}},
+		}()}, false, false, []string{ok("response-t")}},
+		{"protected-first/seven-empty-reason", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("x", "seven.guard.test", "")}, false, false, []string{ok("response-t")}},
+		{"protected-first/seven-non-string-reason", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("x", "seven.guard.test", "DomainMismatch", 7)}, false, false, []string{ok("response-t")}},
+		{"protected-first/seven-line-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), map[string]any{"cookieLine": "x=1; Domain=seven.guard.test", "blockedReasons": []any{"DomainMismatch"}}}, false, false, []string{ok("response-t")}},
+		{"protected-first/ambiguous-line-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), map[string]any{"cookieLine": 5, "blockedReasons": []any{"DomainMismatch"}}}, false, true, []string{ok("response-t")}},
+		{"protected-first/credential-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", "ims-na1.adobelogin.com")}, false, true, []string{ok("response-t")}},
+		{"protected-first/credential-parent-sent", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", ".adobelogin.com")}, false, true, []string{ok("response-t")}},
+		{"protected-first/credential-sent-then-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("a", ".adobelogin.com"), e("b", "ims-na1.adobelogin.com", "DomainMismatch")}, false, true, []string{ok("response-t")}},
+		{"protected-first/seven-url", extraCookiesSeven + "/x", []any{ord()}, false, false, []string{ok("response-t")}},
+		{"protected-first/seven-url-blocked-seven", extraCookiesSeven + "/x", []any{ord(), e("b", "seven.guard.test", "DomainMismatch")}, false, false, []string{ok("response-t")}},
+		{"ordinary/seven-host-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("canary-t", "seven.guard.test", "DomainMismatch"), e("del", "seven.guard.test", "DomainMismatch")}, true, true, []string{ok("response-t")}},
+		{"ordinary/seven-parent-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("shared", ".guard.test", "SameSiteStrict")}, true, true, []string{ok("response-t")}},
+		{"ordinary/vault-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("v", ".sliccy.ai", "SameSiteLax", "SecureOnly")}, true, true, []string{ok("response-t")}},
+		{"ordinary/credential-blocked", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("ims", "ims-na1.adobelogin.com", "DomainMismatch")}, true, true, []string{ok("response-t")}},
+		{"ordinary/no-protected-cookie", extraCookiesBase + "/ordinary-cookie?n=t", []any{ord(), e("keep-t", "ordinary.guard.test")}, true, true, []string{ok("response-t"), ok("keep-t")}},
 	}
+}
+
+func TestExtraCookiesUnknown(t *testing.T) {
+	blocked := func() []any {
+		return []any{extraCookiesOrdinary(), extraCookiesEntry("b", "seven.guard.test", "DomainMismatch")}
+	}
+	ok := extraCookiesOrdinaryKey("response-t")
+	t.Run("protected-first/no-request-id", func(t *testing.T) {
+		g := extraCookiesGuard(t)
+		var seen extraCookiesSeen
+		extraCookiesSend(t, g, &seen, extraCookiesExtra(&seen, nil, blocked(), false))
+		if !seen.found {
+			t.Fatal("the page never got the request extra-info")
+		}
+		extraCookiesWant(t, seen, false, false, []string{ok})
+	})
+	t.Run("protected-first/expired", func(t *testing.T) {
+		g := extraCookiesGuard(t)
+		var seen extraCookiesSeen
+		v := extraCookiesSend(t, g, &seen, extraCookiesExtra(&seen, "R9", blocked(), true))
+		if seen.found || len(v.extra) != 1 {
+			t.Fatalf("an extra-info without its request was not held: found=%v held=%d", seen.found, len(v.extra))
+		}
+		page, _ := g.expireExtras(v.extra[0])
+		extraCookiesCollect(t, &seen, page...)
+		if !seen.found {
+			t.Fatal("the page never got the expired extra-info")
+		}
+		extraCookiesWant(t, seen, false, false, []string{ok})
+	})
 }
 
 func TestExtraCookies(t *testing.T) {
@@ -219,35 +328,6 @@ func TestExtraCookies(t *testing.T) {
 			})
 		}
 	}
-}
-
-func TestExtraCookiesUnknown(t *testing.T) {
-	blocked := func() []any {
-		return []any{extraCookiesOrdinary(), extraCookiesEntry("b", "seven.guard.test", "DomainMismatch")}
-	}
-	t.Run("protected-first/no-request-id", func(t *testing.T) {
-		g := extraCookiesGuard(t)
-		var seen extraCookiesSeen
-		extraCookiesSend(t, g, &seen, extraCookiesExtra(nil, blocked()))
-		if !seen.found {
-			t.Fatal("the page never got the request extra-info")
-		}
-		extraCookiesWant(t, seen, false, false, []string{"response-t"})
-	})
-	t.Run("protected-first/expired", func(t *testing.T) {
-		g := extraCookiesGuard(t)
-		var seen extraCookiesSeen
-		v := extraCookiesSend(t, g, &seen, extraCookiesExtra("R9", blocked()))
-		if seen.found || len(v.extra) != 1 {
-			t.Fatalf("an extra-info without its request was not held: found=%v held=%d", seen.found, len(v.extra))
-		}
-		page, _ := g.expireExtras(v.extra[0])
-		extraCookiesCollect(t, &seen, page...)
-		if !seen.found {
-			t.Fatal("the page never got the expired extra-info")
-		}
-		extraCookiesWant(t, seen, false, false, []string{"response-t"})
-	})
 }
 
 func extraCookiesCommand(t *testing.T, g *guard, seen *extraCookiesSeen, id int64, method string, params map[string]any, result func() map[string]any) {
@@ -278,7 +358,9 @@ func TestExtraCookiesHarnessSequence(t *testing.T) {
 			extraCookiesEntry("canary-t", "ordinary.guard.test"), extraCookiesEntry("del", "ordinary.guard.test"),
 			extraCookiesEntry("ordinary-t", "ordinary.guard.test"), extraCookiesEntry("batch-t", "ordinary.guard.test"),
 			extraCookiesOrdinary(), extraCookiesEntry("keep-t", "ordinary.guard.test"),
+			extraCookiesPartitioned("part-t", "ordinary.guard.test", "http://cross.test"),
 			extraCookiesEntry("canary-t", "seven.guard.test", "DomainMismatch"), extraCookiesEntry("del", "seven.guard.test", "DomainMismatch"),
+			extraCookiesPartitioned("part-t", "ordinary.guard.test", "http://guard.test", "ThirdPartyPhaseout"),
 		}
 	}
 	jar := func() map[string]any {
@@ -301,7 +383,8 @@ func TestExtraCookiesHarnessSequence(t *testing.T) {
 			extraCookiesCommand(t, g, &seen, 7, "Network.getAllCookies", map[string]any{}, jar)
 			extraCookiesCommand(t, g, &seen, 8, "Network.deleteCookies", map[string]any{"name": "ordinary-t", "url": extraCookiesBase + "/"}, empty)
 			got := extraCookiesFlow(t, g, extraCookiesBase+"/ordinary-cookie?n=t&inspect=before", seeded(), order == "extra-first")
-			extraCookiesWant(t, got, true, true, []string{"canary-t", "del", "ordinary-t", "batch-t", "response-t", "keep-t"})
+			ok := extraCookiesOrdinaryKey
+			extraCookiesWant(t, got, true, true, []string{ok("canary-t"), ok("del"), ok("ordinary-t"), ok("batch-t"), ok("response-t"), ok("keep-t"), "part-t@ordinary.guard.test#http://cross.test"})
 		})
 	}
 }
