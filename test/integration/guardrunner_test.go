@@ -611,6 +611,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		"vault":              "http://vault.sliccy.ai:" + fp,
 		"vault-x":            "http://vault-x.sliccy.ai:" + fp,
 		"apex":               "http://sliccy.ai:" + fp,
+		"preview":            "http://main--seven.sliccy.ai:" + fp,
 		"own":                srv.URL,
 		"client":             srv.URL,
 		"ordinary":           "http://ordinary.guard.test:" + fp,

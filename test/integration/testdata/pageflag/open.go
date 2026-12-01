@@ -309,9 +309,9 @@ func TestPageFlagRefusalHappensBeforeListen(t *testing.T) {
 		name, want string
 		args       []string
 	}{
-		{"Open", "slicc open: --page https://lease-pilot.sliccy.ai is on a protected host and is not a seven page\n", []string{"open", "--page", "https://lease-pilot.sliccy.ai/", "--no-kernel", "--no-jerk"}},
+		{"Open", "slicc open: --page https://vault-x.sliccy.ai is on a protected host and is not a seven page\n", []string{"open", "--page", "https://vault-x.sliccy.ai/", "--no-kernel", "--no-jerk"}},
 		{"Pair", "slicc pair: --page https://vault.sliccy.ai is on a protected host and is not a seven page\n", []string{"pair", "--page", "https://vault.sliccy.ai/", "--no-kernel", "--no-jerk"}},
-		{"DefaultBrowser", "slicc open: --page https://lease-pilot.sliccy.ai is on a protected host and is not a seven page\n", []string{"--default-browser", "--page", "https://LEASE-PILOT.sliccy.ai/", "--no-kernel", "--no-jerk"}},
+		{"DefaultBrowser", "slicc open: --page https://vault-x.sliccy.ai is on a protected host and is not a seven page\n", []string{"--default-browser", "--page", "https://VAULT-X.sliccy.ai/", "--no-kernel", "--no-jerk"}},
 		{"DefaultMode", "slicc: --page https://vault-main.sliccy.ai is on a protected host and is not a seven page\n", []string{"--plain", "--no-fallback", "--page", "https://vault-main.sliccy.ai/", "--no-kernel", "--no-jerk"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -417,32 +417,13 @@ func TestOriginFlagRefusalHappensBeforeListen(t *testing.T) {
 		args       []string
 		pick       bool
 	}{
-		{"AttachPilot", refuse("slicc: ", "https://lease-pilot.sliccy.ai"), 2, []string{"attach", "--cdp", cdp, "--origin", "https://lease-pilot.sliccy.ai", "--no-kernel"}, false},
 		{"AttachVault", refuse("slicc: ", "https://vault.sliccy.ai"), 2, []string{"attach", "--cdp", cdp, "--origin", "https://vault.sliccy.ai", "--no-kernel"}, false},
-		{"AttachDeeper", refuse("slicc: ", "https://a.lease-pilot.sliccy.ai"), 2, []string{"attach", "--cdp", cdp, "--origin", "https://a.lease-pilot.sliccy.ai", "--no-kernel"}, false},
-		{"AttachApex", refuse("slicc: ", "https://sliccy.ai"), 2, []string{"attach", "--cdp", cdp, "--origin", "https://sliccy.ai", "--no-kernel"}, false},
-		{"AttachPilotWS", refuse("slicc: ", "ws://lease-pilot.sliccy.ai"), 2, []string{"attach", "--cdp", cdp, "--origin", "ws://lease-pilot.sliccy.ai", "--no-kernel"}, false},
-		{"AttachBeforePick", refuse("slicc: ", "https://lease-pilot.sliccy.ai"), 2, []string{"attach", "--cdp", cdp, "--origin", "https://lease-pilot.sliccy.ai"}, true},
-		{"CdpPilot", refuse("slicc cdp: ", "https://lease-pilot.sliccy.ai"), 2, []string{"cdp", "--cdp", cdp, "--origin", "https://lease-pilot.sliccy.ai", "--port", "0"}, false},
+		{"AttachBeforePick", refuse("slicc: ", "https://vault-x.sliccy.ai"), 2, []string{"attach", "--cdp", cdp, "--origin", "https://vault-x.sliccy.ai"}, true},
 		{"CdpVault", refuse("slicc cdp: ", "https://vault.sliccy.ai"), 2, []string{"cdp", "--cdp", cdp, "--origin", "https://vault.sliccy.ai", "--port", "0"}, false},
-		{"CdpDeeper", refuse("slicc cdp: ", "https://a.lease-pilot.sliccy.ai"), 2, []string{"cdp", "--cdp", cdp, "--origin", "https://a.lease-pilot.sliccy.ai", "--port", "0"}, false},
-		{"CdpApex", refuse("slicc cdp: ", "https://sliccy.ai"), 2, []string{"cdp", "--cdp", cdp, "--origin", "https://sliccy.ai", "--port", "0"}, false},
 		{"CdpVaultWSS", refuse("slicc cdp: ", "wss://vault.sliccy.ai"), 2, []string{"cdp", "--cdp", cdp, "--origin", "wss://vault.sliccy.ai", "--port", "0"}, false},
-		{"AgentPilot", refuse("slicc prompt: ", "https://lease-pilot.sliccy.ai"), 1, []string{"prompt", "--cdp", cdp, "--origin", "https://lease-pilot.sliccy.ai", "hi"}, false},
 		{"AgentVault", refuse("slicc prompt: ", "https://vault.sliccy.ai"), 1, []string{"prompt", "--cdp", cdp, "--origin", "https://vault.sliccy.ai", "hi"}, false},
-		{"AgentDeeper", refuse("slicc prompt: ", "https://a.lease-pilot.sliccy.ai"), 1, []string{"prompt", "--cdp", cdp, "--origin", "https://a.lease-pilot.sliccy.ai", "hi"}, false},
-		{"AgentApex", refuse("slicc prompt: ", "https://sliccy.ai"), 1, []string{"prompt", "--cdp", cdp, "--origin", "https://sliccy.ai", "hi"}, false},
-		{"AgentDeeperFTP", refuse("slicc prompt: ", "ftp://a.lease-pilot.sliccy.ai"), 1, []string{"prompt", "--cdp", cdp, "--origin", "ftp://a.lease-pilot.sliccy.ai", "hi"}, false},
-		{"OpenPilot", refuse("slicc open: ", "https://lease-pilot.sliccy.ai"), 2, []string{"open", "--page", "https://seven.sliccy.ai/", "--origin", "https://lease-pilot.sliccy.ai", "--no-kernel", "--no-jerk"}, false},
 		{"OpenVault", refuse("slicc open: ", "https://vault.sliccy.ai"), 2, []string{"open", "--page", "https://seven.sliccy.ai/", "--origin", "https://vault.sliccy.ai", "--no-kernel", "--no-jerk"}, false},
-		{"OpenDeeper", refuse("slicc open: ", "https://a.lease-pilot.sliccy.ai"), 2, []string{"open", "--page", "https://seven.sliccy.ai/", "--origin", "https://a.lease-pilot.sliccy.ai", "--no-kernel", "--no-jerk"}, false},
-		{"OpenApex", refuse("slicc open: ", "https://sliccy.ai"), 2, []string{"open", "--page", "https://seven.sliccy.ai/", "--origin", "https://sliccy.ai", "--no-kernel", "--no-jerk"}, false},
-		{"OpenApexFTP", refuse("slicc open: ", "ftp://sliccy.ai"), 2, []string{"open", "--page", "https://seven.sliccy.ai/", "--origin", "ftp://sliccy.ai", "--no-kernel", "--no-jerk"}, false},
-		{"DefaultPilot", refuse("slicc: ", "https://lease-pilot.sliccy.ai"), 2, []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "https://lease-pilot.sliccy.ai", "--no-kernel", "--no-jerk"}, false},
 		{"DefaultVault", refuse("slicc: ", "https://vault.sliccy.ai"), 2, []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "https://vault.sliccy.ai", "--no-kernel", "--no-jerk"}, false},
-		{"DefaultDeeper", refuse("slicc: ", "https://a.lease-pilot.sliccy.ai"), 2, []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "https://a.lease-pilot.sliccy.ai", "--no-kernel", "--no-jerk"}, false},
-		{"DefaultApex", refuse("slicc: ", "https://sliccy.ai"), 2, []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "https://sliccy.ai", "--no-kernel", "--no-jerk"}, false},
-		{"DefaultPilotWS", refuse("slicc: ", "ws://lease-pilot.sliccy.ai"), 2, []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "ws://lease-pilot.sliccy.ai", "--no-kernel", "--no-jerk"}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if !c.pick {
@@ -490,6 +471,25 @@ func TestOriginFlagStillAcceptsCommands(t *testing.T) {
 		{"OpenChromeExtension", []string{"open", "--page", "https://seven.sliccy.ai/", "--origin", "chrome-extension://" + originFlagExtID, "--no-kernel", "--no-jerk"}, true, 0},
 		{"DefaultWSNonZone", []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "ws://example.com", "--no-kernel", "--no-jerk"}, false, 1},
 		{"DefaultLocalhost", []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "http://localhost:3000", "--no-kernel", "--no-jerk"}, false, 1},
+		{"AttachPilot", []string{"attach", "--cdp", cdp, "--origin", "https://lease-pilot.sliccy.ai", "--no-kernel"}, false, 1},
+		{"AttachDeeper", []string{"attach", "--cdp", cdp, "--origin", "https://a.lease-pilot.sliccy.ai", "--no-kernel"}, false, 1},
+		{"AttachApex", []string{"attach", "--cdp", cdp, "--origin", "https://sliccy.ai", "--no-kernel"}, false, 1},
+		{"AttachPilotWS", []string{"attach", "--cdp", cdp, "--origin", "ws://lease-pilot.sliccy.ai", "--no-kernel"}, false, 1},
+		{"CdpPilot", []string{"cdp", "--cdp", cdp, "--origin", "https://lease-pilot.sliccy.ai", "--port", "0"}, false, 1},
+		{"CdpDeeper", []string{"cdp", "--cdp", cdp, "--origin", "https://a.lease-pilot.sliccy.ai", "--port", "0"}, false, 1},
+		{"CdpApex", []string{"cdp", "--cdp", cdp, "--origin", "https://sliccy.ai", "--port", "0"}, false, 1},
+		{"AgentPilot", []string{"prompt", "--cdp", cdp, "--origin", "https://lease-pilot.sliccy.ai", "hi"}, false, 1},
+		{"AgentDeeper", []string{"prompt", "--cdp", cdp, "--origin", "https://a.lease-pilot.sliccy.ai", "hi"}, false, 1},
+		{"AgentApex", []string{"prompt", "--cdp", cdp, "--origin", "https://sliccy.ai", "hi"}, false, 1},
+		{"AgentDeeperFTP", []string{"prompt", "--cdp", cdp, "--origin", "ftp://a.lease-pilot.sliccy.ai", "hi"}, false, 1},
+		{"OpenPilot", []string{"open", "--page", "https://seven.sliccy.ai/", "--origin", "https://lease-pilot.sliccy.ai", "--no-kernel", "--no-jerk"}, true, 0},
+		{"OpenDeeper", []string{"open", "--page", "https://seven.sliccy.ai/", "--origin", "https://a.lease-pilot.sliccy.ai", "--no-kernel", "--no-jerk"}, true, 0},
+		{"OpenApex", []string{"open", "--page", "https://seven.sliccy.ai/", "--origin", "https://sliccy.ai", "--no-kernel", "--no-jerk"}, true, 0},
+		{"OpenApexFTP", []string{"open", "--page", "https://seven.sliccy.ai/", "--origin", "ftp://sliccy.ai", "--no-kernel", "--no-jerk"}, true, 0},
+		{"DefaultPilot", []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "https://lease-pilot.sliccy.ai", "--no-kernel", "--no-jerk"}, false, 1},
+		{"DefaultDeeper", []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "https://a.lease-pilot.sliccy.ai", "--no-kernel", "--no-jerk"}, false, 1},
+		{"DefaultApex", []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "https://sliccy.ai", "--no-kernel", "--no-jerk"}, false, 1},
+		{"DefaultPilotWS", []string{"--plain", "--no-fallback", "--page", "https://seven.sliccy.ai/", "--origin", "ws://lease-pilot.sliccy.ai", "--no-kernel", "--no-jerk"}, false, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

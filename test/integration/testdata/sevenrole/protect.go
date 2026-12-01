@@ -17,8 +17,8 @@ func TestSevenRolePilotSevenOrVaultHost(t *testing.T) {
 			if o.SevenOrVaultHost(c.url) {
 				t.Errorf("SevenOrVaultHost(%q) = true, want not seven's", c.url)
 			}
-			if !o.Loaded(c.url) {
-				t.Errorf("Loaded(%q) = false, want protected", c.url)
+			if o.Loaded(c.url) {
+				t.Errorf("Loaded(%q) = true, want the zone's unprotected label", c.url)
 			}
 		})
 	}
