@@ -285,41 +285,67 @@ func (g *guard) requestEvent(m *message, data []byte) browserVerdict {
 }
 
 func (g *guard) requestExtra(p map[string]any, marked, cred bool) bool {
-	seven, credential := g.filterAssociated(p, "associatedCookies")
-	changed := seven || credential
+	d := g.dropAssociated(p, "associatedCookies")
+	changed := d.seven || d.credential
 	switch {
-	case seven || marked:
+	case d.sentSeven || marked:
 		changed = stripHeaders(p["headers"], requestCredentials...) || changed
-	case credential || cred:
+	case d.sentCredential || cred:
 		changed = stripHeaders(p["headers"], requestCookies...) || changed
 	}
 	return changed
 }
 
+type associatedDrop struct {
+	seven, credential         bool
+	sentSeven, sentCredential bool
+}
+
+func associatedSent(e map[string]any) bool {
+	if _, hasLine := e["cookieLine"]; hasLine {
+		return true
+	}
+	reasons, _ := e["blockedReasons"].([]any)
+	for _, r := range reasons {
+		if s, _ := r.(string); s == "" {
+			return true
+		}
+	}
+	return len(reasons) == 0
+}
+
 func (g *guard) filterAssociated(p map[string]any, field string) (bool, bool) {
+	d := g.dropAssociated(p, field)
+	return d.seven, d.credential
+}
+
+func (g *guard) dropAssociated(p map[string]any, field string) associatedDrop {
+	var d associatedDrop
 	list, ok := p[field].([]any)
 	if !ok {
-		return false, false
+		return d
 	}
 	kept := make([]any, 0, len(list))
-	seven, credential := false, false
 	for _, item := range list {
 		e, _ := item.(map[string]any)
 		c, _ := e["cookie"].(map[string]any)
 		raw, hasLine := e["cookieLine"]
 		line, isString := raw.(string)
+		sent := associatedSent(e)
 		if g.sevenCookie(c) || isString && g.sevenCookieLine(line) {
-			seven = true
+			d.seven = true
+			d.sentSeven = d.sentSeven || sent
 			continue
 		}
 		if credentialCookie(c) || hasLine && (!isString || credentialCookieLine(line)) {
-			credential = true
+			d.credential = true
+			d.sentCredential = d.sentCredential || sent
 			continue
 		}
 		kept = append(kept, item)
 	}
 	p[field] = kept
-	return seven, credential
+	return d
 }
 
 func (g *guard) responseEvent(m *message, data []byte) browserVerdict {
