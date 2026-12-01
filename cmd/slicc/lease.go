@@ -36,6 +36,8 @@ usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <dura
        slicc lease grant <request> --add <rule> --keep-expiry
        slicc lease status | deny <request> | revoke <lease>
        slicc lease pair --link <label> --peer <requester's verified SHA-256 fingerprint>
+       slicc lease job --hub <origin> --allow <rule> --for <duration>   (see slicc lease job --help)
+       slicc lease exec -- <command> [<arg>...]
 `
 
 type leaseRoute struct {
@@ -95,6 +97,12 @@ func runLease(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "--help" {
 		fmt.Fprint(stdout, leaseUsage)
 		return 0
+	}
+	switch args[0] {
+	case "job":
+		return runLeaseJob(args[1:], os.Stdin, stdout, stderr)
+	case "exec":
+		return runLeaseExec(args[1:], stderr)
 	}
 	if e := ownerLease(args, stdout, stderr); e != nil {
 		fmt.Fprintf(stderr, "slicc lease: %v\n", e)
