@@ -30,6 +30,7 @@ type publishedSliccPin struct {
 }
 
 var publishedSliccPins = map[string]publishedSliccPin{
+	"1.74.1":  {"v1.74.1", "496a1005e814f9c94a0b94a96acde63d944ff0e1", "b974b2ca37121f70ef29aef2e40a01dd5f128a49cb59bfa4ebccb4d639d2e5a5"},
 	"1.71.0":  {"v1.71.0", "660b395c9a43db256190a753d20911cab77d74cf", "63b927e9728dddb307ed40652c541e8ce5ebe756a0246622ad52dcb86e76ae85"},
 	"1.70.22": {"v1.70.22", "fcfba4301c14ee8972b665826a010ebf8c232b4c", "76156f21720fd0f35e367e503541acd40855d1a2b8d1e42a4e46c55ed35db775"},
 	"1.70.21": {"v1.70.21", "51e71fd84f6d87bbf1e81589f4a72f13ef3ec433", "1f356ee5064b754aae10f416885e6dedeff858a39abbf4fbcfadd1e7afd8b69b"},
