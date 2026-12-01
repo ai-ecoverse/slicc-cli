@@ -28,7 +28,11 @@ jobs:
       lint: |
         # renovate: datasource=github-releases depName=golangci/golangci-lint
         GOLANGCI_LINT=v2.15.0
-        curl -fsSL "https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT/install.sh" | sh -s -- -b "$RUNNER_TEMP/golangci-lint" "$GOLANGCI_LINT"
+        for attempt in 1 2 3 4 5; do
+          curl -fsSL "https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT/install.sh" | sh -s -- -b "$RUNNER_TEMP/golangci-lint" "$GOLANGCI_LINT" && break
+          [ "$attempt" = 5 ] && exit 1
+          sleep $((attempt * 15))
+        done
         PATH="$RUNNER_TEMP/golangci-lint:$PATH" npm run lint
         npm run lint:sh
       shards: 9
