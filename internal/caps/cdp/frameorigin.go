@@ -17,6 +17,7 @@ func (g *guard) stickyFrameLocked(id string) bool {
 func (g *guard) rememberFrameOriginLocked(owner, id, url, origin string) {
 	positive := g.ownFrameOriginProtected(origin) || g.ownFrameOriginProtected(url)
 	g.bindOwnFrameLocked(owner, id, positive)
+	g.noteEventFrameLocked(g.targets[owner], id, url, origin)
 	if w, ok := g.ownFrames[id]; positive && ok {
 		raw := origin
 		if !g.ownFrameOriginProtected(raw) {
@@ -97,6 +98,7 @@ func (g *guard) localFrameProtectsPageLocked(owner string) bool {
 }
 
 func (g *guard) retireFrameOwnerLocked(t *target) {
+	g.forgetFrameEventOwnerLocked(t)
 	for id, w := range g.ownFrames {
 		if w.owner == t || t.typ == "page" && w.owner != nil && w.owner.framePage == t {
 			if t.typ == "iframe" && (t.framePage == nil || !t.framePage.gone) {

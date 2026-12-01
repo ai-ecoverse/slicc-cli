@@ -64,7 +64,7 @@ func TestCDPFrameCarrierMutationScrubFirst(t *testing.T) {
 }
 
 func TestCDPFrameCarrierMutationChildEvents(t *testing.T) {
-	frameCarrierOverlayRun(t, "mutation_child_events.go", "^TestFrameCarrierChildFrameNavigated$", true)
+	frameCarrierOverlayRun(t, "mutation_child_events.go", "^TestFrameCarrierFrameAttachedStack$", true)
 }
 
 func TestCDPFrameCarrierMutationExtensionProtected(t *testing.T) {
