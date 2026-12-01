@@ -134,9 +134,9 @@ func TestTheWindowsWorkflowRunsOnlyTheArgumentTestOnPushesToMain(t *testing.T) {
 }
 
 func TestThePipelineLintsAndTestsWhatThisRepoRunsLocally(t *testing.T) {
-	lint := "      lint: |\n        # renovate: datasource=github-releases depName=golangci/golangci-lint\n        GOLANGCI_LINT=v2.15.0\n        curl -fsSL \"https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT/install.sh\" | sh -s -- -b \"$RUNNER_TEMP/golangci-lint\" \"$GOLANGCI_LINT\"\n        PATH=\"$RUNNER_TEMP/golangci-lint:$PATH\" npm run lint\n        npm run lint:sh\n"
+	lint := "      lint: |\n        # renovate: datasource=github-releases depName=golangci/golangci-lint\n        GOLANGCI_LINT=v2.15.0\n        for attempt in 1 2 3 4 5; do\n          curl -fsSL \"https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT/install.sh\" | sh -s -- -b \"$RUNNER_TEMP/golangci-lint\" \"$GOLANGCI_LINT\" && break\n          [ \"$attempt\" = 5 ] && exit 1\n          sleep $((attempt * 15))\n        done\n        PATH=\"$RUNNER_TEMP/golangci-lint:$PATH\" npm run lint\n        npm run lint:sh\n"
 	if !strings.Contains(ciYAML(t), lint) {
-		t.Errorf("ci.yml's lint doesn't install the pinned golangci-lint and run npm run lint and npm run lint:sh:\n%s", ciYAML(t))
+		t.Errorf("ci.yml's lint doesn't install the pinned golangci-lint with retries and run npm run lint and npm run lint:sh:\n%s", ciYAML(t))
 	}
 	for _, name := range []string{"test", "test-glob", "require-tests", "node-options"} {
 		if got := ciInput(t, name); got != "" {
