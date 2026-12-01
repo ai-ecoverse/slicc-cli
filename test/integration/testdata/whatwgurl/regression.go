@@ -99,8 +99,7 @@ func urlTableDecisions(in string) string {
 	can, ok := protect.Canonical(in)
 	var b strings.Builder
 	fmt.Fprintf(&b, "canonical=%q top=%s scheme=%q host=%q redact=%q", can,
-		urlTableBits(ok, protect.Parses(in), protect.Unparseable(in), protect.Inheriting(in), protect.ExtensionScheme(in),
-			protect.CredentialURL(in), protect.CredentialSite(in), protect.CredentialStorageKey(in)),
+		urlTableBits(ok, protect.Parses(in), protect.Unparseable(in), protect.Inheriting(in), protect.ExtensionScheme(in)),
 		protect.Scheme(in), protect.Host(in), protect.Redact(in))
 	auth := urlTableAuthority(in)
 	if auth != "" {

@@ -497,7 +497,7 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.scan(c.params, c, exemptKeys[c.method], 0); reason != "" {
 		return reason
 	}
-	return credentialRule(c)
+	return storageDepthRule(c)
 }
 
 var destinationKeys = map[string]string{
@@ -674,9 +674,6 @@ func (g *guard) cookieParamReasonLocked(p map[string]any) string {
 	if g.sevenCookie(p) {
 		return refusedCookies
 	}
-	if credentialCookie(p) {
-		return refusedCredential
-	}
 	if d, _ := p["domain"].(string); d != "" {
 		return ""
 	}
@@ -689,8 +686,6 @@ func (g *guard) cookieParamReasonLocked(p map[string]any) string {
 		return ""
 	case g.o.URL(raw) || g.o.CookieDomain(protect.Host(raw)):
 		return refusedCookies
-	case protect.CredentialURL(raw):
-		return refusedCredential
 	case protect.Unparseable(raw):
 		return refusedParse
 	}
