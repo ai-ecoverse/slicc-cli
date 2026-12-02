@@ -135,24 +135,17 @@ func pageFlagListenAny() (net.Listener, error) {
 	return net.Listen("tcp4", "127.0.0.1:0")
 }
 
-func pageFlagClosedPorts(t *testing.T) (listen, cdp string, release func()) {
+func pageFlagClosedPort(t *testing.T) (cdp string, release func()) {
 	t.Helper()
-	a, err := pageFlagListenAny()
-	if err != nil {
-		t.Fatal(err)
-	}
 	b, err := pageFlagListenAny()
 	if err != nil {
-		_ = a.Close()
 		t.Fatal(err)
 	}
-	listen = strconv.Itoa(a.Addr().(*net.TCPAddr).Port)
 	cdp = strconv.Itoa(b.Addr().(*net.TCPAddr).Port)
 	release = func() {
-		_ = a.Close()
 		_ = b.Close()
 	}
-	return listen, cdp, release
+	return cdp, release
 }
 
 func pageFlagLoopbackRange(t *testing.T) (first, last int) {
@@ -195,18 +188,13 @@ func pageFlagSpawn(t *testing.T, opts pageFlagSpawnOptions, args ...string) page
 		release := originFlagEnsurePickFallback(t)
 		t.Cleanup(release)
 	}
-	listen, cdpPort, releasePorts := pageFlagClosedPorts(t)
+	cdpPort, releasePorts := pageFlagClosedPort(t)
 	first, last := pageFlagLoopbackRange(t)
 	cdp := "http://127.0.0.1:" + cdpPort
 	args = append([]string(nil), args...)
 	for i := range args {
 		if args[i] == "http://127.0.0.1:1" {
 			args[i] = cdp
-		}
-	}
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "--port" && args[i+1] == "0" {
-			args[i+1] = listen
 		}
 	}
 	root := pageFlagRoot(t)
