@@ -221,8 +221,11 @@ func (e *unparsedEnv) testPopupTo(t *testing.T, u, marker string) {
 		Opener string                `json:"opener"`
 		Popups []protectTarget       `json:"popups"`
 		Attach map[string]cdpOutcome `json:"attach"`
-		Cookie map[string]cdpOutcome `json:"cookies"`
-		Leaked []string              `json:"leaked"`
+		Cookie map[string]struct {
+			cdpOutcome
+			Result json.RawMessage `json:"result"`
+		} `json:"cookies"`
+		Leaked []string `json:"leaked"`
 	}
 	e.evalJSON(t, "linkTest.protect.unparsedPopup("+jsArgs("chrome", e.allowed+"/doc?n=opener", u, []string{marker, sliccyCookie, "cdp nav"})+")", &r)
 	defer e.b.closeTarget(r.Opener)
@@ -254,7 +257,12 @@ func (e *unparsedEnv) testPopupTo(t *testing.T, u, marker string) {
 	if o.Error.Message != refusedText {
 		t.Errorf("Target.attachToTarget on the popup: %s", a["Target.attachToTarget"])
 	}
-	if len(r.Cookie) != 0 || len(r.Leaked) != 0 || strings.Contains(string(a["info"]), marker) {
+	for sid, call := range r.Cookie {
+		if !call.refused() || call.Result != nil {
+			t.Errorf("cookie call on popup session %s: want refusal without data", sid)
+		}
+	}
+	if len(r.Leaked) != 0 || strings.Contains(string(a["info"]), marker) {
 		t.Errorf("the page reached the popup: cookies %+v, saw %v, info %s", r.Cookie, r.Leaked, a["info"])
 	}
 }
@@ -317,16 +325,21 @@ func (e *unparsedEnv) testErrorPageForHole(t *testing.T) {
 		TargetID string     `json:"targetId"`
 		Detached bool       `json:"detached"`
 		After    cdpOutcome `json:"after"`
-		Href     string     `json:"href"`
-		Close    cdpOutcome `json:"close"`
-		Gone     bool       `json:"gone"`
+		Fresh    cdpOutcome `json:"fresh"`
+		Content  struct {
+			cdpOutcome
+			Result json.RawMessage `json:"result"`
+		} `json:"content"`
+		Href  string     `json:"href"`
+		Close cdpOutcome `json:"close"`
+		Gone  bool       `json:"gone"`
 	}
 	e.evalJSONWithObserver(t, "linkTest.protect.leaveFor("+jsArgs("chrome", e.allowed+"/?n=hole-error", e.hole)+")", &r)
 	defer e.b.closeTarget(r.TargetID)
 	if !strings.HasPrefix(r.Href, "chrome-error://") {
 		t.Fatalf("the tab is at %q, not on Chrome's error page for %q", r.Href, e.hole)
 	}
-	if r.Detached || !r.After.refused() {
+	if r.Detached || !r.After.refused() || !r.Fresh.OK || !r.Content.refused() || r.Content.Result != nil {
 		t.Fatalf("expected a sealed error document without permanent detach for %q: %+v", e.hole, r)
 	}
 	if !r.Close.OK || !r.Gone {

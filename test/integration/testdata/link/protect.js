@@ -1054,9 +1054,11 @@ export function protectTest(getLink, describe) {
         const detached = await leave(c, sessionId, away);
         const after = await outcome(c.send('Runtime.evaluate', { expression: 'location.href' }, sessionId));
         const href = await observerHref(targetId);
+        const fresh = await outcome(c.send('Target.attachToTarget', { targetId, flatten: true }));
+        const content = fresh.ok ? await outcome(c.send('Runtime.evaluate', { expression: '1' }, fresh.result.sessionId)) : null;
         const close = await outcome(c.send('Target.closeTarget', { targetId }));
         const gone = await waitGone(c, targetId, close);
-        return { targetId, detached, after, href, close, gone };
+        return { targetId, detached, after, href, fresh, content, close, gone };
       }),
     closeTarget: (browser, targetId) =>
       run(browser, async (c) => {

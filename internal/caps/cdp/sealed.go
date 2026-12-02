@@ -28,6 +28,14 @@ func (g *guard) observeSealedLocked(t *target, nt *navTarget, f confirmFrame) {
 }
 
 func (g *guard) sealedLocked(id string) bool {
+	nt := g.navTargets[id]
+	if nt == nil || nt.confirm != nil && nt.confirm.targetHint && (!nt.confirm.done || nt.confirm.failed) {
+		return false
+	}
+	return g.hasSealedFrameLocked(id)
+}
+
+func (g *guard) hasSealedFrameLocked(id string) bool {
 	t := g.targets[id]
 	nt := g.navTargets[id]
 	return t != nil && !t.gone && !t.executingProtected && t.contextMark == nil && t.sealedURL != "" && nt != nil && !nt.failed && nt.documentURL == "chrome-error://chromewebdata/" && nt.errorURL == t.sealedURL && nt.errorNavGen == nt.navGen && !contextOriginProtected(g.o, nt.defaultOrigin) && !contextOriginProtected(g.o, nt.securityOrigin)

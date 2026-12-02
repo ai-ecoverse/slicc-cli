@@ -870,18 +870,23 @@ func (g *guard) attachedHideOrHoldDecisionLocked(m *message, pSession string, wa
 	if t := g.targets[info.TargetID]; g.workerUnresolvedLocked(t) || g.inheritedOriginNeededLocked(t) || t != nil && t.originProbe != nil {
 		return browserVerdict{send: append(send, g.holdLocked(m.SessionID, g.attachedHoldParams(m, pSession, waiting, info), info, waiting)...), hold: []string{pSession}}, true
 	}
-	if params := decodeParams(m.Params); info.URL == "" && (info.Type == "page" || info.Type == "iframe") && g.explicit[info.TargetID] == 0 && params != nil {
-		t := g.targets[info.TargetID]
-		if !inheritingPopup(t) || t.popupVerdict == popupUnknown {
+	return g.holdEmptyAttachLocked(m, pSession, waiting, info, send)
+}
+
+func (g *guard) holdEmptyAttachLocked(m *message, session string, waiting bool, info targetInfo, send [][]byte) (browserVerdict, bool) {
+	t := g.targets[info.TargetID]
+	pausedRead := waiting && inheritingPopup(t) && t.popupVerdict == popupUnknown
+	if params := decodeParams(m.Params); (info.URL == "" || pausedRead) && (info.Type == "page" || info.Type == "iframe") && g.explicit[info.TargetID] == 0 && params != nil {
+		if waiting || !inheritingPopup(t) || t.popupVerdict == popupUnknown {
 			send = append(send, g.holdLocked(m.SessionID, params, info, waiting)...)
 			_, ask := g.popupOriginLocked(t)
 			send = append(send, ask...)
-			if popupSealed(t) && t.popupRead == nil {
+			if !waiting && popupSealed(t) && t.popupRead == nil {
 				v := g.releaseLocked(t.id, nil)
 				v.send = append(send, v.send...)
 				return v, true
 			}
-			return browserVerdict{send: send, hold: []string{pSession}}, true
+			return browserVerdict{send: send, hold: []string{session}}, true
 		}
 	}
 	return browserVerdict{}, false

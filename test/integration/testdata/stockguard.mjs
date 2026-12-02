@@ -20,9 +20,26 @@ function openUpstream() {
   return { ws, send };
 }
 
+let frameTrace;
+
+function traceFrameMessage(data) {
+  if (frameTrace.events.length >= 128) return;
+  const { method, params, sessionId } = JSON.parse(data);
+  if (!['Page.frameAttached', 'Page.frameStartedLoading', 'Page.frameNavigated', 'Page.frameDetached', 'Page.frameStoppedLoading', 'Page.lifecycleEvent', 'Page.domContentEventFired'].includes(method)) return;
+  const { ids, events, start } = frameTrace;
+  const alias = (id) => {
+    if (!id) return 0;
+    if (!ids.has(id)) ids.set(id, ids.size + 1);
+    return ids.get(id);
+  };
+  const path = ['/frame', '/inner'].find((p) => params.frame?.url === new URL(p, ordinary).href);
+  events.push([Date.now() - start, method, alias(sessionId), alias(params.frame?.id ?? params.frameId), alias(params.frame?.parentId ?? params.parentFrameId), path ?? params.name ?? '']);
+}
+
 function browserSocket(client) {
   const { ws, send } = openUpstream();
   ws.on('message', (data) => {
+    if (frameTrace) traceFrameMessage(data);
     if (client.readyState === WebSocket.OPEN) client.send(data.toString());
   });
   ws.on('close', () => client.close(1011));
@@ -205,8 +222,13 @@ async function viaPuppeteer(url, expectProtected) {
     }
     console.log(`STOCKPOPUP puppeteer open-to-URL ms=${Date.now() - popupOpened} url=${popup.url()}`);
     await popup.close();
+    frameTrace = { start: Date.now(), ids: new Map(), events: [] };
     await page.goto(new URL('/frame', url).href, { waitUntil: 'domcontentloaded' });
     const frame = page.frames().find((f) => f.url().includes('/inner'));
+    frameTrace.events.push([Date.now() - frameTrace.start, 'goto resolved', Boolean(frame)]);
+    if (!frame) await new Promise((resolve) => setTimeout(resolve, 1000));
+    console.log('STOCKFRAME', JSON.stringify(frameTrace.events));
+    frameTrace = undefined;
     if (!frame) throw new Error('iframe missing');
     await frame.click('#ibtn');
     const cross = await crossSiteFrame(page, url, () => page.frames());
