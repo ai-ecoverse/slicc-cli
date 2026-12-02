@@ -59,7 +59,7 @@ func (g *guard) commandWait(c *command) <-chan struct{} {
 	if ch := g.heldIframeWaitLocked(c); ch != nil {
 		return ch
 	}
-	if exemptKeys[c.method]["targetId"] {
+	if exemptKeys[c.method]["targetId"] || g.sealedLocked(id) {
 		return nil
 	}
 	nt := g.navTargets[id]

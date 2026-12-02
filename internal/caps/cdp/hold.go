@@ -348,6 +348,9 @@ func (g *guard) releaseLocked(targetID string, info any) browserVerdict {
 		if h.target != targetID {
 			continue
 		}
+		if t := g.targets[targetID]; t != nil && t.popupRead != nil && !t.protected {
+			continue
+		}
 		if h.historyParent != "" || h.historyUnresolved {
 			continue
 		}

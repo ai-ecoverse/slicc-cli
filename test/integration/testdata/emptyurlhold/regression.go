@@ -2044,8 +2044,18 @@ func TestEmptyURLHoldExplicitAttachEmptyURLUsesDocConfirmNotPageHold(t *testing.
 		},
 	}))
 	pv := g.fromCommand(&command{id: 8501, method: "Target.attachToTarget", params: map[string]any{"targetId": "PAGE-EX", "flatten": true}}, 8501, true)
-	if pv.reply != nil {
-		t.Fatalf("explicit attach refused before confirm: %s", pv.reply)
+	if pv.reply != nil || pv.forward != nil || pv.wait == nil || len(pv.send) != 1 {
+		t.Fatalf("explicit attach did not start the private read: %+v", pv)
+	}
+	var probe message
+	if json.Unmarshal(pv.send[0], &probe) != nil || probe.ID == nil || probe.Method != "Target.attachToTarget" || probe.SessionID != "RELAY" {
+		t.Fatal("private attach missing")
+	}
+	g.fromBrowser(encode(map[string]any{"id": *probe.ID, "sessionId": "RELAY", "result": map[string]any{"sessionId": "READ-EX"}}))
+	g.fromBrowser(encode(map[string]any{"sessionId": "READ-EX", "method": "Runtime.executionContextCreated", "params": map[string]any{"context": map[string]any{"origin": "", "auxData": map[string]any{"isDefault": true, "frameId": "PAGE-EX"}}}}))
+	pv = g.fromCommand(&command{id: 8501, method: "Target.attachToTarget", params: map[string]any{"targetId": "PAGE-EX", "flatten": true}}, 8501, true)
+	if pv.forward == nil {
+		t.Fatal("explicit ordinary popup not admitted after reading its own context")
 	}
 	v := g.fromBrowser(encode(map[string]any{
 		"method": "Target.attachedToTarget",

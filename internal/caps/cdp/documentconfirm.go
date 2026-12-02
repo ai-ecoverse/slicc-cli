@@ -19,6 +19,7 @@ type docHold struct {
 }
 
 type docConfirm struct {
+	popup    bool
 	target   string
 	holds    map[string]*docHold
 	ready    chan struct{}
@@ -164,7 +165,12 @@ func (g *guard) expireDocConfirm(target string) {
 		return
 	}
 	g.logf("cdp: confirming a target's current document hit the hold bound")
-	send := g.failDocConfirmLocked(dc)
+	var send [][]byte
+	if t := g.targets[target]; t != nil && dc.popup && t.popupRead != nil {
+		send = g.finishPopupReadLocked(t, t.popupRead, popupUnreadable)
+	} else {
+		send = g.failDocConfirmLocked(dc)
+	}
 	page := g.takePendingPageLocked()
 	flush := g.flushAsync
 	g.mu.Unlock()
@@ -176,6 +182,14 @@ func (g *guard) expireDocConfirm(target string) {
 func (g *guard) askDocConfirmLocked(dc *docConfirm) [][]byte {
 	if dc == nil || dc.asking || dc.done {
 		return nil
+	}
+	t := g.targets[dc.target]
+	if wait, send := g.popupOriginLocked(t); wait != nil {
+		dc.popup = true
+		return send
+	}
+	if popupSealed(t) {
+		return g.passDocConfirmLocked(dc)
 	}
 	if g.relaySession == "" {
 		return g.failDocConfirmLocked(dc)
@@ -301,6 +315,10 @@ func (g *guard) passDocConfirmLocked(dc *docConfirm) [][]byte {
 	if dc == nil || dc.done {
 		return nil
 	}
+	if wait, send := g.popupOriginLocked(g.targets[dc.target]); wait != nil {
+		dc.popup = true
+		return send
+	}
 	dc.done = true
 	dc.failed = false
 	g.stopDocTimerLocked(dc)
@@ -399,10 +417,8 @@ func (g *guard) docConfirmAttachEventLocked(m *message, data []byte, session str
 	if g.docFailed[session] {
 		return browserVerdict{send: send}, true
 	}
-	if g.docPassed[session] {
-		return browserVerdict{}, false
-	}
-	if !g.needsDocConfirmLocked(info.TargetID, session, info.Type) {
+	popup := inheritingPopup(g.targets[info.TargetID]) && g.targets[info.TargetID].popupVerdict == popupUnknown
+	if !popup && (g.docPassed[session] || !g.needsDocConfirmLocked(info.TargetID, session, info.Type)) {
 		return browserVerdict{}, false
 	}
 	if g.docConfirmSkipChromeErrorLocked(info.URL, info.TargetID) {
@@ -429,6 +445,13 @@ func (g *guard) holdDocConfirmReplyLocked(attached string, m *message, res map[s
 	sid, _ := res["sessionId"].(string)
 	if sid == "" || sid == g.relaySession {
 		return false, nil, nil
+	}
+	if h := g.held[sid]; h != nil && h.target == attached && inheritingPopup(g.targets[attached]) && g.targets[attached].popupRead != nil {
+		h.hasReply = true
+		h.replyID = *m.ID
+		h.replySid = m.SessionID
+		h.reply = encode(m)
+		return true, nil, nil
 	}
 	if g.docFailed[sid] {
 		return true, nil, [][]byte{refusal(*m.ID, m.SessionID, refusedTarget)}

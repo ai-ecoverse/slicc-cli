@@ -31,6 +31,7 @@ func TestPageFlagRefusesProtected(t *testing.T) {
 		{"SevenOtherPort", "https://seven.sliccy.ai:8443/", "https://seven.sliccy.ai:8443", nil},
 		{"SevenTrailingDot", "https://seven.sliccy.ai./", "https://seven.sliccy.ai.", nil},
 		{"UnparseableZoneHost", "https://a.xn--1ug.sliccy.ai/", "https://a.xn--1ug.sliccy.ai", nil},
+		{"UnparseableOffZone", "https://ordinary.test:99999/", "https://ordinary.test:99999", nil},
 		{"VaultAlsoOrigin", "https://vault.sliccy.ai/", "https://vault.sliccy.ai", []string{"https://vault.sliccy.ai"}},
 		{"VaultPort99999", "https://vault.sliccy.ai:99999/", "https://vault.sliccy.ai:99999", nil},
 		{"SevenInvalidACE", "https://xn--a.sliccy.ai/", "https://xn--a.sliccy.ai", nil},

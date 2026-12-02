@@ -406,6 +406,9 @@ func (g *guard) navWaitLocked(sessionID string) <-chan struct{} {
 	if !ok {
 		return nil
 	}
+	if g.sealedLocked(s.target) && nt.done {
+		return nil
+	}
 	if !nt.done {
 		return nt.ready
 	}
@@ -424,12 +427,15 @@ func (g *guard) navCheckLocked(sessionID string) string {
 		return ""
 	}
 	nt, ok := g.navTargets[s.target]
+	if ok && nt.done && g.sealedLocked(s.target) {
+		return ""
+	}
 	if ok && nt.confirm != nil && (!nt.confirm.done || nt.confirm.failed) {
 		return g.confirmReasonLocked(nt)
 	}
 	switch {
 	case ok && nt.done && !nt.failed:
-		if g.blankProtectedRecoveryLocked(nt) {
+		if g.blankProtectedRecoveryLocked(nt) && !g.sealedLocked(nt.target) {
 			return refusedGuard + ": its origin isn't confirmed yet"
 		}
 		return ""
@@ -586,7 +592,7 @@ func (g *guard) errorPageNavLocked(sessionID string) *navTarget {
 }
 
 func (g *guard) errorPageSessionLocked(sessionID string) bool {
-	return g.errorPageNavLocked(sessionID) != nil
+	return g.errorPageNavLocked(sessionID) != nil || popupSealed(g.sessionTargetLocked(sessionID))
 }
 
 var errorPageRecovery = map[string]bool{"Page.navigate": true, "Page.reload": true, "Page.navigateToHistoryEntry": true, "Page.close": true}
@@ -601,6 +607,9 @@ func (g *guard) errorPageRecoveryLocked(c *command) bool {
 
 func (g *guard) errorPageCheckLocked(c *command) string {
 	if !g.errorPageSessionLocked(c.session) {
+		return ""
+	}
+	if g.sealedSessionLocked(c.session) != nil && (c.method == "Target.getTargets" || c.method == "Target.attachToTarget") {
 		return ""
 	}
 	if c.method == "Page.reload" && c.params["scriptToEvaluateOnLoad"] != nil {
@@ -678,5 +687,5 @@ func (g *guard) noteCommitLocked(k callKey, c *command) {
 func (g *guard) outlivedLocked(k callKey) bool {
 	mk, ok := g.commitMarks[k]
 	delete(g.commitMarks, k)
-	return ok && (mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
+	return ok && (popupSealed(g.sessionTargetLocked(k.session)) || mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
 }

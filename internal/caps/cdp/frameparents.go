@@ -107,7 +107,9 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 		return g.noteObservedFrameLocked(m, owner, f)
 	}
 	send := g.noteObservedFrameLocked(m, owner, f)
+	g.observeSealedLocked(t, g.navTargets[t.id], f)
 	if m.Method == "Page.documentOpened" {
+		g.invalidatePopupReadLocked(t)
 		g.replacedRootLocked(t, f)
 	} else if t.typ == "page" {
 		g.commitRootDocumentLocked(t, f.LoaderID)

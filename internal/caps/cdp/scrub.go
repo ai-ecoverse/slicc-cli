@@ -398,6 +398,15 @@ func (g *guard) blankFragments(t map[string]any) bool {
 	return changed
 }
 
+func (g *guard) cutField(k string, val any, headers bool) (string, bool) {
+	if s, ok := val.(string); ok && headers && (strings.EqualFold(k, "refresh") || strings.EqualFold(k, "link")) {
+		if r, cut := g.cutEmbeddedKind(s, "headers"); cut {
+			return r, true
+		}
+	}
+	return g.cut(val)
+}
+
 func (g *guard) scrubMap(t map[string]any, headers bool, changed *bool) []scrubItem {
 	var more []scrubItem
 	if g.blankFragments(t) {
@@ -417,7 +426,7 @@ func (g *guard) scrubMap(t map[string]any, headers bool, changed *bool) []scrubI
 			continue
 		}
 		if headers || urlKey(k) {
-			if r, ok := g.cut(val); ok {
+			if r, ok := g.cutField(k, val, headers); ok {
 				t[k], *changed = r, true
 				continue
 			}

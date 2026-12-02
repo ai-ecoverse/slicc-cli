@@ -199,18 +199,12 @@ func TestFailedLoadProtectedProofHidesWithoutClientAttach(t *testing.T) {
 	_ = g.fromBrowser(chromeErrorAttached(failedHostTitle, "OPENER", true))
 	_ = proveFailedLoad(t, g, failedProtected)
 	page := pageStrings(g.takePendingPageLocked())
-	if g.sessions["S-POPUP"] != nil {
-		t.Fatalf("protected proof admitted a client session: page=%v", page)
+	assertSealedListing(t, g, failedProtected, page)
+	if g.sessions["S-POPUP"] == nil || g.held["S-POPUP"] != nil || !payloadsContain(page, "attachedToTarget") {
+		t.Fatalf("sealed session not published: %v", page)
 	}
-	if payloadsContain(page, "attachedToTarget") {
-		t.Fatalf("protected proof delivered a client attach: %v", page)
-	}
-	if len(page) > 0 {
-		t.Fatalf("protected proof delivered client page traffic: %v", page)
-	}
-	assertNoFailedHost(t, "protected-proof-page", page)
 	v := g.fromBrowser(chromeErrorChanged(failedHostTitle, "OPENER"))
-	assertNoFailedHost(t, "protected-listing", clientPayloads(v))
+	assertSealedListing(t, g, failedProtected, clientPayloads(v))
 }
 
 func TestFailedLoadOrdinaryProofReleasesRealTitle(t *testing.T) {
@@ -362,9 +356,9 @@ func TestFailedLoadOrdinaryThenProtectedBlanks(t *testing.T) {
 	assertNoFailedHost(t, "ordinary-then-protected-hold", ps)
 	_ = proveFailedLoad(t, g, failedProtected)
 	page := pageStrings(g.takePendingPageLocked())
-	assertNoFailedHost(t, "ordinary-then-protected-proof", page)
+	assertSealedListing(t, g, failedProtected, page)
 	v = g.fromBrowser(chromeErrorChanged(failedHostTitle, "OPENER"))
-	assertNoFailedHost(t, "ordinary-then-protected-after", clientPayloads(v))
+	assertSealedListing(t, g, failedProtected, clientPayloads(v))
 }
 
 func TestFailedLoadProtectedThenOrdinaryReleases(t *testing.T) {
@@ -398,7 +392,7 @@ func TestFailedLoadTwoFailedLoadsBackToBack(t *testing.T) {
 	assertNoFailedHost(t, "back-to-back-first-listing", clientPayloads(v))
 	_ = g.fromBrowser(reattachChromeError(failedHostTitle, true))
 	_ = proveFailedLoad(t, g, failedProtected)
-	assertNoFailedHost(t, "back-to-back-protected", pageStrings(g.takePendingPageLocked()))
+	assertSealedListing(t, g, failedProtected, pageStrings(g.takePendingPageLocked()))
 	v = g.fromBrowser(chromeErrorChanged("ordinary2.test", "OPENER"))
 	if payloadsContain(clientPayloads(v), failedHostTitle) {
 		t.Fatalf("back-to-back third listing kept prior title: %v", clientPayloads(v))
@@ -442,6 +436,29 @@ func TestFailedLoadStaleProofDoesNotReleaseNewDocument(t *testing.T) {
 	}
 }
 
+func assertSealedListing(t *testing.T, g *guard, failed string, payloads []string) {
+	t.Helper()
+	if !g.sealedLocked("POPUP") {
+		t.Fatal("error page was not sealed")
+	}
+	safe := redactURL(failed)
+	for _, msg := range payloads {
+		p, ok := decodeObject([]byte(msg))
+		if !ok {
+			t.Fatalf("bad message: %s", msg)
+		}
+		params, _ := p["params"].(map[string]any)
+		if info, ok := params["targetInfo"].(map[string]any); ok {
+			if info["url"] != safe || info["title"] != safe {
+				t.Fatalf("metadata not origin-only for %q: %s", failed, msg)
+			}
+		}
+		if safe != failed && strings.Contains(msg, failed) {
+			t.Fatalf("failed URL disclosed: %s", msg)
+		}
+	}
+}
+
 func assertFailedLoadNotOrdinary(t *testing.T, label, unreachable string, g *guard) {
 	t.Helper()
 	st := g.errorProofOfLocked("POPUP")
@@ -452,7 +469,7 @@ func assertFailedLoadNotOrdinary(t *testing.T, label, unreachable string, g *gua
 	if payloadsContain(page, `"title":"`+failedHostTitle+`"`) || payloadsContain(page, `"title": "`+failedHostTitle+`"`) {
 		t.Fatalf("%s: restored stored title for unreachable %q: %v", label, unreachable, page)
 	}
-	assertNoFailedHost(t, label, page)
+	assertSealedListing(t, g, unreachable, page)
 }
 
 func assertFailedLoadOrdinary(t *testing.T, label, unreachable string, g *guard) {

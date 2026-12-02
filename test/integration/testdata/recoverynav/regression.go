@@ -341,6 +341,7 @@ type rnIssue struct {
 	parked    bool
 	gated     bool
 	confirmAt bool
+	sealedAt  bool
 }
 
 func (c *rnChrome) run(script []string, at int, mode string, method string, params map[string]any) rnIssue {
@@ -350,6 +351,8 @@ func (c *rnChrome) run(script []string, at int, mode string, method string, para
 	issue := func() {
 		cmd := c.command(method, params)
 		res.confirmAt = c.confirmOpenOrFailed()
+		nt := c.g.navTargets[rnTarget]
+		res.sealedAt = nt != nil && nt.documentURL == rnChromeError && nt.errorURL == rnProtected && nt.navGen == nt.errorNavGen
 		if mode == "relay" {
 			if w := c.g.commandWait(cmd); w != nil {
 				parked, wait, res.parked = cmd, w, true
@@ -530,8 +533,10 @@ func TestRecoveryNavReadsKeepConfirmGate(t *testing.T) {
 					c := rnSettledErrorPage(t, rnProtected)
 					res := c.run(sc.script, at, "direct", cmd.method, cmd.params)
 					want := cmd.settled
-					if res.confirmAt {
+					if res.confirmAt && !res.sealedAt {
 						want = "refused: " + refusedGuard
+					} else if res.sealedAt && cmd.method == "Page.getFrameTree" {
+						want = "reply"
 					}
 					if res.outcome != want {
 						t.Errorf("%s on a protected error page (confirm-open-or-failed=%t): want %q, got %q", cmd.method, res.confirmAt, want, res.outcome)
@@ -845,7 +850,7 @@ func TestRecoveryNavLiveFixtureShape(t *testing.T) {
 			afterReset := c.verdict(c.command("Runtime.evaluate", map[string]any{"expression": "location.href"}))
 			tuple := fmt.Sprintf("Frame=%s Evaluate=%s DOM=%s Screenshot=%s Reload=%s Navigate=%s Reset=%s AfterReset=%s", frame, evaluate, dom, screenshot, reload, res.outcome, reset, afterReset)
 			refused := func(s string) bool { return strings.HasPrefix(s, "refused: ") }
-			if frame != "admit" || reload != "admit" || reset != "admit" || !refused(evaluate) || !refused(dom) || !refused(screenshot) || !refused(afterReset) {
+			if frame != "reply" || reload != "admit" || reset != "admit" || !refused(evaluate) || !refused(dom) || !refused(screenshot) || !refused(afterReset) {
 				t.Fatalf("fixture shape changed: %s", tuple)
 			}
 			if !rnAdmitted(res.outcome) {

@@ -444,8 +444,16 @@ func (c *ucChrome) requireProtectedRecovery() {
 			c.t.Errorf("%s: recovery not forwarded: %s", row.method, v.reply)
 		}
 	}
-	for _, method := range []string{"Page.getNavigationHistory", "Page.getFrameTree", "Page.enable", "Runtime.enable", "Network.enable", "Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.detachFromTarget"} {
-		c.refused(ucClient, method, refusedGuard+": its origin isn't confirmed yet")
+	for _, method := range []string{"Page.getNavigationHistory", "Page.enable", "Runtime.enable", "Network.enable", "Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.detachFromTarget"} {
+		c.forwarded(ucClient, method, nil)
+	}
+	for _, method := range []string{"Runtime.evaluate", "Page.captureScreenshot", "DOM.getDocument"} {
+		c.refused(ucClient, method, refusedErrorPage)
+	}
+	cmd := c.command(ucClient, "Page.getFrameTree", nil)
+	v := c.g.fromCommand(cmd, cmd.id, true)
+	if v.forward != nil || !strings.Contains(string(v.reply), ucPage) || strings.Contains(string(v.reply), failed) {
+		c.t.Fatalf("expected sealed root metadata: %s", v.reply)
 	}
 }
 
@@ -824,7 +832,7 @@ func TestUnclassifiedProtected(t *testing.T) {
 		c.requireProtectedRecovery()
 	})
 	t.Run("protected-failure-after-ordinary-blank-read", func(t *testing.T) {
-		t.Log("A protected failed destination permits only four recovery commands, even after a blank page reported an ordinary origin.")
+		t.Log("A prior ordinary read must not unseal failed-document content or capture.")
 		c := ucNew(t)
 		c.frames[ucPage] = ucFrame(ucPage, "", "about:blank", ucOrigin, "")
 		c.page("about:blank")
@@ -1067,9 +1075,10 @@ func TestUnclassifiedProtected(t *testing.T) {
 		c.page(ucOrdinary)
 		c.failedLoadPopup(ucPage)
 		c.releaseFrame("POPUP", map[string]any{"id": "POPUP", "loaderId": "L0", "url": ucErrorDoc, "securityOrigin": "://", "unreachableUrl": ucSeven + "missing"})
-		if c.attachedSeen("S-POPUP") != "" || c.g.errorProofOfLocked("POPUP") != errorProofProtected {
-			t.Fatalf("the error page of a protected URL was delivered: %q", c.client)
+		if c.attachedSeen("S-POPUP") == "" || !c.g.sealedLocked("POPUP") || c.g.held["S-POPUP"] != nil {
+			t.Fatalf("known failed destination did not release a sealed session: %q", c.client)
 		}
+		c.refused("S-POPUP", "Runtime.evaluate", refusedErrorPage)
 	})
 	t.Run("protected-opener-inherited", func(t *testing.T) {
 		c := ucNew(t)
@@ -1080,7 +1089,7 @@ func TestUnclassifiedProtected(t *testing.T) {
 		}
 		c.frames["POP"] = ucFrame("POP", "", "about:blank", ucSevenOrig, "")
 		got := c.attach("S-POP", "POP", "")
-		c.feed(ucEvent(ucNav("POP"), "Page.frameNavigated", map[string]any{"frame": c.frames["POP"]}))
+		c.feed(ucEvent(ucNav("POP"), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"origin": ucSevenOrig, "id": 42, "auxData": map[string]any{"frameId": "POP", "isDefault": true}}}))
 		if !c.g.targets["POP"].protected || c.g.sessions["S-POP"] != nil && !c.g.sessionRefusedLocked("S-POP") {
 			t.Fatalf("a blank popup of seven was attached: %q", got)
 		}
@@ -1198,6 +1207,41 @@ func TestUnclassifiedProtected(t *testing.T) {
 }
 
 func TestUnclassifiedOrdinary(t *testing.T) {
+	t.Run("replay-swap", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		for _, r := range []struct {
+			id, url string
+			hidden  bool
+		}{{"bad", ucSeven, true}, {"ok", ucOrdinary, false}} {
+			c.target(r.id, "iframe", "", map[string]any{"parentFrameId": ucPage})
+			c.client = nil
+			var want []string
+			for _, method := range []string{"Page.frameAttached", "Page.frameStartedLoading", "Page.frameDetached"} {
+				p := map[string]any{"frameId": r.id}
+				if method == "Page.frameAttached" {
+					p["parentFrameId"] = ucPage
+				}
+				if method == "Page.frameDetached" {
+					p["reason"] = "swap"
+				}
+				msg := ucEvent(ucClient, method, p)
+				if ev := c.feed(msg); len(ev) != 0 {
+					t.Fatalf("unclassified event published %s", ev)
+				}
+				want = append(want, string(msg))
+			}
+			c.target(r.id, "iframe", r.url, map[string]any{"parentFrameId": ucPage})
+			if r.hidden {
+				if len(c.client) != 0 {
+					t.Fatalf("protected replay %s", c.client)
+				}
+			} else if !slices.Equal(c.client, want) {
+				t.Fatalf("ordinary swap order: got %s want %s", c.client, want)
+			}
+		}
+	})
+
 	t.Run("blank-page-unreadable-frame", func(t *testing.T) {
 		c := ucNew(t)
 		c.frameErr[ucPage] = true
