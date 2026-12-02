@@ -26,6 +26,7 @@ const (
 	screenLateHold      = "test/integration/testdata/screenlateframe/hold.go"
 	screenLateHoldDest  = "internal/link/late_frame_hold.go"
 	screenLateCheck     = "CheckFrame(f, jpeg, *target, b.frameSeq, limits)"
+	screenLateLapse     = "\t\tcase errors.Is(e, ErrAccess) && conn.begun && generation == b.generation.Load():\n\t\t\t_ = s.Reset(\"ETIMEDOUT\")\n\t\t\tb.clearStream(s)\n"
 	screenLateRecord    = "\t\tb.revoked, b.revokedLimits, b.revokedUntil = b.binding, b.limits, invalidation.until\n"
 )
 
@@ -59,6 +60,10 @@ var screenLateRows = []string{
 	"TestScreenLateFrameSCTPLockPastDeadlineNotAdmitted",
 	"TestScreenLateFrameSCTPLockOverAgeNotAdmitted",
 	"TestScreenLateFrameStalledWriterKeepsPendingReplacement",
+	"TestScreenLateFrameRevokeMidRecordResetsAccess",
+	"TestScreenLateFrameLapseBeforeFirstChunkKeepsStream",
+	"TestScreenLateFrameLapseMidRecordResetsTimeout",
+	"TestScreenLateFrameLapseRecoveredWritesNoTail",
 }
 
 type screenLateEdit struct{ file, anchor, to string }
@@ -69,7 +74,7 @@ type screenLateMutant struct {
 	red   []string
 }
 
-var screenLateIncidental = map[string][]string{"CommitGenerationUnchecked": screenLateRed("SCTPLockRevokeAdmitsNothing")}
+var screenLateIncidental = map[string][]string{"CommitGenerationUnchecked": screenLateRed("SCTPLockRevokeAdmitsNothing"), "LapseResetUngated": screenLateRed("SCTPLockRevokeAdmitsNothing")}
 
 func screenLateRed(names ...string) []string {
 	out := make([]string, len(names))
@@ -96,7 +101,7 @@ func screenLateMutants() []screenLateMutant {
 		{"AgeSampledAtRead", []screenLateEdit{{screenLateTransport, "r.header, r.started)", "r.header, func() time.Time {\n\t\t\tif time.Since(r.started) > 500*time.Millisecond {\n\t\t\t\treturn r.started\n\t\t\t}\n\t\t\treturn time.Now().Add(time.Hour)\n\t\t}())"}}, screenLateRed("HeldAtLockNotForwarded", "HeldForBufferRoomNotForwarded", "HeldAtStreamLockNotForwarded", "SCTPLockOverAgeNotAdmitted")},
 		{"HeldDropsWithoutCredit", []screenLateEdit{{screenLateStream, "\tcase len(p) > Window-s.outstanding:\n\t\treturn false, nil\n\t}\n\tif commit != nil {\n\t\tif e := commit(); e != nil {\n\t\t\treturn false, e\n\t\t}\n\t}\n", "\t}\n\tif commit != nil {\n\t\tif e := commit(); e != nil {\n\t\t\treturn false, e\n\t\t}\n\t}\n\tif len(p) > Window-s.outstanding {\n\t\treturn false, nil\n\t}\n"}}, screenLateRed("HeldWithoutCreditStalls", "SCTPLockOverAgeNotAdmitted")},
 		{"HeldResets", []screenLateEdit{broker("\t\tcase errors.Is(e, errHeld), errors.Is(e, ErrAccess):\n", "\t\tcase errors.Is(e, ErrAccess):\n")}, screenLateRed("HeldForBufferRoomNotForwarded", "HeldAtStreamLockNotForwarded", "SCTPLockOverAgeNotAdmitted")},
-		{"CommitGenerationUnchecked", []screenLateEdit{{screenLateConn, "c.b.generation.Load() != c.generation || ", ""}}, screenLateRed("RevokeBeforeEnqueueAdmitsNothing", "RevokeBeforeLaterChunkAdmitsNothing")},
+		{"CommitGenerationUnchecked", []screenLateEdit{{screenLateConn, "c.b.generation.Load() != c.generation || ", ""}}, screenLateRed("RevokeBeforeEnqueueAdmitsNothing", "RevokeBeforeLaterChunkAdmitsNothing", "RevokeMidRecordResetsAccess")},
 		{"CommitBeforeStreamLock", []screenLateEdit{{screenLateStream, "\tif !s.mu.TryLock() {\n\t\treturn false, nil\n\t}\n\tdefer s.mu.Unlock()\n\treturn s.tryWriteLocked(p, commit)\n", "\tif e := commit(); e != nil {\n\t\treturn false, e\n\t}\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\treturn s.tryWriteLocked(p, nil)\n"}}, screenLateRed("HeldWithoutCreditStalls", "HeldAtStreamLockNotForwarded", "SCTPLockOverAgeNotAdmitted")},
 		{"SendUnderBrokerLock", []screenLateEdit{
 			{screenLateConn, "\treturn c.s.TryWriteCommit(p, c.commit)\n", "\tc.b.mu.Lock()\n\tdefer c.b.mu.Unlock()\n\treturn c.s.TryWriteCommit(p, c.commit)\n"},
@@ -105,7 +110,11 @@ func screenLateMutants() []screenLateMutant {
 		}, screenLateRed("RevokeNotBlockedByStreamLock", "SCTPLockRevokeAdmitsNothing")},
 		{"AdmitDeadlineUnchecked", []screenLateEdit{{screenLateConn, "\tif c.expired() {\n\t\treturn os.ErrDeadlineExceeded\n\t}\n", ""}}, screenLateRed("SCTPLockPastDeadlineNotAdmitted")},
 		{"StallOwnerUnchecked", []screenLateEdit{broker("\tif !b.ownsLocked(grant) {\n", "\tif grant == nil {\n")}, screenLateRed("StalledWriterKeepsReplacement", "StalledWriterKeepsPendingReplacement")},
-		{"RevokeResetsTimeout", []screenLateEdit{broker("go func() { _ = s.Reset(code) }()", "go func() { _ = s.Reset(\"ETIMEDOUT\") }()")}, screenLateRed("SCTPLockRevokeAdmitsNothing")},
+		{"RevokeResetsTimeout", []screenLateEdit{broker("go func() { _ = s.Reset(code) }()", "go func() { _ = s.Reset(\"ETIMEDOUT\") }()")}, screenLateRed("SCTPLockRevokeAdmitsNothing", "RevokeMidRecordResetsAccess")},
+		{"LapseResetRemoved", []screenLateEdit{broker(screenLateLapse, "")}, screenLateRed("LapseMidRecordResetsTimeout", "LapseRecoveredWritesNoTail")},
+		{"LapseResetUngated", []screenLateEdit{broker(" && generation == b.generation.Load():", ":")}, screenLateRed("RevokeMidRecordResetsAccess")},
+		{"LapseResetsUnbegun", []screenLateEdit{broker(" && conn.begun && ", " && ")}, screenLateRed("LapseBeforeFirstChunkKeepsStream")},
+		{"LapseResetsAccess", []screenLateEdit{broker(screenLateLapse, strings.Replace(screenLateLapse, "ETIMEDOUT", "EACCES", 1))}, screenLateRed("LapseMidRecordResetsTimeout")},
 		{"StallResetsAccess", []screenLateEdit{broker("b.revokeGrant(\"stalled\", \"ETIMEDOUT\", generation.binding)", "b.revokeGrant(\"stalled\", \"EACCES\", generation.binding)")}, screenLateRed("SCTPLockPastDeadlineNotAdmitted")},
 		{"StallUnscoped", []screenLateEdit{broker("b.revokeGrant(\"stalled\", \"ETIMEDOUT\", generation.binding)", "b.Revoke(\"stalled\")")}, screenLateRed("StalledWriterKeepsReplacement", "SCTPLockPastDeadlineNotAdmitted", "StalledWriterKeepsPendingReplacement")},
 		{"AnyBinding", []screenLateEdit{broker(screenLateCheck, "CheckFrame(f, jpeg, f.Binding, b.frameSeq, limits)")}, screenLateRed("ForAnotherBindingCloses", "AgedForAnotherBindingCloses")},

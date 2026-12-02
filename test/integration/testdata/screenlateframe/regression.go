@@ -1630,3 +1630,139 @@ func TestScreenLateFrameStalledWriterKeepsPendingReplacement(t *testing.T) {
 		t.Fatal("the old grant's stalled writer revoked the pending replacement or notified the app")
 	}
 }
+
+type lateFrameLapse struct {
+	frameSink
+	after   int
+	commits int
+	lapse   func()
+}
+
+func (l *lateFrameLapse) TryWriteCommit(p []byte, commit func() error) (bool, error) {
+	ok, e := l.frameSink.TryWriteCommit(p, commit)
+	if ok {
+		l.commits++
+		if l.commits == l.after {
+			l.lapse()
+		}
+	}
+	return ok, e
+}
+
+type lateFrameLapsed struct {
+	c      *Client
+	a      *lateFrameApp
+	l      lateFrameLink
+	s      *link.Stream
+	b      Binding
+	lapsed atomic.Bool
+	hook   atomic.Pointer[func(*frameConn)]
+	sink   atomic.Pointer[lateFrameLapse]
+}
+
+func lateFrameLapseSetup(t *testing.T) *lateFrameLapsed {
+	t.Helper()
+	h := &lateFrameLapsed{}
+	h.c, h.a = lateFrameClient(t, lateFrameOptions{authorized: func(c *Client) func() bool {
+		return func() bool { return !h.lapsed.Load() && c.authorized() }
+	}, frame: func(conn *frameConn, write func() error) error {
+		if f := h.hook.Swap(nil); f != nil {
+			(*f)(conn)
+		}
+		return write()
+	}})
+	h.l = lateFrameLinks(t, h.c)
+	h.b = lateFrameRealGrant(t, h.c, h.a, "1")
+	h.s = lateFrameSubscribe(t, h.c, h.l, h.b)
+	lateFrameFirst(t, h.c, h.a, h.s, h.b)
+	return h
+}
+
+func (h *lateFrameLapsed) second(t *testing.T, after int, lapse func()) {
+	t.Helper()
+	f := func(conn *frameConn) {
+		if after == 0 {
+			lapse()
+			return
+		}
+		sink := &lateFrameLapse{frameSink: conn.s, after: after, lapse: lapse}
+		h.sink.Store(sink)
+		conn.s = sink
+	}
+	h.hook.Store(&f)
+	<-time.After(150 * time.Millisecond)
+	lateFrameSend(t, h.a, h.b, 2)
+	if !lateFrameSettled(h.c, h.a, 2) || h.a.writes.Load() != 2 {
+		t.Fatalf("second frame not written: %d record writes", h.a.writes.Load())
+	}
+}
+
+func TestScreenLateFrameRevokeMidRecordResetsAccess(t *testing.T) {
+	h := lateFrameLapseSetup(t)
+	var delayed *grantGeneration
+	h.second(t, 1, func() { delayed = h.c.broker.invalidate() })
+	if n := h.sink.Load().commits; n != 1 {
+		t.Fatalf("admitted %d chunks of the record, want only the one before the revoke", n)
+	}
+	native, generation := lateFrameActive(h.c)
+	if native == nil || generation != delayed {
+		t.Fatal("the writer reset or cleared the stream whose reset belongs to the pending revoke")
+	}
+	h.c.broker.finishRevoke("stopped", nil, false, delayed)
+	if n, code := lateFrameTail(t, h.s); n > 4 || code != "EACCES" {
+		t.Fatalf("subscriber received %d bytes of the revoked record and RESET %s, want at most its 4-byte prefix and EACCES", n, code)
+	}
+}
+
+func TestScreenLateFrameLapseBeforeFirstChunkKeepsStream(t *testing.T) {
+	h := lateFrameLapseSetup(t)
+	h.second(t, 0, func() { h.lapsed.Store(true) })
+	native, generation := lateFrameActive(h.c)
+	if native == nil || !generation.enabled() {
+		t.Fatal("a lapse before the record's first chunk reset the stream or revoked the grant")
+	}
+	h.lapsed.Store(false)
+	<-time.After(150 * time.Millisecond)
+	lateFrameSend(t, h.a, h.b, 3)
+	got, e := lateFrameReceive(t, h.s, 3*time.Second)
+	if e != nil || got.Seq != "3" {
+		t.Fatalf("frame after a lapse before any chunk: %v %q, want frame 3 on the same stream", e, got.Seq)
+	}
+}
+
+func TestScreenLateFrameLapseMidRecordResetsTimeout(t *testing.T) {
+	h := lateFrameLapseSetup(t)
+	h.second(t, 1, func() { h.lapsed.Store(true) })
+	n, code := lateFrameTail(t, h.s)
+	native, generation := lateFrameActive(h.c)
+	if n > 4 || code != "ETIMEDOUT" {
+		t.Fatalf("subscriber received %d bytes of the lapsed record and RESET %s, want at most its 4-byte prefix and ETIMEDOUT", n, code)
+	}
+	if native != nil || !generation.enabled() {
+		t.Fatalf("after the lapse: stream attached %v, grant enabled %v; want the stream cleared and the grant kept", native != nil, generation.enabled())
+	}
+}
+
+func TestScreenLateFrameLapseRecoveredWritesNoTail(t *testing.T) {
+	h := lateFrameLapseSetup(t)
+	h.second(t, 1, func() { h.lapsed.Store(true) })
+	h.lapsed.Store(false)
+	<-time.After(150 * time.Millisecond)
+	lateFrameSend(t, h.a, h.b, 3)
+	if !lateFrameSettled(h.c, h.a, 3) {
+		t.Fatal("frame after the recovered lapse not checked")
+	}
+	if w := h.a.writes.Load(); w != 2 {
+		t.Fatalf("attempted %d record writes, want none after the partial record", w)
+	}
+	if n, _ := lateFrameTail(t, h.s); n > 4 {
+		t.Fatalf("subscriber received %d bytes after the partial record, want at most its 4-byte prefix", n)
+	}
+	s := lateFrameSubscribe(t, h.c, h.l, h.b)
+	<-time.After(150 * time.Millisecond)
+	lateFrameSend(t, h.a, h.b, 4)
+	got, e := lateFrameReceive(t, s, 3*time.Second)
+	if e != nil || got.Seq != "4" {
+		t.Fatalf("fresh subscriber after the recovered lapse: %v %q, want frame 4", e, got.Seq)
+	}
+}
