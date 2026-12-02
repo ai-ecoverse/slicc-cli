@@ -804,7 +804,7 @@
     "TestSignedLeaseRejectsMixedOrUnsafeFollow": 0.1,
     "TestSignedLeaseReviewCatchesMutants": 90,
     "TestSignedLeaseReviewPromptMutants": 1.9,
-    "TestSignedLeaseReviewRegression": 12.9,
+    "TestSignedLeaseReviewRegression": 13.1,
     "TestSignedLeaseVectors": 0.9,
     "TestSigstoreRootTellsAnOutageFromARotation": 0.5,
     "TestSixAttachOpensSevenAndLeavesTheProfileAsItWas": 0.7,
