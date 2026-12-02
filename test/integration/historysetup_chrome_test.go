@@ -451,7 +451,7 @@ func TestCDPHistorySetupChromeOrdinaryIframeAutoAttach(t *testing.T) {
 		t.Fatalf("ordinary iframe session unusable: %s", child.ChildEvaluate.Error)
 	}
 
-	t.Run("latch-refuses-after-blocked-protected-start", func(t *testing.T) {
+	t.Run("ordinary-setup-after-blocked-protected-start", func(t *testing.T) {
 		historySetupChromeLatchBlockedStart(t, r)
 	})
 	t.Run("bfcache-restore-refuses-setup", func(t *testing.T) {
@@ -492,19 +492,13 @@ func historySetupChromeHrefClass(href, seven, ordinary string) string {
 	}
 }
 
-func historySetupChromeRequireHistoryText(t *testing.T, setup hsChromeSetupProbe) {
+func historySetupChromeRequireOrdinarySetup(t *testing.T, setup hsChromeSetupProbe) {
 	t.Helper()
-	if setup.BypassOK {
-		t.Fatalf("step=setBypassServiceWorker: want HISTORY refusal; got ok")
+	if !setup.BypassOK || !setup.AutoAttachOK {
+		t.Fatalf("ordinary setup after a blocked start: bypass=%q autoAttach=%q", setup.BypassError, setup.AutoAttachError)
 	}
-	if setup.AutoAttachOK {
-		t.Fatalf("step=setAutoAttach: want HISTORY refusal; got ok")
-	}
-	for _, errText := range []string{setup.BypassError, setup.AutoAttachError} {
-		if !strings.Contains(errText, "history may restore a protected document") {
-			t.Fatalf("step=setup-refused: want HISTORY text; got %q", errText)
-		}
-		t.Logf("step=setup-refusal-text err=%q", errText)
+	if !setup.EvaluateRefused || !setup.WrongDepthRefused {
+		t.Fatal("ordinary setup also admitted unscoped content")
 	}
 }
 
@@ -601,8 +595,7 @@ func historySetupChromeLatchBlockedStart(t *testing.T, r *hrChromeLockedOrdinary
 	t.Logf("step=unguarded-blocked-protected-start ok hrefClass=%s hrefLen=%d", historySetupChromeHrefClass(hrefOut.Result.Value, r.seven, r.ordinary), len(hrefOut.Result.Value))
 	historySetupChromeNavigateOrdinaryAfterBlocked(t, r)
 	setup := historySetupChromeProbeSetup(t, r)
-	historySetupChromeRequireHistoryText(t, setup)
-	t.Logf("step=latch-refuses-after-blocked-protected-start ok")
+	historySetupChromeRequireOrdinarySetup(t, setup)
 }
 
 func historySetupChromeRestoreRefusesSetup(t *testing.T, r *hrChromeLockedOrdinaryResult) {

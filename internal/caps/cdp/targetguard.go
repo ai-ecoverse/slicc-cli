@@ -158,7 +158,7 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 	}
 	ev := protect.Evidence{DocumentURL: frame.URL, UnreachableURL: frame.UnreachableURL}
 	errorPage := protect.ErrorPage(frame.UnreachableURL, ev) && !protect.Inheriting(frame.UnreachableURL)
-	if g.sealedLocked(t.id) {
+	if g.hasSealedFrameLocked(t.id) {
 		errorPage = true
 	}
 	if frame.UnreachableURL != "" && g.o.Loaded(frame.UnreachableURL) && !errorPage {

@@ -42,7 +42,8 @@ func (tr *cleanupTrace) leaseTarget(t *testing.T) (string, string) {
 	return target, session
 }
 
-func (tr *cleanupTrace) evidence(session string) (bool, bool) {
+func (tr *cleanupTrace) evidence(t *testing.T, target, session string) (bool, bool) {
+	t.Helper()
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	frameReads := map[int64]bool{}
@@ -60,7 +61,13 @@ func (tr *cleanupTrace) evidence(session string) (bool, bool) {
 		if frameReads[reply.ID] {
 			var p struct{ FrameTree struct{ Frame frame } }
 			if json.Unmarshal(reply.Result, &p) == nil && p.FrameTree.Frame.UnreachableURL != "" {
-				errorPage = true
+				t.Error("a lease frame read returned the failed document")
+			}
+		}
+		if reply.Method == "Page.frameNavigated" && reply.Session == session {
+			var p struct{ Frame frame }
+			if json.Unmarshal(reply.Params, &p) == nil && p.Frame.ID == target && p.Frame.ParentID == "" {
+				errorPage = p.Frame.URL == cleanupError && p.Frame.UnreachableURL != ""
 			}
 		}
 		if reply.Method == "Target.detachedFromTarget" && reply.Session == "" {
@@ -130,7 +137,7 @@ func TestLeaseCleanupLive(t *testing.T) {
 				}
 			}
 			target, session := tr.leaseTarget(t)
-			_, detach := tr.evidence(session)
+			_, detach := tr.evidence(t, target, session)
 			if detach || len(tr.closes()) != 0 {
 				t.Fatalf("child frame detached lease=%t or issued parent close %v", detach, tr.closes())
 			}
@@ -143,7 +150,7 @@ func TestLeaseCleanupLive(t *testing.T) {
 		cleanupRefusal(t, f.action(t, "goto", site+"/redirect"), denied)
 		f.b.bs.cleanup.Wait()
 		target, session := tr.leaseTarget(t)
-		errorPage, detachedBeforeClose := tr.evidence(session)
+		errorPage, detachedBeforeClose := tr.evidence(t, target, session)
 		attempts := tr.closes()
 		if !errorPage || detachedBeforeClose || len(attempts) != 1 || string(attempts[0].Params) != literal(map[string]string{"targetId": target}) {
 			t.Fatalf("error-page evidence=%t detach before attempt=%t guarded close attempts=%+v", errorPage, detachedBeforeClose, attempts)
