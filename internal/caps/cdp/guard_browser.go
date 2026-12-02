@@ -100,6 +100,9 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		}
 		return g.answerLocked(&m, data)
 	}
+	if v, handled := g.popupSessionEventLocked(&m); handled {
+		return v
+	}
 	if v, handled := g.debuggerEventLocked(&m, data); handled {
 		return v
 	}
@@ -135,7 +138,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 
 func (g *guard) refusedSessionEventLocked(m *message, data []byte) browserVerdict {
 	if h := g.held[m.SessionID]; h != nil {
-		if t := g.targets[h.target]; t != nil && !t.gone && !t.protected && g.heldRootProtectedLocked(t, m) {
+		if t := g.targets[h.target]; t != nil && g.pendingRootProtectedLocked(t, m) {
 			return browserVerdict{send: g.markExecutingFrameLocked(t)}
 		}
 	}
@@ -148,6 +151,10 @@ func (g *guard) refusedSessionEventLocked(m *message, data []byte) browserVerdic
 		return g.attachedUnderHeldLocked(m, data)
 	}
 	return browserVerdict{}
+}
+
+func (g *guard) pendingRootProtectedLocked(t *target, m *message) bool {
+	return !t.gone && !t.protected && g.heldRootProtectedLocked(t, m)
 }
 
 func (g *guard) heldRootProtectedLocked(t *target, m *message) bool {
@@ -350,6 +357,12 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	}
 	if g.sessionRefusedLocked(m.SessionID) {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.closeStreamLocked(meta.bc, m)}
+	}
+	if meta.treeCall && g.sealedSessionLocked(m.SessionID) != nil {
+		if g.leaseFrameReads || g.frameLockLocked(g.worldTargetLocked(m.SessionID), true) {
+			return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget)}
+		}
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedOutlived)}
 	}
 	if meta.outlived {
 		g.logf("cdp: dropped an answer from before a protected error page committed")
@@ -755,7 +768,7 @@ func (g *guard) protectedIframeIDLocked(id string) bool {
 }
 
 func (g *guard) listedLocked(info targetInfo) bool {
-	return !protect.HiddenType(info.Type) && !g.infoVerdictLocked(info).unparseable
+	return !protect.HiddenType(info.Type) && (g.sealedLocked(info.TargetID) || !g.infoVerdictLocked(info).unparseable)
 }
 
 func (g *guard) targetGoneEvent(m *message, data []byte) browserVerdict {
@@ -858,7 +871,18 @@ func (g *guard) attachedHideOrHoldDecisionLocked(m *message, pSession string, wa
 		return browserVerdict{send: append(send, g.holdLocked(m.SessionID, g.attachedHoldParams(m, pSession, waiting, info), info, waiting)...), hold: []string{pSession}}, true
 	}
 	if params := decodeParams(m.Params); info.URL == "" && (info.Type == "page" || info.Type == "iframe") && g.explicit[info.TargetID] == 0 && params != nil {
-		return browserVerdict{send: append(send, g.holdLocked(m.SessionID, params, info, waiting)...), hold: []string{pSession}}, true
+		t := g.targets[info.TargetID]
+		if !inheritingPopup(t) || t.popupVerdict == popupUnknown {
+			send = append(send, g.holdLocked(m.SessionID, params, info, waiting)...)
+			_, ask := g.popupOriginLocked(t)
+			send = append(send, ask...)
+			if popupSealed(t) && t.popupRead == nil {
+				v := g.releaseLocked(t.id, nil)
+				v.send = append(send, v.send...)
+				return v, true
+			}
+			return browserVerdict{send: send, hold: []string{pSession}}, true
+		}
 	}
 	return browserVerdict{}, false
 }

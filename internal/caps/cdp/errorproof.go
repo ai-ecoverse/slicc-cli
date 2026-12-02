@@ -66,6 +66,9 @@ func (g *guard) resetFailedLoadProofOnNavLocked(nt *navTarget, method string) {
 		return
 	}
 	st := g.errorProofOfLocked(nt.target)
+	if method == "Page.frameNavigated" && g.sealedLocked(nt.target) {
+		return
+	}
 	switch {
 	case st == errorProofOrdinary || st == errorProofProtected || st == errorProofFailed:
 		g.resetFailedLoadProofLocked(nt.target)
@@ -112,9 +115,15 @@ func (g *guard) blankFailedLoadInfoLocked(obj map[string]any, info targetInfo) b
 	t := g.targets[info.TargetID]
 	if t != nil && chromeErrorDocument(t.url) {
 		if prev := g.errorTitles[t.id]; prev != "" && title != "" && title != prev {
+			t.sealedURL = ""
 			g.resetFailedLoadProofLocked(t.id)
 			g.setErrorProofLocked(t.id, errorProofPending)
 		}
+	}
+	if g.sealedLocked(info.TargetID) {
+		safe := redactURL(t.sealedURL)
+		obj["url"], obj["title"] = safe, safe
+		return true
 	}
 	if t == nil {
 		if !chromeErrorDocument(info.URL) || (info.Type != "page" && info.Type != "tab" && info.Type != "") {
@@ -149,7 +158,7 @@ func titleField(obj map[string]any) string {
 }
 
 func (g *guard) armFailedLoadProofLocked(t *target) [][]byte {
-	if t == nil || !g.failedLoadNeedsProofLocked(t) {
+	if t == nil || g.sealedLocked(t.id) || !g.failedLoadNeedsProofLocked(t) {
 		return nil
 	}
 	g.setErrorProofLocked(t.id, errorProofPending)
@@ -182,6 +191,9 @@ func (g *guard) holdFailedLoadAttachLocked(m *message, pSession string, waiting 
 	}
 	t := g.targets[info.TargetID]
 	if t == nil {
+		return browserVerdict{}, false
+	}
+	if g.sealedLocked(t.id) {
 		return browserVerdict{}, false
 	}
 	switch g.errorProofOfLocked(t.id) {
@@ -248,7 +260,7 @@ func (g *guard) finishFailedLoadAfterConfirmLocked(t *target, frame confirmFrame
 	if g.o.Loaded(frame.UnreachableURL) || (nt != nil && (g.o.Loaded(nt.errorURL) || len(nt.protectedHistory) != 0)) {
 		g.setErrorProofLocked(t.id, errorProofProtected)
 		g.blankHeldFailedLoadTitleLocked(t.id)
-		return g.finishFailedLoadHeldLocked(t.id, true)
+		return g.finishFailedLoadHeldLocked(t.id, !g.sealedLocked(t.id))
 	}
 	return g.deliverOrdinaryFailedLoadLocked(t.id)
 }

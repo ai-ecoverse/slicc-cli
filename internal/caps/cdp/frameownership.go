@@ -40,6 +40,7 @@ func (g *guard) rootDocumentLocked(page *target, loader string) {
 		g.bindIframeDocumentLocked(t)
 	}
 	if page.document != loader {
+		g.invalidatePopupReadLocked(page)
 		g.forgetFrameEventOwnerLocked(page)
 	}
 	page.document = loader

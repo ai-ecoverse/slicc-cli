@@ -86,6 +86,9 @@ type target struct {
 	ordinaryDocument   documentStamp
 	ownMarked          bool
 	executingProtected bool
+	sealedURL          string
+	popupVerdict       popupVerdict
+	popupRead          *popupRead
 	ownMarkedContext   *contextMark
 	workerWitness      *workerWitness
 	workerOwnProtected bool
@@ -274,6 +277,9 @@ type guard struct {
 	frameProbeAttempts    map[string]int
 	frameProbed           map[string]bool
 	originProbeCount      int
+	popupReads            int
+	popupOpening          int
+	popupReaders          map[string]*target
 	frames                map[string]map[string]bool
 	worlds                map[string]*worldSet
 	worldUniques          map[string]string
@@ -607,6 +613,9 @@ func (g *guard) decide(t *target, previous bool) bool {
 
 func (g *guard) decideReasonLocked(t *target, previous bool) (bool, string) {
 	if t.typ == "browser" {
+		return false, ""
+	}
+	if g.sealedLocked(t.id) {
 		return false, ""
 	}
 	if t.contextMark != nil {
@@ -1103,6 +1112,9 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		nt.revision++
 	}
 	if t.url != info.URL {
+		if info.URL != t.sealedURL && !chromeErrorDocument(info.URL) {
+			t.sealedURL = ""
+		}
 		if t.opaqueDocument.url != info.URL {
 			t.opaqueDocument = documentStamp{}
 		}
@@ -1135,6 +1147,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 			}
 		}
 	}
+	g.invalidatePopupInfoLocked(t, info)
 	if t.url != info.URL || t.parentFrame != parent || t.ctx != info.BrowserContextID {
 		g.finishIframeOriginLocked(t, false)
 	}
@@ -1162,7 +1175,7 @@ func (g *guard) observeLocked(info targetInfo) [][]byte {
 	prev := t.protected
 	v := g.targetVerdictLocked(t)
 	g.noteSetupProtectedFromTargetLocked(g.navTargets[t.id], t, v)
-	if nt := g.navTargets[t.id]; !prev && navTypes[t.typ] && nt != nil && !nt.failed && v.protected && !v.unparseable {
+	if nt := g.navTargets[t.id]; !prev && navTypes[t.typ] && nt != nil && !nt.failed && v.loaded() && !g.sealedLocked(t.id) {
 		nt.historyLocked = true
 		g.beginConfirmLocked(nt)
 		g.noteOrdinaryDocIdentityFromTargetLocked(t)
@@ -1303,6 +1316,9 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 			g.pendingPage = g.pendingPage[:queued]
 		}
 	}()
+	if t := g.targets[id]; t != nil {
+		g.invalidatePopupReadLocked(t)
+	}
 	g.pruneDocConfirmTargetLocked(id)
 	g.pruneDocIdentityTargetLocked(id)
 	g.pruneDocConfirmObserveTargetLocked(id)
@@ -1335,6 +1351,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
 	t.ownMarkedContext = nil
 	t.executingProtected = false
+	t.sealedURL = ""
 	forgetContextMark(t)
 	g.tombstones = append(g.tombstones, id)
 	for len(g.tombstones) > maxTombstones {
@@ -1477,6 +1494,7 @@ func (g *guard) releaseAllocations() {
 		g.discardFrameAttachLocked(k)
 	}
 	for _, t := range g.targets {
+		g.invalidatePopupReadLocked(t)
 		g.finishIframeOriginLocked(t, false)
 	}
 	for _, list := range g.heldExtras {

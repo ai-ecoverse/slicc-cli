@@ -3,6 +3,7 @@ package cdp
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -921,8 +922,8 @@ func TestExistingSessionWindowTaintChromeErrorProtectedFailedURLDoesNotTaint(t *
 	if esSessionCut(g) {
 		t.Fatalf("chrome-error protected unreachable must not cut via identity taint")
 	}
-	if esHasRetriable(o) || strings.Contains(strings.Join(o.payloads, ""), "slicc: refused:") {
-		t.Fatalf("trigger held across a protected error-page commit must stay OK: payloads=%v", o.payloads)
+	if !slices.Contains(o.payloads, string(refusal(esReadID, esSession, refusedTarget))) {
+		t.Fatalf("held evaluation crossed a sealed commit: %v", o.payloads)
 	}
 }
 
@@ -990,8 +991,8 @@ func TestExistingSessionOutlivedProtectedErrorPageCommitKeepsTrigger(t *testing.
 			trigRefused = true
 		}
 	}
-	if !trigSeen || trigRefused {
-		t.Fatalf("stock outlived fixture: trigger evaluate must stay OK after protected error-page commit: payloads=%v", o.payloads)
+	if !trigSeen || !trigRefused {
+		t.Fatalf("held trigger was not refused: %v", o.payloads)
 	}
 	esDrain(g, &o, g.fromBrowser(esContentReply(shot, int64(esReadID2), esOrdinary, true)), esOrdinary)
 	shotOK, shotOutlived := false, false
@@ -1051,7 +1052,10 @@ func esHoldThenSettleChromeError(t *testing.T, g *guard, o *esOutcome, cmd esCom
 		}
 	}
 	if infoID == 0 {
-		t.Fatal("expected identity post-read getTargetInfo while reply is held")
+		if eventBeforeReply && slices.Contains(o.payloads, string(refusal(id, esSession, refusedOutlived))) {
+			return
+		}
+		t.Fatal("expected identity post-read or immediate outlived refusal")
 	}
 	if !neverLearn && !eventBeforeReply {
 		esDrain(g, o, g.fromBrowser(esFrameNavigatedUnreachable("chrome-error://chromewebdata/", "L-ERR", failed)), failed)
@@ -1068,8 +1072,8 @@ func TestExistingSessionChromeErrorReplyBeforeEventDuringHoldDelivers(t *testing
 	if esSessionCut(g) {
 		t.Fatal("reply-before-event must not cut")
 	}
-	if esHasRetriable(o) || strings.Contains(strings.Join(o.payloads, ""), "slicc: refused:") {
-		t.Fatalf("reply-before-event with commit during hold must deliver: payloads=%v", o.payloads)
+	if !slices.Contains(o.payloads, string(refusal(esReadID, esSession, refusedTarget))) {
+		t.Fatalf("held reply published across seal: %v", o.payloads)
 	}
 	if !strings.Contains(strings.Join(o.payloads, ""), fmt.Sprintf(`"id":%d`, esReadID)) {
 		t.Fatalf("expected delivered trigger reply: payloads=%v", o.payloads)
@@ -1085,8 +1089,8 @@ func TestExistingSessionChromeErrorReplyAfterEventRefusesRetriable(t *testing.T)
 	if esSessionCut(g) {
 		t.Fatal("reply-after-event must not cut")
 	}
-	if !esHasRetriable(o) {
-		t.Fatalf("reply-after-event must retriable-refuse: payloads=%v", o.payloads)
+	if !esHasRetriable(o) && !slices.Contains(o.payloads, string(refusal(esReadID, esSession, refusedOutlived))) {
+		t.Fatalf("reply after seal was not refused: %v", o.payloads)
 	}
 }
 

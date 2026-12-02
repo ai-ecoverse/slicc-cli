@@ -61,19 +61,19 @@ func rnMutations() []rnMutation {
 	return []rnMutation{
 		{
 			name:    "exemption-removed",
-			edits:   []rnEdit{{"guard_page.go", " && !g.errorPageRecoveryLocked(c) {", " {"}},
+			edits:   []rnEdit{{"navguard.go", "if g.sealedSessionLocked(c.session) != nil &&", "if g.sealedSessionLocked(c.session)!=nil && c.method==\"Page.navigate\" {return refusedErrorPage}; if g.sealedSessionLocked(c.session) != nil &&"}},
 			run:     "^TestRecoveryNavOrderMatrix$/^navigate-away$/^fail$/^after-confirmError$/^relay$",
 			failing: "TestRecoveryNavOrderMatrix/navigate-away/fail/after-confirmError/relay",
 		},
 		{
-			name:    "exemption-widened-to-error-page-methods",
-			edits:   []rnEdit{{"navguard.go", "\tif !errorPageRecovery[c.method] {\n", "\tif !errorPageMethods[c.method] {\n"}},
+			name:    "sealed-metadata-projection-removed",
+			edits:   []rnEdit{{"sealed.go", "if t == nil || c.method != \"Page.getFrameTree\" {", "if true || t == nil || c.method != \"Page.getFrameTree\" {"}},
 			run:     "^TestRecoveryNavReadsKeepConfirmGate$/^frame-tree$/^fail$/^after-confirmError$",
 			failing: "TestRecoveryNavReadsKeepConfirmGate/frame-tree/fail/after-confirmError",
 		},
 		{
-			name:    "exemption-widened-to-navigation-controls",
-			edits:   []rnEdit{{"navguard.go", "\tif !errorPageRecovery[c.method] {\n", "\tif !navigationControls[c.method] {\n"}},
+			name:    "sealed-history-refused",
+			edits:   []rnEdit{{"navguard.go", "if g.sealedSessionLocked(c.session) != nil &&", "if g.sealedSessionLocked(c.session)!=nil && c.method==\"Page.getNavigationHistory\" {return refusedErrorPage}; if g.sealedSessionLocked(c.session) != nil &&"}},
 			run:     "^TestRecoveryNavReadsKeepConfirmGate$/^navigation-history$/^settle$/^after-clientCommit$",
 			failing: "TestRecoveryNavReadsKeepConfirmGate/navigation-history/settle/after-clientCommit",
 		},

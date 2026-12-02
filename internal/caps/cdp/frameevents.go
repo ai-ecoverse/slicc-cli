@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
@@ -19,14 +18,15 @@ const (
 	frameHidden
 )
 
-type frameAttachKey struct{ session, frame string }
+type frameAttachKey struct {
+	session, frame string
+	order          uint64
+}
 
 type heldFrameAttach struct {
 	data        []byte
 	reservation *link.Reservation
 	order       uint64
-	expires     time.Time
-	timer       *time.Timer
 }
 
 func (g *guard) noteEventFrameLocked(owner *target, id, url, origin string) {
@@ -123,31 +123,22 @@ func (g *guard) frameEventSubjectLocked(m *message) string {
 }
 
 func (g *guard) holdFrameAttachLocked(k frameAttachKey, data []byte) {
-	if g.sessions[k.session] == nil || len(g.frameAttaches) >= maxHeldAnswers || g.frameAttaches[k] != nil {
+	if g.sessions[k.session] == nil || len(g.frameAttaches) >= maxHeldAnswers {
 		return
 	}
 	r, ok := g.holdReservation(data)
 	if !ok {
 		return
 	}
-	h := &heldFrameAttach{data: data, reservation: r, order: g.docIdentitySeq, expires: time.Now().Add(ExtraHold)}
+	h := &heldFrameAttach{data: data, reservation: r, order: k.order}
 	if g.frameAttaches == nil {
 		g.frameAttaches = map[frameAttachKey]*heldFrameAttach{}
 	}
 	g.frameAttaches[k] = h
-	h.timer = time.AfterFunc(ExtraHold, func() {
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		if g.frameAttaches[k] == h {
-			delete(g.frameAttaches, k)
-			h.reservation.Release()
-		}
-	})
 }
 
 func (g *guard) discardFrameAttachLocked(k frameAttachKey) {
 	h := g.frameAttaches[k]
-	h.timer.Stop()
 	h.reservation.Release()
 	delete(g.frameAttaches, k)
 }
@@ -167,25 +158,34 @@ func (g *guard) publishFrameEventLocked(m *message, id string, before frameEvent
 			}
 		}
 		if state != frameVisible {
-			if state == frameUnsettled && m.Method == "Page.frameAttached" {
-				g.holdFrameAttachLocked(frameAttachKey{m.SessionID, id}, v.forward)
+			if state == frameUnsettled && !frameRemoved(m) {
+				g.holdFrameAttachLocked(frameAttachKey{m.SessionID, id, g.docIdentitySeq}, v.forward)
 			}
 			v.forward = nil
 		}
 	}
-	g.releaseFrameAttachesLocked(id, m.Method, v)
+	g.releaseFrameAttachesLocked(id, frameRemoved(m), v)
 }
 
-func (g *guard) releaseFrameAttachesLocked(id, method string, v *browserVerdict) {
+func frameRemoved(m *message) bool {
+	if m.Method != "Page.frameDetached" {
+		return false
+	}
+	var p struct {
+		Reason string `json:"reason"`
+	}
+	return json.Unmarshal(m.Params, &p) != nil || p.Reason != "swap"
+}
+
+func (g *guard) releaseFrameAttachesLocked(id string, removed bool, v *browserVerdict) {
 	var ready []*heldFrameAttach
 	for k, h := range g.frameAttaches {
 		state := g.frameEventStateLocked(k.frame)
-		if g.gone[k.session] || g.sessionRefusedLocked(k.session) || !time.Now().Before(h.expires) || k.frame == id && method == "Page.frameDetached" || state == frameHidden {
+		if g.gone[k.session] || g.sessionRefusedLocked(k.session) || k.frame == id && removed || state == frameHidden {
 			g.discardFrameAttachLocked(k)
 		} else if state == frameVisible {
 			ready = append(ready, h)
 			g.pendingRelease = append(g.pendingRelease, h.reservation)
-			h.timer.Stop()
 			delete(g.frameAttaches, k)
 		}
 	}

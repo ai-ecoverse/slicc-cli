@@ -98,12 +98,7 @@ func blankOriginMutations() []blankOriginMutation {
 			named:       []string{"ProtectedFrame/target-info-for-destroyed-target"},
 		},
 		{
-			name:        "RecoveryPageEnable",
-			file:        "navguard.go",
-			anchor:      "var errorPageRecovery = map[string]bool{\"Page.navigate\": true, \"Page.reload\": true, \"Page.navigateToHistoryEntry\": true, \"Page.close\": true}\n",
-			replacement: "var errorPageRecovery = map[string]bool{\"Page.navigate\": true, \"Page.reload\": true, \"Page.navigateToHistoryEntry\": true, \"Page.close\": true, \"Page.enable\": true}\n",
-			named:       []string{"ErrorRecovery/blank"},
-			incidental:  []string{"ErrorDocument/protected-unreachable"},
+			name: "SealedPageEnableRefused", file: "navguard.go", anchor: "if g.sealedSessionLocked(c.session) != nil &&", replacement: "if g.sealedSessionLocked(c.session)!=nil && c.method==\"Page.enable\" {return refusedErrorPage}; if g.sealedSessionLocked(c.session) != nil &&", named: []string{"ErrorRecovery/blank", "ErrorRecovery/ordinary"},
 		},
 	}
 }
