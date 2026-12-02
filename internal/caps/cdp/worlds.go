@@ -596,7 +596,7 @@ func (g *guard) frameContentCheckLocked(c *command, target string) string {
 	}
 	switch c.method {
 	case "Page.getFrameTree", "Page.getResourceTree", "Page.getResourceContent", "Page.captureSnapshot", "Page.printToPDF":
-		return refusedTarget
+		return sealedRefusal(g.targets[target], refusedTarget)
 	}
 	if framePaintMethods[c.method] {
 		return refusedTarget

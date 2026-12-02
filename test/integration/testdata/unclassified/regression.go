@@ -487,7 +487,7 @@ func TestUnclassifiedProtected(t *testing.T) {
 	for _, row := range []struct {
 		name, origin string
 		hidden       bool
-	}{{"ordinary", ucOrigin, false}, {"seven", ucSevenOrig, true}, {"rejected", "http://[::1", true}} {
+	}{{"seven", ucSevenOrig, true}, {"rejected", "http://[::1", true}, {"ordinary", ucOrigin, false}} {
 		t.Run("paused-dedicated-worker/"+row.name, func(t *testing.T) {
 			c := ucNew(t)
 			c.page(ucOrdinary)

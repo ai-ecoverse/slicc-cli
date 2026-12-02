@@ -74,6 +74,33 @@ func TestCreatorWorker(t *testing.T) {
 	}
 }
 
+func requireSealedIframeSetup(t *testing.T, c *ucChrome) {
+	t.Helper()
+	cmd := c.command("S-IF", "Page.getFrameTree", nil)
+	v := c.g.fromCommand(cmd, cmd.id, true)
+	want := ucReply(cmd.id, "S-IF", map[string]any{"frameTree": map[string]any{"frame": map[string]any{"id": "IF", "url": "about:blank"}}})
+	if len(v.forward) != 0 || string(v.reply) != string(want) {
+		t.Errorf("stock frame initialization needs a local root-only tree: got %s; forward %s", v.reply, v.forward)
+	}
+	for _, step := range []struct {
+		method string
+		params map[string]any
+	}{
+		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Page.setLifecycleEventsEnabled", map[string]any{"enabled": true}}, {"Network.enable", nil}, {"Log.enable", nil}, {"Target.setAutoAttach", map[string]any{"autoAttach": true, "flatten": true, "waitForDebuggerOnStart": true}},
+	} {
+		if _, s := c.send("S-IF", step.method, step.params); !strings.HasPrefix(s, "forward ") {
+			t.Errorf("stock setup %s: %s", step.method, s)
+		}
+	}
+	c.g.leaseFrameReads = true
+	cmd = c.command("S-IF", "Page.getFrameTree", nil)
+	v = c.g.fromCommand(cmd, cmd.id, true)
+	if v.forward != nil || string(v.reply) != string(refusal(cmd.id, cmd.session, refusedSealed)) {
+		t.Fatalf("lease read must refuse unreadable origin, not supply metadata: %s", v.reply)
+	}
+	c.g.leaseFrameReads = false
+}
+
 func TestCreatorIframe(t *testing.T) {
 	for _, mode := range []string{"protected-creator", "protected-local-creator", "protected-context", "empty-url", "context-error", "failed-attach", "failed-frame", "timeout", "wrong-frame", "wrong-url", "missing-origin", "ordinary", "opaque"} {
 		t.Run(mode, func(t *testing.T) {
@@ -195,11 +222,11 @@ func TestCreatorIframe(t *testing.T) {
 				c.forwarded("S-IF", "Runtime.evaluate", nil)
 				return
 			}
+			if mode == "failed-frame" || mode == "timeout" {
+				requireSealedIframeSetup(t, c)
+			}
 			for _, m := range []string{"Runtime.evaluate", "DOM.getDocument", "Page.captureScreenshot", "Network.getCookies"} {
-				_, out := c.send("S-IF", m, nil)
-				if !strings.Contains(out, "refused") {
-					t.Fatalf("unreadable child content admitted: %s", m)
-				}
+				c.refused("S-IF", m, refusedSealed)
 			}
 			if _, s := c.send("S-IF", "Page.reload", map[string]any{"scriptToEvaluateOnLoad": "1"}); !strings.Contains(s, "refused") {
 				t.Fatal("sealed iframe admitted scripted reload")
@@ -240,6 +267,51 @@ func creatorCompletionHeld(c *ucChrome) bool {
 	c.g.mu.Lock()
 	defer c.g.mu.Unlock()
 	return c.g.frameCompletions[ucClient] != nil
+}
+
+func TestCreatorRootBoundary(t *testing.T) {
+	for _, method := range []string{"Page.frameStartedNavigating", "Page.lifecycleEvent", "Page.frameNavigated", "private-first"} {
+		t.Run(method, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			synctest.Test(t, func(t *testing.T) {
+				c.feed(ucEvent(ucClient, "Page.frameAttached", map[string]any{"frameId": "PENDING", "parentFrameId": ucPage}))
+				old := ucEvent(ucClient, "Page.lifecycleEvent", map[string]any{"frameId": ucPage, "loaderId": "OLD", "name": "load"})
+				if out := c.feed(old); len(out) != 0 || !creatorCompletionHeld(c) {
+					t.Fatal("old completion was not held")
+				}
+				c.feed(ucEvent(ucClient, "Page.lifecycleEvent", map[string]any{"frameId": "PENDING", "loaderId": "CHILD", "name": "init"}))
+				if !creatorCompletionHeld(c) {
+					t.Fatal("child init flushed parent")
+				}
+				m := method
+				p := map[string]any{"frameId": ucPage, "loaderId": "NEW"}
+				switch m {
+				case "Page.frameStartedNavigating":
+					p["url"] = ucOrdinary
+					p["navigationType"] = "differentDocument"
+				case "Page.lifecycleEvent":
+					p["name"] = "init"
+				default:
+					m = "Page.frameNavigated"
+					f := ucFrame(ucPage, "", ucOrdinary, ucOrigin, "")
+					f["loaderId"] = "NEW"
+					p = map[string]any{"frame": f}
+				}
+				if method == "private-first" {
+					c.feed(ucEvent(ucNav(ucPage), m, p))
+					if !creatorCompletionHeld(c) {
+						t.Fatal("private commit discarded another session's completion")
+					}
+				}
+				next := ucEvent(ucClient, m, p)
+				got := c.feed(next)
+				if !slices.Equal(got, []string{string(old), string(next)}) || creatorCompletionHeld(c) {
+					t.Fatalf("completion must precede %s on the same session: %v", m, got)
+				}
+			})
+		})
+	}
 }
 
 func TestCreatorCompletion(t *testing.T) {

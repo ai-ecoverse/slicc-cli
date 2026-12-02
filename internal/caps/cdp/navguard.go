@@ -594,7 +594,8 @@ func (g *guard) errorPageNavLocked(sessionID string) *navTarget {
 }
 
 func (g *guard) errorPageSessionLocked(sessionID string) bool {
-	return g.errorPageNavLocked(sessionID) != nil || popupSealed(g.sessionTargetLocked(sessionID))
+	t := g.sessionTargetLocked(sessionID)
+	return g.errorPageNavLocked(sessionID) != nil || popupSealed(t) || iframeOriginRestricted(t)
 }
 
 var errorPageRecovery = map[string]bool{"Page.navigate": true, "Page.reload": true, "Page.navigateToHistoryEntry": true, "Page.close": true}

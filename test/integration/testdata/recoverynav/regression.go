@@ -3,6 +3,7 @@ package cdp
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -319,7 +320,17 @@ func rnClassify(v pageVerdict) string {
 func (c *rnChrome) verdict(cmd *command) string {
 	v := c.g.fromCommand(cmd, cmd.id, true)
 	c.outbound(v.send)
-	return rnClassify(v)
+	outcome := rnClassify(v)
+	if cmd.method == "Page.getFrameTree" && outcome == "reply" {
+		c.t.Helper()
+		var reply map[string]any
+		frame := map[string]any{"id": rnTarget, "url": rnChromeError, "unreachableUrl": "https://seven.sliccy.ai"}
+		want := map[string]any{"id": float64(cmd.id), "sessionId": cmd.session, "result": map[string]any{"frameTree": map[string]any{"frame": frame}}}
+		if json.Unmarshal(v.reply, &reply) != nil || !reflect.DeepEqual(reply, want) {
+			c.t.Fatalf("sealed recovery metadata must contain only the root and the failed origin: %s", v.reply)
+		}
+	}
+	return outcome
 }
 
 func (c *rnChrome) confirmOpenOrFailed() bool {

@@ -61,7 +61,7 @@ func TestGuardOrderPopup(t *testing.T) {
 						t.Fatal("empty URL announced and guarded before the destination was known")
 					}
 					if url != "" && outcome != "success" {
-						c.refused("CLIENT", "Runtime.evaluate", refusedErrorPage)
+						c.refused("CLIENT", "Runtime.evaluate", refusedSealed)
 					}
 					c.target("POP", "page", ucOrdinary, extra)
 				}
@@ -83,9 +83,9 @@ func TestGuardOrderFreshness(t *testing.T) {
 	}{
 		{"error-before-protected-document", ucSeven, ucSevenOrig, true, false, true},
 		{"error-before-protected-origin", ucErrorDoc, ucSevenOrig, true, false, true},
+		{"event-during-protected-confirm", ucSeven, ucSevenOrig, false, true, true},
 		{"error-before-confirmed-failure", ucErrorDoc, "://", true, false, false},
 		{"hint-before-confirmed-failure", ucErrorDoc, "://", false, false, false},
-		{"event-during-protected-confirm", ucSeven, ucSevenOrig, false, true, true},
 		{"event-during-error-confirm", ucErrorDoc, "://", false, true, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
