@@ -154,6 +154,9 @@ func TestDefaultContextMarkHolds(t *testing.T) {
 		{"late-ordinary-context-after-protected", func(g *guard) {
 			markCommit(g, "NAVP", "P", "", "L1P", "https://seven.sliccy.ai/os/")
 			markContext(g, "NAVP", "P", markSeven, "u1", true)
+			if mark := g.targets["P"].contextMark; mark == nil || mark.committed {
+				t.Fatal("positive default origin did not reset the pending context release")
+			}
 			markContext(g, "NAVP", "P", markOrdinary, "u2", true)
 			markInfo(g, "P", "https://example.test/other", "t1")
 		}, true},
@@ -478,7 +481,7 @@ func TestDefaultContextMarkURLLagHeldByHistory(t *testing.T) {
 	info := map[string]any{"targetId": "P", "type": "page", "url": "https://example.test/slow", "title": "t2", "attached": true}
 	g.fromBrowser(encode(map[string]any{"method": "Target.attachedToTarget", "params": map[string]any{"sessionId": "X", "waitingForDebugger": false, "targetInfo": info}}))
 	pv := g.fromCommand(&command{id: 901, method: "Runtime.evaluate", session: "X", params: map[string]any{"expression": "1"}}, 901, true)
-	if marked || pv.forward != nil || !strings.Contains(string(pv.reply), "history may restore a protected document") {
+	if marked || !g.navTargets["P"].historyLocked || !g.targets["P"].executingProtected || pv.forward != nil || string(pv.reply) != string(refusal(901, "X", refusedTarget)) {
 		t.Fatalf("URL lag: context mark %v, evaluate forwarded=%v reply=%s", marked, pv.forward != nil, pv.reply)
 	}
 }
