@@ -107,6 +107,10 @@ func (r *Registry) serveStream(s relayStream) {
 		return r, r != nil
 	}
 	rl.g.reserveHold = func(data []byte) (*link.Reservation, bool) { return rl.g.reserveBytes(cap(data)) }
+	rl.g.reserveCompletion = func(data []byte) (*link.Reservation, bool) {
+		r := s.ReserveAllocation(cap(data), false)
+		return r, r != nil
+	}
 	defer rl.g.releaseAllocations()
 	rl.g.scheduleInitial = rl.scheduleInitial
 	rl.g.flushAsync = func(send, page [][]byte) {

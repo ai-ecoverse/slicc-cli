@@ -548,10 +548,11 @@ func (g *guard) initialFreshHistoryLocked(nt *navTarget, fresh message, chromeEr
 }
 
 type initialFrame struct {
-	id          string
-	url         string
-	origin      string
-	unreachable string
+	hasURL, hasOrigin bool
+	id                string
+	url               string
+	origin            string
+	unreachable       string
 }
 
 func parseInitialFrame(m message) (initialFrame, bool) {
@@ -569,7 +570,7 @@ func parseInitialFrame(m message) (initialFrame, bool) {
 		return initialFrame{}, false
 	}
 	f := tree.FrameTree.Frame
-	out := initialFrame{id: f.ID, unreachable: f.UnreachableURL}
+	out := initialFrame{id: f.ID, unreachable: f.UnreachableURL, hasURL: f.URL != nil, hasOrigin: f.SecurityOrigin != nil}
 	if f.URL != nil {
 		out.url = *f.URL
 	}

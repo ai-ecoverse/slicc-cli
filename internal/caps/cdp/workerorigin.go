@@ -16,7 +16,7 @@ func (g *guard) recordOwnTargetInfoLocked(t *target, info targetInfo) {
 	if workerTypes[t.typ] && (verdict.loaded() || contextOriginProtected(g.o, info.SecurityOrigin) || contextOriginProtected(g.o, info.ContextOrigin)) {
 		t.workerOwnProtected = true
 	}
-	if t.typ == "worker" && t.url == "" && t.attachingOrigin == "" {
+	if t.typ == "worker" && t.url == "" && t.attachingOrigin == "" && !t.workerNeedsWitness {
 		t.attachingOrigin = g.dedicatedAttachingOriginLocked(t)
 	}
 	if t.typ == "iframe" && (info.SecurityOrigin != "" || info.ContextOrigin != "") {
@@ -46,6 +46,16 @@ func (g *guard) resumeDedicatedLocked(t *target, m *message, sid string, waiting
 
 func (g *guard) dedicatedAttachingOriginLocked(t *target) string {
 	owner := g.sessionOwnerLocked(g.attachParent)
+	for _, id := range []string{t.openerFrame, t.parentFrame, t.opener} {
+		if creator := g.targets[id]; g.ambiguousWorkerOwnerLocked(creator) {
+			t.workerNeedsWitness = true
+			return ""
+		}
+	}
+	if g.ambiguousWorkerOwnerLocked(owner) {
+		t.workerNeedsWitness = true
+		return ""
+	}
 	if owner == nil || owner.gone || owner.ctx != t.ctx || owner.typ != "page" && owner.typ != "iframe" && owner.typ != "webview" {
 		return ""
 	}
@@ -67,6 +77,14 @@ func (g *guard) dedicatedAttachingOriginLocked(t *target) string {
 		}
 	}
 	return ""
+}
+
+func (g *guard) ambiguousWorkerOwnerLocked(owner *target) bool {
+	return owner != nil && !owner.gone && g.framesProtectedLocked(owner.id)
+}
+
+func (g *guard) awaitingWorkerWitnessLocked(t *target) bool {
+	return t != nil && !t.gone && !t.protected && t.typ == "worker" && t.workerNeedsWitness && !g.currentWorkerWitnessLocked(t)
 }
 
 func (g *guard) currentWorkerWitnessLocked(t *target) bool {

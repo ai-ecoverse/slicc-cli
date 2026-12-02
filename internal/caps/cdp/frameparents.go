@@ -106,7 +106,15 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 	if t == nil || t.gone || f.ID != owner || f.ParentID != "" && t.typ != "iframe" {
 		return g.noteObservedFrameLocked(m, owner, f)
 	}
-	send := g.noteObservedFrameLocked(m, owner, f)
+	var send [][]byte
+	if t.typ == "iframe" && g.sensitiveInheritedIframeLocked(t) && (m.Method == "Page.documentOpened" || f.LoaderID != "" && t.document != f.LoaderID) {
+		t.document = f.LoaderID
+		t.documentRevision++
+		g.finishIframeOriginLocked(t, false)
+		t.originUnreadable = true
+	}
+	send = append(send, g.noteObservedFrameLocked(m, owner, f)...)
+	send = append(send, g.probeInheritedFrameLocked(t)...)
 	g.observeSealedLocked(t, g.navTargets[t.id], f)
 	if m.Method == "Page.documentOpened" {
 		g.invalidatePopupReadLocked(t)

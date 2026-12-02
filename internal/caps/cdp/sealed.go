@@ -43,7 +43,7 @@ func (g *guard) hasSealedFrameLocked(id string) bool {
 
 func (g *guard) sealedSessionLocked(sid string) *target {
 	t := g.sessionTargetLocked(sid)
-	if t != nil && (g.sealedLocked(t.id) || popupSealed(t)) {
+	if t != nil && (g.sealedLocked(t.id) || popupSealed(t) || iframeOriginRestricted(t)) {
 		return t
 	}
 	return nil

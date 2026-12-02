@@ -53,11 +53,11 @@ func (g *guard) commandWait(c *command) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	id := c.str("targetId")
-	if t := g.targets[id]; heldIframeMethods[c.method] && t != nil && t.originProbe != nil {
-		return t.originProbe.ready
-	}
 	if ch := g.heldIframeWaitLocked(c); ch != nil {
 		return ch
+	}
+	if t := g.targets[id]; heldIframeMethods[c.method] && t != nil && t.originProbe != nil {
+		return t.originProbe.ready
 	}
 	if exemptKeys[c.method]["targetId"] || g.sealedLocked(id) {
 		return nil

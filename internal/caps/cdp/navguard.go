@@ -689,5 +689,5 @@ func (g *guard) noteCommitLocked(k callKey, c *command) {
 func (g *guard) outlivedLocked(k callKey) bool {
 	mk, ok := g.commitMarks[k]
 	delete(g.commitMarks, k)
-	return ok && (popupSealed(g.sessionTargetLocked(k.session)) || mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
+	return ok && (iframeOriginRestricted(g.sessionTargetLocked(k.session)) || popupSealed(g.sessionTargetLocked(k.session)) || mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
 }
