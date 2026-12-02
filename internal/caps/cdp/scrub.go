@@ -92,7 +92,7 @@ func (g *guard) extensionFrameFormsLocked() []failedForm {
 	seen := map[string]bool{}
 	var forms []failedForm
 	add := func(raw string) {
-		if raw == "" || !g.o.ExtensionFrame(raw) {
+		if raw == "" || !g.o.MaskExtensionFrame(raw) {
 			return
 		}
 		redacted := redactURL(raw)
@@ -336,7 +336,7 @@ func (g *guard) scrubExtensionOpaque(v any) bool {
 		changed := false
 		for k, val := range t {
 			if str, ok := val.(string); ok {
-				if g.o.ExtensionFrame(str) {
+				if g.o.MaskOpaqueExtensionFrame(str) {
 					t[k], changed = redactURL(str), true
 				}
 				continue
@@ -350,7 +350,7 @@ func (g *guard) scrubExtensionOpaque(v any) bool {
 		changed := false
 		for i, val := range t {
 			if str, ok := val.(string); ok {
-				if g.o.ExtensionFrame(str) {
+				if g.o.MaskOpaqueExtensionFrame(str) {
 					t[i], changed = redactURL(str), true
 				}
 				continue
@@ -406,7 +406,7 @@ func (g *guard) scrubMap(t map[string]any, headers bool, changed *bool) []scrubI
 	for k, val := range t {
 		if !headers && opaque[k] {
 			if str, ok := val.(string); ok {
-				if g.o.ExtensionFrame(str) {
+				if g.o.MaskOpaqueExtensionFrame(str) {
 					t[k], *changed = redactURL(str), true
 				}
 				continue

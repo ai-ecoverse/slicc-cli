@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
 	sliccbrowsers "github.com/ai-ecoverse/slicc-browsers"
+	"github.com/ai-ecoverse/slicc-browsers/engine"
 	whatwg "github.com/nationallibraryofnorway/whatwg-url/url"
 	"golang.org/x/net/idna"
 )
@@ -81,23 +84,115 @@ func ExtensionPresentMethod(method string) bool {
 	return slices.Contains(rules.ExtensionFrames.WhilePresent, method)
 }
 
+func (o *Origins) URLVerdict(raw string) (protected, unparseable, extensionFrame bool) {
+	p, protectedOK := o.decide(input{op: readOnlyOp, raw: raw})
+	invalid, parseOK := o.decide(input{op: unparseableOp, raw: raw})
+	ext, classified := o.decide(input{op: extensionOp, raw: raw})
+	if !protectedOK || !parseOK || !classified {
+		return true, true, false
+	}
+	return p, invalid, ext
+}
+
 func ExtensionScheme(raw string) bool {
-	u := parse(raw)
-	return u != nil && slices.Contains(rules.ExtensionFrames.Schemes, scheme(u))
+	return (*Origins)(nil).ExtensionFrame(raw)
 }
 
 func (o *Origins) ExtensionFrame(raw string) bool {
-	u := parse(raw)
-	if u == nil || !slices.Contains(rules.ExtensionFrames.Schemes, scheme(u)) {
-		return false
+	v, ok := o.decide(input{op: extensionOp, raw: raw})
+	return ok && v
+}
+
+func (o *Origins) MaskExtensionFrame(raw string) bool {
+	return o.refuses(input{op: extensionOp, raw: raw})
+}
+
+func (o *Origins) MaskOpaqueExtensionFrame(raw string) bool {
+	candidate := raw
+	for len(candidate) > 0 && candidate[0] <= ' ' {
+		candidate = candidate[1:]
 	}
-	origin := originOf(u)
-	return origin == "" || o == nil || !slices.Contains(o.extra, origin)
+	for _, scheme := range rules.ExtensionFrames.Schemes {
+		if schemePrefix(candidate, scheme) {
+			return o.MaskExtensionFrame(raw)
+		}
+	}
+	return o.invalidExtras()
+}
+
+func schemePrefix(raw, scheme string) bool {
+	i := 0
+	for j := range len(raw) {
+		c := raw[j]
+		switch c {
+		case '\t', '\r', '\n':
+			continue
+		case ':':
+			return i == len(scheme)
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if i == len(scheme) || c != scheme[i] {
+			return false
+		}
+		i++
+	}
+	return false
 }
 
 type Origins struct {
-	extra []string
-	hosts []string
+	extra   []string
+	hosts   []string
+	engine  *engine.Engine
+	check   sync.Once
+	invalid bool
+	memo    decisionMemo
+}
+
+func (o *Origins) classifier() *engine.Engine {
+	if o == nil || o.engine == nil {
+		return defaultClassifier()
+	}
+	o.check.Do(func() {
+		for _, origin := range o.extra {
+			if !acceptsExtra(o.engine, origin) {
+				o.invalid = true
+				_ = o.engine.Close()
+				break
+			}
+		}
+	})
+	return o.engine
+}
+
+func acceptsExtra(e *engine.Engine, origin string) bool {
+	c, err := e.URLClass(origin)
+	if err != nil || !c.Protected || c.Origin == nil || *c.Origin != origin {
+		return false
+	}
+	if c.Role != engine.Extra {
+		base, err := defaultClassifier().URLClass(origin)
+		if err != nil || !base.Protected || c.Role != base.Role {
+			return false
+		}
+		if c.Role == engine.Extension {
+			foreign, err := e.ExtensionFrame(origin)
+			if err != nil || foreign {
+				return false
+			}
+		}
+	}
+	protected, err := e.CookieDomain(Host(origin))
+	return err == nil && protected
+}
+
+func (o *Origins) invalidExtras() bool {
+	if o == nil || len(o.extra) == 0 {
+		return false
+	}
+	o.classifier()
+	return o.invalid
 }
 
 func New(extra []string) (*Origins, error) {
@@ -114,6 +209,10 @@ func New(extra []string) (*Origins, error) {
 		if h := hostOf(u); !slices.Contains(o.hosts, h) {
 			o.hosts = append(o.hosts, h)
 		}
+	}
+	if len(o.extra) > 0 {
+		o.engine = engine.New(engineConfig(o.extra))
+		runtime.AddCleanup(o, func(e *engine.Engine) { _ = e.Close() }, o.engine)
 	}
 	return o, nil
 }
@@ -283,44 +382,8 @@ func unwrap(u *whatwg.Url) *whatwg.Url {
 	return u
 }
 
-func alias(u *whatwg.Url) *whatwg.Url {
-	if u == nil || scheme(u) != "about" || rules.AboutScheme == "" {
-		return u
-	}
-	if slices.Contains(rules.Inheriting, "about:"+strings.ToLower(u.Pathname())) {
-		return u
-	}
-	if a := parse(rules.AboutScheme + "://" + u.Pathname() + u.Search() + u.Hash()); a != nil {
-		return a
-	}
-	return u
-}
-
 func (o *Origins) URL(raw string) bool {
-	u := alias(unwrap(parse(raw)))
-	if u == nil {
-		return false
-	}
-	s := scheme(u)
-	if slices.Contains(rules.AnySchemes, s) {
-		return true
-	}
-	if slices.Contains(rules.ProtectedSchemes, s) {
-		return !slices.Contains(rules.SchemeExceptions, s+"://"+hostOf(u))
-	}
-	if slices.Contains(rules.Schemes, s) {
-		h := hostOf(u)
-		if slices.Contains(rules.Hosts, h) {
-			return true
-		}
-		for _, d := range rules.Domains {
-			if under(h, d) {
-				return true
-			}
-		}
-	}
-	origin := originOf(u)
-	return origin != "" && o != nil && slices.Contains(o.extra, origin)
+	return o.refuses(input{op: readOnlyOp, raw: raw})
 }
 
 func vaultHost(host string) bool {
@@ -347,9 +410,12 @@ func (o *Origins) sevenOrExtra(u *whatwg.Url) bool {
 }
 
 func (o *Origins) Kept(raw string) bool {
+	if o.invalidExtras() {
+		return true
+	}
 	u := unwrap(parse(raw))
 	if u == nil {
-		return o.URL(raw)
+		return false
 	}
 	if s := scheme(u); s != "http" && s != "https" {
 		return false
@@ -365,6 +431,9 @@ func (o *Origins) Kept(raw string) bool {
 }
 
 func (o *Origins) SevenOrVaultHost(raw string) bool {
+	if o.invalidExtras() {
+		return true
+	}
 	u := unwrap(parse(raw))
 	if u == nil {
 		return false
@@ -397,6 +466,9 @@ func nonHTTPDocument(raw string) bool {
 }
 
 func (o *Origins) MayNameHost(raw string) bool {
+	if o.invalidExtras() {
+		return true
+	}
 	for i := range len(raw) {
 		if raw[i] >= 0x80 || raw[i] == '%' {
 			return true
@@ -408,19 +480,15 @@ func (o *Origins) MayNameHost(raw string) bool {
 }
 
 func (o *Origins) Loaded(raw string) bool {
-	return o.URL(raw) || Unparseable(raw)
+	return o.refuses(input{op: loadedOp, raw: raw})
 }
 
 func Unparseable(raw string) bool {
-	return raw != "" && raw != "null" && raw != "://" && !Parses(raw)
+	return (*Origins)(nil).refuses(input{op: unparseableOp, raw: raw})
 }
 
 func Parses(raw string) bool {
-	u := parse(raw)
-	for i := 0; u != nil && i < maxUnwrap && slices.Contains(rules.InnerSchemes, scheme(u)); i++ {
-		u = parse(strings.TrimPrefix(u.Href(false), u.Protocol()))
-	}
-	return u != nil && !slices.Contains(rules.InnerSchemes, scheme(u))
+	return raw != "" && raw != "null" && raw != "://" && !Unparseable(raw)
 }
 
 func Inheriting(raw string) bool {
@@ -447,53 +515,26 @@ func ErrorPage(raw string, ev Evidence) bool {
 		ev.UnreachableURL == raw && !ev.Navigating && !Unparseable(raw)
 }
 
+func (o *Origins) target(raw, typ string, previous bool, opener Opener, ev Evidence) bool {
+	return o.refuses(input{op: targetOp, raw: raw, typ: typ, previous: previous, opener: opener, ev: ev})
+}
+
 func (o *Origins) Target(raw string, previous bool, opener Opener) bool {
-	if Inheriting(raw) {
-		return previous || opener == OpenerProtected || opener == OpenerUnknown
-	}
-	return o.Loaded(raw)
+	return o.target(raw, "", previous, opener, Evidence{})
 }
 
 func (o *Origins) CookieDomain(domain string) bool {
-	d := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(domain), "."), ".")
-	if d == "" {
-		return false
-	}
-	for _, x := range rules.Domains {
-		if under(d, x) || under(x, d) {
-			return true
-		}
-	}
-	for _, h := range rules.Hosts {
-		if under(h, d) {
-			return true
-		}
-	}
-	if o == nil {
-		return false
-	}
-	for _, h := range o.hosts {
-		if under(h, d) {
-			return true
-		}
-	}
-	return false
+	return o.refuses(input{op: cookieOp, raw: domain})
 }
 
 func (o *Origins) StorageKey(key string) bool {
-	parts := strings.Split(key, "^")
-	if o.URL(parts[0]) {
-		return true
-	}
-	for _, p := range parts[1:] {
-		if site, ok := strings.CutPrefix(p, "0"); ok && o.URL(site) {
-			return true
-		}
-	}
-	return false
+	return o.refuses(input{op: storageOp, raw: key})
 }
 
 func (o *Origins) DocumentPatterns() []string {
+	if o.invalidExtras() {
+		return []string{"*"}
+	}
 	var out []string
 	add := func(prefix, host, port string) {
 		hosts := []string{host}
