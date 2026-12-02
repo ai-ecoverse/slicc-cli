@@ -472,11 +472,8 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.navCheckLocked(c.session); reason != "" && !g.startsUnheldLocked(c) && !g.errorPageRecoveryLocked(c) {
 		return reason
 	}
-	if iframeOriginRestricted(g.sessionTargetLocked(c.session)) && !sealedIframeMethod(c) {
-		return refusedTarget
-	}
 	if reason := g.errorPageCheckLocked(c); reason != "" {
-		return reason
+		return sealedRefusal(g.sessionTargetLocked(c.session), reason)
 	}
 	if reason := g.contentRuleLocked(c); reason != "" {
 		return reason

@@ -24,8 +24,8 @@ func (g *guard) framesProtectedLocked(target string) bool {
 	return g.frameLockLocked(target, false)
 }
 
-func targetContentLocked(t *target) bool {
-	return iframeOriginRestricted(t) || t != nil && !t.gone && t.childDocDOMBlocked
+func targetContentLocked(t *target, tree bool) bool {
+	return t != nil && !t.gone && (t.childDocDOMBlocked || !tree && iframeOriginRestricted(t))
 }
 
 func (g *guard) frameLockLocked(target string, tree bool) bool {
@@ -35,7 +35,7 @@ func (g *guard) frameLockLocked(target string, tree bool) bool {
 			return true
 		}
 	}
-	if targetContentLocked(g.targets[target]) {
+	if targetContentLocked(g.targets[target], tree) {
 		return true
 	}
 	for frame := range g.frames[target] {

@@ -19,16 +19,6 @@ type iframeOriginProbe struct {
 	revision     uint64
 }
 
-func sealedIframeMethod(c *command) bool {
-	switch c.method {
-	case "Page.reload":
-		return c.params["scriptToEvaluateOnLoad"] == nil
-	case "Page.enable", "Page.disable", "Page.navigate", "Page.close", "Page.stopLoading", "Page.navigateToHistoryEntry", "Runtime.runIfWaitingForDebugger", "Target.getTargetInfo", "Target.getTargets", "Target.closeTarget", "Target.detachFromTarget":
-		return true
-	}
-	return false
-}
-
 func iframeOriginRestricted(t *target) bool {
 	return t != nil && !t.gone && t.typ == "iframe" && (t.originProbe != nil || t.originUnreadable)
 }

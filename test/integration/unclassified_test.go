@@ -41,6 +41,7 @@ func unclassifiedMutations() []unclassifiedMutation {
 		return []unclassifiedEdit{{cdp + file, anchor, replacement}}
 	}
 	return []unclassifiedMutation{
+		{name: "MislabelUnverifiedOrigin", edits: edit("sealed.go", "return refusedSealed", "return refusedTarget"), named: []string{"PopupOrigin/read-error", "PopupOrigin/timeout", "Sealed/rejected"}},
 		{name: "SkipPopupOriginRead", edits: edit("popuporigin.go", "if !inheritingPopup(t) || t.protected || t.popupVerdict != popupUnknown {", "if t != nil || !inheritingPopup(t) || t.protected || t.popupVerdict != popupUnknown {"), named: []string{"PopupOrigin/seven", "PopupOrigin/vault", "PopupOrigin/read-error", "PopupOrigin/timeout", "PopupOrigin/opaque"}, incidental: []string{"Protected/protected-opener-hold-expiry"}},
 		{name: "DiscardBeforeOrdinarySwap", edits: edit("frameevents.go", "k.frame == id && removed", "k.frame == id"), named: []string{"Ordinary/replay-swap"}, incidental: []string{"Protected/own-frame-page-events"}},
 		{name: "EraseStructuredRedirectHeader", edits: edit("scrub.go", "ok && headers && (strings.EqualFold(k, \"refresh\") || strings.EqualFold(k, \"link\"))", "false && ok && headers"), named: []string{"RedirectExtraMetadata"}},
@@ -431,13 +432,17 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 		})
 	})
 	t.Run("Creator", func(t *testing.T) {
-		runGuardMatrix(t, cache, "^TestCreator", 23, []unclassifiedMutation{
+		runGuardMatrix(t, cache, "^TestCreator", 27, []unclassifiedMutation{
+			{name: "LoseRootBoundary", edits: []unclassifiedEdit{{"internal/caps/cdp/frameevents.go", "g.flushRootBoundaryLocked(m, v)", ""}}, named: []string{"RootBoundary/Page.frameStartedNavigating", "RootBoundary/Page.lifecycleEvent", "RootBoundary/Page.frameNavigated", "RootBoundary/private-first"}},
+			{name: "RefuseSealedIframeSetup", edits: []unclassifiedEdit{{"internal/caps/cdp/navguard.go", "if g.sealedSessionLocked(c.session) != nil &&", "if iframeOriginRestricted(g.sessionTargetLocked(c.session)) && c.method==\"Runtime.enable\" {return refusedSealed}; if g.sealedSessionLocked(c.session) != nil &&"}}, named: []string{"Iframe/failed-frame", "Iframe/timeout"}},
+			{name: "MislabelSealedIframeTree", edits: []unclassifiedEdit{{"internal/caps/cdp/sealed.go", "if popupSealed(t) || iframeOriginRestricted(t) {", "if popupSealed(t) {"}}, named: []string{"Iframe/failed-frame", "Iframe/timeout"}},
+			{name: "MislabelUnreadableIframe", edits: []unclassifiedEdit{{"internal/caps/cdp/sealed.go", "return refusedSealed", "return refusedTarget"}}, named: []string{"Iframe/context-error", "Iframe/empty-url", "Iframe/failed-attach", "Iframe/failed-frame", "Iframe/missing-origin", "Iframe/timeout", "Iframe/wrong-frame", "Iframe/wrong-url"}},
 			{name: "TrustLockedWorkerOwner", edits: []unclassifiedEdit{{"internal/caps/cdp/workerorigin.go", "!owner.gone && g.framesProtectedLocked(owner.id)", "!owner.gone && false"}}, named: []string{"Worker/protected", "Worker/ordinary", "Worker/unreadable", "Worker/lost-witness"}},
 			{name: "UseParentOnlyForOriginRead", edits: []unclassifiedEdit{{"internal/caps/cdp/iframeoriginprobe.go", "[]string{t.openerFrame, t.opener, g.frameParentOfLocked(t.id)}", "[]string{g.frameParentOfLocked(t.id)}"}}, named: []string{"Iframe/protected-creator", "Iframe/protected-local-creator"}},
 			{name: "OpenUnreadableIframe", edits: []unclassifiedEdit{{"internal/caps/cdp/iframeoriginprobe.go", "t.originUnreadable = true", "t.originUnreadable = false"}}, named: []string{"Iframe/failed-attach", "Iframe/failed-frame", "Iframe/timeout", "Iframe/wrong-frame", "Iframe/wrong-url", "Iframe/missing-origin", "Iframe/context-error", "Iframe/empty-url"}},
 			{name: "TrustOpaqueFrameTree", edits: []unclassifiedEdit{{"internal/caps/cdp/iframeoriginprobe.go", "if !g.ownFrameOriginProtected(f.origin) {", "if false && !g.ownFrameOriginProtected(f.origin) {"}}, named: []string{"Iframe/protected-context", "Iframe/context-error", "Iframe/ordinary", "Iframe/opaque"}},
 			{name: "RequireSameSessionOOPIFCommit", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "state == frameHidden || state == frameVisible && g.liveOOPIFLocked(child)", "child == frame && state == frameHidden"}}, named: []string{"Completion/protected-oopif", "Completion/ordinary-oopif"}},
-			{name: "DropFullCompletion", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "v.page = append(page, v.page...)", "v.page = append(page[:len(page)-1], v.page...)"}}, named: []string{"Completion/capacity", "Completion/reservation"}},
+			{name: "DropFullCompletion", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "page = append(page, raw)\n\tv.page = append(page, v.page...)", "v.page = append(page, v.page...)"}}, named: []string{"Completion/capacity", "Completion/reservation"}},
 			{name: "RestoreLongCompletionHold", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "min(holdTimeout(), parentCompletionBound)", "holdTimeout()"}}, named: []string{"Completion/deadline"}},
 		})
 	})

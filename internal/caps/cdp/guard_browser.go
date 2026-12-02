@@ -362,14 +362,15 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.closeStreamLocked(meta.bc, m)}
 	}
 	if meta.treeCall && g.sealedSessionLocked(m.SessionID) != nil {
+		reason := refusedOutlived
 		if g.leaseFrameReads || g.frameLockLocked(g.worldTargetLocked(m.SessionID), true) {
-			return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget)}
+			reason = refusedTarget
 		}
-		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedOutlived)}
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(g.sessionTargetLocked(m.SessionID), reason))}
 	}
 	if meta.outlived {
-		g.logf("cdp: dropped an answer from before a protected error page committed")
-		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedOutlived), send: g.closeStreamLocked(meta.bc, m)}
+		g.logf("cdp: dropped an answer from a previous document")
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(g.sessionTargetLocked(m.SessionID), refusedOutlived)), send: g.closeStreamLocked(meta.bc, m)}
 	}
 	data = g.plainErrorLocked(m, data)
 	if stripped, drop, handled := g.stripChildDocReplyBeforeHoldLocked(m, data, meta.childMethod); handled {

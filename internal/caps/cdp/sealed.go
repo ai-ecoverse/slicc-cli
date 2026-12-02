@@ -1,5 +1,16 @@
 package cdp
 
+import "github.com/ai-ecoverse/slicc-cli/internal/protect"
+
+const refusedSealed = "this document is sealed because its origin or failed destination could not be verified; content and capture are unavailable"
+
+func sealedRefusal(t *target, fallback string) string {
+	if t != nil && !t.protected && (popupSealed(t) || iframeOriginRestricted(t) || t.sealedURL != "" && protect.Unparseable(t.sealedURL)) {
+		return refusedSealed
+	}
+	return fallback
+}
+
 func (g *guard) observeSealedLocked(t *target, nt *navTarget, f confirmFrame) {
 	if t == nil || nt == nil || t.gone || t.typ != "page" && t.typ != "tab" || nt.target != t.id || f.ID != t.id || f.ParentID != "" {
 		return
@@ -55,10 +66,10 @@ func (g *guard) sealedMetadataLocked(c *command) []byte {
 		return nil
 	}
 	if g.leaseFrameReads || g.frameLockLocked(t.id, true) {
-		return refusal(c.id, c.session, refusedTarget)
+		return refusal(c.id, c.session, sealedRefusal(t, refusedTarget))
 	}
-	frame := map[string]any{"id": t.id, "url": t.url}
-	if popupSealed(t) {
+	frame := map[string]any{"id": t.id}
+	if popupSealed(t) || iframeOriginRestricted(t) {
 		frame["url"] = "about:blank"
 	} else {
 		frame["url"] = "chrome-error://chromewebdata/"

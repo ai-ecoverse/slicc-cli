@@ -59,6 +59,7 @@ func rnMutations() []rnMutation {
 	errorPageRefusal := "\t\treturn \"\"\n\t}\n\treturn refusedErrorPage\n}\n"
 	errorPageAdmit := "\t\treturn \"\"\n\t}\n\treturn \"\"\n}\n"
 	return []rnMutation{
+		{name: "sealed-tree-loses-failed-origin", edits: []rnEdit{{"sealed.go", "redactURL(t.sealedURL)", "\"\""}}, run: "^TestRecoveryNavReadsKeepConfirmGate$/^frame-tree$/^fail$/^after-confirmError$", failing: "TestRecoveryNavReadsKeepConfirmGate/frame-tree/fail/after-confirmError"},
 		{
 			name:    "exemption-removed",
 			edits:   []rnEdit{{"navguard.go", "if g.sealedSessionLocked(c.session) != nil &&", "if g.sealedSessionLocked(c.session)!=nil && c.method==\"Page.navigate\" {return refusedErrorPage}; if g.sealedSessionLocked(c.session) != nil &&"}},

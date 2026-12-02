@@ -80,8 +80,8 @@ func TestUnclassifiedPopupOrigin(t *testing.T) {
 				t.Fatal("non-protected popup not attachable")
 			}
 			if r.failed || r.timeout {
-				c.refused("S-POP", "Runtime.evaluate", refusedErrorPage)
-				c.refused("S-POP", "Page.captureScreenshot", refusedErrorPage)
+				c.refused("S-POP", "Runtime.evaluate", refusedSealed)
+				c.refused("S-POP", "Page.captureScreenshot", refusedSealed)
 				c.forwarded("S-POP", "Page.navigate", map[string]any{"url": ucOrdinary})
 				c.forwarded("", "Target.closeTarget", map[string]any{"targetId": "POP"})
 				c.forwarded("", "Target.getTargets", nil)
@@ -115,7 +115,11 @@ func TestUnclassifiedSealed(t *testing.T) {
 			for _, m := range []string{"Runtime.evaluate", "DOM.getDocument", "Page.captureScreenshot"} {
 				cmd := c.command("FRESH", m, nil)
 				v := c.g.fromCommand(cmd, cmd.id, true)
-				if r.sealed && (v.forward != nil || !strings.Contains(string(v.reply), "refused")) || !r.sealed && v.forward == nil {
+				reason := refusedErrorPage
+				if r.name == "rejected" {
+					reason = refusedSealed
+				}
+				if r.sealed && (v.forward != nil || string(v.reply) != string(refusal(cmd.id, cmd.session, reason))) || !r.sealed && v.forward == nil {
 					t.Fatalf("%s: %s %s", m, v.forward, v.reply)
 				}
 			}
