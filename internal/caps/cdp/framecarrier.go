@@ -191,7 +191,7 @@ func (g *guard) carrierExecutesProtectedLocked(f map[string]any) bool {
 	id, _ := f["id"].(string)
 	u, _ := f["url"].(string)
 	origin, _ := f["securityOrigin"].(string)
-	if t := g.targets[id]; g.stickyFrameLocked(id) || t != nil && !t.gone && g.protectedIframeIDLocked(id) {
+	if t := g.targets[id]; iframeOriginRestricted(t) || g.stickyFrameLocked(id) || t != nil && !t.gone && g.protectedIframeIDLocked(id) {
 		return true
 	}
 	return g.carrierLoaded(u) || frameCarrierOriginEnabled() && g.carrierLoaded(origin)
@@ -259,6 +259,9 @@ func (g *guard) carrierTargetInfoLocked(info map[string]any) bool {
 	u, _ := info["url"].(string)
 	id, _ := info["targetId"].(string)
 	typ, _ := info["type"].(string)
+	if typ == "iframe" && iframeOriginRestricted(g.targets[id]) {
+		return blankCarrierFields(info, "")
+	}
 	protected := g.o.Loaded(u)
 	if typ == "iframe" || !frameCarrierTargetTypeSplit() {
 		protected = g.carrierLoaded(u)

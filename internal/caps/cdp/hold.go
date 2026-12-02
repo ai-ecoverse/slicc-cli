@@ -67,6 +67,15 @@ func (g *guard) holdLocked(parent string, params map[string]any, info targetInfo
 		g.held[sid] = h
 	}
 	if workerTypes[info.Type] {
+		if g.awaitingWorkerWitnessLocked(g.targets[info.TargetID]) {
+			send := g.touchLocked(info.TargetID, info.Type)
+			if waiting && !h.resumed {
+				h.resumed = true
+				g.noteHoldResumedLocked(sid)
+				send = append(send, g.resumeLocked(sid, h.target))
+			}
+			return send
+		}
 		g.logf("cdp: holding an auto-attached worker until its URL or creator frame is known target=%s session=%s parent=%s waiting=%t", h.target, sid, parent, waiting)
 		return nil
 	}
@@ -394,8 +403,11 @@ func (g *guard) deliverHeldLocked(h *heldSession) browserVerdict {
 	if g.targetProtectedLocked(h.target) {
 		return g.hideHeldPageAndTabsLocked(h, true, "protected hide")
 	}
+	if g.awaitingWorkerWitnessLocked(g.targets[h.target]) {
+		return browserVerdict{send: g.detachHeldSessionLocked(h)}
+	}
 	if h.parent != "" && g.sessionRefusedLocked(h.parent) {
-		if h.typ == "iframe" && g.ordinaryIframeForLookupLocked(h.target) {
+		if h.typ == "iframe" && g.independentIframeForLookupLocked(h.target) {
 			if w := g.heldWaits[h.target]; w != nil {
 				w.ordinaryTarget = true
 			}
@@ -407,7 +419,7 @@ func (g *guard) deliverHeldLocked(h *heldSession) browserVerdict {
 	waiting := false
 	switch {
 	case workerTypes[h.typ]:
-		waiting = h.waiting
+		waiting = h.waiting && !h.resumed
 		g.logf("cdp: released an auto-attached worker after its URL or creator frame was known target=%s session=%s parent=%s waiting=%t", h.target, h.id, h.parent, waiting)
 	case h.typ == "iframe":
 		waiting = h.waiting && !h.resumed

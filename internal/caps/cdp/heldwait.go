@@ -220,12 +220,12 @@ func (g *guard) settleHeldWaitLocked(w *heldWait, settled bool) {
 	}
 }
 
-func (g *guard) ordinaryIframeForLookupLocked(id string) bool {
+func (g *guard) independentIframeForLookupLocked(id string) bool {
 	t := g.targets[id]
 	if t == nil || t.gone || t.typ != "iframe" || t.protected || g.stickyFrameLocked(id) || g.targetUnconfirmedLocked(id) || g.iframePendingLocked(t) {
 		return false
 	}
-	return g.ordinaryOwnOrigin(t.url) || g.verifiedOwnOrdinaryLocked(t)
+	return t.originUnreadable || g.ordinaryOwnOrigin(t.url) || g.verifiedOwnOrdinaryLocked(t)
 }
 
 func (g *guard) resolveHeldWaitsLocked() {
@@ -248,7 +248,7 @@ func (g *guard) resolveHeldWaitsLocked() {
 			continue
 		}
 		delete(g.heldWaits, id)
-		resolved := w.ordinaryTarget && g.ordinaryIframeForLookupLocked(id)
+		resolved := w.ordinaryTarget && g.independentIframeForLookupLocked(id)
 		g.settleHeldWaitLocked(w, t != nil && !t.gone && (t.protected || !w.refused && (t.shown || resolved)))
 	}
 }

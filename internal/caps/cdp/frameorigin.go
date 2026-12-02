@@ -72,7 +72,18 @@ func (g *guard) observeOwnFrameLocked(owner, id, url, origin, failed string) [][
 	} else if url != "" || g.ownFrameOriginProtected(origin) {
 		delete(g.failedFrameURLs, id)
 	}
-	if t := g.targets[id]; t != nil && t.typ == "iframe" && t.originProbe != nil && (t.protected || origin != "") {
+	if t := g.targets[id]; iframeOriginRestricted(t) && t.protected {
+		t.originUnreadable = false
+		g.finishIframeOriginLocked(t, true)
+	}
+	return send
+}
+
+func (g *guard) observeFrameDefaultLocked(owner string, c execContext) [][]byte {
+	id := c.AuxData.FrameID
+	send := g.observeOwnFrameLocked(owner, id, "", c.Origin, "")
+	if t := g.targets[id]; iframeOriginRestricted(t) && g.ordinaryOwnOrigin(c.Origin) {
+		t.originUnreadable = false
 		g.finishIframeOriginLocked(t, true)
 	}
 	return send

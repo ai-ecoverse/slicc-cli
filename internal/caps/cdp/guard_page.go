@@ -334,7 +334,7 @@ func (g *guard) sessionRefusedLocked(id string) bool {
 		return true
 	}
 	if s, ok := g.sessions[id]; ok {
-		return s.refused || g.targetProtectedLocked(s.target)
+		return s.refused || g.targetProtectedLocked(s.target) || g.awaitingWorkerWitnessLocked(g.targets[s.target])
 	}
 	return false
 }
@@ -471,6 +471,9 @@ func (g *guard) checkLocked(c *command) string {
 	}
 	if reason := g.navCheckLocked(c.session); reason != "" && !g.startsUnheldLocked(c) && !g.errorPageRecoveryLocked(c) {
 		return reason
+	}
+	if iframeOriginRestricted(g.sessionTargetLocked(c.session)) && !sealedIframeMethod(c) {
+		return refusedTarget
 	}
 	if reason := g.errorPageCheckLocked(c); reason != "" {
 		return reason

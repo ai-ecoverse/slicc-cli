@@ -72,6 +72,12 @@ func (g *guard) frameEventStateLocked(id string) frameEventState {
 	if g.stickyFrameLocked(id) {
 		return frameHidden
 	}
+	if t := g.targets[id]; iframeOriginRestricted(t) {
+		if t.originProbe != nil {
+			return frameUnsettled
+		}
+		return frameHidden
+	}
 	if owner := g.eventFrames[id]; owner != nil && !owner.gone {
 		return frameVisible
 	}
@@ -169,7 +175,7 @@ func (g *guard) publishFrameEventLocked(m *message, id string, before frameEvent
 			v.forward = nil
 		}
 	}
-	if id == "" && v.forward != nil && g.holdRootCompletionLocked(m, v.forward) {
+	if id == "" && v.forward != nil && g.holdRootCompletionLocked(m, v) {
 		v.forward = nil
 	}
 	g.releaseFrameAttachesLocked(id, frameRemoved(m), v)
