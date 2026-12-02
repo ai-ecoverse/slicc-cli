@@ -3,6 +3,7 @@ package cdp
 import "time"
 
 type docConfirm struct {
+	popup    bool
 	target   string
 	holds    map[string]*docHold
 	ready    chan struct{}
@@ -33,6 +34,8 @@ func (g *guard) pruneDocConfirmSessionLocked(session string) {}
 func (g *guard) pruneDocConfirmTargetLocked(target string) {}
 
 func (g *guard) expireDocConfirm(target string) {}
+
+func (g *guard) passDocConfirmLocked(dc *docConfirm) [][]byte { return nil }
 
 func (g *guard) failDocConfirmLocked(dc *docConfirm) [][]byte {
 	return nil

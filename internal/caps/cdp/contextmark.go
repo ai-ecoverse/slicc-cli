@@ -111,6 +111,9 @@ func (g *guard) contextMarkNavLocked(nt *navTarget, m *message) [][]byte {
 		return nil
 	}
 	origin, created := defaultOriginNavLocked(nt, t, m)
+	if created {
+		g.notePopupDefaultLocked(t, m, origin)
+	}
 	if t.contextMark == nil {
 		if created && contextOriginProtected(g.o, origin) && !g.targetLoadedLocked(t) {
 			return g.markContextLocked(t)

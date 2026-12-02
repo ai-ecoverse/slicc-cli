@@ -35,8 +35,9 @@ func TestCDPDiscoveryScrubsEncodedAndUnschemedProtectedTitles(t *testing.T) {
 						events = append(events, fmt.Sprintf(`{"method":%q,"params":{"targetInfo":%s}}`, name, info(i)))
 					}
 				}
+				events = append(events, fmt.Sprintf(`{"method":"Target.attachedToTarget","params":{"sessionId":"S-discovery","targetInfo":%s,"waitingForDebugger":false}}`, info(2)))
 				for _, text := range []string{titles[0], titles[1], titles[5], titles[6], titles[7]} {
-					events = append(events, fmt.Sprintf(`{"method":"Page.frameNavigated","params":{"frame":{"id":"F1","url":%q,"name":%q}}}`, allowed+"/blank", text), fmt.Sprintf(`{"method":"Console.messageAdded","params":{"message":{"text":%q}}}`, text))
+					events = append(events, fmt.Sprintf(`{"method":"Page.frameNavigated","sessionId":"S-discovery","params":{"frame":{"id":"T2","url":%q,"name":%q}}}`, allowed+"/blank", text), fmt.Sprintf(`{"method":"Console.messageAdded","params":{"message":{"text":%q}}}`, text))
 				}
 				return "{}", events
 			case "Target.getTargets":

@@ -33,7 +33,7 @@ func TestCDPDropsAnAnswerThatOutlivesAProtectedErrorPageCommit(t *testing.T) {
 		Trigger cdpOutcome `json:"trigger"`
 	}
 	env.evalJSON(t, "linkTest.protect.outlivedCapture('chrome-2')", &r)
-	if !r.Trigger.OK {
+	if !r.Trigger.OK && !r.Trigger.refused() {
 		t.Fatalf("the command that commits the error page: %+v", r.Trigger)
 	}
 	if r.Shot.Result.Data != "" || !r.Shot.refused() || !strings.Contains(r.Shot.Error.Message, "committed Chrome's error page for a protected URL while this command ran") {

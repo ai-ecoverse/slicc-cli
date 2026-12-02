@@ -1162,18 +1162,12 @@ func TestBlankOriginErrorRecovery(t *testing.T) {
 		{"Page.addScriptToEvaluateOnNewDocument", "", map[string]any{"source": "0"}},
 		{"Page.setLifecycleEventsEnabled", "", map[string]any{"enabled": true}},
 	}
+	allowed := []string{"Page.navigate (ordinary)", "Page.reload", "Page.navigateToHistoryEntry", "Page.close", "Page.getNavigationHistory", "Page.enable", "Runtime.enable", "Network.enable", "Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.detachFromTarget"}
 	rows := []struct {
 		name      string
 		blank     bool
 		forwarded []string
-	}{
-		{"blank", true, []string{"Page.navigate (ordinary)", "Page.reload", "Page.navigateToHistoryEntry", "Page.close"}},
-		{"ordinary", false, []string{
-			"Page.navigate (ordinary)", "Page.reload", "Page.navigateToHistoryEntry", "Page.close",
-			"Page.getNavigationHistory", "Page.getFrameTree", "Page.enable", "Runtime.enable", "Network.enable",
-			"Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.detachFromTarget",
-		}},
-	}
+	}{{"blank", true, allowed}, {"ordinary", false, allowed}}
 	observed := map[string][]string{}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -1211,31 +1205,21 @@ func TestBlankOriginErrorRecovery(t *testing.T) {
 				}
 				if v.forward != nil {
 					observed[row.name] = append(observed[row.name], label)
-					if row.blank {
-						domain, _, _ := strings.Cut(probe.method, ".")
-						switch domain {
-						case "Runtime", "DOM", "Input":
-							t.Errorf("blank recovery forwarded %s", label)
-						}
-						switch probe.method {
-						case "Page.captureScreenshot", "Page.printToPDF", "Page.getFrameTree", "Page.getResourceTree", "Page.getNavigationHistory":
-							t.Errorf("blank recovery forwarded %s", label)
-						}
+					if !slices.Contains(allowed, label) {
+						t.Errorf("sealed recovery forwarded %s", label)
 					}
 				} else {
 					var reply message
-					if err := json.Unmarshal(v.reply, &reply); err != nil || reply.Error == nil {
-						t.Errorf("%s: expected a forward or refusal, got %s", label, v.reply)
+					if probe.method == "Page.getFrameTree" {
+						if !strings.Contains(string(v.reply), boTarget) || strings.Contains(string(v.reply), failedURL) {
+							t.Errorf("unsafe or absent root metadata: %s", v.reply)
+						}
+					} else if err := json.Unmarshal(v.reply, &reply); err != nil || reply.Error == nil {
+						t.Errorf("%s: expected refusal, got %s", label, v.reply)
 					}
 				}
-				if probe.method == "Page.getNavigationHistory" {
-					if row.blank {
-						if want := refusal(id, boClient, boUnproven); string(v.reply) != string(want) {
-							t.Errorf("blank history reply: got %s, want %s", v.reply, want)
-						}
-					} else if v.forward != nil {
-						c.requireRecoveryHistoryScrub(id, failedURL)
-					}
+				if probe.method == "Page.getNavigationHistory" && v.forward != nil {
+					c.requireRecoveryHistoryScrub(id, failedURL)
 				}
 			}
 			if got := observed[row.name]; !slices.Equal(got, row.forwarded) {

@@ -63,6 +63,7 @@ var pageFlagManifest = []string{
 	pageFlagRefuse + "SevenOtherPort",
 	pageFlagRefuse + "SevenTrailingDot",
 	pageFlagRefuse + "UnparseableZoneHost",
+	pageFlagRefuse + "UnparseableOffZone",
 	pageFlagRefuse + "VaultAlsoOrigin",
 	pageFlagRefuse + "VaultPort99999",
 	pageFlagRefuse + "SevenInvalidACE",

@@ -120,6 +120,7 @@ func (g *guard) observeExpiredConfirmLocked(nt, check *navTarget, revision int, 
 		check.observeLate = false
 	}
 	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
+	g.observeSealedLocked(t, nt, frame)
 	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {
 		g.rememberFrameOriginLocked(t.id, t.id, frame.URL, frame.SecurityOrigin)
 		return g.markExecutingFrameLocked(t)
@@ -146,6 +147,7 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 		nt.loaderID = frame.LoaderID
 	}
 	g.recordConfirmedOriginLocked(t, nt, frame, raw)
+	g.observeSealedLocked(t, nt, frame)
 	g.contextMarkBaselineLocked(t, frame.ID, frame.LoaderID)
 	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
 	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {
@@ -156,6 +158,9 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 	}
 	ev := protect.Evidence{DocumentURL: frame.URL, UnreachableURL: frame.UnreachableURL}
 	errorPage := protect.ErrorPage(frame.UnreachableURL, ev) && !protect.Inheriting(frame.UnreachableURL)
+	if g.sealedLocked(t.id) {
+		errorPage = true
+	}
 	if frame.UnreachableURL != "" && g.o.Loaded(frame.UnreachableURL) && !errorPage {
 		check.settle(true)
 		return g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)
@@ -272,7 +277,7 @@ func (g *guard) targetReasonLocked(id string) string {
 	if g.targetProtectedLocked(id) || g.workerConcealedLocked(id) || g.iframeConcealedLocked(id) {
 		return refusedTarget
 	}
-	if g.targetUnconfirmedLocked(id) {
+	if !g.sealedLocked(id) && g.targetUnconfirmedLocked(id) {
 		return g.confirmReasonLocked(g.navTargets[id])
 	}
 	return ""
@@ -299,6 +304,9 @@ func (g *guard) closeTargetReasonLocked(id string) string {
 	}
 	switch t.typ {
 	case "page", "tab":
+		if popupSealed(t) {
+			return ""
+		}
 		if g.targetProtectedLocked(id) && !g.streamClosableLocked(id) {
 			why := "not-touched-or-opened"
 			if g.openedIneligible[id] {

@@ -118,6 +118,14 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 		g.logf("cdp: refused %s: %s", c.method, reason)
 		return pageVerdict{reply: refusal(c.id, c.session, reason)}
 	}
+	if c.method == "Target.attachToTarget" {
+		if wait, send := g.popupOriginLocked(g.targets[c.str("targetId")]); wait != nil {
+			return pageVerdict{wait: wait, send: send}
+		}
+	}
+	if reply := g.sealedMetadataLocked(c); reply != nil {
+		return pageVerdict{reply: reply}
+	}
 	if gate := g.framesGateLocked(c.session); gate != nil {
 		return pageVerdict{wait: gate}
 	}

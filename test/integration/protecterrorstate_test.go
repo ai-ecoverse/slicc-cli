@@ -98,7 +98,7 @@ func TestCDPProtectedErrorTargetUsesFreshBrowserState(t *testing.T) {
 		{name: "browser session commands with held error snapshot", order: "target-only", state: "error", held: true, browser: true},
 		{name: "browser session commands with held protected snapshot", order: "target-only", state: "protected", held: true, browser: true},
 		{name: "browser session commands with held unknown snapshot", order: "target-only", state: "unknown", held: true, browser: true},
-		{name: "unparseable error hint retains permanent refusal", order: "target-only", state: "unparseable"},
+		{name: "unparseable failed destination seals content", order: "target-only", state: "unparseable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reads atomic.Int32
@@ -177,7 +177,7 @@ func TestCDPProtectedErrorTargetUsesFreshBrowserState(t *testing.T) {
 				}
 			})
 			fake.gate("Runtime.callFunctionOn", "Browser.getBrowserCommandLine")
-			detach := tc.state == "protected" || tc.state == "protected-origin" || tc.state == "unparseable" || tc.changes
+			detach := tc.state == "protected" || tc.state == "protected-origin" || tc.changes
 			if detach {
 				fake.delay("Target.detachFromTarget", 500*time.Millisecond)
 			}
@@ -219,7 +219,7 @@ func TestCDPProtectedErrorTargetUsesFreshBrowserState(t *testing.T) {
 			if !result.Answers["before"].OK {
 				t.Fatal("ordinary content was not admitted before the transition")
 			}
-			usable := tc.state == "error" || tc.state == "ordinary"
+			usable := tc.state == "error" || tc.state == "ordinary" || tc.state == "unparseable"
 			if tc.changes {
 				usable = false
 			}
@@ -232,7 +232,7 @@ func TestCDPProtectedErrorTargetUsesFreshBrowserState(t *testing.T) {
 				}
 				if name == "outstanding" && tc.state == "unparseable" {
 					if answer.OK {
-						t.Error("an answer from a permanently refused target escaped")
+						t.Error("an outstanding answer from before the sealed error commit escaped")
 					}
 					continue
 				}
@@ -261,11 +261,7 @@ func TestCDPProtectedErrorTargetUsesFreshBrowserState(t *testing.T) {
 			if usable && result.Detached {
 				t.Error("a protected error target was permanently detached")
 			}
-			if tc.state == "unparseable" {
-				if reads.Load() != 0 {
-					t.Errorf("unparseable target was deferred to a snapshot: %d", reads.Load())
-				}
-			} else if reads.Load() == 0 || (tc.changes && reads.Load() < 2) {
+			if reads.Load() == 0 || (tc.changes && reads.Load() < 2) {
 				t.Errorf("fresh frame snapshots: %d", reads.Load())
 			}
 			if detach && !result.Detached {

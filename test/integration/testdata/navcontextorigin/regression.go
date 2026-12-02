@@ -82,7 +82,17 @@ func ncoAttach(g *guard, id, sid string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	s := g.sessions[sid]
-	return s != nil && !s.refused && v.forward != nil && !ncoDetaches(v, sid)
+	published := v.forward != nil
+	for _, msg := range v.page {
+		var a struct {
+			Method string
+			Params struct{ SessionID string }
+		}
+		if json.Unmarshal(msg, &a) == nil && a.Method == "Target.attachedToTarget" && a.Params.SessionID == sid {
+			published = true
+		}
+	}
+	return s != nil && !s.refused && published && !ncoDetaches(v, sid)
 }
 
 var ncoIDs int64 = 5000
