@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/ctl"
@@ -909,6 +910,29 @@ func TestLeaseReviewInterruptStopsLink(t *testing.T) {
 		if err := <-result; !errors.Is(err, errInterruptReported) {
 			t.Fatalf("after the interrupt report the review returned %v", err)
 		}
+	})
+	t.Run("WaitsForReport", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			cp := &coldPair{out: ioDiscard{}, interrupted: true, reported: make(chan struct{})}
+			result := make(chan error, 1)
+			go func() { result <- cp.deferToInterrupt(errLeaseLinkStopped) }()
+			synctest.Wait()
+			select {
+			case err := <-result:
+				t.Fatalf("the review returned %v before the interrupt report", err)
+			default:
+			}
+			close(cp.reported)
+			synctest.Wait()
+			select {
+			case err := <-result:
+				if !errors.Is(err, errInterruptReported) {
+					t.Fatalf("after the interrupt report the review returned %v", err)
+				}
+			default:
+				t.Fatal("the review did not return after the interrupt report")
+			}
+		})
 	})
 	t.Run("OwnStop", func(t *testing.T) {
 		c := leaseReviewSleepChild(t)

@@ -827,7 +827,9 @@ func (cp *coldPair) watchSignals() func() {
 	go func() {
 		select {
 		case <-ch:
-			fmt.Fprintf(cp.out, "\nslicc lease: %s\n", cp.onInterrupt())
+			msg := cp.onInterrupt()
+			ossignal.Stop(ch)
+			fmt.Fprintf(cp.out, "\nslicc lease: %s\n", msg)
 			if cp.reported != nil {
 				close(cp.reported)
 			}
