@@ -100,7 +100,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		}
 		return g.answerLocked(&m, data)
 	}
-	if v, handled := g.popupSessionEventLocked(&m); handled {
+	if v, handled := g.originReaderEventLocked(&m); handled {
 		return v
 	}
 	if v, handled := g.debuggerEventLocked(&m, data); handled {
@@ -119,6 +119,9 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	}
 	if g.sessionRefusedLocked(m.SessionID) {
 		return g.refusedSessionEventLocked(&m, data)
+	}
+	if v, handled := g.restrictedIframeEventLocked(&m); handled {
+		return v
 	}
 	if !errorPageEvent(m.Method) && (g.errorPageSessionLocked(m.SessionID) || g.sessionUnconfirmedLocked(m.SessionID)) {
 		switch m.Method {
@@ -1107,7 +1110,7 @@ func (g *guard) contextCreatedEvent(m *message, data []byte) (verdict browserVer
 	_ = json.Unmarshal(m.Params, &p)
 	var decided [][]byte
 	if p.Context.AuxData.IsDefault {
-		decided = g.observeOwnFrameLocked(g.worldTargetLocked(m.SessionID), p.Context.AuxData.FrameID, "", p.Context.Origin, "")
+		decided = g.observeFrameDefaultLocked(g.worldTargetLocked(m.SessionID), p.Context)
 		g.queueContextSettleLocked()
 	}
 	t := g.sessionTargetLocked(m.SessionID)

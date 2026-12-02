@@ -5,6 +5,8 @@ import (
 	"time"
 )
 
+const parentCompletionBound = 250 * time.Millisecond
+
 type frameCompletion struct {
 	children map[string]bool
 	events   []*heldFrameAttach
@@ -22,7 +24,8 @@ func rootCompletionEvent(m *message) bool {
 	return false
 }
 
-func (g *guard) holdRootCompletionLocked(m *message, raw []byte) bool {
+func (g *guard) holdRootCompletionLocked(m *message, v *browserVerdict) bool {
+	raw := v.forward
 	if !rootCompletionEvent(m) {
 		return false
 	}
@@ -44,10 +47,16 @@ func (g *guard) holdRootCompletionLocked(m *message, raw []byte) bool {
 		c = &frameCompletion{children: children}
 	}
 	if len(c.events) >= 8 {
+		g.flushFullCompletionLocked(s, raw, v)
 		return true
 	}
-	r, ok := g.holdReservation(raw)
+	reserve := g.reserveCompletion
+	if reserve == nil {
+		reserve = g.holdReservation
+	}
+	r, ok := reserve(raw)
 	if !ok {
+		g.flushFullCompletionLocked(s, raw, v)
 		return true
 	}
 	c.events = append(c.events, &heldFrameAttach{data: raw, reservation: r})
@@ -56,9 +65,15 @@ func (g *guard) holdRootCompletionLocked(m *message, raw []byte) bool {
 			g.frameCompletions = map[string]*frameCompletion{}
 		}
 		g.frameCompletions[s] = c
-		c.timer = time.AfterFunc(holdTimeout(), func() { g.expireRootCompletion(s, c) })
+		c.timer = time.AfterFunc(min(holdTimeout(), parentCompletionBound), func() { g.expireRootCompletion(s, c) })
 	}
 	return true
+}
+
+func (g *guard) flushFullCompletionLocked(s string, raw []byte, v *browserVerdict) {
+	page := g.finishRootCompletionLocked(s, true)
+	page = append(page, raw)
+	v.page = append(page, v.page...)
 }
 
 func (g *guard) finishRootCompletionLocked(s string, deliver bool) (page [][]byte) {
@@ -85,16 +100,21 @@ func (g *guard) settleRootCompletionsLocked(m *message, frame string, v *browser
 			g.finishRootCompletionLocked(s, false)
 			continue
 		}
-		if c.children[frame] {
-			state := g.frameEventStateLocked(frame)
-			if state == frameHidden || frameRemoved(m) || m.SessionID == s && state == frameVisible && m.Method == "Page.frameNavigated" {
-				delete(c.children, frame)
+		for child := range c.children {
+			state := g.frameEventStateLocked(child)
+			if state == frameHidden || state == frameVisible && g.liveOOPIFLocked(child) || child == frame && (frameRemoved(m) || m.SessionID == s && state == frameVisible && m.Method == "Page.frameNavigated") {
+				delete(c.children, child)
 			}
 		}
 		if len(c.children) == 0 {
 			v.page = append(v.page, g.finishRootCompletionLocked(s, true)...)
 		}
 	}
+}
+
+func (g *guard) liveOOPIFLocked(id string) bool {
+	t := g.targets[id]
+	return t != nil && !t.gone && t.typ == "iframe"
 }
 
 func (g *guard) expireRootCompletion(s string, c *frameCompletion) {

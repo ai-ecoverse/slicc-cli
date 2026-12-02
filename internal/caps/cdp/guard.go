@@ -93,11 +93,13 @@ type target struct {
 	workerWitness      *workerWitness
 	workerOwnProtected bool
 	attachingOrigin    string
+	workerNeedsWitness bool
 	framePage          *target
 	frameDocument      string
 	frameOwner         *frameOwnership
 	originProbe        *iframeOriginProbe
 	originChecked      bool
+	originUnreadable   bool
 	verdict            urlVerdict
 	contextMark        *contextMark
 	childDocDOMBlocked bool
@@ -151,14 +153,15 @@ type session struct {
 }
 
 type guard struct {
-	reserveHold     func([]byte) (*link.Reservation, bool)
-	reserveBytes    func(int) (*link.Reservation, bool)
-	tryReserveBytes func(int) *link.Reservation
-	pendingRelease  []*link.Reservation
-	mu              sync.Mutex
-	o               *protect.Origins
-	logf            func(format string, args ...any)
-	scheduleInitial func(*navTarget)
+	reserveHold       func([]byte) (*link.Reservation, bool)
+	reserveCompletion func([]byte) (*link.Reservation, bool)
+	reserveBytes      func(int) (*link.Reservation, bool)
+	tryReserveBytes   func(int) *link.Reservation
+	pendingRelease    []*link.Reservation
+	mu                sync.Mutex
+	o                 *protect.Origins
+	logf              func(format string, args ...any)
+	scheduleInitial   func(*navTarget)
 
 	relaySession          string
 	leaseFrameReads       bool
@@ -278,6 +281,7 @@ type guard struct {
 	frameProbeAttempts    map[string]int
 	frameProbed           map[string]bool
 	originProbeCount      int
+	iframeReaders         map[string]*target
 	popupReads            int
 	popupOpening          int
 	popupReaders          map[string]*target
@@ -849,7 +853,7 @@ func (g *guard) iframeParentTargetLocked(t *target) *target {
 }
 
 func (g *guard) iframePendingLocked(t *target) bool {
-	return t != nil && !t.gone && t.typ == "iframe" && !t.protected && (t.originProbe != nil || g.inheritedOriginNeededLocked(t) || g.explicit[t.id] == 0 && t.url == "")
+	return t != nil && !t.gone && t.typ == "iframe" && !t.protected && (t.originProbe != nil || g.inheritedOriginNeededLocked(t) || g.explicit[t.id] == 0 && t.url == "" && !t.originChecked)
 }
 
 func (g *guard) iframeHeldLocked(id string) bool {
@@ -1044,6 +1048,9 @@ func (g *guard) workerCreatorClassifiedLocked(t *target) bool {
 }
 
 func (g *guard) workerUnresolvedLocked(t *target) bool {
+	if g.awaitingWorkerWitnessLocked(t) {
+		return true
+	}
 	if t == nil || t.gone || !workerTypes[t.typ] || t.protected || g.currentWorkerWitnessLocked(t) || g.explicit[t.id] > 0 {
 		return false
 	}
@@ -1149,9 +1156,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		}
 	}
 	g.invalidatePopupInfoLocked(t, info)
-	if t.url != info.URL || t.parentFrame != parent || t.ctx != info.BrowserContextID {
-		g.finishIframeOriginLocked(t, false)
-	}
+	g.invalidateIframeInfoLocked(t, info, parent)
 	if t.parentFrame != parent || t.ctx != info.BrowserContextID {
 		t.framePage, t.frameDocument, t.frameOwner = nil, "", nil
 	}

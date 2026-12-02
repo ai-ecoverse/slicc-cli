@@ -460,6 +460,9 @@ func (g *guard) frameUnderProtectedLocked(frame string) bool {
 	if frame == "" {
 		return false
 	}
+	if iframeOriginRestricted(g.targets[frame]) {
+		return true
+	}
 	if g.creatorProtectedLocked(frame) {
 		return true
 	}
@@ -776,8 +779,8 @@ func (g *guard) navWorldLocked(nt *navTarget, m *message) [][]byte {
 		if p.Context.AuxData.IsDefault && p.Context.AuxData.FrameID == nt.target && nt.iframe {
 			g.bindOwnFrameLocked(nt.target, nt.target, contextOriginProtected(g.o, p.Context.Origin) && !g.o.ExtensionFrame(p.Context.Origin))
 		}
-		if p.Context.AuxData.IsDefault && p.Context.AuxData.FrameID != nt.target {
-			send = g.observeOwnFrameLocked(nt.target, p.Context.AuxData.FrameID, "", p.Context.Origin, "")
+		if p.Context.AuxData.IsDefault && (p.Context.AuxData.FrameID != nt.target || nt.iframe && iframeOriginRestricted(g.targets[nt.target])) {
+			send = g.observeFrameDefaultLocked(nt.target, p.Context)
 			g.queueContextSettleLocked()
 		}
 		g.worldContextLocked(nt.target, m.SessionID, p.Context)

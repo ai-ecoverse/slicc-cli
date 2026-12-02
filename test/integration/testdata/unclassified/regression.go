@@ -954,6 +954,9 @@ func TestUnclassifiedProtected(t *testing.T) {
 					t.Fatal("pending auto-attachment did not wait for child origin")
 				}
 				c.releaseFrame("IF", c.frames["IF"])
+				if tc.name == "sandbox" {
+					c.feed(ucEvent(ucNav("IF"), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"origin": "null", "auxData": map[string]any{"frameId": "IF", "isDefault": true}}}))
+				}
 				if ucOpen(wait) {
 					t.Fatal("frame read did not release attach waiter")
 				}

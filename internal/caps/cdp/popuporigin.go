@@ -95,7 +95,10 @@ func (g *guard) invalidatePopupInfoLocked(t *target, info targetInfo) {
 	}
 }
 
-func (g *guard) popupSessionEventLocked(m *message) (browserVerdict, bool) {
+func (g *guard) originReaderEventLocked(m *message) (browserVerdict, bool) {
+	if t := g.iframeReaders[m.SessionID]; t != nil {
+		return g.iframeReaderEventLocked(t, m), true
+	}
 	if t, dc := g.pendingPopupSessionLocked(m.SessionID); dc != nil {
 		if t != nil && g.pendingRootProtectedLocked(t, m) {
 			send := g.markExecutingFrameLocked(t)
