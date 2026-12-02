@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -348,16 +349,10 @@ func under(host, domain string) bool {
 	return host == domain || strings.HasSuffix(host, "."+domain)
 }
 
+var zoneMapping = idna.New(idna.MapForLookup(), idna.StrictDomainName(false), idna.Transitional(false))
+
 func ZoneHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	h = strings.Map(func(r rune) rune {
-		switch r {
-		case '\u3002', '\uff0e', '\uff61':
-			return '.'
-		default:
-			return r
-		}
-	}, h)
+	h, _ := zoneMapping.ToASCII(percentDecoded(strings.TrimSpace(host)))
 	for strings.HasSuffix(h, ".") {
 		h = strings.TrimSuffix(h, ".")
 	}
@@ -378,6 +373,21 @@ func ZoneHost(host string) bool {
 		}
 	}
 	return false
+}
+
+func percentDecoded(s string) string {
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+				b = append(b, byte(v))
+				i += 2
+				continue
+			}
+		}
+		b = append(b, s[i])
+	}
+	return string(b)
 }
 
 func catalogHost(h string) bool {

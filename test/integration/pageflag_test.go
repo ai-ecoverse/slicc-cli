@@ -31,7 +31,7 @@ var pageFlagTargets = []protectOverlayRun{
 
 const (
 	pageFlagSource        = "internal/flow/run.go"
-	pageFlagCheck         = "\tif !browser.IsSevenOrigin(o, nil) && protect.MustNew(nil).Loaded(o) {\n"
+	pageFlagCheck         = "\tif (!browser.IsSevenOrigin(o, nil) || !protect.Parses(o)) && protect.MustNew(nil).Loaded(o) {\n"
 	pageFlagDefault       = "cmd/slicc/default.go"
 	pageFlagParse         = "\tif _, err := flow.PageOrigins(f.page, f.origins); err != nil {\n\t\tfmt.Fprintf(stderr, \"slicc: %v\\n\", err)\n\t\treturn f, 2\n\t}\n"
 	pageFlagRefuse        = "TestPageFlagRefusesProtected/"
@@ -40,7 +40,7 @@ const (
 	pageFlagFlow          = "TestPageFlagFlowRefusesBeforeLaunch/"
 	originFlagSource      = "internal/signal/origin.go"
 	originFlagCheck       = "\t\tif protectedExtra(n, p) {\n\t\t\treturn nil, fmt.Errorf(\"--origin %s is on a protected host and is not a seven page\", n)\n\t\t}\n"
-	originFlagPred        = "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn !browser.IsSevenOrigin(n, nil) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\tif h == \"\" {\n\t\t\th = authorityHost(u)\n\t\t}\n\t\tif h == \"\" {\n\t\t\treturn true\n\t\t}\n\t\tproj := \"https://\" + h\n\t\treturn p.URL(proj) || !protect.Parses(proj) && protect.ZoneHost(h)\n\t}\n}\n"
+	originFlagPred        = "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\tif h == \"\" {\n\t\t\th = authorityHost(u)\n\t\t}\n\t\tif h == \"\" {\n\t\t\treturn true\n\t\t}\n\t\tproj := \"https://\" + h\n\t\treturn p.URL(proj) || !protect.Parses(proj) && protect.ZoneHost(h)\n\t}\n}\n"
 	originFlagAppend      = "\t\to.extra = append(o.extra, n)\n"
 	originFlagCDP         = "cmd/slicc/cdp.go"
 	originFlagCDPCheck    = "\tif _, err := signal.NewOrigins(f.origins); err != nil {\n\t\tfmt.Fprintf(aio.stderr, \"slicc cdp: %v\\n\", err)\n\t\treturn f, 2\n\t}\n"
@@ -51,7 +51,8 @@ const (
 	originFlagListen      = "TestOriginFlagRefusalHappensBeforeListen/"
 	originFlagCmdOK       = "TestOriginFlagStillAcceptsCommands/"
 	zoneHostSource        = "internal/protect/protect.go"
-	zoneHostFold          = "\th = strings.Map(func(r rune) rune {\n\t\tswitch r {\n\t\tcase '\\u3002', '\\uff0e', '\\uff61':\n\t\t\treturn '.'\n\t\tdefault:\n\t\t\treturn r\n\t\t}\n\t}, h)\n"
+	zoneHostMap           = "\th, _ := zoneMapping.ToASCII(percentDecoded(strings.TrimSpace(host)))\n"
+	originFlagSevenGate   = "\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n"
 )
 
 var pageFlagManifest = []string{
@@ -64,6 +65,8 @@ var pageFlagManifest = []string{
 	pageFlagRefuse + "UnparseableZoneHost",
 	pageFlagRefuse + "VaultAlsoOrigin",
 	pageFlagRefuse + "VaultPort99999",
+	pageFlagRefuse + "SevenInvalidACE",
+	pageFlagRefuse + "SevenJoinerACE",
 	pageFlagAccept + "SevenPage",
 	pageFlagAccept + "DefaultPage",
 	pageFlagAccept + "SixPage",
@@ -84,6 +87,7 @@ var pageFlagManifest = []string{
 	pageFlagAccept + "UserinfoPilot",
 	pageFlagAccept + "OtherProtectedZoneHost",
 	pageFlagAccept + "Apex",
+	pageFlagAccept + "SevenValidACE",
 	pageFlagFlow + "Refused",
 	pageFlagFlow + "SevenReachesAttach",
 	pageFlagListen + "Open",
@@ -108,6 +112,15 @@ var pageFlagManifest = []string{
 	originFlagRefuse + "EmptyHostWS",
 	originFlagRefuse + "SecondExtra",
 	originFlagRefuse + "Userinfo",
+	originFlagRefuse + "SevenInvalidACE",
+	originFlagRefuse + "SevenJoinerACE",
+	originFlagRefuse + "OpaqueIdeographicDot",
+	originFlagRefuse + "OpaquePercentDot",
+	originFlagRefuse + "OpaqueInvalidByte",
+	originFlagRefuse + "WSSFullwidthZone",
+	originFlagRefuse + "WSSFullwidthUpperTLD",
+	originFlagRefuse + "WSSSoftHyphen",
+	originFlagRefuse + "ExtFullwidthZone",
 	originFlagAccept + "Seven",
 	originFlagAccept + "WWW",
 	originFlagAccept + "Localhost",
@@ -137,6 +150,8 @@ var pageFlagManifest = []string{
 	originFlagAccept + "PilotOtherPort",
 	originFlagAccept + "PilotFullwidth",
 	originFlagAccept + "WSSApexIdeographicDot",
+	originFlagAccept + "SevenValidACE",
+	originFlagAccept + "OpaqueFullwidthOffZone",
 	"TestOriginFlagAdmitsAccepted",
 	originFlagListen + "AttachVault",
 	originFlagListen + "AttachBeforePick",
@@ -281,7 +296,7 @@ func TestPageFlagRows(t *testing.T) {
 	pageFlagBaseline(t)
 }
 
-const pageFlagMutantCount = 19
+const pageFlagMutantCount = 24
 
 type pageFlagMutant struct {
 	group, name, file, from, to string
@@ -318,7 +333,7 @@ func pageFlagMutants() []pageFlagMutant {
 		return rows
 	}
 	allOriginRefusals := slices.Concat(
-		originRefusals("Vault", "SevenHTTP", "VaultWSS", "SevenOtherPort", "SevenTrailingDot", "ExtZoneHost", "UnparseableZone", "VaultPort99999", "FileZonePort", "WSPort99999", "WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "EmptyHostWS", "SecondExtra"),
+		originRefusals("Vault", "SevenHTTP", "VaultWSS", "SevenOtherPort", "SevenTrailingDot", "ExtZoneHost", "UnparseableZone", "VaultPort99999", "FileZonePort", "WSPort99999", "WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "EmptyHostWS", "SecondExtra", "SevenInvalidACE", "SevenJoinerACE", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone"),
 		originListen("AttachVault", "AttachBeforePick", "CdpVault", "CdpVaultWSS", "AgentVault", "OpenVault", "DefaultVault"),
 	)
 	pageNamesOrigin := []string{"TestPageFlagRefusalNamesPageNotOrigin"}
@@ -327,29 +342,29 @@ func pageFlagMutants() []pageFlagMutant {
 		cmdOK("OpenSevenOrigin", "OpenNonSliccy", "OpenChromeExtension", "DefaultWSNonZone", "DefaultLocalhost", "OpenPilot", "OpenDeeper", "OpenApex", "OpenApexFTP", "DefaultPilot", "DefaultDeeper", "DefaultApex", "DefaultPilotWS"),
 		pageNamesOrigin,
 	)
-	nonHTTPZone := originRefusals("VaultWSS", "ExtZoneHost", "FileZonePort", "WSPort99999", "WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "EmptyHostWS")
+	nonHTTPZone := originRefusals("VaultWSS", "ExtZoneHost", "FileZonePort", "WSPort99999", "WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "EmptyHostWS", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone")
 	nonHTTPZoneListen := originListen("CdpVaultWSS")
 	return []pageFlagMutant{
 		{"PageGuard", "ProtectedCheckRemoved", pageFlagSource, pageFlagCheck, "\tif false {\n", slices.Concat(
-			refusals("Vault", "VaultPreview", "VaultMain", "SevenHTTP", "SevenOtherPort", "SevenTrailingDot", "UnparseableZoneHost", "VaultAlsoOrigin", "VaultPort99999"),
+			refusals("Vault", "VaultPreview", "VaultMain", "SevenHTTP", "SevenOtherPort", "SevenTrailingDot", "UnparseableZoneHost", "VaultAlsoOrigin", "VaultPort99999", "SevenInvalidACE", "SevenJoinerACE"),
 			[]string{pageFlagFlow + "Refused", pageFlagListen + "Open", pageFlagListen + "Pair", pageFlagListen + "DefaultBrowser", pageFlagListen + "DefaultMode"},
 			pageNamesOrigin,
 		), nil},
 		{"PageGuard", "CatalogExemptionRemoved", pageFlagSource, pageFlagCheck, "\tif protect.MustNew(nil).Loaded(o) {\n", slices.Concat(
 			[]string{
-				pageFlagAccept + "SevenPage", pageFlagAccept + "DefaultPage", pageFlagAccept + "SixPage", pageFlagAccept + "SevenUpper", pageFlagAccept + "Seven443", pageFlagAccept + "SevenWithOrigin",
+				pageFlagAccept + "SevenPage", pageFlagAccept + "DefaultPage", pageFlagAccept + "SixPage", pageFlagAccept + "SevenUpper", pageFlagAccept + "Seven443", pageFlagAccept + "SevenWithOrigin", pageFlagAccept + "SevenValidACE",
 				pageFlagFlow + "SevenReachesAttach", pageFlagListen + "SevenListens",
 			},
 			sevenPageOpen,
 		), nil},
 		{"PageGuard", "ExactHostMatchOnly", pageFlagSource, pageFlagCheck, "\tif u.Host == \"lease-pilot.sliccy.ai\" {\n", slices.Concat(
-			refusals("Vault", "VaultPreview", "VaultMain", "SevenHTTP", "SevenOtherPort", "SevenTrailingDot", "UnparseableZoneHost", "VaultAlsoOrigin", "VaultPort99999"),
+			refusals("Vault", "VaultPreview", "VaultMain", "SevenHTTP", "SevenOtherPort", "SevenTrailingDot", "UnparseableZoneHost", "VaultAlsoOrigin", "VaultPort99999", "SevenInvalidACE", "SevenJoinerACE"),
 			[]string{pageFlagAccept + "PilotExact", pageFlagAccept + "PilotHTTP", pageFlagAccept + "UserinfoPilot"},
 			[]string{pageFlagFlow + "Refused", pageFlagListen + "Open", pageFlagListen + "Pair", pageFlagListen + "DefaultBrowser", pageFlagListen + "DefaultMode"},
 			pageNamesOrigin,
 		), nil},
-		{"PageGuard", "ExemptionCountsOrigins", pageFlagSource, pageFlagCheck, "\tif !browser.IsSevenOrigin(o, extra) && protect.MustNew(nil).Loaded(o) {\n", refusals("VaultAlsoOrigin"), nil},
-		{"PageGuard", "LoadedNarrowedToURL", pageFlagSource, pageFlagCheck, "\tif !browser.IsSevenOrigin(o, nil) && protect.MustNew(nil).URL(o) {\n", refusals("UnparseableZoneHost", "VaultPort99999"), nil},
+		{"PageGuard", "ExemptionCountsOrigins", pageFlagSource, pageFlagCheck, "\tif (!browser.IsSevenOrigin(o, extra) || !protect.Parses(o)) && protect.MustNew(nil).Loaded(o) {\n", refusals("VaultAlsoOrigin"), nil},
+		{"PageGuard", "LoadedNarrowedToURL", pageFlagSource, pageFlagCheck, "\tif (!browser.IsSevenOrigin(o, nil) || !protect.Parses(o)) && protect.MustNew(nil).URL(o) {\n", refusals("UnparseableZoneHost", "VaultPort99999", "SevenInvalidACE", "SevenJoinerACE"), nil},
 		{"CommandOrder", "ParseDefaultCheckRemoved", pageFlagDefault, pageFlagParse, "", slices.Concat(
 			[]string{pageFlagListen + "DefaultMode"},
 			originListen("DefaultVault"),
@@ -357,21 +372,27 @@ func pageFlagMutants() []pageFlagMutant {
 		{"Extras", "NewOriginsCheckRemoved", originFlagSource, originFlagCheck, "\t\t_ = p\n", slices.Concat(allOriginRefusals, pageNamesOrigin), nil},
 		{"Extras", "OnlyPageChecked", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\treturn false\n}\n", slices.Concat(allOriginRefusals, pageNamesOrigin), nil},
 		{"Extras", "ExtraEntriesSkipped", originFlagSource, originFlagCheck, "\t\tif len(o.extra) == 0 && protectedExtra(n, p) {\n\t\t\treturn nil, fmt.Errorf(\"--origin %s is on a protected host and is not a seven page\", n)\n\t\t}\n", originRefusals("SecondExtra"), nil},
-		{"Schemes", "SchemeLimitRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\treturn !browser.IsSevenOrigin(n, nil) && p.Loaded(n)\n}\n", slices.Concat(
+		{"Schemes", "SchemeLimitRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n}\n", slices.Concat(
 			[]string{originFlagAccept + "ChromeExtension", originFlagAccept + "PlacementMarker", originFlagAccept + "OwnerAdmission", originFlagAccept + "BiosLiveCheck", originFlagAccept + "EvaluateResultUnmarked", originFlagAccept + "FileLocalhost", originFlagAccept + "Devtools", originFlagAccept + "DevtoolsOpaqueHost", "TestOriginFlagAdmitsAccepted"},
 			cmdOK("AttachChromeExtension", "OpenChromeExtension", "AgentFile", "AgentDevtools"),
-			originRefusals("VaultWSS"),
+			originRefusals("VaultWSS", "OpaquePercentDot", "OpaqueInvalidByte"),
+			[]string{originFlagAccept + "OpaqueFullwidthOffZone"},
 			nonHTTPZoneListen,
 		), nil},
-		{"Schemes", "OtherSchemeHostCheckRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn !browser.IsSevenOrigin(n, nil) && p.Loaded(n)\n\tdefault:\n\t\treturn false\n\t}\n}\n", slices.Concat(nonHTTPZone, nonHTTPZoneListen), nil},
-		{"Schemes", "SchemeFromProtect", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tswitch protect.Scheme(n) {\n\tcase \"http\", \"https\":\n\t\treturn !browser.IsSevenOrigin(n, nil) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\treturn h != \"\" && p.URL(\"https://\"+h)\n\t}\n}\n", originRefusals("UnparseableZone", "VaultPort99999", "FileZonePort", "WSPort99999", "WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "EmptyHostWS"), nil},
-		{"Schemes", "AuthorityHostSkipped", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn !browser.IsSevenOrigin(n, nil) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\treturn h != \"\" && p.URL(\"https://\"+h)\n\t}\n}\n", originRefusals("FileZonePort", "WSPort99999", "WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "EmptyHostWS"), nil},
-		{"ZoneHost", "ZoneHostCheckRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn !browser.IsSevenOrigin(n, nil) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\tif h == \"\" {\n\t\t\th = authorityHost(u)\n\t\t}\n\t\tif h == \"\" {\n\t\t\treturn true\n\t\t}\n\t\treturn p.URL(\"https://\" + h)\n\t}\n}\n", originRefusals("WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone"), nil},
-		{"ZoneHost", "ZoneHostSepFoldRemoved", zoneHostSource, zoneHostFold, "", originRefusals("WSSUnparseableZoneSep"), nil},
-		{"Extras", "ProjectionLoaded", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn !browser.IsSevenOrigin(n, nil) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\tif h == \"\" {\n\t\t\th = authorityHost(u)\n\t\t}\n\t\tif h == \"\" {\n\t\t\treturn true\n\t\t}\n\t\treturn p.Loaded(\"https://\" + h)\n\t}\n}\n", []string{originFlagAccept + "DevtoolsOpaqueHost"}, nil},
+		{"Schemes", "OtherSchemeHostCheckRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\treturn false\n\t}\n}\n", slices.Concat(nonHTTPZone, nonHTTPZoneListen), nil},
+		{"Schemes", "SchemeFromProtect", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tswitch protect.Scheme(n) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\treturn h != \"\" && p.URL(\"https://\"+h)\n\t}\n}\n", originRefusals("UnparseableZone", "VaultPort99999", "FileZonePort", "WSPort99999", "WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "EmptyHostWS", "SevenInvalidACE", "SevenJoinerACE", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone"), nil},
+		{"Schemes", "AuthorityHostSkipped", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\treturn h != \"\" && p.URL(\"https://\"+h)\n\t}\n}\n", originRefusals("FileZonePort", "WSPort99999", "WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "EmptyHostWS", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone"), nil},
+		{"ZoneHost", "ZoneHostCheckRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\tif h == \"\" {\n\t\t\th = authorityHost(u)\n\t\t}\n\t\tif h == \"\" {\n\t\t\treturn true\n\t\t}\n\t\treturn p.URL(\"https://\" + h)\n\t}\n}\n", originRefusals("WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone"), nil},
+		{"ZoneHost", "ZoneHostMappingRemoved", zoneHostSource, zoneHostMap, "\th := strings.ToLower(percentDecoded(strings.TrimSpace(host)))\n", originRefusals("WSSUnparseableZoneSep", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone"), nil},
+		{"ZoneHost", "ZoneHostPercentDecodeRemoved", zoneHostSource, zoneHostMap, "\th, _ := zoneMapping.ToASCII(strings.TrimSpace(host))\n", originRefusals("OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "ExtFullwidthZone"), nil},
+		{"SevenGate", "PageParseGateRemoved", pageFlagSource, pageFlagCheck, "\tif !browser.IsSevenOrigin(o, nil) && protect.MustNew(nil).Loaded(o) {\n", refusals("SevenInvalidACE", "SevenJoinerACE"), nil},
+		{"SevenGate", "PageParseGateRefusesACE", pageFlagSource, pageFlagCheck, "\tif (!browser.IsSevenOrigin(o, nil) || strings.Contains(o, \"xn--\")) && protect.MustNew(nil).Loaded(o) {\n", []string{pageFlagAccept + "SevenValidACE"}, nil},
+		{"SevenGate", "OriginParseGateRemoved", originFlagSource, originFlagSevenGate, "\t\treturn !browser.IsSevenOrigin(n, nil) && p.Loaded(n)\n", originRefusals("SevenInvalidACE", "SevenJoinerACE"), nil},
+		{"SevenGate", "OriginParseGateRefusesACE", originFlagSource, originFlagSevenGate, "\t\treturn (!browser.IsSevenOrigin(n, nil) || strings.Contains(n, \"xn--\")) && p.Loaded(n)\n", []string{originFlagAccept + "SevenValidACE"}, nil},
+		{"Extras", "ProjectionLoaded", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\tif h == \"\" {\n\t\t\th = authorityHost(u)\n\t\t}\n\t\tif h == \"\" {\n\t\t\treturn true\n\t\t}\n\t\treturn p.Loaded(\"https://\" + h)\n\t}\n}\n", []string{originFlagAccept + "DevtoolsOpaqueHost", originFlagAccept + "OpaqueFullwidthOffZone"}, nil},
 		{"Extras", "AppendDropped", originFlagSource, originFlagAppend, "\t\t_ = n\n", []string{
 			originFlagAccept + "Localhost", originFlagAccept + "NonSliccy", originFlagAccept + "ChromeExtension", originFlagAccept + "FileLocalhost", originFlagAccept + "Devtools", originFlagAccept + "DevtoolsOpaqueHost", originFlagAccept + "WSNumericLabel", originFlagAccept + "WSNonZone", originFlagAccept + "PlacementMarker", originFlagAccept + "OwnerAdmission", originFlagAccept + "BiosLiveCheck", originFlagAccept + "EvaluateResultUnmarked", "TestOriginFlagAdmitsAccepted",
-			originFlagAccept + "Pilot", originFlagAccept + "Deeper", originFlagAccept + "Apex", originFlagAccept + "PilotHTTP", originFlagAccept + "PilotWS", originFlagAccept + "DeeperFTP", originFlagAccept + "ApexFTP", originFlagAccept + "PilotUpper", originFlagAccept + "PilotTrailingDot", originFlagAccept + "Pilot443", originFlagAccept + "PilotOtherPort", originFlagAccept + "PilotFullwidth", originFlagAccept + "WSSApexIdeographicDot",
+			originFlagAccept + "Pilot", originFlagAccept + "Deeper", originFlagAccept + "Apex", originFlagAccept + "PilotHTTP", originFlagAccept + "PilotWS", originFlagAccept + "DeeperFTP", originFlagAccept + "ApexFTP", originFlagAccept + "PilotUpper", originFlagAccept + "PilotTrailingDot", originFlagAccept + "Pilot443", originFlagAccept + "PilotOtherPort", originFlagAccept + "PilotFullwidth", originFlagAccept + "WSSApexIdeographicDot", originFlagAccept + "OpaqueFullwidthOffZone",
 		}, nil},
 		{"CommandOrder", "CdpCheckAfterListen", originFlagCDP, originFlagCDPCheck, "\t_ = signal.BlankOrigin\n", originListen("CdpVault", "CdpVaultWSS"), nil},
 		{"CommandOrder", "AttachCheckAfterPick", originFlagAttach, originFlagAttachCheck, "\tif !f.noKernel {\n\t\tf.kernelPort = kernelin.Pick(f.kernelPort, status)\n\t}\n\torigins, err := signal.NewOrigins(f.origins)\n\tif err != nil {\n\t\treturn fail(err, 2)\n\t}\n", originListen("AttachBeforePick"), nil},
@@ -489,6 +510,10 @@ func TestPageFlagCatchesSchemesMutants(t *testing.T) {
 
 func TestPageFlagCatchesZoneHostMutants(t *testing.T) {
 	pageFlagCatches(t, "ZoneHost")
+}
+
+func TestPageFlagCatchesSevenGateMutants(t *testing.T) {
+	pageFlagCatches(t, "SevenGate")
 }
 
 func TestPageFlagCatchesCommandOrderMutants(t *testing.T) {
