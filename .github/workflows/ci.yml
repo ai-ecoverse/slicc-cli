@@ -21,8 +21,12 @@ concurrency:
 
 jobs:
   ci:
-    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v2.20.0
-    secrets: inherit
+    if: github.event_name != 'push'
+    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v3.3.2
+    secrets:
+      AWS_BEARER_TOKEN_BEDROCK: ${{ secrets.AWS_BEARER_TOKEN_BEDROCK }}
+      SLICC_ISSUES_TOKEN: ${{ secrets.SLICC_ISSUES_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     with:
       node-version: '>=26.13.0 <27'
       lint: |
@@ -38,11 +42,7 @@ jobs:
       shards: 10
       flaky-retry: 0
       timeout-minutes: 45
-      release-timeout-minutes: 130
       review-timeout-minutes: 90
-      release-secrets: APPLE_CERTIFICATE_BASE64 APPLE_DEVELOPER_CERTIFICATE_PASSWORD APPLE_API_KEY_ID APPLE_API_KEY_ISSUER_ID APPLE_API_KEY_P8_BASE64
-      attest: artifacts/release/SHA256SUMS
-      after-release: scripts/go-warm.sh "$RELEASE_VERSION"
       review-prompt: |
         SLICC-CLI
 
@@ -61,3 +61,25 @@ jobs:
         Run `npm run lint` and the integration tests a change touches. Don't report style preferences, or anything you haven't confirmed in the code or by a run.
 
         Severity: deny for a confirmed P1 or P2: a security or secret exposure, a policy or guard bypass, a broken link or a protocol change seven can't follow, a crash, a release that can't install or update, a behaviour change without its test, or a fix whose test passes without it. A narrow problem with a workaround is P3: comment with a repro and approve. A problem on seven's side belongs to ai-ecoverse/slicc-bios, one in the shared pipeline to ai-ecoverse/slicc-shared-web: open it there as an issue.
+  release:
+    if: github.event_name == 'push'
+    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v2.20.0
+    secrets: inherit
+    with:
+      node-version: '>=26.13.0 <27'
+      lint: |
+        # renovate: datasource=github-releases depName=golangci/golangci-lint
+        GOLANGCI_LINT=v2.15.0
+        for attempt in 1 2 3 4 5; do
+          curl -fsSL "https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT/install.sh" | sh -s -- -b "$RUNNER_TEMP/golangci-lint" "$GOLANGCI_LINT" && break
+          [ "$attempt" = 5 ] && exit 1
+          sleep $((attempt * 15))
+        done
+        PATH="$RUNNER_TEMP/golangci-lint:$PATH" npm run lint
+        npm run lint:sh
+      flaky-retry: 0
+      timeout-minutes: 45
+      release-timeout-minutes: 130
+      release-secrets: APPLE_CERTIFICATE_BASE64 APPLE_DEVELOPER_CERTIFICATE_PASSWORD APPLE_API_KEY_ID APPLE_API_KEY_ISSUER_ID APPLE_API_KEY_P8_BASE64
+      attest: artifacts/release/SHA256SUMS
+      after-release: scripts/go-warm.sh "$RELEASE_VERSION"
