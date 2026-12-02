@@ -105,7 +105,9 @@ func runLease(args []string, stdout, stderr io.Writer) int {
 		return runLeaseExec(args[1:], stderr)
 	}
 	if e := ownerLease(args, stdout, stderr); e != nil {
-		fmt.Fprintf(stderr, "slicc lease: %v\n", e)
+		if !errors.Is(e, errInterruptReported) {
+			fmt.Fprintf(stderr, "slicc lease: %v\n", e)
+		}
 		return 1
 	}
 	return 0
@@ -444,6 +446,8 @@ var (
 	errDecisionRefused  = errors.New("decision refused")
 	errLeaseLinkStopped = errors.New("the lease-only link stopped")
 	errInterrupted      = errors.New("interrupted")
+
+	errInterruptReported = errors.New("interrupted; reported by the signal handler")
 )
 
 type leaseChild struct {
@@ -470,17 +474,34 @@ type coldPair struct {
 	restore        func()
 	raw            bool
 	restored       bool
+	reported       chan struct{}
 }
 
 func (f ownerFlags) coldReview(rules []lease.Rule, rd *bufio.Reader, out io.Writer) error {
 	if !ctl.PeerPIDs {
 		return errors.New("a first pair needs the control socket peer check, which this platform lacks; nothing was dialed or issued")
 	}
-	cp := &coldPair{rd: rd, out: out}
+	cp := &coldPair{rd: rd, out: out, reported: make(chan struct{})}
 	cp.secret = func(show func()) ([]byte, error) { return readHidden(os.Stdin, show, cp) }
 	done := cp.watchSignals()
 	defer done()
-	return cp.review(f, rules)
+	return cp.deferToInterrupt(cp.review(f, rules))
+}
+
+var beforeInterruptWait func()
+
+func (cp *coldPair) deferToInterrupt(e error) error {
+	cp.mu.Lock()
+	interrupted := cp.interrupted
+	cp.mu.Unlock()
+	if e == nil || !interrupted {
+		return e
+	}
+	if beforeInterruptWait != nil {
+		beforeInterruptWait()
+	}
+	<-cp.reported
+	return errInterruptReported
 }
 
 func readHidden(f *os.File, show func(), cp *coldPair) ([]byte, error) {
@@ -807,6 +828,9 @@ func (cp *coldPair) watchSignals() func() {
 		select {
 		case <-ch:
 			fmt.Fprintf(cp.out, "\nslicc lease: %s\n", cp.onInterrupt())
+			if cp.reported != nil {
+				close(cp.reported)
+			}
 			os.Exit(1)
 		case <-done:
 		}

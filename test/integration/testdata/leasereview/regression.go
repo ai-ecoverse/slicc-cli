@@ -865,6 +865,75 @@ func TestLeaseReviewStartInterrupted(t *testing.T) {
 	}
 }
 
+func leaseReviewSleepChild(t *testing.T) *leaseChild {
+	t.Helper()
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	c := &leaseChild{proc: cmd.Process, exited: make(chan struct{})}
+	go func() { _ = cmd.Wait(); close(c.exited) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-c.exited })
+	return c
+}
+
+func TestLeaseReviewInterruptStopsLink(t *testing.T) {
+	leaseReviewHome(t)
+	await := func(c *leaseChild, cp *coldPair) chan error {
+		result := make(chan error, 1)
+		go func() {
+			_, e := c.discover(ownerFlags{to: "jkt:" + strings.Repeat("A", 43)}, nil)
+			result <- cp.deferToInterrupt(cp.afterDecision("", e))
+		}()
+		return result
+	}
+	t.Run("InterruptFirst", func(t *testing.T) {
+		c := leaseReviewSleepChild(t)
+		cp := &coldPair{out: ioDiscard{}, child: c, reported: make(chan struct{})}
+		waiting := make(chan struct{})
+		beforeInterruptWait = func() { close(waiting) }
+		t.Cleanup(func() { beforeInterruptWait = nil })
+		result := await(c, cp)
+		msg := cp.onInterrupt()
+		select {
+		case err := <-result:
+			t.Fatalf("the review reported %v before the interrupt report %q", err, msg)
+		case <-waiting:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the review neither reported nor waited for the interrupt report")
+		}
+		if c.alive() || cp.child != nil || cp.issued != "" || msg != "interrupted; stopped the lease-only link this review started; nothing was issued" {
+			t.Fatalf("interrupt report %q alive=%v child=%v issued=%q", msg, c.alive(), cp.child != nil, cp.issued)
+		}
+		close(cp.reported)
+		if err := <-result; !errors.Is(err, errInterruptReported) {
+			t.Fatalf("after the interrupt report the review returned %v", err)
+		}
+	})
+	t.Run("OwnStop", func(t *testing.T) {
+		c := leaseReviewSleepChild(t)
+		cp := &coldPair{out: ioDiscard{}, child: c, reported: make(chan struct{})}
+		waited := make(chan struct{})
+		beforeInterruptWait = func() { close(waited) }
+		t.Cleanup(func() { beforeInterruptWait = nil })
+		if err := c.proc.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		<-c.exited
+		result := await(c, cp)
+		select {
+		case err := <-result:
+			if err == nil || err.Error() != "the lease-only link stopped; stopped the lease-only link this review started; nothing was issued" || cp.issued != "" {
+				t.Fatalf("own stop reported %v issued=%q", err, cp.issued)
+			}
+		case <-waited:
+			t.Fatal("a link that stopped on its own waited for an interrupt report")
+		case <-time.After(10 * time.Second):
+			t.Fatal("a link that stopped on its own was not reported")
+		}
+	})
+}
+
 func TestLeaseReviewApproveLostReply(t *testing.T) {
 	leaseReviewHome(t)
 	path := filepath.Join(leaseReviewCtlDir(t), "missing-approve.sock")
