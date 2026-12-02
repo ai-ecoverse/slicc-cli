@@ -115,7 +115,11 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 	delete(g.frames, owner)
 	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
 	if t.typ != "iframe" && g.mainFrameLoaded(f.URL, f.SecurityOrigin) {
-		return append(send, g.markLocked(t)...)
+		return append(send, g.markExecutingFrameLocked(t)...)
+	}
+	if t.executingProtected && f.LoaderID != "" && !chromeErrorDocument(f.URL) && g.ordinaryOwnOrigin(f.SecurityOrigin) {
+		t.executingProtected = false
+		t.protected = g.decide(t, false)
 	}
 	if m.Method == "Page.documentOpened" {
 		if nt := g.navTargets[t.id]; nt != nil && !nt.failed {

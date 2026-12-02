@@ -85,9 +85,11 @@ type target struct {
 	opaqueDocument     documentStamp
 	ordinaryDocument   documentStamp
 	ownMarked          bool
+	executingProtected bool
 	ownMarkedContext   *contextMark
 	workerWitness      *workerWitness
 	workerOwnProtected bool
+	attachingOrigin    string
 	framePage          *target
 	frameDocument      string
 	frameOwner         *frameOwnership
@@ -449,6 +451,8 @@ type targetInfo struct {
 	TargetID         string `json:"targetId"`
 	Type             string `json:"type"`
 	URL              string `json:"url"`
+	SecurityOrigin   string `json:"securityOrigin"`
+	ContextOrigin    string `json:"contextOrigin"`
 	OpenerID         string `json:"openerId"`
 	ParentFrameID    string `json:"parentFrameId"`
 	ParentID         string `json:"parentId"`
@@ -607,6 +611,9 @@ func (g *guard) decideReasonLocked(t *target, previous bool) (bool, string) {
 	}
 	if t.contextMark != nil {
 		return true, "default-context-origin"
+	}
+	if t.executingProtected {
+		return true, "executing-frame"
 	}
 	if workerTypes[t.typ] && t.workerOwnProtected {
 		return true, "worker-own-origin"
@@ -1030,7 +1037,7 @@ func (g *guard) workerUnresolvedLocked(t *target) bool {
 	if t == nil || t.gone || !workerTypes[t.typ] || t.protected || g.currentWorkerWitnessLocked(t) || g.explicit[t.id] > 0 {
 		return false
 	}
-	if g.targetLoadedLocked(t) {
+	if g.targetLoadedLocked(t) || t.typ == "worker" && t.url == "" && t.attachingOrigin != "" {
 		return false
 	}
 	if t.openerFrame != "" && !g.creatorClassifiedLocked(t.openerFrame) {
@@ -1136,10 +1143,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 	}
 	t.parentFrame = parent
 	t.typ, t.url, t.opener, t.openerFrame, t.ctx = info.Type, info.URL, info.OpenerID, info.OpenerFrameID, info.BrowserContextID
-	verdict := g.targetVerdictLocked(t)
-	if workerTypes[t.typ] && verdict.loaded() {
-		t.workerOwnProtected = true
-	}
+	g.recordOwnTargetInfoLocked(t, info)
 	g.bindIframeDocumentLocked(t)
 	g.noteTargetFrameOriginLocked(t)
 	return t, send
@@ -1220,6 +1224,11 @@ func (g *guard) observeAll(infos []targetInfo) {
 	for id := range fresh {
 		resolve(g.targets[id])
 	}
+}
+
+func (g *guard) markExecutingFrameLocked(t *target) [][]byte {
+	t.executingProtected = true
+	return g.markLocked(t)
 }
 
 func (g *guard) markLocked(t *target) [][]byte {
@@ -1325,6 +1334,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 	t.workerWitness = nil
 	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
 	t.ownMarkedContext = nil
+	t.executingProtected = false
 	forgetContextMark(t)
 	g.tombstones = append(g.tombstones, id)
 	for len(g.tombstones) > maxTombstones {

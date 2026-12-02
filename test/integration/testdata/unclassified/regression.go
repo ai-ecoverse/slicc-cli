@@ -476,6 +476,41 @@ func (c *ucChrome) requireBothRevoked() {
 }
 
 func TestUnclassifiedProtected(t *testing.T) {
+	for _, row := range []struct {
+		name, origin string
+		hidden       bool
+	}{{"ordinary", ucOrigin, false}, {"seven", ucSevenOrig, true}, {"rejected", "http://[::1", true}} {
+		t.Run("paused-dedicated-worker/"+row.name, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			nt := c.g.navTargets[ucPage]
+			nt.securityOrigin = row.origin
+			nt.loaderID = "L"
+			nt.documentURL = ucOrdinary
+			info := c.target("W", "worker", "", nil)
+			v := c.g.fromBrowser(ucEvent(ucClient, "Target.attachedToTarget", map[string]any{"sessionId": "SW", "targetInfo": info, "waitingForDebugger": true}))
+			resumes := 0
+			for _, raw := range v.send {
+				_, method, sid, _ := ucFields(raw)
+				if sid == "SW" && method == "Runtime.runIfWaitingForDebugger" {
+					resumes++
+				}
+				if method == "Runtime.evaluate" {
+					t.Fatal("paused worker runtime probed")
+				}
+			}
+			if resumes != 1 || c.g.targets["W"].protected != row.hidden {
+				t.Fatalf("worker inherited %q: resumes=%d protected=%v", row.origin, resumes, c.g.targets["W"].protected)
+			}
+			if row.hidden {
+				if len(v.forward) != 0 || len(v.page) != 0 || c.g.sessions["SW"] != nil {
+					t.Fatal("protected worker published")
+				}
+			} else if !strings.Contains(string(v.forward), `"waitingForDebugger":false`) || c.g.sessions["SW"] == nil {
+				t.Fatal("ordinary worker remained paused or invisible")
+			}
+		})
+	}
 	t.Run("own-frame-page-events", func(t *testing.T) {
 		c := ucNew(t)
 		c.page(ucOrdinary)
@@ -593,6 +628,8 @@ func TestUnclassifiedProtected(t *testing.T) {
 					} else if got := c.feed(ucEvent(session, signal, map[string]any{"frame": f})); len(got) != 0 {
 						t.Fatalf("protected root event forwarded: %v", got)
 					}
+					c.requireBothRevoked()
+					c.target(ucPage, "page", "about:blank", nil)
 					c.requireBothRevoked()
 					got := c.feed(ucReply(id, "", map[string]any{"sessionId": "LATE"}))
 					if !slices.Contains(got, string(refusal(id, "", refusedTarget))) || c.g.sessions["LATE"] != nil {
@@ -1038,10 +1075,13 @@ func TestUnclassifiedProtected(t *testing.T) {
 		c := ucNew(t)
 		c.target("SEVEN", "page", ucSeven, nil)
 		c.target("POP", "page", "about:blank", map[string]any{"openerId": "SEVEN"})
-		if !c.g.targets["POP"].protected {
-			t.Fatal("a blank popup of seven was not protected")
+		if c.g.targets["POP"].protected {
+			t.Fatal("opener alone protected the blank popup")
 		}
-		if got := c.attach("S-POP", "POP", ""); c.g.sessions["S-POP"] != nil && !c.g.sessionRefusedLocked("S-POP") {
+		c.frames["POP"] = ucFrame("POP", "", "about:blank", ucSevenOrig, "")
+		got := c.attach("S-POP", "POP", "")
+		c.feed(ucEvent(ucNav("POP"), "Page.frameNavigated", map[string]any{"frame": c.frames["POP"]}))
+		if !c.g.targets["POP"].protected || c.g.sessions["S-POP"] != nil && !c.g.sessionRefusedLocked("S-POP") {
 			t.Fatalf("a blank popup of seven was attached: %q", got)
 		}
 	})
@@ -1140,6 +1180,13 @@ func TestUnclassifiedProtected(t *testing.T) {
 		c.target("SEVEN", "page", ucSeven, nil)
 		c.target("POP", "page", "", map[string]any{"openerId": "SEVEN"})
 		c.attach("S-POP", "POP", "")
+		if c.g.targets["POP"].protected {
+			t.Fatal("opener alone protected the held popup")
+		}
+		c.feed(ucEvent("S-POP", "Page.frameNavigated", map[string]any{"frame": ucFrame("POP", "", "about:blank", ucSevenOrig, "")}))
+		if !c.g.targets["POP"].protected {
+			t.Fatal("protected own origin on the held session was ignored")
+		}
 		h := &heldSession{id: "S-POP", target: "POP", typ: "page", params: map[string]any{"sessionId": "S-POP", "targetInfo": c.infos["POP"]}}
 		c.g.held[h.id] = h
 		page, send := c.g.expireHold(h.id)

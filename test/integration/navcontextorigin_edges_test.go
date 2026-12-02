@@ -54,14 +54,14 @@ func TestCDPNavContextOriginEdges(t *testing.T) {
 func TestCDPNavContextOriginMutants(t *testing.T) {
 	for _, m := range []struct{ file, mutant, test, row string }{
 		{"contextmark.go", "mutation_oldjudge.go", "Judge", "protected/kitesurf"},
-		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx73"},
-		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx78"},
-		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx79"},
+		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx74"},
+		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx75"},
+		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx80"},
 		{"contextmark.go", "mutation_foldjudge.go", "Judge", "protected/upper"},
 		{"contextmark.go", "mutation_opaqueclears.go", "MarkClear", "kitesurf-holds"},
 		{"contextmark.go", "mutation_navoff.go", "Order", "before-client/protected"},
-		{"contextmark.go", "mutation_navoff.go", "Vectors", "idx82"},
-		{"contextmark.go", "mutation_noredecide.go", "Order", "admitted-then/lookalike"},
+		{"contextmark.go", "mutation_navoff.go", "Vectors", "idx131"},
+		{"contextmark.go", "mutation_noredecide.go", "Order", "admitted-then/unparseable"},
 		{"contextmark.go", "mutation_noredecide.go", "Order", "admitted-then/protected"},
 		{"contextmark.go", "mutation_childframe.go", "Frames", "child-frame"},
 		{"contextmark.go", "mutation_isolated.go", "Frames", "isolated-world"},
@@ -78,7 +78,7 @@ func TestCDPNavContextOriginMutants(t *testing.T) {
 		{"contextmark.go", "mutation_marksall.go", "URLProtected", "vault-url-gets-no-nav-mark"},
 		{"contextmark.go", "mutation_marksall.go", "SevenToOrdinary", "context-before-commit-releases"},
 		{"contextmark.go", "mutation_marksall.go", "SevenToOrdinary", "no-context-after-commit-releases"},
-		{"contextmark.go", "mutation_inheritingonly.go", "URLProtected", "ordinary-url-lookalike-marks"},
+		{"contextmark.go", "mutation_inheritingonly.go", "URLProtected", "ordinary-url-protected-origin-marks"},
 		{"contextmark.go", "mutation_clearsbeforecommit.go", "BlankMarkThenOrdinary", "context-before-commit-stays-marked"},
 		{"contextmark.go", "mutation_commitclears.go", "BlankMarkThenOrdinary", "no-context-after-commit-stays-marked"},
 		{"navguard.go", "mutation_noevidence.go", "Evidence", "context-origin"},
@@ -103,10 +103,9 @@ func navContextOriginReadmeRow(readme string) string {
 	}
 	targets, unparseable := bullet("- **Targets.** "), bullet("- **URLs slicc can't parse** ")
 	for _, want := range []string{
-		"exactly `://` and exactly `about://` are opaque reports: they protect nothing by themselves, so the URL, opener and previous rules above decide",
-		"a blank page whose default context reports `about://` is protected only when its opener is protected or it was protected before",
-		"Any other value that starts with `about:` in any case protects the page, such as `about:blank`, `about:newtab`, `ABOUT://` or `about:///`",
-		"and so does a protected origin or one slicc can't parse, such as a bare `about`",
+		"neither opener nor previous status alone proves a protected origin",
+		"An `about:` context report (case-insensitive), `://`, `null` or a missing report is not positive origin evidence",
+		"A protected origin or a rejected, non-exempt origin, including bare `about`, is protected",
 		"The node also reads the main frame's default context on its own guard session",
 		"whether or not the page enables `Runtime` on its session and whether the context arrives before or after the page attached",
 	} {

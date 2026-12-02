@@ -134,6 +134,11 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 }
 
 func (g *guard) refusedSessionEventLocked(m *message, data []byte) browserVerdict {
+	if h := g.held[m.SessionID]; h != nil {
+		if t := g.targets[h.target]; t != nil && !t.gone && !t.protected && g.heldRootProtectedLocked(t, m) {
+			return browserVerdict{send: g.markExecutingFrameLocked(t)}
+		}
+	}
 	if owner := g.sessionOwnerLocked(m.SessionID); owner != nil && !owner.gone && owner.protected {
 		if send := g.noteRefusedChildOriginLocked(owner, m); len(send) > 0 {
 			return browserVerdict{send: send}
@@ -143,6 +148,22 @@ func (g *guard) refusedSessionEventLocked(m *message, data []byte) browserVerdic
 		return g.attachedUnderHeldLocked(m, data)
 	}
 	return browserVerdict{}
+}
+
+func (g *guard) heldRootProtectedLocked(t *target, m *message) bool {
+	switch m.Method {
+	case "Runtime.executionContextCreated":
+		var p struct {
+			Context execContext `json:"context"`
+		}
+		return json.Unmarshal(m.Params, &p) == nil && defaultContextProtected(g.o, p.Context, t)
+	case "Page.frameNavigated", "Page.documentOpened":
+		var p struct {
+			Frame confirmFrame `json:"frame"`
+		}
+		return json.Unmarshal(m.Params, &p) == nil && p.Frame.ID == t.id && (p.Frame.ParentID == "" || t.typ == "iframe") && g.mainFrameLoaded(p.Frame.URL, p.Frame.SecurityOrigin)
+	}
+	return false
 }
 
 func (g *guard) noteRefusedChildOriginLocked(owner *target, m *message) [][]byte {
@@ -386,7 +407,7 @@ func (g *guard) treeResponseLocked(treeCall bool, m *message) browserVerdict {
 		return browserVerdict{}
 	}
 	if g.treeMainProtectedLocked(t, m.Result) {
-		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.markLocked(t)}
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.markExecutingFrameLocked(t)}
 	}
 	g.noteFrameTreeResultLocked(t.id, m.Result)
 	v := browserVerdict{page: g.takeContextSettlePageLocked(), send: g.takeContextSettleSendLocked()}
@@ -863,6 +884,11 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 		send = append(send, g.noteIframeAttachParentLocked(info)...)
 	}
 	send = append(send, g.observeLocked(info)...)
+	resumed, workerSend := g.resumeDedicatedLocked(g.targets[info.TargetID], m, p.SessionID, p.WaitingForDebugger)
+	send = append(send, workerSend...)
+	if resumed != nil {
+		data, p.WaitingForDebugger = resumed, false
+	}
 	send = append(send, g.probeInheritedFrameLocked(g.targets[info.TargetID])...)
 	if s := g.sessions[p.SessionID]; attachAnnounceDropCut() && (g.docFailed[p.SessionID] || g.attachCut[p.SessionID] || (s != nil && s.refused)) {
 		g.attachParent = ""
