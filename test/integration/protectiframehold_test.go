@@ -156,7 +156,7 @@ func (s targetAccessSnapshot) requireOrdinary(t *testing.T, ids ...string) {
 	}
 }
 
-func assertProtectedIframeShapes(t *testing.T, env *protectEnv, fake *fakeCDPBrowser) {
+func assertProtectedIframeShapes(t *testing.T, env *protectEnv, fake *fakeCDPBrowser, blindSevenFrame bool) {
 	t.Helper()
 	var result struct {
 		Events []struct {
@@ -180,13 +180,20 @@ func assertProtectedIframeShapes(t *testing.T, env *protectEnv, fake *fakeCDPBro
 			Attach cdpOutcome `json:"attach"`
 		} `json:"plain"`
 	}
-	env.evalJSONWithin(t, "linkTest.protect.protectedIframeShapes('chrome-2')", &result, 20*time.Second)
-	hidden := []string{"F-own-seven", "F-own-vault"}
+	sealed := []string{"F-vault-srcdoc", "F-vault-mid"}
+	ordinary := []string{"F-seven-ordinary", "F-seven-mid", "F-seven-nest", "F-vault-ordinary", "F-vault-nest"}
+	if blindSevenFrame {
+		ordinary = append(ordinary, "F-seven-srcdoc")
+	} else {
+		sealed = append(sealed, "F-seven-srcdoc")
+	}
+	env.evalJSONWithin(t, "linkTest.protect.protectedIframeShapes("+jsArgs("chrome-2", sealed)+")", &result, 20*time.Second)
+	hidden := slices.Concat([]string{"F-own-seven", "F-own-vault"}, sealed)
 	listed := map[string]bool{}
 	for _, item := range result.List {
 		listed[item.TargetID] = true
 	}
-	for _, id := range []string{"F-seven-ordinary", "F-seven-srcdoc", "F-seven-mid", "F-seven-nest", "F-vault-ordinary", "F-vault-srcdoc", "F-vault-mid", "F-vault-nest"} {
+	for _, id := range ordinary {
 		requireOrdinaryTarget(t, id, listed[id], result.Infos[id], result.Attach[id])
 	}
 	if !listed["F-plain"] {
@@ -201,7 +208,11 @@ func assertProtectedIframeShapes(t *testing.T, env *protectEnv, fake *fakeCDPBro
 			t.Errorf("getTargetInfo on %s: %+v", id, info)
 		}
 		attach := result.Attach[id]
-		if attach.OK || attach.Error.Message != refusedText {
+		want := refusedText
+		if slices.Contains(sealed, id) {
+			want = "slicc: refused: this document is sealed because its origin or failed destination could not be verified; content and capture are unavailable"
+		}
+		if attach.OK || attach.Error.Code != -32000 || attach.Error.Message != want {
 			t.Errorf("attach to %s: %+v", id, attach)
 		}
 		eval := result.Evals[id]
@@ -240,14 +251,14 @@ func TestCDPClassifiesEmbeddedIframesByOwnOrigin(t *testing.T) {
 	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return protectedIframeShapesScript(seven, "https://vault.sliccy.ai", allowed, false)
 	})
-	assertProtectedIframeShapes(t, env, fake)
+	assertProtectedIframeShapes(t, env, fake, false)
 }
 
 func TestCDPClassifiesEmbeddedIframesByOwnOriginBlindParent(t *testing.T) {
 	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return protectedIframeShapesScript(seven, "https://vault.sliccy.ai", allowed, true)
 	})
-	assertProtectedIframeShapes(t, env, fake)
+	assertProtectedIframeShapes(t, env, fake, true)
 }
 
 func lateIframeParentScript(seven, vault, allowed string) fakeScript {

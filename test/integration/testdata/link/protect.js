@@ -1468,7 +1468,7 @@ export function protectTest(getLink, describe) {
       const explicit = await outcome(c.send('Target.attachToTarget', { targetId: 'HR-E', flatten: true }));
       return { parent, auto: event.params.sessionId, explicit };
     }),
-    protectedIframeShapes: (browser) =>
+    protectedIframeShapes: (browser, sealed) =>
       run(browser, async (c) => {
         const hidden = ['F-own-seven', 'F-own-vault'];
         const frames = [
@@ -1501,7 +1501,7 @@ export function protectTest(getLink, describe) {
         for (const id of frames) {
           infos[id] = await outcome(c.send('Target.getTargetInfo', { targetId: id }));
           attach[id] = await outcome(c.send('Target.attachToTarget', { targetId: id, flatten: true }));
-          if (hidden.includes(id)) evals[id] = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true }, `S-${id}`));
+          if (hidden.includes(id) || sealed.includes(id)) evals[id] = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true }, `S-${id}`));
         }
         return {
           events: snapshot(c.events.slice(mark)),
