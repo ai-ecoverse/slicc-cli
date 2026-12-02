@@ -66,6 +66,27 @@ func TestPublicationErrorHint(t *testing.T) {
 	}
 }
 
+func TestPublicationRevokedAndSealed(t *testing.T) {
+	c := ucNew(t)
+	c.page(ucOrdinary)
+	c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"type": "BackForwardCacheRestore", "frame": ucFrame(ucPage, "", ucSeven, ucSevenOrig, "")}))
+	if !slices.Contains(c.detached, ucClient) {
+		t.Fatal("protected restore did not detach original client")
+	}
+	f := ucFrame(ucPage, "", ucErrorDoc, "://", "")
+	f["unreachableUrl"] = ucSeven + "missing"
+	c.frames[ucPage] = f
+	c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": f}))
+	c.target(ucPage, "page", ucErrorDoc, nil)
+	c.refused(ucClient, "Runtime.evaluate", refusedTarget)
+	c.attach("FRESH", ucPage, "")
+	if c.attachedSeen("FRESH") == "" {
+		t.Fatal("fresh attach on sealed page was not delivered")
+	}
+	c.refused("FRESH", "Runtime.evaluate", refusedErrorPage)
+	c.forwarded("FRESH", "Page.reload", nil)
+}
+
 func TestPublicationSetupRecovery(t *testing.T) {
 	c := ucNew(t)
 	c.page(ucOrdinary)

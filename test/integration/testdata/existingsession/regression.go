@@ -922,7 +922,7 @@ func TestExistingSessionWindowTaintChromeErrorProtectedFailedURLDoesNotTaint(t *
 	if esSessionCut(g) {
 		t.Fatalf("chrome-error protected unreachable must not cut via identity taint")
 	}
-	if !slices.Contains(o.payloads, string(refusal(esReadID, esSession, refusedTarget))) {
+	if !slices.Contains(o.payloads, string(refusal(esReadID, esSession, refusedOutlived))) {
 		t.Fatalf("held evaluation crossed a sealed commit: %v", o.payloads)
 	}
 }
@@ -1072,7 +1072,7 @@ func TestExistingSessionChromeErrorReplyBeforeEventDuringHoldDelivers(t *testing
 	if esSessionCut(g) {
 		t.Fatal("reply-before-event must not cut")
 	}
-	if !slices.Contains(o.payloads, string(refusal(esReadID, esSession, refusedTarget))) {
+	if !slices.Contains(o.payloads, string(refusal(esReadID, esSession, refusedOutlived))) {
 		t.Fatalf("held reply published across seal: %v", o.payloads)
 	}
 	if !strings.Contains(strings.Join(o.payloads, ""), fmt.Sprintf(`"id":%d`, esReadID)) {

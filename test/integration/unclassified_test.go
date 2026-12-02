@@ -423,7 +423,7 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 		})
 	})
 	t.Run("Publication", func(t *testing.T) {
-		runGuardMatrix(t, cache, "^TestPublication", 12, []unclassifiedMutation{
+		runGuardMatrix(t, cache, "^TestPublication", 13, []unclassifiedMutation{
 			{name: "PassFailedLeaseTree", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "(failed || g.framesProtectedLocked(t.id))", "(failed && false || g.framesProtectedLocked(t.id))"}}, named: []string{"FailedRead/lease-root-protected", "FailedRead/lease-root-ordinary"}},
 			{name: "LoseRedactedHintTitle", edits: []unclassifiedEdit{{"internal/caps/cdp/errorproof.go", "info.URL == nt.errorURL && g.o.Loaded(info.URL)", "false && info.URL == nt.errorURL && g.o.Loaded(info.URL)"}}, named: []string{"ErrorHint/Target.getTargetInfo", "ErrorHint/Target.getTargets"}},
 			{name: "LoseParentCompletionOrder", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "if !rootCompletionEvent(m) {", "if m != nil || !rootCompletionEvent(m) {"}}, named: []string{"ChildCompletion/ordinary", "ChildCompletion/protected", "ChildCompletion/removed", "ChildCompletion/retired", "ChildCompletion/deadline"}},
