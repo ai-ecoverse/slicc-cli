@@ -11,6 +11,64 @@ type workerWitness struct {
 	unique       string
 }
 
+func (g *guard) recordOwnTargetInfoLocked(t *target, info targetInfo) {
+	verdict := g.targetVerdictLocked(t)
+	if workerTypes[t.typ] && (verdict.loaded() || contextOriginProtected(g.o, info.SecurityOrigin) || contextOriginProtected(g.o, info.ContextOrigin)) {
+		t.workerOwnProtected = true
+	}
+	if t.typ == "worker" && t.url == "" && t.attachingOrigin == "" {
+		t.attachingOrigin = g.dedicatedAttachingOriginLocked(t)
+	}
+	if t.typ == "iframe" && (info.SecurityOrigin != "" || info.ContextOrigin != "") {
+		for _, origin := range []string{info.SecurityOrigin, info.ContextOrigin} {
+			if contextOriginProtected(g.o, origin) {
+				g.rememberFrameOriginLocked(t.id, t.id, t.url, origin)
+			}
+		}
+	}
+}
+
+func (g *guard) resumeDedicatedLocked(t *target, m *message, sid string, waiting bool) ([]byte, [][]byte) {
+	if t == nil || t.typ != "worker" || t.url != "" || t.attachingOrigin == "" {
+		return nil, nil
+	}
+	if contextOriginProtected(g.o, t.attachingOrigin) {
+		return nil, g.markLocked(t)
+	}
+	if !waiting || t.protected || g.sessionRefusedLocked(m.SessionID) {
+		return nil, nil
+	}
+	params := decodeParams(m.Params)
+	params["waitingForDebugger"] = false
+	m.Params = encode(params)
+	return encode(m), [][]byte{g.resumeLocked(sid, t.id)}
+}
+
+func (g *guard) dedicatedAttachingOriginLocked(t *target) string {
+	owner := g.sessionOwnerLocked(g.attachParent)
+	if owner == nil || owner.gone || owner.ctx != t.ctx || owner.typ != "page" && owner.typ != "iframe" && owner.typ != "webview" {
+		return ""
+	}
+	nt := g.navTargets[owner.id]
+	if nt == nil || !nt.done || nt.failed || nt.unsure || nt.navigationURL != "" || len(nt.loading) != 0 || nt.loaderID == "" || chromeErrorDocument(nt.documentURL) || nt.errorURL != "" {
+		return ""
+	}
+	for _, origin := range []string{nt.securityOrigin, nt.defaultOrigin} {
+		if contextOriginProtected(g.o, origin) {
+			return origin
+		}
+	}
+	if owner.protected || g.sessionRefusedLocked(g.attachParent) {
+		return ""
+	}
+	for _, origin := range []string{nt.securityOrigin, nt.defaultOrigin} {
+		if g.ordinaryOwnOrigin(origin) {
+			return origin
+		}
+	}
+	return ""
+}
+
 func (g *guard) currentWorkerWitnessLocked(t *target) bool {
 	w := t.workerWitness
 	if w == nil || w.guard != g.navTargets[t.id] || w.guard.failed || w.guard.session != w.guardSession || g.navSessions[w.guardSession] != w.guard {

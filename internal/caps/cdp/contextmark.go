@@ -17,10 +17,7 @@ func defaultContextOf(c execContext, t *target) bool {
 }
 
 func contextOriginProtected(o *protect.Origins, origin string) bool {
-	if protect.OpaqueContextOrigin(origin) {
-		return false
-	}
-	return o.Loaded(origin) || protect.AboutLookalike(origin)
+	return o.TargetWith("", "", false, protect.NoOpener, protect.Evidence{ContextOrigin: origin})
 }
 
 func defaultContextProtected(o *protect.Origins, c execContext, t *target) bool {
@@ -28,7 +25,7 @@ func defaultContextProtected(o *protect.Origins, c execContext, t *target) bool 
 }
 
 func ordinaryContextOrigin(o *protect.Origins, origin string) bool {
-	return origin != "" && !protect.OpaqueContextOrigin(origin) && origin != "null" && !contextOriginProtected(o, origin)
+	return origin != "" && !protect.OpaqueContextOrigin(origin) && !protect.AboutLookalike(origin) && origin != "null" && !contextOriginProtected(o, origin)
 }
 
 func (g *guard) markContextLocked(t *target) [][]byte {

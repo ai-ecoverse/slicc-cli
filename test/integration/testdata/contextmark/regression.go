@@ -209,7 +209,7 @@ func TestDefaultContextMarkHolds(t *testing.T) {
 			markContext(g, "NAVP", "P", "about:blank", "u1", true)
 			markContext(g, "NAVP", "P", markOrdinary, "u2", true)
 			markInfo(g, "P", "https://example.test/other", "t1")
-		}, true},
+		}, false},
 		{"commit-then-opaque-context", func(g *guard) {
 			markCommit(g, "NAVP", "P", "", "L1P", "https://example.test/other")
 			markContext(g, "NAVP", "P", "://", "u1", true)
@@ -316,7 +316,7 @@ func TestDefaultContextMarkInheritedBlank(t *testing.T) {
 		opener string
 		kept   bool
 	}{
-		{"protected-opener", "O", true},
+		{"protected-opener", "O", false},
 		{"unknown-opener", "GONE", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -327,7 +327,7 @@ func TestDefaultContextMarkInheritedBlank(t *testing.T) {
 			}
 			markPage(t, g, "P", "about:blank", c.opener)
 			if markProtected(g, "P") != c.kept {
-				t.Fatalf("setup: a blank popup is protected by a protected opener only, not by one slicc doesn't know: protected=%v", markProtected(g, "P"))
+				t.Fatalf("setup: a blank popup has no own protected origin: protected=%v", markProtected(g, "P"))
 			}
 			markContext(g, "SP", "P", markSeven, "mark-P", true)
 			markInfo(g, "P", "about:blank", "t1")
@@ -590,7 +590,7 @@ func TestDefaultContextMarkLookalike(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			g := markGuard(t)
 			markPage(t, g, "P", markURL, "")
-			markByContext(t, g, "P", "about:blank")
+			markByContext(t, g, "P", markSeven)
 			c.steps(g)
 			markExpect(t, g, "P", c.want)
 		})

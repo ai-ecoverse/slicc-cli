@@ -59,27 +59,28 @@ func TestDefaultContextOrigin(t *testing.T) {
 		protected bool
 		forward   bool
 	}{
-		{"lookalike/upper", "about:blank", "ABOUT://", "P", true, true, false},
-		{"lookalike/host", "about:blank", "about://x", "P", true, true, false},
-		{"lookalike/blank", "about:blank", "about:blank", "P", true, true, false},
-		{"lookalike/blank-mixed", "about:blank", "About:Blank", "P", true, true, false},
-		{"lookalike/srcdoc", "about:blank", "about:srcdoc", "P", true, true, false},
-		{"lookalike/bare", "about:blank", "about:", "P", true, true, false},
-		{"lookalike/ordinary-document", "https://example.test/", "about:blank", "P", true, true, false},
-		{"lookalike/newtab", "about:blank", "about:newtab", "P", true, true, false},
-		{"lookalike/new-tab-page", "about:blank", "about:new-tab-page", "P", true, true, false},
-		{"lookalike/newtab-mixed", "https://example.test/", "About:NewTab", "P", true, true, false},
+		{"lookalike/upper", "about:blank", "ABOUT://", "P", true, false, false},
+		{"lookalike/host", "about:blank", "about://x", "P", true, false, false},
+		{"lookalike/blank", "about:blank", "about:blank", "P", true, false, true},
+		{"lookalike/blank-mixed", "about:blank", "About:Blank", "P", true, false, true},
+		{"lookalike/srcdoc", "about:blank", "about:srcdoc", "P", true, false, true},
+		{"lookalike/bare", "about:blank", "about:", "P", true, false, false},
+		{"lookalike/ordinary-document", "https://example.test/", "about:blank", "P", true, false, true},
+		{"lookalike/newtab", "about:blank", "about:newtab", "P", true, false, true},
+		{"lookalike/new-tab-page", "about:blank", "about:new-tab-page", "P", true, false, true},
+		{"lookalike/newtab-mixed", "https://example.test/", "About:NewTab", "P", true, false, true},
 		{"kitesurf/opaque", "about:blank", "about://", "P", true, false, false},
 		{"kitesurf/bare-about", "about:blank", "about", "P", true, true, false},
 		{"protected-origin", "about:blank", "https://vault.sliccy.ai", "P", true, true, false},
+		{"protected-ordinary-document", "https://example.test/", "https://vault.sliccy.ai", "P", true, true, false},
 		{"opaque", "about:blank", "://", "P", true, false, true},
 		{"ordinary", "about:blank", "https://example.test", "P", true, false, true},
 		{"ordinary-document", "https://example.test/", "https://example.test", "P", true, false, true},
 		{"null", "about:blank", "null", "P", true, false, true},
 		{"missing", "about:blank", "", "P", true, false, true},
-		{"non-default", "about:blank", "about:blank", "P", false, false, true},
+		{"non-default", "about:blank", "https://vault.sliccy.ai", "P", false, false, false},
 		{"non-default-upper", "about:blank", "ABOUT://", "P", false, false, false},
-		{"empty-frame", "about:blank", "about:blank", "", true, false, true},
+		{"empty-frame", "about:blank", "https://vault.sliccy.ai", "", true, false, false},
 		{"child-frame", "about:blank", "about:blank", "C", true, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -102,14 +103,14 @@ func TestDefaultContextOrigin(t *testing.T) {
 
 func TestDefaultContextOriginSticky(t *testing.T) {
 	g := contextOriginGuard(t, "about:blank")
-	if v := contextOriginEvent(g, "about:blank", "P", true); !contextOriginDetached(v) {
-		t.Fatal("a lookalike default context origin did not detach the session")
+	if v := contextOriginEvent(g, "https://vault.sliccy.ai", "P", true); !contextOriginDetached(v) {
+		t.Fatal("a protected default context did not detach the session")
 	}
 	v := contextOriginEvent(g, "https://example.test", "P", true)
 	g.mu.Lock()
 	protected := g.targets["P"].protected
 	g.mu.Unlock()
 	if !protected || v.forward != nil {
-		t.Fatalf("an ordinary default context after a lookalike one: protected=%v forwarded=%v", protected, v.forward != nil)
+		t.Fatalf("an ordinary default context after a protected one: protected=%v forwarded=%v", protected, v.forward != nil)
 	}
 }

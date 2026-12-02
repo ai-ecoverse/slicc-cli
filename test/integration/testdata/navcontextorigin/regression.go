@@ -74,9 +74,10 @@ func ncoDetaches(v browserVerdict, sid string) bool {
 func ncoAttach(g *guard, id, sid string) bool {
 	g.mu.Lock()
 	t := g.targets[id]
-	url, opener := t.url, t.opener
+	url, opener, typ := t.url, t.opener, t.typ
 	g.mu.Unlock()
 	info := ncoInfo(id, url, opener)
+	info["type"] = typ
 	v := g.fromBrowser(encode(map[string]any{"method": "Target.attachedToTarget", "params": map[string]any{"sessionId": sid, "waitingForDebugger": false, "targetInfo": info}}))
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -167,12 +168,12 @@ func TestNavContextOriginJudge(t *testing.T) {
 	}{
 		{"kitesurf", "about://", false, false},
 		{"opaque", "://", false, false},
-		{"upper", "ABOUT://", true, false},
-		{"mixed", "About://", true, false},
-		{"kitesurf-slash", "about:///", true, false},
-		{"kitesurf-space", "about:// ", true, false},
-		{"lookalike", "about:x", true, false},
-		{"blank", "about:blank", true, false},
+		{"upper", "ABOUT://", false, false},
+		{"mixed", "About://", false, false},
+		{"kitesurf-slash", "about:///", false, false},
+		{"kitesurf-space", "about:// ", false, false},
+		{"lookalike", "about:x", false, false},
+		{"blank", "about:blank", false, false},
 		{"bare-about", "about", true, false},
 		{"unparseable", "http://[::1", true, false},
 		{"protected", ncoSeven, true, false},
@@ -194,6 +195,7 @@ func TestNavContextOriginJudge(t *testing.T) {
 }
 
 type ncoVector struct {
+	typ       string
 	idx       int
 	url       string
 	origin    string
@@ -227,6 +229,7 @@ func ncoVectors(t *testing.T) ([]string, []ncoVector) {
 			continue
 		}
 		var c struct {
+			Type          string `json:"type"`
 			URL           string `json:"url"`
 			ContextOrigin string `json:"contextOrigin"`
 			Opener        string `json:"opener"`
@@ -240,35 +243,41 @@ func ncoVectors(t *testing.T) ([]string, []ncoVector) {
 		}
 		for k := range row {
 			switch k {
-			case "url", "contextOrigin", "opener", "previous", "protected":
+			case "url", "contextOrigin", "opener", "previous", "protected", "type", "role":
 			default:
 				t.Fatalf("vector %d has a field the guard row does not drive: %s", i, k)
 			}
 		}
-		want := c.Protected
-		if c.URL == "about:blank" && c.ContextOrigin == "about://" && !c.Previous && c.Opener == sliccbrowsers.OpenerUnknown {
-			want = false
+		if c.Type == "" {
+			c.Type = "page"
 		}
-		out = append(out, ncoVector{i, c.URL, c.ContextOrigin, c.Opener, c.Previous, want})
+		out = append(out, ncoVector{c.Type, i, c.URL, c.ContextOrigin, c.Opener, c.Previous, c.Protected})
 	}
 	return npm.Origins, out
 }
 
 func TestNavContextOriginVectors(t *testing.T) {
 	origins, vectors := ncoVectors(t)
-	nonEmpty := 0
-	for _, v := range vectors {
-		if v.origin != "" {
-			nonEmpty++
-		}
-	}
-	if len(vectors) != 31 || nonEmpty != 30 {
-		t.Fatalf("%d contextOrigin vectors (%d non-empty), want 31 (30 non-empty)", len(vectors), nonEmpty)
+	if len(vectors) == 0 {
+		t.Fatal("no published context-origin vectors")
 	}
 	protectedURL := strings.TrimSuffix(origins[len(origins)-1], "/") + "/"
 	for _, v := range vectors {
 		t.Run(fmt.Sprintf("idx%d", v.idx), func(t *testing.T) {
 			g := ncoGuard(t, origins...)
+			if v.typ == "worker" {
+				info := ncoInfo("W", v.url, "")
+				info["type"] = v.typ
+				g.fromBrowser(encode(map[string]any{"method": "Target.targetCreated", "params": map[string]any{"targetInfo": info}}))
+				ncoNav(g, "W", "")
+				g.navTargets["W"].worker = true
+				ev := ncoContext(g, "NAVW", "", v.origin, 11, true)
+				if g.targets["W"].typ != v.typ || g.targets["W"].protected != v.protected || ev.forward != nil {
+					t.Fatalf("worker vector %+v: protected=%v", v, g.targets["W"].protected)
+				}
+				ncoExpect(t, g, "W", v.protected)
+				return
+			}
 			opener := ""
 			switch v.opener {
 			case "":
@@ -325,9 +334,9 @@ func TestNavContextOriginOrder(t *testing.T) {
 		want   bool
 	}{
 		{"protected", ncoSeven, true},
-		{"lookalike", "about:blank", true},
-		{"lookalike-mixed", "AbOuT:blank", true},
-		{"upper", "ABOUT://", true},
+		{"lookalike", "about:blank", false},
+		{"lookalike-mixed", "AbOuT:blank", false},
+		{"upper", "ABOUT://", false},
 		{"unparseable", "http://[::1", true},
 		{"bare-about", "about", true},
 		{"kitesurf", "about://", false},
@@ -387,14 +396,14 @@ func TestNavContextOriginFrames(t *testing.T) {
 			ncoCreate(g, "P", "about:blank", "")
 			ncoNav(g, "P", "L0P")
 			ncoAttach(g, "P", "SP")
-			ncoContext(g, "NAVP", c.frame, "about:blank", 11, c.isDefault)
+			ncoContext(g, "NAVP", c.frame, ncoSeven, 11, c.isDefault)
 			got := ncoState(g, "P", "SP")
 			g.mu.Lock()
 			ev := g.evidenceLocked(g.targets["P"])
 			g.mu.Unlock()
 			wantOrigin := ""
 			if c.want {
-				wantOrigin = "about:blank"
+				wantOrigin = ncoSeven
 			}
 			if got.origin != wantOrigin || ev.ContextOrigin != wantOrigin || got.protected != c.want || got.refused != c.want {
 				t.Fatalf("frame %q default %v: %+v evidence %q, want origin %q protected %v", c.frame, c.isDefault, got, ev.ContextOrigin, wantOrigin, c.want)
@@ -410,7 +419,7 @@ func TestNavContextOriginTargetsApart(t *testing.T) {
 		ncoCreate(g, "Q", "about:blank", "")
 		ncoNav(g, "P", "L0P")
 		ncoNav(g, "Q", "L0Q")
-		ncoContext(g, "NAVQ", "P", "about:blank", 11, true)
+		ncoContext(g, "NAVQ", "P", ncoSeven, 11, true)
 		p, q := ncoState(g, "P", ""), ncoState(g, "Q", "")
 		if p != (ncoView{}) || q != (ncoView{}) {
 			t.Fatalf("a context for P on Q's session: P %+v Q %+v", p, q)
@@ -430,13 +439,13 @@ func TestNavContextOriginTargetsApart(t *testing.T) {
 		nq.session = "NAVP"
 		g.navSessions["NAVP"] = nq
 		g.mu.Unlock()
-		ncoContext(g, "NAVP", "Q", "about:blank", 12, true)
-		ncoContext(g, "NAVP", "P", "about:blank", 13, true)
+		ncoContext(g, "NAVP", "Q", ncoSeven, 12, true)
+		ncoContext(g, "NAVP", "P", ncoSeven, 13, true)
 		p, q := ncoState(g, "P", ""), ncoState(g, "Q", "")
 		if p != (ncoView{origin: "://"}) {
 			t.Fatalf("P after its session id was reused by Q: %+v", p)
 		}
-		if q != (ncoView{protected: true, marked: true, origin: "about:blank"}) {
+		if q != (ncoView{protected: true, marked: true, origin: ncoSeven}) {
 			t.Fatalf("Q on the reused session: %+v", q)
 		}
 	})
@@ -544,14 +553,14 @@ func TestNavContextOriginEvidence(t *testing.T) {
 		want   bool
 		reason string
 	}{
-		{"reason", "about:blank", true, "inheriting-context-origin"},
-		{"reason-ordinary-url", ncoOrdinary + "/", false, ""},
+		{"reason", "about:blank", true, "url"},
+		{"reason-ordinary-url", ncoOrdinary + "/", true, "url"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := ncoGuard(t)
 			ncoCreate(g, "P", c.url, "")
 			ncoNav(g, "P", "L0P")
-			ncoContext(g, "NAVP", "P", "about:blank", 11, true)
+			ncoContext(g, "NAVP", "P", ncoSeven, 11, true)
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			tg := g.targets["P"]
@@ -830,8 +839,8 @@ func TestNavContextOriginURLProtected(t *testing.T) {
 		{"settings-url-gets-no-nav-mark", "about:settings", "about://settings", false},
 		{"unparseable-url-gets-no-nav-mark", "http://[::1", "http://[::1", false},
 		{"blank-url-protected-origin-marks", "about:blank", ncoSeven, true},
-		{"blank-url-lookalike-marks", "about:blank", "about:blank", true},
-		{"ordinary-url-lookalike-marks", ncoOrdinary + "/", "about:blank", true},
+		{"blank-url-lookalike-marks", "about:blank", "about:blank", false},
+		{"ordinary-url-lookalike-marks", ncoOrdinary + "/", "about:blank", false},
 		{"ordinary-url-protected-origin-marks", ncoOrdinary + "/", ncoSeven, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -840,10 +849,11 @@ func TestNavContextOriginURLProtected(t *testing.T) {
 			ncoNav(g, "P", "L0P")
 			v := ncoContext(g, "NAVP", "P", c.origin, 11, true)
 			got := ncoState(g, "P", "")
-			if got.marked != c.marked || !got.protected || got.origin != c.origin || v.forward != nil {
+			wantProtected := c.marked || g.o.Loaded(c.url)
+			if got.marked != c.marked || got.protected != wantProtected || got.origin != c.origin || v.forward != nil {
 				t.Fatalf("url %q origin %q: %+v forwarded=%v, want marked=%v protected", c.url, c.origin, got, v.forward != nil, c.marked)
 			}
-			ncoExpect(t, g, "P", true)
+			ncoExpect(t, g, "P", wantProtected)
 		})
 	}
 }

@@ -19,7 +19,7 @@ const (
 	unclassifiedFixture = "test/integration/testdata/unclassified/regression.go"
 	unclassifiedTest    = "internal/caps/cdp/unclassified_test.go"
 	unclassifiedRun     = "^TestUnclassified"
-	unclassifiedRows    = 100
+	unclassifiedRows    = 103
 )
 
 type unclassifiedEdit struct {
@@ -35,12 +35,14 @@ type unclassifiedMutation struct {
 func unclassifiedMutations() []unclassifiedMutation {
 	const (
 		cdp      = "internal/caps/cdp/"
-		protectG = "internal/protect/protect.go"
+		protectG = "internal/protect/contextorigin.go"
 	)
 	edit := func(file, anchor, replacement string) []unclassifiedEdit {
 		return []unclassifiedEdit{{cdp + file, anchor, replacement}}
 	}
 	return []unclassifiedMutation{
+		{name: "IgnoreDedicatedAttachingOrigin", edits: edit("workerorigin.go", "t.attachingOrigin = g.dedicatedAttachingOriginLocked(t)", "t.attachingOrigin = \"\""), named: []string{"Protected/paused-dedicated-worker/ordinary", "Protected/paused-dedicated-worker/seven", "Protected/paused-dedicated-worker/rejected"}},
+		{name: "IgnoreHeldRootOrigin", edits: edit("guard_browser.go", "!t.protected && g.heldRootProtectedLocked(t, m)", "!t.protected && false"), named: []string{"Protected/protected-opener-hold-expiry"}},
 		{name: "PublishProtectedFrameEvent", edits: edit("frameevents.go", "if state != frameVisible {", "if state == frameUnsettled {"), named: []string{"Protected/own-frame-page-events"}},
 		{name: "ParentSessionRefusesParkedCalls", edits: edit("hold.go", "h.typ == \"iframe\" && g.ordinaryIframeForLookupLocked(h.target)", "false"), named: []string{"Ordinary/parked-browser-calls/seven", "Ordinary/parked-browser-calls/vault"}},
 		{name: "IgnoreRefusedCreatorReport", edits: edit("guard_browser.go", "if send := g.noteRefusedChildOriginLocked(owner, m); len(send) > 0 {", "if send := [][]byte(nil); len(send)>0 {"), named: []string{"Protected/refused-creator-reports-origin/Page.frameNavigated", "Protected/refused-creator-reports-origin/Runtime.executionContextCreated"}},
@@ -115,10 +117,9 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Ordinary/blank-page-unreadable-target-info"},
 		},
 		{
-			name:       "UnknownOpenerProtects",
-			edits:      []unclassifiedEdit{{protectG, "\t\treturn previous || opener == OpenerProtected\n", "\t\treturn previous || opener == OpenerProtected || opener == OpenerUnknown\n"}},
-			named:      []string{"Ordinary/blank-target-unknown-opener"},
-			incidental: []string{"Ordinary/inherited-unknown-opener"},
+			name:  "UnknownOpenerProtects",
+			edits: []unclassifiedEdit{{protectG, "return o.target(raw, typ, previous, opener, ev)", "if Inheriting(raw) && opener == OpenerUnknown {return true}; return o.target(raw, typ, previous, opener, ev)"}},
+			named: []string{"Ordinary/blank-target-unknown-opener"},
 		},
 		{
 			name:  "ErrorFrameWithoutUnreachable",
@@ -194,7 +195,7 @@ func unclassifiedMutations() []unclassifiedMutation {
 		},
 		{
 			name: "OverrideOwnOriginWithParent", edits: edit("guard.go", "t.typ != \"iframe\" && g.verifiedOwnOrdinaryLocked(t)", "t.typ == \"iframe\" && g.verifiedOwnOrdinaryLocked(t)"),
-			named: []string{"Ordinary/verified-worker-own-origin", "Ordinary/verified-blank-own-origin"},
+			named: []string{"Ordinary/verified-worker-own-origin"},
 		},
 		{
 			name:  "IframeParentProtects",
@@ -264,8 +265,8 @@ func unclassifiedMutations() []unclassifiedMutation {
 			named: []string{"Protected/protected-failed-load"},
 		},
 		{
-			name:  "DropProtectedOpener",
-			edits: []unclassifiedEdit{{protectG, "\t\treturn previous || opener == OpenerProtected\n", "\t\treturn previous\n"}},
+			name:  "ProtectByOpenerAlone",
+			edits: []unclassifiedEdit{{protectG, "return o.target(raw, typ, previous, opener, ev)", "if Inheriting(raw) && opener == OpenerProtected {return true}; return o.target(raw, typ, previous, opener, ev)"}},
 			named: []string{"Protected/protected-opener-hold-expiry", "Protected/protected-opener-inherited"},
 		},
 		{

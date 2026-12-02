@@ -26,17 +26,17 @@ func TestProtectContextOriginMutants(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range []struct{ name, mutation, row string }{
-		{"ruleoff", `ev.ContextOrigin = ""`, "lookalike/blank"},
-		{"casesensitive", `if !strings.HasPrefix(ev.ContextOrigin, "about:") { ev.ContextOrigin = "" }`, "lookalike/upper"},
-		{"foldexempt", `if strings.EqualFold(ev.ContextOrigin, "about://") { ev.ContextOrigin = "about://" }`, "lookalike/mixed"},
-		{"kitesurf", `if ev.ContextOrigin == "about://" { ev.ContextOrigin = "about:" }`, "kitesurf/none"},
-		{"opaque", `if ev.ContextOrigin == "://" { ev.ContextOrigin = "about:" }`, "opaque/none"},
-		{"ordinary", `if ev.ContextOrigin != "" && !OpaqueContextOrigin(ev.ContextOrigin) { ev.ContextOrigin = "about:" }`, "ordinary/none"},
-		{"missing", `if ev.ContextOrigin == "" { ev.ContextOrigin = "about:" }`, "missing/none"},
-		{"anydocument", `if AboutLookalike(ev.ContextOrigin) { raw = "about:blank" }`, "non-inheriting/ordinary-url"},
-		{"trim", `ev.ContextOrigin = strings.TrimSpace(ev.ContextOrigin)`, "not-lookalike/leading-space"},
-		{"nocolon", `if strings.HasPrefix(strings.ToLower(ev.ContextOrigin), "about") && ev.ContextOrigin != "about://" { ev.ContextOrigin = "about:" }`, "not-lookalike/no-colon"},
-		{"errorpageorder", `if Inheriting(raw) && AboutLookalike(ev.ContextOrigin) { ev.DocumentURL = "" }`, "error-page/previous-wins"},
+		{"ruleoff", `ev.ContextOrigin = ""`, "ordinary/seven-origin"},
+		{"casesensitive", `if strings.HasPrefix(ev.ContextOrigin,"ABOUT:") { return true }`, "lookalike/upper"},
+		{"foldexempt", `if strings.EqualFold(ev.ContextOrigin,"about://") && ev.ContextOrigin!="about://" {return true}`, "lookalike/mixed"},
+		{"kitesurf", `if ev.ContextOrigin == "about://" {return true}`, "kitesurf/none"},
+		{"opaque", `if ev.ContextOrigin == "://" {return true}`, "opaque/none"},
+		{"ordinary", `if strings.HasPrefix(ev.ContextOrigin,"https://") {return true}`, "ordinary/none"},
+		{"missing", `if ev.ContextOrigin == "" {return true}`, "missing/none"},
+		{"anydocument", `if AboutLookalike(ev.ContextOrigin) {return true}`, "non-inheriting/ordinary-url"},
+		{"trim", `ev.ContextOrigin = strings.TrimSpace(ev.ContextOrigin)`, "not-lookalike/leading-tab"},
+		{"nocolon", `if strings.HasPrefix(ev.ContextOrigin,"about") && !strings.Contains(ev.ContextOrigin,":") {return false}`, "not-lookalike/bare-word"},
+		{"errorpageorder", `if ev.DocumentURL != "" {return true}`, "error-page/previous-wins"},
 		{"foldopaque", `return origin == "://" || strings.EqualFold(origin, "about://")`, "upper"},
 	} {
 		t.Run(m.name, func(t *testing.T) {
