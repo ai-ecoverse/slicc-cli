@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -21,14 +20,6 @@ func TestProtectedVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var typed struct {
-		Targets []struct {
-			Type string `json:"type"`
-		} `json:"targets"`
-	}
-	if err := json.Unmarshal(sliccbrowsers.ProtectedJSON(), &typed); err != nil || len(typed.Targets) != len(v.Targets) {
-		t.Fatalf("protected.json targets: %v", err)
-	}
 	o, err := protect.New(v.Origins)
 	if err != nil {
 		t.Fatal(err)
@@ -37,20 +28,21 @@ func TestProtectedVectors(t *testing.T) {
 		if got := o.Loaded(c.URL); got != c.Protected {
 			t.Errorf("Loaded(%q) = %v, want %v", c.URL, got, c.Protected)
 		}
+		if c.ReadOnly != nil && o.URL(c.URL) != *c.ReadOnly {
+			t.Errorf("read-only URL(%q): want %v", c.URL, *c.ReadOnly)
+		}
+		if c.Unparseable && !protect.Unparseable(c.URL) {
+			t.Errorf("expected rejected URL: %q", c.URL)
+		}
 	}
-	for i, c := range v.Targets {
+	for _, c := range v.Targets {
 		op, ok := openers[c.Opener]
 		if !ok {
 			t.Fatalf("target vector %+v: unknown opener", c)
 		}
-		typ := typed.Targets[i].Type
 		ev := protect.Evidence{DocumentURL: c.DocumentURL, UnreachableURL: c.UnreachableURL, Navigating: c.Navigating, ContextOrigin: c.ContextOrigin}
-		want := c.Protected
-		if c.URL == "about:blank" && op == protect.OpenerUnknown && !c.Previous && (c.ContextOrigin == "" || c.ContextOrigin == "about://") && c.DocumentURL == "" && c.UnreachableURL == "" && !c.Navigating && typ == "" {
-			want = false
-		}
-		if got := o.TargetWith(c.URL, typ, c.Previous, op, ev); got != want {
-			t.Errorf("Target(%+v, type %q) = %v, want %v", c, typ, got, want)
+		if got := o.TargetWith(c.URL, c.Type, c.Previous, op, ev); got != c.Protected {
+			t.Errorf("Target(%+v) = %v, want %v", c, got, c.Protected)
 		}
 	}
 	for _, c := range v.CookieDomains {
