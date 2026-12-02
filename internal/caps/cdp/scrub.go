@@ -50,6 +50,15 @@ func (g *guard) scrub(data []byte) []byte {
 	if !ok {
 		return data
 	}
+	if method, _ := m["method"].(string); protect.SealedContentEvent(method) {
+		session, _ := m["sessionId"].(string)
+		g.mu.Lock()
+		withhold := g.errorPageSessionLocked(session) || iframeOriginRestricted(g.sessionTargetLocked(session))
+		g.mu.Unlock()
+		if withhold {
+			return nil
+		}
+	}
 	childDocs, refuse := g.scrubChildDocuments(m)
 	if refuse {
 		if refused := childDocRefuseMessage(m, nil, ""); refused != nil {

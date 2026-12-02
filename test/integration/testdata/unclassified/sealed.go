@@ -123,7 +123,16 @@ func TestUnclassifiedSealed(t *testing.T) {
 					t.Fatalf("%s: %s %s", m, v.forward, v.reply)
 				}
 			}
-			for _, m := range []string{"Page.reload", "Page.resetNavigationHistory", "Page.close", "Page.navigate"} {
+			if r.sealed {
+				reason := refusedErrorPage
+				if r.name == "rejected" {
+					reason = refusedSealed
+				}
+				c.refused("FRESH", "Page.resetNavigationHistory", reason)
+			} else {
+				c.forwarded("FRESH", "Page.resetNavigationHistory", nil)
+			}
+			for _, m := range []string{"Page.reload", "Page.close", "Page.navigate"} {
 				params := map[string]any{}
 				if m == "Page.navigate" {
 					params["url"] = ucOrdinary

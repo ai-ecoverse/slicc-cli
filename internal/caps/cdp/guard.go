@@ -62,6 +62,7 @@ const (
 	kindScript
 	kindTrustTokens
 	kindAffectedURLs
+	kindHistory
 )
 
 type relayCall struct {
@@ -878,7 +879,7 @@ func (g *guard) iframeConcealedLocked(id string) bool {
 	if t := g.targets[id]; t != nil && g.extensionFrameTargetLocked(t) {
 		return false
 	}
-	return g.iframeHeldLocked(id) || g.probingFrameOriginLocked(id) || g.inheritedOriginNeededLocked(g.targets[id])
+	return g.iframeHeldLocked(id) || iframeOriginRestricted(g.targets[id]) || g.inheritedOriginNeededLocked(g.targets[id])
 }
 
 func (g *guard) workerFromProtectedCreatorLocked(t *target) bool {
@@ -1272,6 +1273,10 @@ func (g *guard) protectLocked(t *target) [][]byte {
 		reason = "sticky"
 	}
 	g.logf("cdp: a target moved onto a protected origin; detaching its sessions target=%s reason=%s", t.id, reason)
+	return g.detachTargetSessionsLocked(t, reason)
+}
+
+func (g *guard) detachTargetSessionsLocked(t *target, reason string) [][]byte {
 	var out [][]byte
 	for _, s := range g.sessions {
 		if s.target != t.id || s.refused {
@@ -1279,7 +1284,7 @@ func (g *guard) protectLocked(t *target) [][]byte {
 		}
 		s.refused = true
 		g.addRefusedLocked(s.id)
-		g.logf("cdp: detaching a session on a protected origin target=%s session=%s parent=%s waiting=%t reason=%s", t.id, s.id, s.parent, s.waiting, reason)
+		g.logf("cdp: detaching a guarded session target=%s session=%s parent=%s waiting=%t reason=%s", t.id, s.id, s.parent, s.waiting, reason)
 		if s.waiting {
 			out = append(out, g.resumeLocked(s.id, t.id))
 		}

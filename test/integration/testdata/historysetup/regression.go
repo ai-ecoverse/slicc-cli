@@ -690,7 +690,7 @@ func TestHistorySetupConditions(t *testing.T) {
 				t.Fatalf("want a protected error page")
 			}
 			return c
-		}, map[string]string{"*": hsTextErrorPage, "autoattach": hsTextHistory}},
+		}, map[string]string{"*": hsTextErrorPage}},
 		{"ordinary-error-page", func(t *testing.T) *hsChrome {
 			c := hsLockedTab(t)
 			c.failLoad(hsOrdMiss)
@@ -1655,7 +1655,7 @@ func TestHistorySetupNavEventLatchPaths(t *testing.T) {
 		c.feed(hsEvent(hsNav, "Page.frameNavigated", map[string]any{"frame": c.frame(), "type": "Navigation"}))
 		c.requireLatched()
 		c.requireRefused(hsSetup[0], hsTextErrorPage)
-		c.requireRefused(hsSetup[1], hsTextHistory)
+		c.requireRefused(hsSetup[1], hsTextErrorPage)
 	})
 	t.Run("non-fetch/stopped-loading-keeps-latch", func(t *testing.T) {
 		c := hsLockedTab(t)
