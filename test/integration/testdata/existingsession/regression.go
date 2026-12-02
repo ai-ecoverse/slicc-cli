@@ -1299,7 +1299,7 @@ func TestExistingSessionChromeErrorThenLaterProtectedCommitCuts(t *testing.T) {
 		cmd := esCommand{label: "Runtime.evaluate", method: "Runtime.evaluate", params: map[string]any{"expression": "1"}}
 		infoID := esHoldCoveredGetInfoID(t, g, &o, int64(esReadID), cmd, esContentReply(cmd, int64(esReadID), esOrdinary, true))
 		esDrain(g, &o, g.fromBrowser(esFrameNavigatedUnreachable("chrome-error://chromewebdata/", "L-ERR", failed)), failed)
-		esDrain(g, &o, g.fromBrowser(esRelay("Target.targetInfoChanged", esOrdinaryB)), esOrdinaryB)
+		esFireTargetInfoChangedPlaceOnly(g, &o, esOrdinaryB)
 		if g.docIdentityLiveChromeErrorNavLocked(esTarget) {
 			t.Fatal("superseded error-page evidence remained live")
 		}

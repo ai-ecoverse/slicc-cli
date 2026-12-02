@@ -1,0 +1,135 @@
+package cdp
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestPublicationFailedRead(t *testing.T) {
+	for _, row := range []struct {
+		name, failed  string
+		lease, refuse bool
+	}{{"lease-root-protected", ucSeven, true, true}, {"lease-root-ordinary", ucOrdinary, true, true}, {"lease-ordinary-success", "", true, false}, {"remote-root-protected", ucSeven, false, false}} {
+		t.Run(row.name, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			c.g.leaseFrameReads = row.lease
+			f := ucFrame(ucPage, "", ucOrdinary, ucOrigin, "")
+			if row.failed != "" {
+				f = ucFrame(ucPage, "", ucErrorDoc, "://", "")
+				f["unreachableUrl"] = row.failed + "?secret"
+			}
+			out := c.treeReply(ucClient, ucNode(f))
+			if strings.Contains(out, "refused") != row.refuse || c.g.sessionRefusedLocked(ucClient) {
+				t.Fatalf("wrong frame reply/detach: %s", out)
+			}
+			if row.failed == ucSeven && strings.Contains(out, "secret") {
+				t.Fatal("failed path was published")
+			}
+		})
+	}
+}
+
+func TestPublicationErrorHint(t *testing.T) {
+	for _, method := range []string{"Target.getTargetInfo", "Target.getTargets"} {
+		t.Run(method, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			failed := ucSeven + "callback?secret"
+			f := ucFrame(ucPage, "", ucErrorDoc, "://", "")
+			f["unreachableUrl"] = failed
+			c.frames[ucPage] = f
+			c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": f}))
+			c.holdFrame[ucPage] = true
+			info := map[string]any{"targetId": ucPage, "type": "page", "url": failed, "title": "hidden title"}
+			params := map[string]any{}
+			res := map[string]any{"targetInfos": []any{info}}
+			if method == "Target.getTargetInfo" {
+				params["targetId"] = ucPage
+				res = map[string]any{"targetInfo": info}
+			}
+			id, s := c.send("", method, params)
+			if !strings.HasPrefix(s, "forward") {
+				t.Fatal(s)
+			}
+			out := c.feed(ucReply(id, "", res))
+			if len(out) != 1 || !strings.Contains(out[0], `"title":"`+ucSevenOrig+`"`) || !strings.Contains(out[0], `"url":"`+ucSevenOrig+`"`) || strings.Contains(out[0], "secret") {
+				t.Fatalf("expected both origin fields: %v", out)
+			}
+			if c.heldFrame[ucPage] == nil || !ucOpen(c.g.commandWait(c.command(ucClient, "Page.reload", nil))) {
+				t.Fatal("metadata admitted recovery before fresh root read")
+			}
+			c.releaseFrame(ucPage, f)
+		})
+	}
+}
+
+func TestPublicationSetupRecovery(t *testing.T) {
+	c := ucNew(t)
+	c.page(ucOrdinary)
+	nt := c.g.navTargets[ucPage]
+	nt.historyLocked = true
+	c.feed(ucEvent(ucNav(ucPage), "Fetch.requestPaused", map[string]any{"requestId": "R1", "networkId": "N1", "frameId": ucPage, "resourceType": "Document", "request": map[string]any{"url": ucSeven}}))
+	if !nt.setupProtectedSeen {
+		t.Fatal("blocked start did not latch setup")
+	}
+	f := ucFrame(ucPage, "", ucOrdinary, ucOrigin, "")
+	c.holdFrame[ucPage] = true
+	c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": f}))
+	if c.heldFrame[ucPage] == nil || !nt.setupProtectedSeen {
+		t.Fatal("ordinary commit did not wait for a fresh setup confirmation")
+	}
+	c.releaseFrame(ucPage, f)
+	c.forwarded(ucClient, "Network.setBypassServiceWorker", map[string]any{"bypass": true})
+	if !nt.historyLocked {
+		t.Fatal("setup changed unscoped content lock")
+	}
+}
+
+func TestPublicationChildCompletion(t *testing.T) {
+	for _, mode := range []string{"ordinary", "protected", "removed", "retired", "deadline"} {
+		t.Run(mode, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			c.client = nil
+			event := func(session, method string, p map[string]any) { c.feed(ucEvent(session, method, p)) }
+			event(ucClient, "Page.frameAttached", map[string]any{"frameId": "F", "parentFrameId": ucPage})
+			event(ucClient, "Page.frameStartedLoading", map[string]any{"frameId": "F"})
+			event(ucClient, "Page.domContentEventFired", map[string]any{"timestamp": 1})
+			event(ucClient, "Page.lifecycleEvent", map[string]any{"frameId": ucPage, "name": "DOMContentLoaded"})
+			if len(c.client) != 0 {
+				t.Fatalf("parent completed before unresolved child: %v", c.client)
+			}
+			want := []string{"Page.domContentEventFired", "Page.lifecycleEvent"}
+			switch mode {
+			case "ordinary":
+				event(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": ucFrame("F", ucPage, ucOrdinary, ucOrigin, "")})
+				event(ucClient, "Page.frameNavigated", map[string]any{"frame": ucFrame("F", ucPage, ucOrdinary, ucOrigin, "")})
+				want = append([]string{"Page.frameAttached", "Page.frameStartedLoading", "Page.frameNavigated"}, want...)
+			case "protected":
+				event(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": ucFrame("F", ucPage, ucSeven, ucSevenOrig, "")})
+			case "removed":
+				event(ucClient, "Page.frameDetached", map[string]any{"frameId": "F", "reason": "remove"})
+			case "retired":
+				c.g.forgetSessionLocked(ucClient)
+				want = nil
+			case "deadline":
+				c.g.flushAsync = func(send, page [][]byte) { c.take(browserVerdict{send: send, page: page}) }
+				c.g.expireRootCompletion(ucClient, c.g.frameCompletions[ucClient])
+			}
+			var got []string
+			for _, s := range c.client {
+				var m message
+				if json.Unmarshal([]byte(s), &m) != nil {
+					t.Fatal(s)
+				}
+				got = append(got, m.Method)
+			}
+			if !slices.Equal(got, want) || len(c.g.frameCompletions) != 0 {
+				t.Fatalf("frame publication got %v want %v", got, want)
+			}
+		})
+	}
+}

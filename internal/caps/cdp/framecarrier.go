@@ -294,14 +294,14 @@ func (g *guard) mainFrameLoaded(url, origin string) bool {
 	return g.o.Loaded(origin) || !chromeErrorDocument(url) && g.o.Loaded(url)
 }
 
-func (g *guard) treeMainProtectedLocked(t *target, raw json.RawMessage) bool {
+func (g *guard) treeRootVerdictLocked(t *target, raw json.RawMessage) (protected, failed bool) {
 	var result struct {
 		FrameTree *frameTreeNode `json:"frameTree"`
 	}
 	if t == nil || json.Unmarshal(raw, &result) != nil || result.FrameTree == nil || result.FrameTree.Frame.ID != t.id {
-		return false
+		return false, false
 	}
 	f := result.FrameTree.Frame
 	g.rememberFrameOriginLocked(t.id, t.id, f.URL, f.SecurityOrigin)
-	return g.mainFrameLoaded(f.URL, f.SecurityOrigin)
+	return g.mainFrameLoaded(f.URL, f.SecurityOrigin), f.UnreachableURL != "" || chromeErrorDocument(f.URL)
 }

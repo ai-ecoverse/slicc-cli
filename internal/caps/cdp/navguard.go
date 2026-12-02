@@ -297,6 +297,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 	if m.Method == "Page.frameStartedNavigating" || m.Method == "Page.frameNavigated" || m.Method == "Page.frameStoppedLoading" {
 		nt.revision++
 	}
+	g.confirmSetupCommitLocked(nt, m, before)
 	if nt.confirm != nil && !nt.confirm.done {
 		send = append(send, g.confirmTargetLocked(nt)...)
 	}
