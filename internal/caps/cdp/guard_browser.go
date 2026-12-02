@@ -381,7 +381,9 @@ func (g *guard) applyResultKindLocked(kind callKind, attached, session string, r
 		}
 		return send, hide
 	case kindCookies:
-		res["cookies"] = g.filterCookies(res["cookies"])
+		if cookies, present := res["cookies"]; present {
+			res["cookies"] = g.filterCookies(cookies)
+		}
 	case kindTrustTokens:
 		res["tokens"] = g.filterTrustTokens(res["tokens"])
 	case kindAffectedURLs:

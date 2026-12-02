@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"net/netip"
 	"strings"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
@@ -60,11 +61,15 @@ func cookieLineDomains(line string) ([]string, bool) {
 		if !strings.EqualFold(strings.TrimSpace(name), "domain") {
 			continue
 		}
-		d := strings.Trim(strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(v), `"`))), ".")
-		if d == "" {
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+			v = strings.TrimSpace(v[1 : len(v)-1])
+		}
+		if v == "" {
 			continue
 		}
-		if !cookieHost(d) {
+		d, ok := cookieHost(v)
+		if !ok {
 			return nil, false
 		}
 		out = append(out, d)
@@ -72,14 +77,31 @@ func cookieLineDomains(line string) ([]string, bool) {
 	return out, true
 }
 
-func cookieHost(d string) bool {
-	for i := range len(d) {
-		c := d[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && !strings.ContainsRune("-._:[]", rune(c)) {
-			return false
+func cookieHost(d string) (string, bool) {
+	h := strings.TrimSuffix(strings.TrimPrefix(d, "."), ".")
+	if strings.Contains(h, ":") {
+		ip, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(h, "["), "]"))
+		if err != nil || !ip.Is6() || ip.Zone() != "" || strings.HasPrefix(h, "[") != strings.HasSuffix(h, "]") {
+			return "", false
+		}
+		return protect.Hostname("[" + ip.String() + "]")
+	}
+	if len(h) > 253 {
+		return "", false
+	}
+	for label := range strings.SplitSeq(h, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for i := range len(label) {
+			c := label[i]
+			if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' {
+				continue
+			}
+			return "", false
 		}
 	}
-	return true
+	return protect.Hostname(h)
 }
 
 func cookieLineAmbiguous(line string) bool {

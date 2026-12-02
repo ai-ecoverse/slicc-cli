@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
+	"golang.org/x/net/http/httpguts"
 )
 
 const refusedPlant = "this origin holds sign-in credentials"
@@ -15,16 +16,6 @@ func plantHeaderTextOK(s string) bool {
 	for i := range len(s) {
 		c := s[i]
 		if c < 0x20 && c != '\t' || c == 0x7f {
-			return false
-		}
-	}
-	return true
-}
-
-func plantHeaderNameOK(s string) bool {
-	for i := range len(s) {
-		c := s[i]
-		if c <= ' ' || c == 0x7f {
 			return false
 		}
 	}
@@ -130,18 +121,13 @@ func plantBinaryCookies(raw any) (lines []string, ok bool) {
 			if plantHTTPStatusLine(part) {
 				continue
 			}
-			if !strings.Contains(part, ":") {
-				return nil, false
-			}
-		} else if !strings.Contains(part, ":") {
-			return nil, false
+
 		}
 		name, val, found := strings.Cut(part, ":")
-		if !found {
+		if !found || !httpguts.ValidHeaderFieldName(name) {
 			return nil, false
 		}
-		n := strings.TrimSpace(name)
-		if strings.EqualFold(n, "set-cookie") || strings.EqualFold(n, "set-cookie2") {
+		if strings.EqualFold(name, "set-cookie") || strings.EqualFold(name, "set-cookie2") {
 			lines = append(lines, strings.TrimSpace(val))
 		}
 	}
@@ -171,7 +157,7 @@ func plantResponseCookies(c *command) (lines []string, ok bool) {
 		}
 		name, nameOK := header["name"].(string)
 		val, valOK := header["value"].(string)
-		if !nameOK || !valOK || !plantHeaderNameOK(name) || !plantHeaderTextOK(val) {
+		if !nameOK || !valOK || !httpguts.ValidHeaderFieldName(name) || !plantHeaderTextOK(val) {
 			return nil, false
 		}
 		if strings.EqualFold(name, "Set-Cookie") || strings.EqualFold(name, "Set-Cookie2") {
@@ -213,7 +199,7 @@ func (g *guard) plantCookieRuleLocked(c *command, id string) string {
 		switch {
 		case len(domains) == 0 && host == "":
 			return refusedPlant
-		case len(domains) == 0 && g.o.CookieDomain(host), slices.ContainsFunc(domains, g.o.CookieDomain):
+		case len(domains) == 0 && g.o.HostOnlyCookie(host), slices.ContainsFunc(domains, g.o.CookieDomain):
 			return refusedCookies
 		}
 	}

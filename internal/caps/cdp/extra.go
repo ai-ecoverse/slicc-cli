@@ -14,6 +14,13 @@ const (
 	requestExtraInfo = "Network.requestWillBeSentExtraInfo"
 )
 
+type urlEvidence uint8
+
+const (
+	observedURL urlEvidence = iota + 1
+	observedWebSocket
+)
+
 type reqLevel uint8
 
 const (
@@ -57,13 +64,13 @@ func (g *guard) extraReadyLocked(k requestKey) bool {
 }
 
 func (g *guard) noteURLLocked(k requestKey) {
-	if k.request == "" || g.urlSeen[k] {
+	if k.request == "" || g.urlSeen[k] != 0 {
 		return
 	}
 	if g.urlSeen == nil {
-		g.urlSeen = map[requestKey]bool{}
+		g.urlSeen = map[requestKey]urlEvidence{}
 	}
-	g.urlSeen[k] = true
+	g.urlSeen[k] = observedURL
 	g.urlSeenOrder = append(g.urlSeenOrder, k)
 	for len(g.urlSeenOrder) > maxSettled {
 		delete(g.urlSeen, g.urlSeenOrder[0])
@@ -76,9 +83,9 @@ func blindExtra(m *message, p map[string]any) bool {
 	var changed bool
 	if m.Method == requestExtraInfo {
 		lists = []string{"associatedCookies"}
-		changed = stripHeaders(p["headers"], requestCredentials...)
+		changed = stripHeaders(p, "headers", requestCredentials...)
 	} else {
-		changed = stripHeaders(p["headers"], responseCookies...)
+		changed = stripHeaders(p, "headers", responseCookies...)
 		changed = stripHeaderLines(p, "headersText", responseCookies...) || changed
 	}
 	for _, k := range lists {
@@ -93,7 +100,7 @@ func blindExtra(m *message, p map[string]any) bool {
 func (g *guard) filterExtraLocked(m *message, data []byte, marked bool) browserVerdict {
 	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
 		k := requestKey{m.SessionID, requestIDOf(m)}
-		if !g.requestMarkedLocked(k.session, k.request) && (marked || !g.urlSeen[k]) {
+		if g.urlSeen[k] == 0 || marked && !g.requestMarkedLocked(k.session, k.request) {
 			return true, blindExtra(m, p), nil
 		}
 		if m.Method == requestExtraInfo {
