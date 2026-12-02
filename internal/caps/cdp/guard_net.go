@@ -482,10 +482,11 @@ func (g *guard) responseEvent(m *message, data []byte) browserVerdict {
 }
 
 func (g *guard) responseExtra(p map[string]any, marked bool) bool {
+	guardedPartition := g.partitionGuarded(p)
 	s1, a1 := g.filterAssociated(p, "blockedCookies")
 	s2, a2 := g.filterAssociated(p, "exemptedCookies")
 	changed := s1 || a1 || s2 || a2
-	if !marked && !g.responseGuarded(p) && !g.partitionGuarded(p) {
+	if !marked && !g.responseGuarded(p) && !guardedPartition {
 		return changed
 	}
 	changed = stripHeaders(p, "headers", "set-cookie", "set-cookie2") || changed
@@ -500,8 +501,25 @@ func (g *guard) responseExtra(p map[string]any, marked bool) bool {
 }
 
 func (g *guard) partitionGuarded(p map[string]any) bool {
+	if partitionUnclassified(p, "cookiePartitionKeyOpaque", "cookiePartitionKey") {
+		return true
+	}
 	site, _ := partitionSite(p["cookiePartitionKey"])
-	return partitionUnclassified(p, "cookiePartitionKeyOpaque", "cookiePartitionKey") || g.siteProtected(site)
+	if !g.siteProtected(site) {
+		return false
+	}
+	key, _ := p["cookiePartitionKey"].(map[string]any)
+	if key["hasCrossSiteAncestor"] != false {
+		return true
+	}
+	for _, field := range []string{"blockedCookies", "exemptedCookies"} {
+		if raw, present := p[field]; present {
+			if list, ok := raw.([]any); !ok || len(list) != 0 {
+				return true
+			}
+		}
+	}
+	return responseCookiesMatch(p, cookieLinePartitioned)
 }
 
 func (g *guard) earlyHintsEvent(m *message, data []byte) browserVerdict {

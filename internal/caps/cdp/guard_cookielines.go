@@ -49,32 +49,53 @@ func (g *guard) issueNamesLocked(session, key string, v any, depth int) bool {
 	return false
 }
 
-func cookieLineDomains(line string) ([]string, bool) {
-	for i := range len(line) {
-		if c := line[i]; c < 0x20 && c != '\t' || c == 0x7f {
-			return nil, false
+func cookieAttributeText(s string) string {
+	return strings.Trim(s, " \t")
+}
+
+func cookieLinePartitioned(line string) bool {
+	for _, attr := range strings.Split(line, ";")[1:] {
+		name, _, _ := strings.Cut(attr, "=")
+		if strings.EqualFold(cookieAttributeText(name), "partitioned") {
+			return true
 		}
 	}
-	var out []string
+	return false
+}
+
+type lineDomains struct {
+	explicit []string
+	hostOnly bool
+}
+
+func cookieLineDomains(line string) (lineDomains, bool) {
+	var domains lineDomains
+	for i := range len(line) {
+		if c := line[i]; c < 0x20 && c != '\t' || c == 0x7f {
+			return lineDomains{}, false
+		}
+	}
 	for _, attr := range strings.Split(line, ";")[1:] {
 		name, v, _ := strings.Cut(attr, "=")
-		if !strings.EqualFold(strings.TrimSpace(name), "domain") {
+		if !strings.EqualFold(cookieAttributeText(name), "domain") {
 			continue
 		}
-		v = strings.TrimSpace(v)
+		v = cookieAttributeText(v)
 		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
-			v = strings.TrimSpace(v[1 : len(v)-1])
+			v = cookieAttributeText(v[1 : len(v)-1])
 		}
 		if v == "" {
+			domains.hostOnly = true
 			continue
 		}
 		d, ok := cookieHost(v)
 		if !ok {
-			return nil, false
+			return lineDomains{}, false
 		}
-		out = append(out, d)
+		domains.explicit = append(domains.explicit, d)
 	}
-	return out, true
+	domains.hostOnly = domains.hostOnly || len(domains.explicit) == 0
+	return domains, true
 }
 
 func cookieHost(d string) (string, bool) {
@@ -95,7 +116,7 @@ func cookieHost(d string) (string, bool) {
 		}
 		for i := range len(label) {
 			c := label[i]
-			if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' {
+			if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
 				continue
 			}
 			return "", false
@@ -193,7 +214,7 @@ func (g *guard) sevenCookieLine(line string) bool {
 	if !ok {
 		return false
 	}
-	for _, d := range domains {
+	for _, d := range domains.explicit {
 		if g.o.CookieDomain(d) {
 			return true
 		}

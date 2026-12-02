@@ -128,7 +128,7 @@ func plantBinaryCookies(raw any) (lines []string, ok bool) {
 			return nil, false
 		}
 		if strings.EqualFold(name, "set-cookie") || strings.EqualFold(name, "set-cookie2") {
-			lines = append(lines, strings.TrimSpace(val))
+			lines = append(lines, val)
 		}
 	}
 	return lines, true
@@ -197,9 +197,9 @@ func (g *guard) plantCookieRuleLocked(c *command, id string) string {
 	for _, line := range lines {
 		domains, _ := cookieLineDomains(line)
 		switch {
-		case len(domains) == 0 && host == "":
+		case domains.hostOnly && host == "":
 			return refusedPlant
-		case len(domains) == 0 && g.o.HostOnlyCookie(host), slices.ContainsFunc(domains, g.o.CookieDomain):
+		case domains.hostOnly && g.o.HostOnlyCookie(host), slices.ContainsFunc(domains.explicit, g.o.CookieDomain):
 			return refusedCookies
 		}
 	}
