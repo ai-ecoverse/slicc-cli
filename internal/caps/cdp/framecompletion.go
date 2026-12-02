@@ -70,6 +70,34 @@ func (g *guard) holdRootCompletionLocked(m *message, v *browserVerdict) bool {
 	return true
 }
 
+func (g *guard) flushRootBoundaryLocked(m *message, v *browserVerdict) {
+	if g.frameCompletions[m.SessionID] == nil {
+		return
+	}
+	t := g.sessionTargetLocked(m.SessionID)
+	if t == nil || t.gone || g.sessionRefusedLocked(m.SessionID) || !rootDocumentBoundary(m, t.id) {
+		return
+	}
+	page := g.finishRootCompletionLocked(m.SessionID, true)
+	if v.forward != nil {
+		page = append(page, v.forward)
+		v.forward = nil
+	}
+	v.page = append(page, v.page...)
+}
+
+func rootDocumentBoundary(m *message, root string) bool {
+	switch m.Method {
+	case "Page.frameStartedNavigating", "Page.lifecycleEvent":
+		var p struct{ FrameID, Name string }
+		return json.Unmarshal(m.Params, &p) == nil && p.FrameID == root && (m.Method == "Page.frameStartedNavigating" || p.Name == "init")
+	case "Page.frameNavigated":
+		var p struct{ Frame struct{ ID string } }
+		return json.Unmarshal(m.Params, &p) == nil && p.Frame.ID == root
+	}
+	return false
+}
+
 func (g *guard) flushFullCompletionLocked(s string, raw []byte, v *browserVerdict) {
 	page := g.finishRootCompletionLocked(s, true)
 	page = append(page, raw)
@@ -118,6 +146,8 @@ func (g *guard) liveOOPIFLocked(id string) bool {
 }
 
 func (g *guard) expireRootCompletion(s string, c *frameCompletion) {
+	g.deliveryMu.Lock()
+	defer g.deliveryMu.Unlock()
 	g.mu.Lock()
 	if g.frameCompletions[s] != c {
 		g.mu.Unlock()

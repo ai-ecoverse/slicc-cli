@@ -652,7 +652,7 @@ func (g *guard) deliverDocIdentityDataLocked(h *docIdentityHold) [][]byte {
 			reason = refusedOutlived
 		}
 		g.dropDeferredExtensionPaintLocked(callKey{h.session, h.id})
-		g.pendingPage = append(g.pendingPage, refusal(h.id, h.session, reason))
+		g.pendingPage = append(g.pendingPage, refusal(h.id, h.session, sealedRefusal(sealed, reason)))
 		var m message
 		if h.method == "Page.printToPDF" && json.Unmarshal(h.data, &m) == nil {
 			return g.dropProtectedPrintLocked(&m)

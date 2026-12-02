@@ -109,6 +109,11 @@ func (g *guard) localFrameProtectsPageLocked(owner string) bool {
 }
 
 func (g *guard) retireFrameOwnerLocked(t *target) {
+	for s := range g.frameCompletions {
+		if g.sessionTargetLocked(s) == t {
+			g.finishRootCompletionLocked(s, false)
+		}
+	}
 	g.forgetFrameEventOwnerLocked(t)
 	for id, w := range g.ownFrames {
 		if w.owner == t || t.typ == "page" && w.owner != nil && w.owner.framePage == t {
