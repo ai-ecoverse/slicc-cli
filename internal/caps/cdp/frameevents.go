@@ -51,6 +51,11 @@ func (g *guard) noteEventFrameLocked(owner *target, id, url, origin string) {
 }
 
 func (g *guard) forgetFrameEventOwnerLocked(owner *target) {
+	for s := range g.frameCompletions {
+		if g.sessionTargetLocked(s) == owner {
+			g.finishRootCompletionLocked(s, false)
+		}
+	}
 	for k := range g.frameAttaches {
 		if g.sessionTargetLocked(k.session) == owner {
 			g.discardFrameAttachLocked(k)
@@ -164,7 +169,11 @@ func (g *guard) publishFrameEventLocked(m *message, id string, before frameEvent
 			v.forward = nil
 		}
 	}
+	if id == "" && v.forward != nil && g.holdRootCompletionLocked(m, v.forward) {
+		v.forward = nil
+	}
 	g.releaseFrameAttachesLocked(id, frameRemoved(m), v)
+	g.settleRootCompletionsLocked(m, id, v)
 }
 
 func frameRemoved(m *message) bool {

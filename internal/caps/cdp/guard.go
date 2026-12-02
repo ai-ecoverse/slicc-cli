@@ -225,6 +225,7 @@ type guard struct {
 	eventFrames           map[string]*target
 	ordinaryRemovals      map[string]bool
 	frameAttaches         map[frameAttachKey]*heldFrameAttach
+	frameCompletions      map[string]*frameCompletion
 	frameParents          map[string]string
 	blockedChildren       map[string]string
 	explicit              map[string]int
@@ -1367,6 +1368,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 }
 
 func (g *guard) forgetSessionLocked(id string) {
+	g.finishRootCompletionLocked(id, false)
 	if t := g.sessionTargetLocked(id); t != nil && t.workerWitness != nil && t.workerWitness.session == id {
 		g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(t)...)
 	}
@@ -1492,6 +1494,9 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 func (g *guard) releaseAllocations() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for s := range g.frameCompletions {
+		g.finishRootCompletionLocked(s, false)
+	}
 	for k := range g.frameAttaches {
 		g.discardFrameAttachLocked(k)
 	}

@@ -419,12 +419,13 @@ func (g *guard) treeResponseLocked(treeCall bool, m *message) browserVerdict {
 	if t == nil {
 		return browserVerdict{}
 	}
-	if g.treeMainProtectedLocked(t, m.Result) {
+	protected, failed := g.treeRootVerdictLocked(t, m.Result)
+	if protected {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.markExecutingFrameLocked(t)}
 	}
 	g.noteFrameTreeResultLocked(t.id, m.Result)
 	v := browserVerdict{page: g.takeContextSettlePageLocked(), send: g.takeContextSettleSendLocked()}
-	if g.leaseFrameReads && g.framesProtectedLocked(t.id) {
+	if g.leaseFrameReads && (failed || g.framesProtectedLocked(t.id)) {
 		v.forward = refusal(*m.ID, m.SessionID, refusedTarget)
 	}
 	return v

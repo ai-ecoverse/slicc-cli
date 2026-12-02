@@ -77,6 +77,15 @@ func (g *guard) noteSetupProtectedFromTargetLocked(nt *navTarget, t *target, v u
 	}
 }
 
+func (g *guard) confirmSetupCommitLocked(nt *navTarget, m *message, before int) {
+	if nt.commits == before || m.SessionID != nt.session || !nt.historyLocked || !nt.setupProtectedSeen || nt.errorURL != "" {
+		return
+	}
+	if t := g.targets[nt.target]; t != nil && !t.protected && t.ordinaryDocument.target == nt && t.ordinaryDocument.commits == nt.commits {
+		g.beginConfirmLocked(nt)
+	}
+}
+
 func (g *guard) clearSetupProtectedLocked(nt *navTarget, issuedSeq int64) {
 	if nt == nil || !nt.setupProtectedSeen {
 		return

@@ -336,7 +336,7 @@ func unclassifiedTempFile(t *testing.T, dir, pattern string, data []byte) string
 
 func unclassifiedOverlay(t *testing.T, root, scratch string, sources map[string]string) string {
 	t.Helper()
-	replace := map[string]string{filepath.Join(root, unclassifiedTest): filepath.Join(root, unclassifiedFixture), filepath.Join(root, "internal/caps/cdp/sealed_wire_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/sealed.go"), filepath.Join(root, "internal/caps/cdp/freshness_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/freshness.go")}
+	replace := map[string]string{filepath.Join(root, unclassifiedTest): filepath.Join(root, unclassifiedFixture), filepath.Join(root, "internal/caps/cdp/sealed_wire_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/sealed.go"), filepath.Join(root, "internal/caps/cdp/freshness_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/freshness.go"), filepath.Join(root, "internal/caps/cdp/publication_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/publication.go")}
 	for path, source := range sources {
 		replace[path] = unclassifiedTempFile(t, scratch, "source-*.go", []byte(source))
 	}
@@ -365,7 +365,7 @@ func unclassifiedChild(t *testing.T, root, cache, overlay, run string) (string, 
 	return string(output), exit.ExitCode()
 }
 
-var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder)(\S+) \(`)
+var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder|Publication)(\S+) \(`)
 
 func unclassifiedRowsOf(output string) map[string]string {
 	results := map[string]string{}
@@ -420,6 +420,14 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 			{name: "IgnoreDelayedSeal", edits: []unclassifiedEdit{{"internal/caps/cdp/guard.go", "v.loaded() || wasSealed && t.url != prevURL", "v.loaded() || wasSealed && false"}}, named: []string{"Freshness/error-before-confirmed-failure", "Freshness/hint-before-confirmed-failure", "Freshness/event-during-error-confirm"}},
 			{name: "WaitForPausedBlank", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "pausedRead := waiting && inheritingPopup(t)", "pausedRead := false && waiting && inheritingPopup(t)"}}, named: []string{"Popup/blank-success", "Popup/blank-failure", "Popup/blank-timeout", "Popup/blank-navigation-during-read"}},
 			{name: "ReleaseBeforeDestination", edits: []unclassifiedEdit{{"internal/caps/cdp/hold.go", "t.popupRead != nil || inheritingPopup(t) && h.waiting && !h.hasReply && t.url == \"\"", "t.popupRead != nil"}}, named: []string{"Popup/empty-success", "Popup/empty-failure", "Popup/empty-timeout"}},
+		})
+	})
+	t.Run("Publication", func(t *testing.T) {
+		runGuardMatrix(t, cache, "^TestPublication", 12, []unclassifiedMutation{
+			{name: "PassFailedLeaseTree", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "(failed || g.framesProtectedLocked(t.id))", "(failed && false || g.framesProtectedLocked(t.id))"}}, named: []string{"FailedRead/lease-root-protected", "FailedRead/lease-root-ordinary"}},
+			{name: "LoseRedactedHintTitle", edits: []unclassifiedEdit{{"internal/caps/cdp/errorproof.go", "info.URL == nt.errorURL && g.o.Loaded(info.URL)", "false && info.URL == nt.errorURL && g.o.Loaded(info.URL)"}}, named: []string{"ErrorHint/Target.getTargetInfo", "ErrorHint/Target.getTargets"}},
+			{name: "LoseParentCompletionOrder", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "if !rootCompletionEvent(m) {", "if m != nil || !rootCompletionEvent(m) {"}}, named: []string{"ChildCompletion/ordinary", "ChildCompletion/protected", "ChildCompletion/removed", "ChildCompletion/retired", "ChildCompletion/deadline"}},
+			{name: "KeepStaleSetupLatch", edits: []unclassifiedEdit{{"internal/caps/cdp/navguard.go", "g.confirmSetupCommitLocked(nt, m, before)", ""}}, named: []string{"SetupRecovery"}},
 		})
 	})
 	runGuardMatrix(t, cache, unclassifiedRun, unclassifiedRows, unclassifiedMutations())
