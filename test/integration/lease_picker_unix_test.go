@@ -40,6 +40,16 @@ printf '%s\n' '4411 /fixture/chrome --remote-debugging-port=41321 --user-data-di
 	}
 	p = start()
 	p.wait(t, 0, "Enter or click to choose")
+	p.keys(t, "m")
+	p.wait(t, 0, "Local browser address")
+	p.keys(t, "https://not-a-browser.example\r")
+	p.wait(t, 0, "use a local HTTP address and port")
+	p.keys(t, fx.endpoint+"\r")
+	p.wait(t, 0, "Requester’s pairing reply (hidden)")
+	p.keys(t, "\x03")
+	p.exit(t, 1, 10*time.Second)
+	p = start()
+	p.wait(t, 0, "Enter or click to choose")
 	p.keys(t, "q")
 	p.exit(t, 1, 10*time.Second)
 }

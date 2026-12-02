@@ -263,10 +263,19 @@ func leaseJobJourney(t *testing.T, bin, client string) {
 	if foreign.Load() != 0 {
 		t.Fatal("an out-of-scope goto reached the site")
 	}
-	revoke := exec.Command(bin, "lease", "revoke", jti[1])
-	revoke.Env = env
-	if b, err := revoke.CombinedOutput(); err != nil {
-		t.Fatalf("revoke: %v %s", err, b)
+	if bin == binary {
+		p.wait(t, 0, "Revoke access now")
+		p.keys(t, "r")
+		p.exit(t, 0, 10*time.Second)
+		if !strings.Contains(p.text(), "Lease revoked. No further reads.") {
+			t.Fatal("missing revoke confirmation")
+		}
+	} else {
+		revoke := exec.Command(bin, "lease", "revoke", jti[1])
+		revoke.Env = env
+		if b, err := revoke.CombinedOutput(); err != nil {
+			t.Fatalf("revoke: %v %s", err, b)
+		}
 	}
 	refused("E_REVOKED", "--lease", "L1", "snapshot")
 	refused("E_REVOKED", "--lease", "L1", "goto", site.URL+"/invoice")

@@ -90,8 +90,8 @@ func suppliedReply(fd int) (pairSource, error) {
 	if err = f.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		return src, err
 	}
-	b, err := io.ReadAll(io.LimitReader(f, 8193))
-	if err != nil || len(b) == 0 || len(b) > 8192 {
+	b, err := bufio.NewReaderSize(f, 8193).ReadSlice('\n')
+	if (err != nil && !errors.Is(err, io.EOF)) || len(b) == 0 || len(b) > 8192 {
 		return src, errors.New("no complete pairing reply on pipe")
 	}
 	src.buffer = strings.TrimSpace(string(b))
@@ -232,11 +232,7 @@ func (f ownerFlags) wizardDecisionLoop(rules []lease.Rule, cp *coldPair, child *
 			if cp.approveUnknown {
 				return errors.New("approval result unknown; check slicc lease status before trying again")
 			}
-			err = wizardLive(match, cp.issued, profile, out)
-			if s, e := wizardSnapshot(match); e == nil && len(s.Active)+len(s.Pending) == 0 {
-				child.stop()
-			}
-			return err
+			return wizardLive(match, cp.issued, profile, out)
 		case "deny":
 			err = cp.afterDecision("DENY", cp.childCall(match, ctl.Request{Op: ctl.OpLeaseDeny, Request: match.p.Request}))
 			if err == nil {
@@ -432,7 +428,11 @@ func wizardLive(c selection, id, profile string, out io.Writer) error {
 	return nil
 }
 func idleLeaseRoute(r leaseRoute) bool {
-	return r.status.State == ctl.StateDialing && len(r.Pending) == 0 && len(r.Active) == 0
+	return disconnectedLeaseState(r.status.State) && len(r.Pending) == 0 && len(r.Active) == 0
+}
+
+func disconnectedLeaseState(state string) bool {
+	return state == ctl.StateDialing || state == ctl.StateReconnecting
 }
 
 func (f ownerFlags) replaceIdleRoute(r leaseRoute, rules []lease.Rule, out io.Writer) error {
@@ -447,7 +447,7 @@ func (f ownerFlags) replaceIdleRoute(r leaseRoute, rules []lease.Rule, out io.Wr
 	if err != nil {
 		return err
 	}
-	if st.State != ctl.StateDialing || !slices.Equal(st.Offers, []string{lease.Cap}) {
+	if !disconnectedLeaseState(st.State) || !slices.Equal(st.Offers, []string{lease.Cap}) {
 		return errors.New("previous pairing changed; not stopped")
 	}
 	s, err := wizardSnapshot(selection{path: r.path, pid: r.status.PID})

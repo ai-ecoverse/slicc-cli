@@ -412,7 +412,8 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 		fx.secretsHidden(t, p)
 		fx.procClean(t, row.PID)
 		fx.page.waitUp(t, "")
-		fx.page.eval("otherHolder.init()", nil)
+		var otherJKT string
+		fx.page.eval("otherHolder.init()", &otherJKT)
 		const otherOrigin = "https://other.example"
 		other := fx.pendingAt(t, "otherHolder", otherOrigin, 600)
 		fx.pending(t, "leaseTest", 300)
@@ -443,6 +444,7 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 			t.Fatal("approval did not keep the started broker")
 		}
 		fx.secretsHidden(t, p)
+		checkWarmWizard(t, fx, row.Path, leaseID, otherJKT, other, otherOrigin)
 	})
 	t.Run("EnterCancels", func(t *testing.T) {
 		fx := newColdFixture(t, true)
