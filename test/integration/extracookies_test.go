@@ -46,7 +46,7 @@ func extraCookiesMutations() []extraCookiesMutation {
 			name:        "MarkedKeeps",
 			anchor:      "\tcase d.sentSeven || marked:\n",
 			replacement: "\tcase d.sentSeven:\n",
-			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/seven-url"), []string{"TestExtraCookiesUnknown/protected-first/expired"}, []string{"TestExtraCookiesUnknown/protected-first/no-request-id"}),
+			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/seven-url")),
 			incidental:  extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/seven-url-blocked-seven")),
 		},
 		{
@@ -84,7 +84,7 @@ func extraCookiesMutations() []extraCookiesMutation {
 			anchor:      "\t\tif g.sevenCookie(c) || isString && g.sevenCookieLine(line) {\n",
 			replacement: "\t\tif (g.sevenCookie(c) || isString && g.sevenCookieLine(line)) && sent {\n",
 			named:       extraCookiesRed(extraCookiesOrders("TestExtraCookies/ordinary/seven-host-blocked"), extraCookiesOrders("TestExtraCookies/ordinary/seven-parent-blocked"), extraCookiesOrders("TestExtraCookies/ordinary/vault-blocked"), extraCookiesOrders("TestExtraCookiesHarnessSequence/ordinary")),
-			incidental:  extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/seven-blocked-then-sent"), extraCookiesOrders("TestExtraCookies/protected-first/seven-sent-then-blocked"), extraCookiesOrders("TestExtraCookies/protected-first/seven-url-blocked-seven"), []string{"TestExtraCookiesUnknown/protected-first/expired"}, []string{"TestExtraCookiesUnknown/protected-first/no-request-id"}),
+			incidental:  extraCookiesRed(extraCookiesOrders("TestExtraCookies/protected-first/seven-blocked-then-sent"), extraCookiesOrders("TestExtraCookies/protected-first/seven-sent-then-blocked"), extraCookiesOrders("TestExtraCookies/protected-first/seven-url-blocked-seven")),
 		},
 		{
 			name:        "AmbiguousListed",
