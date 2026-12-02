@@ -13,18 +13,19 @@ import (
 )
 
 type Config struct {
-	Entries  []browser.Entry
-	Profiles func(browser.Entry) []string
-	Profile  string
-	Last     browser.Last
-	Dir      func(browser.Entry, string) string
-	Start    func(Choice)
-	Stop     func()
-	Detach   func(restart bool)
-	Update   func()
-	Color    bool
-	Notice   string
-	Now      func() time.Time
+	PickLease func(browser.Entry)
+	Entries   []browser.Entry
+	Profiles  func(browser.Entry) []string
+	Profile   string
+	Last      browser.Last
+	Dir       func(browser.Entry, string) string
+	Start     func(Choice)
+	Stop      func()
+	Detach    func(restart bool)
+	Update    func()
+	Color     bool
+	Notice    string
+	Now       func() time.Time
 
 	Settings    Settings
 	JerkVersion string

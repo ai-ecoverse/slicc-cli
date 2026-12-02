@@ -207,6 +207,20 @@ func (m *Model) fold(g group) {
 
 func (m Model) pickKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.message, m.note = "", ""
+	if m.cfg.PickLease != nil {
+		switch k.String() {
+		case "m":
+			m.cfg.PickLease(browser.Entry{})
+			return m.quit()
+		case "enter":
+			if e, ok := m.current(); ok {
+				m.cfg.PickLease(e)
+				return m.quit()
+			}
+		case "space", "p":
+			return m, nil
+		}
+	}
 	switch k.String() {
 	case "up", "k":
 		if m.cursor > 0 {
@@ -395,6 +409,9 @@ func (m Model) window(body []line, avail int) []string {
 }
 
 func (m Model) header() string {
+	if m.cfg.PickLease != nil {
+		return m.st.title.Render("slicc lease review") + " · Choose the browser where you are signed in"
+	}
 	left := m.st.title.Render("slicc") + m.st.faint.Render(" · choose where seven runs")
 	var counts []string
 	add := func(n int, one, many string) {
@@ -425,9 +442,15 @@ func (m Model) sectionHeader(g group) string {
 	switch g {
 	case groupRunning:
 		label, desc = "Running", "attach over CDP"
+		if m.cfg.PickLease != nil {
+			desc = "select one session · no access granted yet"
+		}
 	case groupLaunch:
 		label, desc = "Launch", "in a SLICC profile of its own, for testing SLICC seven"
 	case groupSix:
+		if m.cfg.PickLease != nil {
+			return m.sectionLine("Running six profiles", "select one session")
+		}
 		return m.sectionLine("SLICC six profiles", "") + "  " + m.risk().Render("re-use existing SLICC profile (might lose data)")
 	case groupPair:
 		label, desc = "Pair", "seven in your everyday browser, linked over loopback without cdp"
@@ -591,7 +614,7 @@ func (m Model) chips(ei int) []span {
 	switch {
 	case e.ID == m.last:
 		out = append(out, span{m.st.good, "last launched"})
-	case ei == 0 && len(m.selected) == 0 && !flow.IsSix(e) && flow.CanHost(e) == nil:
+	case m.cfg.PickLease == nil && ei == 0 && len(m.selected) == 0 && !flow.IsSix(e) && flow.CanHost(e) == nil:
 		out = append(out, span{m.st.accent, "best match"})
 	}
 	switch groupOf(e) {
@@ -715,6 +738,12 @@ func andList(names []string) string {
 
 func (m Model) detail() (string, string) {
 	enter := m.st.cursor.Render("↵") + " "
+	if m.cfg.PickLease != nil {
+		if e, ok := m.current(); ok {
+			return enter + "Use " + displayName(e) + " at " + hostPort(e.Endpoint.CDP) + " for this review", tilde(e.Endpoint.UserDataDir)
+		}
+		return "Press Enter to expand this group", ""
+	}
 	if len(m.selected) > 0 {
 		sel := m.choice()
 		s := enter + m.opens(sel[0])
@@ -783,6 +812,9 @@ func joinNonEmpty(parts ...string) string {
 }
 
 func (m Model) keys() string {
+	if m.cfg.PickLease != nil {
+		return m.keyBar([2]string{"↑↓", "move"}, [2]string{"↵", "choose"}, [2]string{"m", "manual address"}, [2]string{"q", "cancel"})
+	}
 	pairs := [][2]string{{"↑↓", "move"}, {"↵", "go"}, {"space", "select"}, {"p", "profile"}}
 	if slices.Contains(m.order, groupElectron) {
 		pairs = append(pairs, [2]string{"e", "apps"})

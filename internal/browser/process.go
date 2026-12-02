@@ -307,6 +307,27 @@ func processCandidates(ctx context.Context, o Options, d discovery, six sixMatch
 	return cands
 }
 
+func RunningSessions(ctx context.Context, o Options) []Entry {
+	d := discoveryFor(o)
+	o = o.withDefaults()
+	seen := make(map[string]bool)
+	var sessions []Endpoint
+	for _, c := range processCandidates(ctx, o, d, newSixMatcher(o.platform(runtime.GOOS), d.profiles)) {
+		if seen[c.base] {
+			continue
+		}
+		seen[c.base] = true
+		name := c.app
+		if name == "" {
+			name = "Browser session"
+		}
+		name = strconv.QuoteToGraphic(name)
+		dir := strconv.QuoteToGraphic(c.dir)
+		sessions = append(sessions, Endpoint{Name: name[1 : len(name)-1], CDP: c.base, UserDataDir: dir[1 : len(dir)-1], Source: c.source, Six: c.six, headless: c.headless})
+	}
+	return Rank(sessions, nil)
+}
+
 func commandError(name string, err error) error {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {

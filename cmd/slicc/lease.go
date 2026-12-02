@@ -428,6 +428,7 @@ type leaseChild struct {
 }
 
 type coldPair struct {
+	endpoint       string
 	rd             *bufio.Reader
 	out            io.Writer
 	secret         func(func()) ([]byte, error)
@@ -446,7 +447,11 @@ func (f ownerFlags) coldReview(rules []lease.Rule, rd *bufio.Reader, out io.Writ
 	if !ctl.PeerPIDs {
 		return errors.New("a first pair needs the control socket peer check, which this platform lacks; nothing was dialed or issued")
 	}
-	cp := &coldPair{rd: rd, out: out}
+	endpoint, e := selectLeaseBrowser(out)
+	if e != nil {
+		return fmt.Errorf("%w; nothing was issued", e)
+	}
+	cp := &coldPair{rd: rd, out: out, endpoint: endpoint}
 	cp.secret = func(show func()) ([]byte, error) { return readHidden(os.Stdin, show, cp) }
 	done := cp.watchSignals()
 	defer done()
@@ -621,15 +626,31 @@ func (cp *coldPair) afterDecision(word string, e error) error {
 	return fmt.Errorf("%w; nothing was issued", e)
 }
 func (cp *coldPair) pair(f ownerFlags, rules []lease.Rule) (string, error) {
-	endpoint := line(cp.rd, cp.out, "No lease-only link. Enter the chosen browser's literal loopback HTTP origin: ")
+	endpoint := cp.endpoint
+	if endpoint == "" {
+		var e error
+		endpoint, e = cp.askBrowserOrigin()
+		if e != nil {
+			return "", e
+		}
+	}
 	if !guarded.LocalEndpoint(endpoint) {
 		return "", errors.New("no browser selected")
 	}
-	label := line(cp.rd, cp.out, "Local link label: ")
-	if !leaseLabel.MatchString(label) {
-		return "", errors.New("invalid local link label")
+	fmt.Fprintln(cp.out, "Selected browser:", endpoint)
+	label, e := cp.askLinkLabel(f.to)
+	if e != nil {
+		return "", e
 	}
-	hub, e := reviewHubOrigin(line(cp.rd, cp.out, "Tray hub origin the requester uses (https://www.sliccy.ai for Seven in production; not a page address): "))
+	fmt.Fprintln(cp.out, "Press Enter for the public hub: https://www.sliccy.ai")
+	raw, e := cp.answer("Tray hub origin the requester uses (https://www.sliccy.ai for Seven in production; not a page address): ")
+	if e != nil {
+		return "", e
+	}
+	if raw == "" {
+		raw = "https://www.sliccy.ai"
+	}
+	hub, e := reviewHubOrigin(raw)
 	if e != nil {
 		return "", e
 	}
