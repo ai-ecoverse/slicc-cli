@@ -267,7 +267,7 @@ func leaseJobJourney(t *testing.T, bin, client string) {
 		p.wait(t, 0, "Revoke access now")
 		p.keys(t, "r")
 		p.exit(t, 0, 10*time.Second)
-		if !strings.Contains(p.text(), "Lease revoked. No further reads.") {
+		if !strings.Contains(p.text(), "○ revoked") || !strings.Contains(p.text(), "No further reads.") {
 			t.Fatal("missing revoke confirmation")
 		}
 	} else {
