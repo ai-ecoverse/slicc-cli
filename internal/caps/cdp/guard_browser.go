@@ -583,6 +583,8 @@ var eventHandlers = map[string]eventHandler{
 	"Network.requestWillBeSentExtraInfo":         (*guard).extraEvent,
 	"Network.responseReceived":                   afterRequest((*guard).responseEvent, levelSettled),
 	"Network.responseReceivedExtraInfo":          (*guard).extraEvent,
+	"Network.responseReceivedEarlyHints":         (*guard).earlyHintsEvent,
+	"Network.signedExchangeReceived":             (*guard).signedExchangeEvent,
 	"Network.loadingFinished":                    afterRequest(forwardEvent, levelSettled),
 	"Network.loadingFailed":                      afterRequest(forwardEvent, levelSettled),
 	"Network.requestIntercepted":                 (*guard).pauseGateEvent,

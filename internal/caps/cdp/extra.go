@@ -56,8 +56,46 @@ func (g *guard) extraReadyLocked(k requestKey) bool {
 	return g.seen[k] >= levelSettled || g.requestMarkedLocked(k.session, k.request)
 }
 
+func (g *guard) noteURLLocked(k requestKey) {
+	if k.request == "" || g.urlSeen[k] {
+		return
+	}
+	if g.urlSeen == nil {
+		g.urlSeen = map[requestKey]bool{}
+	}
+	g.urlSeen[k] = true
+	g.urlSeenOrder = append(g.urlSeenOrder, k)
+	for len(g.urlSeenOrder) > maxSettled {
+		delete(g.urlSeen, g.urlSeenOrder[0])
+		g.urlSeenOrder = g.urlSeenOrder[1:]
+	}
+}
+
+func blindExtra(m *message, p map[string]any) bool {
+	lists := []string{"blockedCookies", "exemptedCookies"}
+	var changed bool
+	if m.Method == requestExtraInfo {
+		lists = []string{"associatedCookies"}
+		changed = stripHeaders(p["headers"], requestCredentials...)
+	} else {
+		changed = stripHeaders(p["headers"], responseCookies...)
+		changed = stripHeaderLines(p, "headersText", responseCookies...) || changed
+	}
+	for _, k := range lists {
+		if _, ok := p[k]; ok {
+			p[k] = []any{}
+			changed = true
+		}
+	}
+	return changed
+}
+
 func (g *guard) filterExtraLocked(m *message, data []byte, marked bool) browserVerdict {
 	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
+		k := requestKey{m.SessionID, requestIDOf(m)}
+		if !g.requestMarkedLocked(k.session, k.request) && (marked || !g.urlSeen[k]) {
+			return true, blindExtra(m, p), nil
+		}
 		if m.Method == requestExtraInfo {
 			return true, g.requestExtra(p, marked), nil
 		}
@@ -162,6 +200,11 @@ func (g *guard) forgetExtrasLocked(session string) {
 	for k := range g.seen {
 		if k.session == session {
 			delete(g.seen, k)
+		}
+	}
+	for k := range g.urlSeen {
+		if k.session == session {
+			delete(g.urlSeen, k)
 		}
 	}
 	g.forgetAnswersLocked(session)

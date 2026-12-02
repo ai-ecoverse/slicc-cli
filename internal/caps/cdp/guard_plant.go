@@ -3,7 +3,10 @@ package cdp
 import (
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
+
+	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
 const refusedPlant = "this origin holds sign-in credentials"
@@ -202,6 +205,16 @@ func (g *guard) plantCookieRuleLocked(c *command, id string) string {
 	for _, line := range lines {
 		if cookieLineAmbiguous(line) {
 			return refusedPlant
+		}
+	}
+	host := protect.Host(url)
+	for _, line := range lines {
+		domains, _ := cookieLineDomains(line)
+		switch {
+		case len(domains) == 0 && host == "":
+			return refusedPlant
+		case len(domains) == 0 && g.o.CookieDomain(host), slices.ContainsFunc(domains, g.o.CookieDomain):
+			return refusedCookies
 		}
 	}
 	return ""
