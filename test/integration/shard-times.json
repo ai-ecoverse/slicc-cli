@@ -576,6 +576,7 @@
     "TestLeaseFollowerOriginTables": 7.2,
     "TestLeaseFollowerStaysOnTheReviewedOrigin": 3.5,
     "TestLeaseJobJourney": 5.8,
+    "TestLeaseJobJourneyPublished": 8,
     "TestLeaseLeaderCatchesMutants": 49.4,
     "TestLeaseLeaderRows": 37.2,
     "TestLinkKindsWithInjectedResolverAndRoots": 1,

@@ -86,8 +86,11 @@ func jobLog(t *testing.T, log *syncBuffer, re *regexp.Regexp) []string {
 }
 
 func TestLeaseJobJourney(t *testing.T) {
-	client := leaseJobClient(t)
-	bin := binary
+	leaseJobJourney(t, binary, leaseJobClient(t))
+}
+
+func leaseJobJourney(t *testing.T, bin, client string) {
+	t.Helper()
 	var foreign atomic.Int64
 	site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.Host, "other.example.test") {
