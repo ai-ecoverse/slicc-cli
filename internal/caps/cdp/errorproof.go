@@ -120,6 +120,11 @@ func (g *guard) blankFailedLoadInfoLocked(obj map[string]any, info targetInfo) b
 			g.setErrorProofLocked(t.id, errorProofPending)
 		}
 	}
+	if nt := g.navTargets[info.TargetID]; nt != nil && info.URL != "" && info.URL == nt.errorURL && g.o.Loaded(info.URL) {
+		safe := redactURL(info.URL)
+		obj["url"], obj["title"] = safe, safe
+		return true
+	}
 	if g.sealedLocked(info.TargetID) {
 		safe := redactURL(t.sealedURL)
 		obj["url"], obj["title"] = safe, safe
