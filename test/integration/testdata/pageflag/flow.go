@@ -33,6 +33,8 @@ func TestPageFlagRefusesProtected(t *testing.T) {
 		{"UnparseableZoneHost", "https://a.xn--1ug.sliccy.ai/", "https://a.xn--1ug.sliccy.ai", nil},
 		{"VaultAlsoOrigin", "https://vault.sliccy.ai/", "https://vault.sliccy.ai", []string{"https://vault.sliccy.ai"}},
 		{"VaultPort99999", "https://vault.sliccy.ai:99999/", "https://vault.sliccy.ai:99999", nil},
+		{"SevenInvalidACE", "https://xn--a.sliccy.ai/", "https://xn--a.sliccy.ai", nil},
+		{"SevenJoinerACE", "https://xn--1ug.sliccy.ai/os/", "https://xn--1ug.sliccy.ai", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := PageOrigins(c.page, c.extra)
@@ -72,6 +74,7 @@ func TestPageFlagStillAccepts(t *testing.T) {
 		{"UserinfoPilot", "https://seven.sliccy.ai@lease-pilot.sliccy.ai/", nil, []string{"https://lease-pilot.sliccy.ai"}},
 		{"OtherProtectedZoneHost", "https://mcpcat.sliccy.ai/", nil, []string{"https://mcpcat.sliccy.ai"}},
 		{"Apex", "https://sliccy.ai/", nil, []string{"https://sliccy.ai"}},
+		{"SevenValidACE", "https://xn--bcher-kva.sliccy.ai/", nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := PageOrigins(c.page, c.extra)
@@ -138,6 +141,8 @@ func originFlagRefusal(origin string) string {
 
 const originFlagExtID = "abcdefghijklmnopqrstuvwxyzabcdef"
 
+const originFlagFullwidthSliccy = "\uff53\uff4c\uff49\uff43\uff43\uff59"
+
 func TestOriginFlagRefusesProtected(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -160,6 +165,15 @@ func TestOriginFlagRefusesProtected(t *testing.T) {
 		{"EmptyHostWS", []string{"ws://:443"}, originFlagRefusal("ws://:443")},
 		{"SecondExtra", []string{"http://localhost:3000", "https://vault.sliccy.ai"}, originFlagRefusal("https://vault.sliccy.ai")},
 		{"Userinfo", []string{"https://user:pass@lease-pilot.sliccy.ai"}, `signal: "https://user:pass@lease-pilot.sliccy.ai" is not an origin (scheme://host[:port])`},
+		{"SevenInvalidACE", []string{"https://xn--a.sliccy.ai"}, originFlagRefusal("https://xn--a.sliccy.ai")},
+		{"SevenJoinerACE", []string{"https://xn--1ug.sliccy.ai"}, originFlagRefusal("https://xn--1ug.sliccy.ai")},
+		{"OpaqueIdeographicDot", []string{"chrome-extension://xn--1ug.sliccy\u3002ai"}, originFlagRefusal("chrome-extension://xn--1ug.sliccy\u3002ai")},
+		{"OpaquePercentDot", []string{"foo://xn--1ug.sliccy%EF%BC%8Eai"}, originFlagRefusal("foo://xn--1ug.sliccy\uff0eai")},
+		{"OpaqueInvalidByte", []string{"foo://%25ff.xn--1ug.sliccy%E3%80%82ai"}, originFlagRefusal("foo://%ff.xn--1ug.sliccy\u3002ai")},
+		{"WSSFullwidthZone", []string{"wss://xn--1ug." + originFlagFullwidthSliccy + ".ai"}, originFlagRefusal("wss://xn--1ug." + originFlagFullwidthSliccy + ".ai")},
+		{"WSSFullwidthUpperTLD", []string{"wss://xn--1ug.sliccy.\uff21\uff29"}, originFlagRefusal("wss://xn--1ug.sliccy.\uff41\uff49")},
+		{"WSSSoftHyphen", []string{"wss://xn--1ug.slic\u00adcy.ai"}, originFlagRefusal("wss://xn--1ug.slic\u00adcy.ai")},
+		{"ExtFullwidthZone", []string{"chrome-extension://xn--1ug." + originFlagFullwidthSliccy + ".ai"}, originFlagRefusal("chrome-extension://xn--1ug." + originFlagFullwidthSliccy + ".ai")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := signal.NewOrigins(c.in)
@@ -204,6 +218,8 @@ func TestOriginFlagStillAccepts(t *testing.T) {
 		{"PilotOtherPort", []string{"https://lease-pilot.sliccy.ai:8443"}},
 		{"PilotFullwidth", []string{"https://" + pageFlagFullwidthPilot}},
 		{"WSSApexIdeographicDot", []string{"wss://sliccy\u3002ai"}},
+		{"SevenValidACE", []string{"https://xn--bcher-kva.sliccy.ai"}},
+		{"OpaqueFullwidthOffZone", []string{"chrome-extension://xn--1ug.\uff45\uff58\uff41\uff4d\uff50\uff4c\uff45.com"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := signal.NewOrigins(c.in)

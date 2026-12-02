@@ -97,7 +97,7 @@ func PageOrigins(page string, extra []string) ([]string, error) {
 		return nil, fmt.Errorf("--page %q is not an http(s) URL", page)
 	}
 	o := browser.OriginOf(page)
-	if !browser.IsSevenOrigin(o, nil) && protect.MustNew(nil).Loaded(o) {
+	if (!browser.IsSevenOrigin(o, nil) || !protect.Parses(o)) && protect.MustNew(nil).Loaded(o) {
 		return nil, fmt.Errorf("--page %s is on a protected host and is not a seven page", o)
 	}
 	origins := append([]string(nil), extra...)

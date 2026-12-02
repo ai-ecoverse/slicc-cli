@@ -36,7 +36,7 @@ func protectedExtra(n string, p *protect.Origins) bool {
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
-		return !browser.IsSevenOrigin(n, nil) && p.Loaded(n)
+		return (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)
 	default:
 		h := protect.Host(n)
 		if h == "" {
