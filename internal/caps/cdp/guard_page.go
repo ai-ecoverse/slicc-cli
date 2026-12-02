@@ -681,10 +681,11 @@ func (g *guard) cookieParamReasonLocked(p map[string]any) string {
 	if raw == "" {
 		raw, _ = p["cookieUrl"].(string)
 	}
+	host := protect.Host(raw)
 	switch {
 	case raw == "":
 		return ""
-	case g.o.URL(raw) || g.o.CookieDomain(protect.Host(raw)):
+	case g.o.URL(raw) || g.o.HostOnlyCookie(host) || strings.HasPrefix(host, ".") && g.o.CookieDomain(host):
 		return refusedCookies
 	case protect.Unparseable(raw):
 		return refusedParse

@@ -42,7 +42,7 @@ func TestZoneGuardCookies(t *testing.T) {
 		refuse bool
 	}{
 		{"SetParentDomain", map[string]any{"name": "p", "value": "1", "domain": ".sliccy.ai", "path": "/"}, true},
-		{"SetApexURL", map[string]any{"name": "p", "value": "1", "url": "https://sliccy.ai/"}, true},
+		{"SetApexURL", map[string]any{"name": "p", "value": "1", "url": "https://sliccy.ai/"}, false},
 		{"SetOneLabelURL", map[string]any{"name": "p", "value": "1", "url": "https://lars.sliccy.ai/"}, true},
 		{"SetPreviewParent", map[string]any{"name": "p", "value": "1", "domain": ".sliccy.ai", "url": "https://main--seven.sliccy.ai/"}, true},
 		{"SetEchoURL", map[string]any{"name": "p", "value": "1", "url": "https://echo.sliccy.ai/"}, false},
@@ -71,6 +71,45 @@ func TestZoneGuardCookies(t *testing.T) {
 				t.Errorf("siteProtected(%q) = %v, want %v", c.site, got, c.want)
 			}
 		})
+	}
+}
+
+func TestZoneCookieCommands(t *testing.T) {
+	g := &guard{o: protect.MustNew([]string{"http://127.0.0.1:7001", "https://seven.guard.test"})}
+	for _, row := range []struct {
+		name, url, domain, want string
+	}{
+		{"OtherPort", "http://127.0.0.1:7002/", "", refusedCookies},
+		{"DottedApexURL", "https://.sliccy.ai/", "", refusedCookies},
+		{"DottedParentURL", "https://.guard.test/", "", refusedCookies},
+		{"ExplicitParent", "https://sliccy.ai/", "sliccy.ai", refusedCookies},
+		{"Apex", "https://sliccy.ai/", "", ""},
+		{"DottedOrdinaryURL", "https://.ordinary.test/", "", ""},
+	} {
+		for _, method := range []string{"Network.setCookie", "Network.setCookies", "Storage.setCookies", "Network.deleteCookies", "Page.deleteCookie"} {
+			if method == "Page.deleteCookie" && row.domain != "" {
+				continue
+			}
+			t.Run(row.name+"/"+method, func(t *testing.T) {
+				p := map[string]any{"name": "sample", "url": row.url}
+				if row.domain != "" {
+					p["domain"] = row.domain
+				}
+				switch method {
+				case "Network.setCookie":
+					p["value"] = "blue"
+				case "Network.setCookies", "Storage.setCookies":
+					p["value"] = "blue"
+					p = map[string]any{"cookies": []any{map[string]any{"name": "first", "value": "red", "url": "https://ordinary.test/"}, p}}
+				case "Page.deleteCookie":
+					delete(p, "name")
+					p["cookieName"] = "sample"
+				}
+				if got := methodRules[method](g, &command{method: method, params: p}); got != row.want {
+					t.Fatalf("got %q, want %q", got, row.want)
+				}
+			})
+		}
 	}
 }
 
