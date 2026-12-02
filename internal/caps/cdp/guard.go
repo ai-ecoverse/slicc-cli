@@ -241,6 +241,8 @@ type guard struct {
 	heldExtraCount           int
 	seen                     map[requestKey]reqLevel
 	seenOrder                []requestKey
+	urlSeen                  map[requestKey]urlEvidence
+	urlSeenOrder             []requestKey
 	handed                   map[requestKey]int
 	handedOrder              []handedPause
 	pauses                   int

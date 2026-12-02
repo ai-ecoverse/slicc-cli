@@ -3,7 +3,11 @@ package cdp
 import (
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
+
+	"github.com/ai-ecoverse/slicc-cli/internal/protect"
+	"golang.org/x/net/http/httpguts"
 )
 
 const refusedPlant = "this origin holds sign-in credentials"
@@ -12,16 +16,6 @@ func plantHeaderTextOK(s string) bool {
 	for i := range len(s) {
 		c := s[i]
 		if c < 0x20 && c != '\t' || c == 0x7f {
-			return false
-		}
-	}
-	return true
-}
-
-func plantHeaderNameOK(s string) bool {
-	for i := range len(s) {
-		c := s[i]
-		if c <= ' ' || c == 0x7f {
 			return false
 		}
 	}
@@ -127,19 +121,14 @@ func plantBinaryCookies(raw any) (lines []string, ok bool) {
 			if plantHTTPStatusLine(part) {
 				continue
 			}
-			if !strings.Contains(part, ":") {
-				return nil, false
-			}
-		} else if !strings.Contains(part, ":") {
-			return nil, false
+
 		}
 		name, val, found := strings.Cut(part, ":")
-		if !found {
+		if !found || !httpguts.ValidHeaderFieldName(name) {
 			return nil, false
 		}
-		n := strings.TrimSpace(name)
-		if strings.EqualFold(n, "set-cookie") || strings.EqualFold(n, "set-cookie2") {
-			lines = append(lines, strings.TrimSpace(val))
+		if strings.EqualFold(name, "set-cookie") || strings.EqualFold(name, "set-cookie2") {
+			lines = append(lines, val)
 		}
 	}
 	return lines, true
@@ -168,7 +157,7 @@ func plantResponseCookies(c *command) (lines []string, ok bool) {
 		}
 		name, nameOK := header["name"].(string)
 		val, valOK := header["value"].(string)
-		if !nameOK || !valOK || !plantHeaderNameOK(name) || !plantHeaderTextOK(val) {
+		if !nameOK || !valOK || !httpguts.ValidHeaderFieldName(name) || !plantHeaderTextOK(val) {
 			return nil, false
 		}
 		if strings.EqualFold(name, "Set-Cookie") || strings.EqualFold(name, "Set-Cookie2") {
@@ -202,6 +191,16 @@ func (g *guard) plantCookieRuleLocked(c *command, id string) string {
 	for _, line := range lines {
 		if cookieLineAmbiguous(line) {
 			return refusedPlant
+		}
+	}
+	host := protect.Host(url)
+	for _, line := range lines {
+		domains, _ := cookieLineDomains(line)
+		switch {
+		case domains.hostOnly && host == "":
+			return refusedPlant
+		case domains.hostOnly && g.o.HostOnlyCookie(host), slices.ContainsFunc(domains.explicit, g.o.CookieDomain):
+			return refusedCookies
 		}
 	}
 	return ""

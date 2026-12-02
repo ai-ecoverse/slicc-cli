@@ -543,6 +543,10 @@ func (o *Origins) Target(raw string, previous bool, opener Opener) bool {
 	return o.target(raw, "", previous, opener, Evidence{})
 }
 
+func (o *Origins) HostOnlyCookie(host string) bool {
+	return host != "" && (o.URL("https://"+host+"/") || o != nil && slices.Contains(o.hosts, host))
+}
+
 func (o *Origins) CookieDomain(domain string) bool {
 	return o.refuses(input{op: cookieOp, raw: domain})
 }

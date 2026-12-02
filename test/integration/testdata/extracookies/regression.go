@@ -290,7 +290,6 @@ func TestExtraCookiesUnknown(t *testing.T) {
 	blocked := func() []any {
 		return []any{extraCookiesOrdinary(), extraCookiesEntry("b", "seven.guard.test", "DomainMismatch")}
 	}
-	ok := extraCookiesOrdinaryKey("response-t")
 	t.Run("protected-first/no-request-id", func(t *testing.T) {
 		g := extraCookiesGuard(t)
 		var seen extraCookiesSeen
@@ -298,7 +297,7 @@ func TestExtraCookiesUnknown(t *testing.T) {
 		if !seen.found {
 			t.Fatal("the page never got the request extra-info")
 		}
-		extraCookiesWant(t, seen, false, false, []string{ok})
+		extraCookiesWant(t, seen, false, false, nil)
 	})
 	t.Run("protected-first/expired", func(t *testing.T) {
 		g := extraCookiesGuard(t)
@@ -312,7 +311,7 @@ func TestExtraCookiesUnknown(t *testing.T) {
 		if !seen.found {
 			t.Fatal("the page never got the expired extra-info")
 		}
-		extraCookiesWant(t, seen, false, false, []string{ok})
+		extraCookiesWant(t, seen, false, false, nil)
 	})
 }
 

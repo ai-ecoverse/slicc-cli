@@ -18,7 +18,7 @@ const (
 	fetchPlantFixture = "test/integration/testdata/fetchplant/regression.go"
 	fetchPlantTest    = "internal/caps/cdp/fetch_plant_test.go"
 	fetchPlantRun     = "^TestFetchPlant"
-	fetchPlantRows    = 149
+	fetchPlantRows    = 153
 )
 
 type fetchPlantMutation struct {
@@ -54,8 +54,8 @@ func fetchPlantMutations() []fetchPlantMutation {
 		{
 			name:        "PauseSetCookieSignIn",
 			file:        "internal/caps/cdp/guard_net.go",
-			anchor:      "\t\t\tif !setCookieAmbiguous(p[\"responseHeaders\"]) {\n",
-			replacement: "\t\t\tif !setCookieAmbiguous(p[\"responseHeaders\"]) && !strings.Contains(u, \"adobelogin.com\") {\n",
+			anchor:      "\t\t\tif !g.setCookieGuarded(p[\"responseHeaders\"]) {\n",
+			replacement: "\t\t\tif !g.setCookieGuarded(p[\"responseHeaders\"]) && !strings.Contains(u, \"adobelogin.com\") {\n",
 			named:       fetchPlantCross("TestFetchPlantSignIn/ordinary", fetchPlantSignIn, []string{"response-pause"}),
 		},
 		{
@@ -84,14 +84,14 @@ func fetchPlantMutations() []fetchPlantMutation {
 			file:        "internal/caps/cdp/guard_plant.go",
 			anchor:      "\tif c.method != \"Fetch.fulfillRequest\" && c.method != \"Fetch.continueResponse\" {\n",
 			replacement: "\tif c.method != \"Fetch.continueResponse\" {\n",
-			named:       append(append(fetchPlantCross("TestFetchPlantRefused/refused", []string{"ordinary", "idp", "stg"}, fetchPlantLines, []string{"fulfill", "fulfill-binary"}), fetchPlantCross("TestFetchPlantRefused/refused/envelope", fetchPlantEnvelopes, []string{"fulfill"})...), fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url", []string{"fulfill", "fulfill-binary"})...),
+			named:       append(append(append(fetchPlantCross("TestFetchPlantRefused/refused", []string{"ordinary", "idp", "stg"}, fetchPlantLines, []string{"fulfill", "fulfill-binary"}), fetchPlantCross("TestFetchPlantRefused/refused/envelope", fetchPlantEnvelopes, []string{"fulfill"})...), fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url", []string{"fulfill", "fulfill-binary"})...), fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url-domain", []string{"fulfill", "fulfill-binary"})...),
 		},
 		{
 			name:        "ContinueResponseUnchecked",
 			file:        "internal/caps/cdp/guard_plant.go",
 			anchor:      "\tif c.method != \"Fetch.fulfillRequest\" && c.method != \"Fetch.continueResponse\" {\n",
 			replacement: "\tif c.method != \"Fetch.fulfillRequest\" {\n",
-			named:       append(append(fetchPlantCross("TestFetchPlantRefused/refused", []string{"ordinary", "idp", "stg"}, fetchPlantLines, []string{"continue-response", "continue-response-binary"}), fetchPlantCross("TestFetchPlantRefused/refused/envelope", fetchPlantEnvelopes, []string{"continue-response"})...), fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url", []string{"continue-response", "continue-response-binary"})...),
+			named:       append(append(append(fetchPlantCross("TestFetchPlantRefused/refused", []string{"ordinary", "idp", "stg"}, fetchPlantLines, []string{"continue-response", "continue-response-binary"}), fetchPlantCross("TestFetchPlantRefused/refused/envelope", fetchPlantEnvelopes, []string{"continue-response"})...), fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url", []string{"continue-response", "continue-response-binary"})...), fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url-domain", []string{"continue-response", "continue-response-binary"})...),
 		},
 		{
 			name:        "AmbiguousLineForwarded",
@@ -105,7 +105,7 @@ func fetchPlantMutations() []fetchPlantMutation {
 			file:        "internal/caps/cdp/guard_plant.go",
 			anchor:      "\tif !known || url == \"\" {\n",
 			replacement: "\tif false && (!known || url == \"\") {\n",
-			named:       fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url", fetchPlantResponses),
+			named:       fetchPlantCross("TestFetchPlantRefused/refused/no-pause-url-domain", fetchPlantResponses),
 		},
 	}
 }

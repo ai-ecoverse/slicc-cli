@@ -178,7 +178,7 @@ func TestCookieLinesHeadersText(t *testing.T) {
 		{"a=1; Domain=" + clIdp, false},
 	} {
 		r := map[string]any{"headersText": "HTTP/1.1 200 OK\r\nSet-Cookie: " + c.line + "\r\n\r\n"}
-		if got := responseAmbiguous(r); got != c.ambiguous {
+		if got := responseCookiesMatch(r, cookieLineAmbiguous); got != c.ambiguous {
 			t.Errorf("headersText line %q: ambiguous = %v, want %v", c.line, got, c.ambiguous)
 		}
 	}

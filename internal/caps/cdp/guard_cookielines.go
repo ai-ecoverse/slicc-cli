@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"net/netip"
 	"strings"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
@@ -48,38 +49,80 @@ func (g *guard) issueNamesLocked(session, key string, v any, depth int) bool {
 	return false
 }
 
-func cookieLineDomains(line string) ([]string, bool) {
-	for i := range len(line) {
-		if c := line[i]; c < 0x20 && c != '\t' || c == 0x7f {
-			return nil, false
-		}
-	}
-	var out []string
-	for _, attr := range strings.Split(line, ";")[1:] {
-		name, v, _ := strings.Cut(attr, "=")
-		if !strings.EqualFold(strings.TrimSpace(name), "domain") {
-			continue
-		}
-		d := strings.Trim(strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(v), `"`))), ".")
-		if d == "" {
-			continue
-		}
-		if !cookieHost(d) {
-			return nil, false
-		}
-		out = append(out, d)
-	}
-	return out, true
+func cookieAttributeText(s string) string {
+	return strings.Trim(s, " \t")
 }
 
-func cookieHost(d string) bool {
-	for i := range len(d) {
-		c := d[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && !strings.ContainsRune("-._:[]", rune(c)) {
-			return false
+func cookieLinePartitioned(line string) bool {
+	for _, attr := range strings.Split(line, ";")[1:] {
+		name, _, _ := strings.Cut(attr, "=")
+		if strings.EqualFold(cookieAttributeText(name), "partitioned") {
+			return true
 		}
 	}
-	return true
+	return false
+}
+
+type lineDomains struct {
+	explicit []string
+	hostOnly bool
+}
+
+func cookieLineDomains(line string) (lineDomains, bool) {
+	var domains lineDomains
+	for i := range len(line) {
+		if c := line[i]; c < 0x20 && c != '\t' || c == 0x7f {
+			return lineDomains{}, false
+		}
+	}
+	for _, attr := range strings.Split(line, ";")[1:] {
+		name, v, _ := strings.Cut(attr, "=")
+		if !strings.EqualFold(cookieAttributeText(name), "domain") {
+			continue
+		}
+		v = cookieAttributeText(v)
+		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+			v = cookieAttributeText(v[1 : len(v)-1])
+		}
+		if v == "" {
+			domains.hostOnly = true
+			continue
+		}
+		d, ok := cookieHost(v)
+		if !ok {
+			return lineDomains{}, false
+		}
+		domains.explicit = append(domains.explicit, d)
+	}
+	domains.hostOnly = domains.hostOnly || len(domains.explicit) == 0
+	return domains, true
+}
+
+func cookieHost(d string) (string, bool) {
+	h := strings.TrimSuffix(strings.TrimPrefix(d, "."), ".")
+	if strings.Contains(h, ":") {
+		ip, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(h, "["), "]"))
+		if err != nil || !ip.Is6() || ip.Zone() != "" || strings.HasPrefix(h, "[") != strings.HasSuffix(h, "]") {
+			return "", false
+		}
+		return protect.Hostname("[" + ip.String() + "]")
+	}
+	if len(h) > 253 {
+		return "", false
+	}
+	for label := range strings.SplitSeq(h, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for i := range len(label) {
+			c := label[i]
+			if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+				continue
+			}
+			return "", false
+		}
+	}
+	return protect.Hostname(h)
 }
 
 func cookieLineAmbiguous(line string) bool {
@@ -171,7 +214,7 @@ func (g *guard) sevenCookieLine(line string) bool {
 	if !ok {
 		return false
 	}
-	for _, d := range domains {
+	for _, d := range domains.explicit {
 		if g.o.CookieDomain(d) {
 			return true
 		}

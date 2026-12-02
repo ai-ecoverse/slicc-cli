@@ -369,6 +369,11 @@ func TestFetchPlantRefused(t *testing.T) {
 			fpPause(t, g, "I1", "", fpHeaders("Content-Type", "application/json"))
 			fpRefused(t, fpCommand(g, 41, plant.method, plant.params("I1", []string{"Set-Cookie", "ok=m-ok; Path=/"})), plant.method)
 		})
+		t.Run("refused/no-pause-url-domain/"+plant.name, func(t *testing.T) {
+			g := fpGuard(t)
+			fpPause(t, g, "I1", "", fpHeaders("Content-Type", "application/json"))
+			fpRefused(t, fpCommand(g, 41, plant.method, plant.params("I1", []string{"Set-Cookie", "ok=m-ok; Domain=ordinary.guard.test; Path=/"})), plant.method)
+		})
 		t.Run("ordinary/no-pause-url-no-cookie/"+plant.name, func(t *testing.T) {
 			g := fpGuard(t)
 			fpPause(t, g, "I1", "", fpHeaders("Content-Type", "application/json"))
