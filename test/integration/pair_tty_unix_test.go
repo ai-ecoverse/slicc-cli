@@ -38,7 +38,13 @@ func startTTY(t *testing.T, env []string, args ...string) *ttyProc {
 
 func startTTYBin(t *testing.T, bin string, env []string, args ...string) *ttyProc {
 	t.Helper()
+	return startTTYFiles(t, bin, env, nil, args...)
+}
+
+func startTTYFiles(t *testing.T, bin string, env []string, files []*os.File, args ...string) *ttyProc {
+	t.Helper()
 	cmd := exec.Command(bin, args...)
+	cmd.ExtraFiles = files
 	cmd.Env = overrideEnv(env, map[string]string{"TERM": "xterm-256color", "NO_COLOR": "1", "SLICC_NO_TELEMETRY": "1"})
 	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 60, Cols: 250})
 	if err != nil {

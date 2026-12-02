@@ -31,7 +31,7 @@ import (
 )
 
 const leaseUsage = `The lease broker in this release carries out goto and scoped top-document snapshots; it refuses clicks, fills and form submissions.
-usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <duration>
+usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <duration> [--plain] [--pair-fd <pipe fd>]
        slicc lease grant --no-input --link <label> --browser <loopback HTTP origin> --to jkt:<thumbprint> --allow <rule> --for <duration>
        slicc lease grant <request> --add <rule> --keep-expiry
        slicc lease status | deny <request> | revoke <lease>
@@ -119,7 +119,8 @@ type selection struct {
 type ownerFlags struct {
 	op, target, label, endpoint, to, peer string
 	ttl                                   time.Duration
-	keep, noInput                         bool
+	keep, noInput, plain                  bool
+	replyFD                               int
 	scope, delta                          stringList
 }
 
@@ -136,6 +137,10 @@ func parseOwner(args []string) (ownerFlags, error) {
 	}
 	fs := flag.NewFlagSet("lease", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	if f.op == "review" {
+		fs.BoolVar(&f.plain, "plain", false, "")
+		fs.IntVar(&f.replyFD, "pair-fd", -1, "")
+	}
 	fs.StringVar(&f.label, "link", "", "")
 	fs.StringVar(&f.endpoint, "browser", "", "")
 	fs.StringVar(&f.to, "to", "", "")
@@ -247,10 +252,33 @@ func ownerLease(args []string, out, errOut io.Writer) error {
 	if e != nil {
 		return e
 	}
+	wizard := f.op == "review" && !f.plain && wizardTerminal(errOut)
+	if f.op == "review" && f.replyFD != -1 && !wizard {
+		return errors.New("--pair-fd needs the interactive wizard")
+	}
 	rd := bufio.NewReaderSize(os.Stdin, 2048)
 	if len(routes) == 0 && f.op == "review" {
+		if wizard {
+			return f.wizardCold(rules, errOut)
+		}
 		return f.coldReview(rules, rd, errOut)
 	}
+	choices := f.pendingChoices(routes, rules)
+	if wizard {
+		if len(choices) > 0 {
+			return f.wizardWarm(choices, routes, errOut)
+		}
+		if len(routes) == 1 && idleLeaseRoute(routes[0]) {
+			return f.replaceIdleRoute(routes[0], rules, errOut)
+		}
+	}
+	_, e = f.decide(choices, rd, errOut)
+	if len(choices) == 0 && f.op == "review" {
+		return fmt.Errorf("%w. A first pair starts only while no lease-only link is running, and one is; slicc tray lists it by PID with offers cdp-lease-v1. Review on that link, or stop that process first", e)
+	}
+	return e
+}
+func (f ownerFlags) pendingChoices(routes []leaseRoute, rules []lease.Rule) []selection {
 	var choices []selection
 	for _, r := range routes {
 		if r.status.State != ctl.StateConnected {
@@ -262,11 +290,7 @@ func ownerLease(args []string, out, errOut io.Writer) error {
 			}
 		}
 	}
-	_, e = f.decide(choices, rd, errOut)
-	if len(choices) == 0 && f.op == "review" {
-		return fmt.Errorf("%w. A first pair starts only while no lease-only link is running, and one is; slicc tray lists it by PID with offers cdp-lease-v1. Review on that link, or stop that process first", e)
-	}
-	return e
+	return choices
 }
 func (f ownerFlags) decide(choices []selection, rd *bufio.Reader, errOut io.Writer) (string, error) {
 	if len(choices) == 0 {
@@ -362,7 +386,11 @@ func (cp *coldPair) approve(c selection) error {
 	if !cp.beginApprove() {
 		return errInterrupted
 	}
-	e := c.call(ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request})
+	reply, callErr := ctl.CallPID(context.Background(), c.path, c.pid, ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request})
+	e := ownerResult(reply, callErr)
+	if e == nil {
+		cp.issued = reply.Lease
+	}
 	if afterApproveReply != nil {
 		afterApproveReply()
 	}
@@ -407,7 +435,7 @@ func line(r *bufio.Reader, out io.Writer, prompt string) string {
 }
 
 const (
-	leaseDiscovery     = 15 * time.Second
+	leaseDiscovery     = 5 * time.Minute
 	leaseDecisionFlush = 3 * time.Second
 )
 
@@ -428,6 +456,8 @@ type leaseChild struct {
 }
 
 type coldPair struct {
+	issued         string
+	endpoint       string
 	rd             *bufio.Reader
 	out            io.Writer
 	secret         func(func()) ([]byte, error)
@@ -621,15 +651,23 @@ func (cp *coldPair) afterDecision(word string, e error) error {
 	return fmt.Errorf("%w; nothing was issued", e)
 }
 func (cp *coldPair) pair(f ownerFlags, rules []lease.Rule) (string, error) {
-	endpoint := line(cp.rd, cp.out, "No lease-only link. Enter the chosen browser's literal loopback HTTP origin: ")
+	endpoint := cp.endpoint
+	if endpoint == "" {
+		var e error
+		endpoint, e = cp.askBrowserOrigin()
+		if e != nil {
+			return "", e
+		}
+	}
 	if !guarded.LocalEndpoint(endpoint) {
 		return "", errors.New("no browser selected")
 	}
-	label := line(cp.rd, cp.out, "Local link label: ")
-	if !leaseLabel.MatchString(label) {
-		return "", errors.New("invalid local link label")
+	fmt.Fprintln(cp.out, "Selected browser:", endpoint)
+	label, e := cp.askLinkLabel(f.to)
+	if e != nil {
+		return "", e
 	}
-	hub, e := reviewHubOrigin(line(cp.rd, cp.out, "Tray hub origin the requester uses (https://www.sliccy.ai for Seven in production; not a page address): "))
+	hub, e := reviewHubOrigin(configuredLeaseHub())
 	if e != nil {
 		return "", e
 	}
@@ -867,7 +905,7 @@ func (c *leaseChild) discover(f ownerFlags, rules []lease.Rule) (selection, erro
 	defer cancel()
 	miss := fmt.Errorf("no matching proven request from %s within %s; ask the job for a fresh request and review again", f.to, leaseDiscovery)
 	for {
-		found, e := c.matching(ctx, f, rules)
+		found, _, e := c.matching(ctx, f, rules)
 		switch {
 		case e != nil:
 			return selection{}, e
@@ -890,31 +928,44 @@ func (c *leaseChild) discover(f ownerFlags, rules []lease.Rule) (selection, erro
 		}
 	}
 }
-func (c *leaseChild) matching(parent context.Context, f ownerFlags, rules []lease.Rule) ([]selection, error) {
+func (c *leaseChild) matching(parent context.Context, f ownerFlags, rules []lease.Rule) ([]selection, string, error) {
 	if !c.alive() {
-		return nil, errors.New("the lease-only link stopped")
+		return nil, "", errLeaseLinkStopped
 	}
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	path, pid := c.socket(), c.proc.Pid
-	st, e := ctl.QueryPID(ctx, path, pid)
-	if e == nil && st.Device != c.pin {
-		return nil, errors.New("the started broker changed its fingerprint")
+	st, err := ctl.QueryPID(ctx, path, pid)
+	if err != nil {
+		return c.matchError(err)
 	}
-	var r *ctl.Reply
-	if e == nil && st.State == ctl.StateConnected {
-		r, e = ctl.CallPID(ctx, path, pid, ctl.Request{Op: ctl.OpLeaseList})
+	if st.Device != c.pin {
+		return nil, "", errors.New("the started broker changed its fingerprint")
 	}
-	if errors.Is(e, ctl.ErrPeer) {
-		c.trust("")
-		return nil, errors.New("another process answers the started broker's control socket; it was not trusted")
+	if st.State != ctl.StateConnected {
+		switch st.Code {
+		case tray.CodeTrayExpired, tray.CodeInvalidJoin, tray.CodeSupersededForeignOrigin:
+			return nil, "", errors.New("the hub refused this pairing; ask the requester for a fresh reply")
+		}
+		switch st.State {
+		case ctl.StateStopped:
+			return nil, "", errLeaseLinkStopped
+		case ctl.StateOffer:
+			return nil, "Hub reached · waiting for the requester to answer", nil
+		case ctl.StateConnecting:
+			return nil, "Requester answered · establishing the browser link", nil
+		case ctl.StateReconnecting:
+			return nil, "Link disconnected · broker is reconnecting", nil
+		}
+		return nil, "Connecting to the signaling hub", nil
 	}
-	if parent.Err() != nil {
-		return nil, nil
+	r, err := ctl.CallPID(ctx, path, pid, ctl.Request{Op: ctl.OpLeaseList})
+	if err != nil {
+		return c.matchError(err)
 	}
 	var pending []lease.Pending
-	if e != nil || r == nil || !r.OK || json.Unmarshal(r.Pending, &pending) != nil {
-		return nil, nil
+	if !r.OK || json.Unmarshal(r.Pending, &pending) != nil {
+		return nil, "", errors.New("broker could not report pending requests")
 	}
 	var out []selection
 	for _, p := range pending {
@@ -922,7 +973,18 @@ func (c *leaseChild) matching(parent context.Context, f ownerFlags, rules []leas
 			out = append(out, selection{path: path, p: p, pid: pid})
 		}
 	}
-	return out, nil
+	if len(out) == 0 && len(pending) > 0 {
+		return nil, "Requester linked · pending requests do not match this holder, scope and duration", nil
+	}
+	return out, "Requester linked · waiting for its signed request", nil
+}
+
+func (c *leaseChild) matchError(err error) ([]selection, string, error) {
+	if errors.Is(err, ctl.ErrPeer) {
+		c.trust("")
+		return nil, "", errors.New("another process answers the started broker's control socket; it was not trusted")
+	}
+	return nil, "Waiting for the local broker to respond", nil
 }
 func (c *leaseChild) alive() bool {
 	c.mu.Lock()

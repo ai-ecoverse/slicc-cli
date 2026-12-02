@@ -3,13 +3,23 @@
 package main
 
 import (
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/lease"
 )
 
-const leaseJobUsage = `usage: slicc lease job --hub <tray hub origin> --allow <HTTPS rule> [--allow <rule>]... --for <duration>
+const defaultLeaseHub = "https://www.sliccy.ai"
+
+func configuredLeaseHub() string {
+	if h := os.Getenv("SLICC_LEASE_HUB"); h != "" {
+		return h
+	}
+	return defaultLeaseHub
+}
+
+const leaseJobUsage = `usage: slicc lease job --allow <HTTPS rule> [--allow <rule>]... --for <duration>
        slicc lease exec -- <command> [<arg>...]
 
 slicc lease job holds one signed lease for a cooperative agent on this
@@ -25,7 +35,8 @@ to the job named by SLICC_LEASE_JOB:
   SLICC_LEASE_JOB=<socket> slicc lease exec -- playwright-cli --lease L1 goto <url>
   SLICC_LEASE_JOB=<socket> slicc lease exec -- playwright-cli --lease L1 snapshot
 
-Only goto and snapshot are relayed; goto outside the --allow rules is
+The hub defaults to https://www.sliccy.ai. Set SLICC_LEASE_HUB on both sides
+for a test hub. Only goto and snapshot are relayed; goto outside the --allow rules is
 refused (E_SCOPE) before anything reaches the broker. The broker decides
 everything else: before approval calls get E_PENDING, after
 slicc lease revoke they get E_REVOKED.

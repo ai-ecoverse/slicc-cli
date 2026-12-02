@@ -132,7 +132,13 @@ func leaseJobJourney(t *testing.T, bin, client string) {
 		}
 	})
 
-	job := exec.Command(bin, "lease", "job", "--hub", hub.srv.URL, "--allow", site.URL, "--for", "5m")
+	jobArgs := []string{"lease", "job", "--allow", site.URL, "--for", "5m"}
+	if bin == binary {
+		env = overrideEnv(env, map[string]string{"SLICC_LEASE_HUB": hub.srv.URL})
+	} else {
+		jobArgs = append(jobArgs, "--hub", hub.srv.URL)
+	}
+	job := exec.Command(bin, jobArgs...)
 	job.Env = env
 	log := &syncBuffer{}
 	job.Stdout, job.Stderr = log, log
@@ -187,31 +193,52 @@ func leaseJobJourney(t *testing.T, bin, client string) {
 	}
 
 	p := startTTYBin(t, bin, env, append([]string{"lease", "review"}, strings.Fields(review[1])...)...)
-	p.wait(t, 0, "literal loopback HTTP origin:")
-	p.keys(t, owner.endpoint+"\n")
-	p.wait(t, 0, "Local link label:")
-	p.keys(t, "job\n")
-	p.wait(t, 0, coldHubPrompt)
-	p.keys(t, hub.srv.URL+"\n")
-	m := preDialPin.FindStringSubmatch(p.wait(t, 0, coldRequesterPrompt))
-	if m == nil {
-		t.Fatal("review printed no broker fingerprint")
+	if bin == binary {
+		p.wait(t, 0, "Local browser address")
+		p.keys(t, "\x1b[200~"+owner.endpoint+"\x1b[201~\r")
+		screen := p.wait(t, 0, "Requester’s pairing reply (hidden)")
+		pins := regexp.MustCompile("[0-9a-f]{64}").FindAllString(screen, -1)
+		if len(pins) == 0 {
+			t.Fatal("wizard did not show the broker code")
+		}
+		if _, err := io.WriteString(toJob, pins[len(pins)-1]+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		reply := jobLog(t, log, regexp.MustCompile(`Pairing reply \(private; send to the owner\): (slicc-pair-v1:\S+)\n`))[1]
+		refused("E_PENDING", "--lease", "L1", "snapshot")
+		p.keys(t, "\x1b[200~"+reply+"\x1b[201~\r")
+		p.wait(t, 0, "Allow for 5 minutes")
+		p.keys(t, "\r")
+		refused("E_PENDING", "--lease", "L1", "goto", site.URL+"/invoice")
+		p.keys(t, "a")
+		jobLog(t, log, regexp.MustCompile("Approved: lease L1"))
+	} else {
+		p.wait(t, 0, "literal loopback HTTP origin:")
+		p.keys(t, owner.endpoint+"\n")
+		p.wait(t, 0, "Local link label:")
+		p.keys(t, "job\n")
+		p.wait(t, 0, coldHubPrompt)
+		p.keys(t, hub.srv.URL+"\n")
+		m := preDialPin.FindStringSubmatch(p.wait(t, 0, coldRequesterPrompt))
+		if m == nil {
+			t.Fatal("review printed no broker fingerprint")
+		}
+		if _, err := io.WriteString(toJob, m[2]+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		p.keys(t, launcherPin+"\n")
+		p.wait(t, 0, coldJoinPrompt)
+		join := jobLog(t, log, regexp.MustCompile(`Join URL for the owner's hidden prompt \(a reusable bearer; give it to the owner only\): (\S+)\n`))[1]
+		refused("E_PENDING", "--lease", "L1", "snapshot")
+		p.keys(t, join+"\n")
+		p.wait(t, 0, "type REVIEW:")
+		jobLog(t, log, regexp.MustCompile(`Pending owner review: request [A-Za-z0-9_-]{24}\.`))
+		refused("E_PENDING", "--lease", "L1", "goto", site.URL+"/invoice")
+		p.keys(t, "REVIEW\n")
+		p.wait(t, 0, "Type APPROVE")
+		p.keys(t, "APPROVE\n")
+		p.wait(t, 0, "Approved for 5m0s")
 	}
-	if _, err := io.WriteString(toJob, m[2]+"\n"); err != nil {
-		t.Fatal(err)
-	}
-	p.keys(t, launcherPin+"\n")
-	p.wait(t, 0, coldJoinPrompt)
-	join := jobLog(t, log, regexp.MustCompile(`Join URL for the owner's hidden prompt \(a reusable bearer; give it to the owner only\): (\S+)\n`))[1]
-	refused("E_PENDING", "--lease", "L1", "snapshot")
-	p.keys(t, join+"\n")
-	p.wait(t, 0, "type REVIEW:")
-	jobLog(t, log, regexp.MustCompile(`Pending owner review: request [A-Za-z0-9_-]{24}\.`))
-	refused("E_PENDING", "--lease", "L1", "goto", site.URL+"/invoice")
-	p.keys(t, "REVIEW\n")
-	p.wait(t, 0, "Type APPROVE")
-	p.keys(t, "APPROVE\n")
-	p.wait(t, 0, "Approved for 5m0s")
 	jti := jobLog(t, log, regexp.MustCompile(`Approved: lease L1 is broker lease ([A-Za-z0-9_-]+) until \S+\. The owner revokes it with: slicc lease revoke ([A-Za-z0-9_-]+)\n`))
 	if jti[1] != jti[2] {
 		t.Fatal("the revoke hint names another lease")
@@ -236,10 +263,19 @@ func leaseJobJourney(t *testing.T, bin, client string) {
 	if foreign.Load() != 0 {
 		t.Fatal("an out-of-scope goto reached the site")
 	}
-	revoke := exec.Command(bin, "lease", "revoke", jti[1])
-	revoke.Env = env
-	if b, err := revoke.CombinedOutput(); err != nil {
-		t.Fatalf("revoke: %v %s", err, b)
+	if bin == binary {
+		p.wait(t, 0, "Revoke access now")
+		p.keys(t, "r")
+		p.exit(t, 0, 10*time.Second)
+		if !strings.Contains(p.text(), "Lease revoked. No further reads.") {
+			t.Fatal("missing revoke confirmation")
+		}
+	} else {
+		revoke := exec.Command(bin, "lease", "revoke", jti[1])
+		revoke.Env = env
+		if b, err := revoke.CombinedOutput(); err != nil {
+			t.Fatalf("revoke: %v %s", err, b)
+		}
 	}
 	refused("E_REVOKED", "--lease", "L1", "snapshot")
 	refused("E_REVOKED", "--lease", "L1", "goto", site.URL+"/invoice")

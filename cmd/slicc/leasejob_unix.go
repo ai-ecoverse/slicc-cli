@@ -33,7 +33,7 @@ const leaseJobNotice = "This is a cooperative tool, not an OS sandbox: the job s
 func runLeaseJob(args []string, stdin io.Reader, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("lease job", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	hub := fs.String("hub", "", "")
+	hub := fs.String("hub", configuredLeaseHub(), "")
 	ttl := fs.Duration("for", 0, "")
 	var allow stringList
 	fs.Var(&allow, "allow", "")
@@ -89,6 +89,7 @@ func runLeaseJob(args []string, stdin io.Reader, out, errOut io.Writer) int {
 		return fail("tray hub: %v", e)
 	}
 	defer func() { l.Close(); <-l.Done() }()
+	fmt.Fprintf(out, "Pairing reply (private; send to the owner): %s\n", leasePairReply(fp, l.JoinURL()))
 	return leaseJobServe(ctx, l, h, out, fail)
 }
 

@@ -220,7 +220,11 @@ func leaseControl(h *ctl.Holder, b *lease.Broker) {
 			var e error
 			switch op {
 			case ctl.OpLeaseApprove:
-				e = b.Approve(req.Request)
+				var id string
+				id, e = b.ApproveID(req.Request)
+				if e == nil {
+					return map[string]any{"ok": true, "lease": id}
+				}
 			case ctl.OpLeaseDeny:
 				e = b.Deny(req.Request)
 			default:

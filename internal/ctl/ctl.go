@@ -474,6 +474,7 @@ func query(ctx context.Context, path string, pid int) (*Status, error) {
 }
 
 type Reply struct {
+	Lease   string          `json:"lease,omitempty"`
 	Pending json.RawMessage `json:"pending,omitempty"`
 	Active  json.RawMessage `json:"active,omitempty"`
 	V       int             `json:"v"`

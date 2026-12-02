@@ -249,7 +249,7 @@ func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
 			t.Helper()
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			c := exec.CommandContext(ctx, binary, append([]string{"lease", "review"}, approve...)...)
+			c := exec.CommandContext(ctx, binary, append([]string{"lease", "review", "--plain"}, approve...)...)
 			c.Env = env
 			tty, e := pty.Start(c)
 			if e != nil {

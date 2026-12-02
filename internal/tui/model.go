@@ -13,18 +13,19 @@ import (
 )
 
 type Config struct {
-	Entries  []browser.Entry
-	Profiles func(browser.Entry) []string
-	Profile  string
-	Last     browser.Last
-	Dir      func(browser.Entry, string) string
-	Start    func(Choice)
-	Stop     func()
-	Detach   func(restart bool)
-	Update   func()
-	Color    bool
-	Notice   string
-	Now      func() time.Time
+	PickLease func(browser.Entry)
+	Entries   []browser.Entry
+	Profiles  func(browser.Entry) []string
+	Profile   string
+	Last      browser.Last
+	Dir       func(browser.Entry, string) string
+	Start     func(Choice)
+	Stop      func()
+	Detach    func(restart bool)
+	Update    func()
+	Color     bool
+	Notice    string
+	Now       func() time.Time
 
 	Settings    Settings
 	JerkVersion string
@@ -152,6 +153,12 @@ func (m Model) Init() tea.Cmd {
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case leasePickRow:
+		if m.mode == ModePick && m.cfg.PickLease != nil && int(msg) >= 0 && int(msg) < len(m.items()) {
+			m.cursor = int(msg)
+			return m.pickKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+		}
+		return m, nil
 	case EntriesMsg:
 		m.moved = false
 		m.setEntries([]browser.Entry(msg))
@@ -308,6 +315,9 @@ func (m Model) View() tea.View {
 	case ModeDiscover:
 		s = m.st.title.Render("slicc") + " · looking for browsers…\n\n" + m.st.faint.Render("q quit") + "\n"
 	case ModePick:
+		if m.cfg.PickLease != nil {
+			return m.leasePickView()
+		}
 		s = m.pickView()
 	case ModeProfile, ModeNewProfile:
 		s = m.profileView()
