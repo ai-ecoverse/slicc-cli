@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -639,5 +641,56 @@ func TestLeaseReviewHiddenCRLF(t *testing.T) {
 				t.Fatalf("the line feed after Enter was left in the terminal queue: %q", got.rest)
 			}
 		})
+	}
+}
+
+type blockedReport struct{}
+
+func (blockedReport) Write([]byte) (int, error) {
+	fmt.Fprintln(os.Stdout, "writing")
+	select {}
+}
+
+func TestLeaseReviewSecondInterruptWhileReportBlocked(t *testing.T) {
+	if os.Getenv("SLICC_LEASE_REVIEW_BLOCKED_REPORT") == "1" {
+		cp := &coldPair{out: blockedReport{}, reported: make(chan struct{})}
+		cp.watchSignals()
+		fmt.Fprintln(os.Stdout, "ready")
+		select {}
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestLeaseReviewSecondInterruptWhileReportBlocked$")
+	cmd.Env = append(os.Environ(), "SLICC_LEASE_REVIEW_BLOCKED_REPORT=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	lines := bufio.NewScanner(out)
+	for _, want := range []string{"ready", "writing"} {
+		for lines.Scan() {
+			if lines.Text() == want {
+				break
+			}
+		}
+		if lines.Err() != nil || lines.Text() != want {
+			t.Fatalf("the helper did not print %q: %v", want, lines.Err())
+		}
+		if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case <-exited:
+		ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
+		if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGINT {
+			t.Fatalf("a second Ctrl-C during a blocked interrupt report ended the review with %v", cmd.ProcessState)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a second Ctrl-C did not end a review whose interrupt report was blocked")
 	}
 }
