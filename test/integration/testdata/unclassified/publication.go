@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
 func TestPublicationFailedRead(t *testing.T) {
@@ -27,6 +29,45 @@ func TestPublicationFailedRead(t *testing.T) {
 			}
 			if row.failed == ucSeven && strings.Contains(out, "secret") {
 				t.Fatal("failed path was published")
+			}
+		})
+	}
+}
+
+func TestPublicationFailedChildMarker(t *testing.T) {
+	for _, r := range []struct {
+		name, failed, origin string
+		marker               map[string]any
+	}{
+		{"seven", ucSeven + "doc?n=private-tag#private", "://", map[string]any{"url": ucErrorDoc, "unreachableUrl": ucSevenOrig}},
+		{"vault", "https://vault.sliccy.ai/doc?n=private-tag#private", "://", map[string]any{"url": ucErrorDoc, "unreachableUrl": "https://vault.sliccy.ai"}},
+		{"vault-x", "http://vault-x.sliccy.ai:8085/doc?n=private", "://", map[string]any{"url": ucErrorDoc, "unreachableUrl": "http://vault-x.sliccy.ai:8085"}},
+		{"preview", "http://main--seven.sliccy.ai:8085/doc?n=private", "://", map[string]any{"url": ucErrorDoc, "unreachableUrl": "http://main--seven.sliccy.ai:8085"}},
+		{"own", "http://127.0.0.1:8085/doc?n=private", "://", map[string]any{"url": ucErrorDoc, "unreachableUrl": "http://127.0.0.1:8085"}},
+		{"unparseable", "http://[broken/private-tag", "://", map[string]any{"url": ucErrorDoc}},
+		{"executing-protected", ucSeven + "private-tag", ucSevenOrig, map[string]any{"securityOrigin": ucSevenOrig}},
+		{"ordinary", ucOrdinary + "?visible", "://", nil},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			c := ucNew(t)
+			c.g.o = protect.MustNew([]string{"http://127.0.0.1:8085", ucSevenOrig, "https://vault.sliccy.ai"})
+			c.page(ucOrdinary)
+			f := ucFrame("CHILD", ucPage, ucErrorDoc, r.origin, "private-name")
+			f["unreachableUrl"] = r.failed
+			child := ucNode(f, ucNode(ucFrame("NESTED", "CHILD", ucOrdinary, ucOrigin, "private-descendant")))
+			child["resources"] = []any{map[string]any{"url": ucOrdinary + "/private-resource"}}
+			want := encode(child)
+			if r.marker != nil {
+				want = encode(map[string]any{"frame": r.marker})
+			}
+			raw := c.treeReply(ucClient, ucNode(ucFrame(ucPage, "", ucOrdinary, ucOrigin, ""), child))
+			var reply struct {
+				Result struct {
+					FrameTree struct{ ChildFrames []json.RawMessage }
+				}
+			}
+			if err := json.Unmarshal([]byte(raw), &reply); err != nil || len(reply.Result.FrameTree.ChildFrames) != 1 || string(reply.Result.FrameTree.ChildFrames[0]) != string(want) {
+				t.Fatalf("failed child placeholder: got %s want %s", raw, want)
 			}
 		})
 	}
