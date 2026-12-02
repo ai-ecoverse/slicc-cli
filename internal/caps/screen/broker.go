@@ -311,6 +311,10 @@ func (b *Broker) finishRevoke(reason string, expected *stopExpectation, forceNat
 		b.mu.Unlock()
 		return false
 	}
+	return b.detachLocked(reason, "EACCES", expected, forceNative, invalidation)
+}
+
+func (b *Broker) detachLocked(reason, code string, expected *stopExpectation, forceNative bool, invalidation *grantGeneration) bool {
 	had := b.binding != nil
 	firstResource := reason == "resource-limit" && !b.resourceLogged
 	if firstResource {
@@ -334,7 +338,7 @@ func (b *Broker) finishRevoke(reason string, expected *stopExpectation, forceNat
 	audit := b.audit
 	b.mu.Unlock()
 	if s != nil {
-		go func() { _ = s.Reset("EACCES") }()
+		go func() { _ = s.Reset(code) }()
 	}
 	if had && f != nil {
 		go f(reason)
@@ -358,6 +362,20 @@ type grantGeneration struct {
 }
 
 func (g *grantGeneration) enabled() bool { return g != nil && g.binding != nil && g.until.IsZero() }
+
+func (b *Broker) revokeGrant(reason, code string, grant *Binding) {
+	b.mu.Lock()
+	if !b.ownsLocked(grant) {
+		b.mu.Unlock()
+		return
+	}
+	b.detachLocked(reason, code, nil, false, b.invalidate())
+}
+
+func (b *Broker) ownsLocked(grant *Binding) bool {
+	g := b.generation.Load()
+	return grant != nil && b.binding == grant && g.enabled() && g.binding == grant
+}
 
 func (b *Broker) invalidate() *grantGeneration {
 	for {
@@ -574,9 +592,9 @@ func (b *Broker) handleStop(s *link.Stream) {
 		}
 	}
 }
-func (b *Broker) Frame(f Frame, jpeg []byte) error { return b.frame(f, jpeg, nil, false) }
+func (b *Broker) Frame(f Frame, jpeg []byte) error { return b.frame(f, jpeg, nil, time.Now()) }
 
-func (b *Broker) frame(f Frame, jpeg, header []byte, aged bool) error {
+func (b *Broker) frame(f Frame, jpeg, header []byte, started time.Time) error {
 	b.mu.Lock()
 	authorized := b.authorized == nil || b.authorized()
 	generation := b.generation.Load()
@@ -590,7 +608,7 @@ func (b *Broker) frame(f Frame, jpeg, header []byte, aged bool) error {
 		return e
 	}
 	b.frameSeq = f.Seq
-	if aged {
+	if time.Since(started) > holdLimit {
 		b.mu.Unlock()
 		return nil
 	}
@@ -621,19 +639,23 @@ func (b *Broker) frame(f Frame, jpeg, header []byte, aged bool) error {
 	if generation != b.generation.Load() {
 		return nil
 	}
-	conn := frameConn{Conn: s.Conn(), s: s, b: b, generation: generation, deadline: time.Now().Add(2 * time.Second)}
+	conn := &frameConn{Conn: s.Conn(), s: s, b: b, generation: generation, started: started, deadline: time.Now().Add(2 * time.Second)}
 	if e := b.writeFrame(conn, f, jpeg, 2*time.Second); e != nil {
-		if errors.Is(e, os.ErrDeadlineExceeded) {
-			b.Revoke("stalled")
+		switch {
+		case errors.Is(e, errHeld), errors.Is(e, ErrAccess):
+		case errors.Is(e, os.ErrDeadlineExceeded):
+			b.revokeGrant("stalled", "ETIMEDOUT", generation.binding)
+		default:
+			_ = s.Reset("ETIMEDOUT")
+			b.clearStream(s)
 		}
-		_ = s.Reset("ETIMEDOUT")
-		b.clearStream(s)
 		return nil
 	}
 	return nil
 }
 
 var errLate = errors.New("late frame")
+var errHeld = errors.New("frame held too long")
 
 func (b *Broker) lateLocked(f Frame, jpeg, header []byte) error {
 	target, limits, until := b.revoked, b.revokedLimits, b.revokedUntil
@@ -697,11 +719,11 @@ func parseOpen(payload []byte) (Open, error) {
 
 func (b *Broker) checkImageLease() {
 	b.mu.Lock()
-	stalled := b.binding != nil && !b.lastImage.IsZero() && time.Since(b.lastImage) > 2*time.Second
-	b.mu.Unlock()
-	if stalled {
-		b.Revoke("stalled")
+	if b.lastImage.IsZero() || time.Since(b.lastImage) <= 2*time.Second || !b.ownsLocked(b.binding) {
+		b.mu.Unlock()
+		return
 	}
+	b.detachLocked("stalled", "EACCES", nil, false, b.invalidate())
 }
 
 func validGrantShape(b Binding, scope string, l Limits) bool {
@@ -716,16 +738,22 @@ type linkRegistration struct {
 
 func (b *Broker) registrationSnapshot(l *link.Link) (*linkRegistration, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.closed.Load() || b.l != l || l == nil || l.Err() != nil {
+		b.mu.Unlock()
 		return nil, ErrStale
 	}
+	id := b.linkID
+	b.mu.Unlock()
 	cert := l.PeerConnection().SCTP().Transport().GetRemoteCertificate()
 	if len(cert) == 0 {
 		return nil, ErrAccess
 	}
 	sum := sha256.Sum256(cert)
-	return &linkRegistration{l, b.linkID, hex.EncodeToString(sum[:])}, nil
+	r := &linkRegistration{l, id, hex.EncodeToString(sum[:])}
+	if !b.registrationCurrent(r) {
+		return nil, ErrStale
+	}
+	return r, nil
 }
 func (b *Broker) registrationCurrent(r *linkRegistration) bool {
 	b.mu.Lock()

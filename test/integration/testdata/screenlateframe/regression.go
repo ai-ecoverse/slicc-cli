@@ -5,21 +5,26 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/jpeg"
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
 	"github.com/ai-ecoverse/slicc-cli/internal/node"
 	"github.com/ai-ecoverse/slicc-cli/internal/signal"
+	"github.com/pion/ice/v4"
+	"github.com/pion/logging"
+	"github.com/pion/transport/v5/vnet"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -42,6 +47,8 @@ type lateFrameApp struct {
 type lateFrameOptions struct {
 	write      func(net.Conn, any, []byte, time.Duration) error
 	authorized func(*Client) func() bool
+	frame      func(*frameConn, func() error) error
+	audit      func(string) error
 }
 
 func (a *lateFrameApp) write(fields map[string]any) bool {
@@ -53,33 +60,6 @@ func (a *lateFrameApp) write(fields map[string]any) bool {
 	return WriteRecord(a.safety, fields, nil, time.Second) == nil
 }
 
-func (a *lateFrameApp) auth(l *net.UnixListener) *net.UnixConn {
-	c, e := l.AcceptUnix()
-	if e != nil {
-		return nil
-	}
-	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
-	var hello map[string]any
-	var n [4]byte
-	if _, e = io.ReadFull(c, n[:]); e != nil {
-		_ = c.Close()
-		return nil
-	}
-	p := make([]byte, int(binary.BigEndian.Uint32(n[:])))
-	if _, e = io.ReadFull(c, p); e != nil || json.Unmarshal(p, &hello) != nil {
-		_ = c.Close()
-		return nil
-	}
-	hello["serverNonce"] = ID(32)
-	hello["connection"] = a.connection
-	if writeHello(c, hello) != nil {
-		_ = c.Close()
-		return nil
-	}
-	_ = c.SetDeadline(time.Time{})
-	return c
-}
-
 const lateFrameBarrier = "test-drain"
 
 type lateFrameReplies struct {
@@ -88,18 +68,8 @@ type lateFrameReplies struct {
 	first   safety
 }
 
-func (a *lateFrameApp) serve(sl, fl *net.UnixListener, authed chan<- struct{}) {
+func (a *lateFrameApp) serve() {
 	defer close(a.done)
-	a.safety = a.auth(sl)
-	if a.safety == nil {
-		close(authed)
-		return
-	}
-	a.frames = a.auth(fl)
-	close(authed)
-	if a.frames == nil {
-		return
-	}
 	seq := uint64(0)
 	var replies lateFrameReplies
 	for {
@@ -142,36 +112,51 @@ func lateFrameJPEG(t *testing.T) []byte {
 	return b.Bytes()
 }
 
+func lateFramePair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
+	t.Helper()
+	fds, e := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	end := func(fd int) *net.UnixConn {
+		f := os.NewFile(uintptr(fd), "late-frame")
+		defer func() { _ = f.Close() }()
+		c, e := net.FileConn(f)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return c.(*net.UnixConn)
+	}
+	return end(fds[0]), end(fds[1])
+}
+
 func lateFrameClient(t *testing.T, o lateFrameOptions) (*Client, *lateFrameApp) {
 	t.Helper()
-	dir, e := os.MkdirTemp("", "slf-")
-	if e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	b := Bootstrap{V: 1, Launch: ID(32), Challenge: ID(32), SafetyPath: filepath.Join(dir, "s"), FramesPath: filepath.Join(dir, "f"), ParentAuditToken: (Peer{}).Encoded()}
-	sl, e := net.ListenUnix("unix", &net.UnixAddr{Name: b.SafetyPath, Net: "unix"})
-	if e != nil {
-		t.Fatal(e)
-	}
-	fl, e := net.ListenUnix("unix", &net.UnixAddr{Name: b.FramesPath, Net: "unix"})
-	if e != nil {
-		t.Fatal(e)
-	}
+	b := Bootstrap{V: 1, Launch: ID(32), Challenge: ID(32), ParentAuditToken: (Peer{}).Encoded()}
 	a := &lateFrameApp{reads: make(chan struct{}, 16), ageStart: make(chan chan struct{}, 1), launch: b.Launch, connection: ID(32), drained: make(chan lateFrameReplies, 1), native: make(chan safety, 16), granted: make(chan string, 16), done: make(chan struct{})}
-	authed := make(chan struct{})
-	go a.serve(sl, fl, authed)
 	peer, _ := ParsePeer(b.ParentAuditToken)
 	deadline := time.Now().Add(3 * time.Second)
-	c := &Client{writeRecord: o.write, verifyGate: make(chan struct{}, 1), authUntil: deadline, bootstrap: b, peer: peer, verify: func(*net.UnixConn, Peer) error { return nil }, write: make(chan safety, 16), stop: make(chan struct{}), sent: "0", received: "0", echoed: "0", ready: make(chan struct{})}
-	c.broker = NewBroker(func(string, string, string, string) error { return nil }, nil)
+	c := &Client{writeRecord: o.write, verifyGate: make(chan struct{}, 1), authUntil: deadline, bootstrap: b, peer: peer, verify: func(*net.UnixConn, Peer) error { return nil }, write: make(chan safety, 16), stop: make(chan struct{}), sent: "0", received: "0", echoed: "0", ready: make(chan struct{}), connection: a.connection}
+	c.safety, a.safety = lateFramePair(t)
+	c.frames, a.frames = lateFramePair(t)
+	go a.serve()
+	c.broker = NewBroker(func(event, _, _, _ string) error {
+		if o.audit != nil {
+			return o.audit(event)
+		}
+		return nil
+	}, nil)
 	c.broker.nativeRevoke = func(r Revocation) <-chan struct{} {
 		a.notices.Add(1)
 		return c.revokeBound(r)
 	}
 	c.broker.writeFrame = func(conn net.Conn, header any, body []byte, timeout time.Duration) error {
 		a.writes.Add(1)
-		return WriteRecord(conn, header, body, timeout)
+		write := func() error { return WriteRecord(conn, header, body, timeout) }
+		if o.frame != nil {
+			return o.frame(conn.(*frameConn), write)
+		}
+		return write()
 	}
 	c.broker.nativeStop = c.stopBound
 	c.broker.waitStop = c.waitRevocation
@@ -185,24 +170,10 @@ func lateFrameClient(t *testing.T, o lateFrameOptions) (*Client, *lateFrameApp) 
 	t.Cleanup(func() {
 		cancel()
 		c.Close()
-		_ = sl.Close()
-		_ = fl.Close()
-		<-authed
-		if a.safety != nil {
-			_ = a.safety.Close()
-		}
-		if a.frames != nil {
-			_ = a.frames.Close()
-		}
+		_ = a.safety.Close()
+		_ = a.frames.Close()
 		<-a.done
 	})
-	if c.safety, e = c.dial(ctx, b.SafetyPath, "safety", deadline); e != nil {
-		t.Fatal(e)
-	}
-	if c.frames, e = c.dial(ctx, b.FramesPath, "frames", deadline); e != nil {
-		t.Fatal(e)
-	}
-	<-authed
 	c.mu.Lock()
 	c.health = time.Now()
 	c.echoAt = c.health
@@ -216,7 +187,7 @@ func lateFrameClient(t *testing.T, o lateFrameOptions) (*Client, *lateFrameApp) 
 		t.Fatal("image reader did not start")
 	}
 	go c.watchdog(ctx)
-	if _, e = c.awaitReady(ctx, deadline); e != nil {
+	if _, e := c.awaitReady(ctx, deadline); e != nil {
 		t.Fatal("native client not ready", e)
 	}
 	return c, a
@@ -421,10 +392,87 @@ type lateFrameLink struct {
 	l    *link.Link
 }
 
+type lateFrameNet struct {
+	net  *vnet.Net
+	hold *lateFrameSCTP
+}
+
+type lateFrameSCTP struct {
+	armed   atomic.Bool
+	held    chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newLateFrameSCTP() *lateFrameSCTP {
+	return &lateFrameSCTP{held: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (h *lateFrameSCTP) Release() { h.once.Do(func() { close(h.release) }) }
+
+func (h *lateFrameSCTP) NewLogger(scope string) logging.LeveledLogger {
+	return lateFrameLogger{h, scope}
+}
+
+type lateFrameLogger struct {
+	h     *lateFrameSCTP
+	scope string
+}
+
+func (l lateFrameLogger) Tracef(format string, _ ...any) {
+	if l.scope == "sctp" && (strings.HasPrefix(format, "[%s] SACK") || strings.HasPrefix(format, "[%s] DATA")) && l.h.armed.CompareAndSwap(true, false) {
+		close(l.h.held)
+		<-l.h.release
+	}
+}
+func (lateFrameLogger) Trace(string)          {}
+func (lateFrameLogger) Debug(string)          {}
+func (lateFrameLogger) Debugf(string, ...any) {}
+func (lateFrameLogger) Info(string)           {}
+func (lateFrameLogger) Infof(string, ...any)  {}
+func (lateFrameLogger) Warn(string)           {}
+func (lateFrameLogger) Warnf(string, ...any)  {}
+func (lateFrameLogger) Error(string)          {}
+func (lateFrameLogger) Errorf(string, ...any) {}
+
+func (n lateFrameNet) NewPeerConnection(cfg webrtc.Configuration) (*webrtc.PeerConnection, error) {
+	se := webrtc.SettingEngine{}
+	se.SetNet(n.net)
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	se.SetSCTPMaxReceiveBufferSize(link.ReceiveBuffer)
+	se.LoggerFactory = link.PionLoggerFactory(nil)
+	if n.hold != nil {
+		se.LoggerFactory = n.hold
+	}
+	return webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(cfg)
+}
+
 func lateFrameLinks(t *testing.T, c *Client) lateFrameLink {
 	t.Helper()
-	api := link.NewAPI(link.APIOptions{Loopback: true})
-	pc, e := api.NewPeerConnection(webrtc.Configuration{})
+	return lateFrameLinksHeld(t, c, nil)
+}
+
+func lateFrameLinksHeld(t *testing.T, c *Client, hold *lateFrameSCTP) lateFrameLink {
+	t.Helper()
+	router, e := vnet.NewRouter(&vnet.RouterConfig{CIDR: "10.38.0.0/24", LoggerFactory: link.PionLoggerFactory(nil)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	nets := [2]*vnet.Net{}
+	for i := range nets {
+		if nets[i], e = vnet.NewNet(&vnet.NetConfig{StaticIPs: []string{"10.38.0." + strconv.Itoa(i+2)}}); e != nil {
+			t.Fatal(e)
+		}
+		if e = router.AddNet(nets[i]); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e = router.Start(); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { _ = router.Stop() })
+	pc, e := lateFrameNet{nets[0], nil}.NewPeerConnection(webrtc.Configuration{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -449,13 +497,7 @@ func lateFrameLinks(t *testing.T, c *Client) lateFrameLink {
 	<-gathered
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	links := make(chan *link.Link, 1)
-	n.Subscribe(func(event node.Event) {
-		if event.Kind == node.EventConnecting {
-			links <- event.Link
-		}
-	})
-	conn := &lateFrameSignal{messages: make(chan signal.Message, 1), send: func(_ context.Context, m signal.Message) error {
+	send := func(_ context.Context, m signal.Message) error {
 		if m.T == signal.TypeAnswer {
 			return pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: m.SDP})
 		}
@@ -463,41 +505,25 @@ func lateFrameLinks(t *testing.T, c *Client) lateFrameLink {
 			return pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: m.Candidate.Candidate})
 		}
 		return nil
-	}}
-	done := make(chan struct{})
-	go func() { defer close(done); _ = n.Serve(ctx, conn) }()
-	t.Cleanup(func() { cancel(); <-done })
-	conn.messages <- signal.Message{T: signal.TypeOffer, Nonce: "late-frame", SDP: pc.LocalDescription().SDP}
-	var native *link.Link
-	select {
-	case native = <-links:
-	case <-ctx.Done():
-		t.Fatal("no node link")
+	}
+	native, e := link.Answer(ctx, lateFrameNet{nets[1], hold}, signal.Message{T: signal.TypeOffer, Nonce: "late-frame", SDP: pc.LocalDescription().SDP}, send, n.Options())
+	if e != nil {
+		t.Fatal("answer", e)
 	}
 	t.Cleanup(func() { _ = native.Close() })
+	c.broker.Attach(native)
 	select {
 	case <-native.Ready():
+	case <-native.Done():
+		t.Fatal("node link closed before it was ready: ", native.Err())
+	case <-page.Done():
+		t.Fatal("page link closed before it was ready: ", page.Err())
 	case <-ctx.Done():
-		t.Fatal("link not ready")
+		t.Fatal("link not ready: node ", native.Err(), ", page ", page.Err(), ", ICE ", pc.ICEConnectionState())
 	}
+	go c.registerLink(native)
 	return lateFrameLink{page: page, l: native}
 }
-
-type lateFrameSignal struct {
-	messages chan signal.Message
-	send     func(context.Context, signal.Message) error
-}
-
-func (c *lateFrameSignal) Recv(ctx context.Context) (signal.Message, error) {
-	select {
-	case m := <-c.messages:
-		return m, nil
-	case <-ctx.Done():
-		return signal.Message{}, ctx.Err()
-	}
-}
-func (c *lateFrameSignal) Send(ctx context.Context, m signal.Message) error { return c.send(ctx, m) }
-func (c *lateFrameSignal) Close() error                                     { return nil }
 
 func lateFrameRealGrant(t *testing.T, c *Client, a *lateFrameApp, epoch string) Binding {
 	t.Helper()
@@ -684,9 +710,13 @@ func TestScreenLateFrameAgedAuthorizedNotForwarded(t *testing.T) {
 	lateFrameFirst(t, c, a, s, binding)
 	const seq = 1
 	<-time.After(150 * time.Millisecond)
+	lease := lateFrameLease(c)
 	lateFrameAged(t, a, lateFrameHeader(a, binding, seq+1), lateFrameJPEG(t))
 	if !lateFrameSettled(c, a, seq+1) {
 		t.Fatal("aged authorized frame not checked")
+	}
+	if lateFrameLease(c) != lease {
+		t.Fatal("aged authorized frame renewed the image lease")
 	}
 	<-time.After(150 * time.Millisecond)
 	lateFrameSend(t, a, binding, seq+2)
@@ -871,4 +901,732 @@ func TestScreenLateFrameReplayCloses(t *testing.T) {
 	binding := lateFrameRevoked(t, c, a, DefaultLimits(), 2)
 	lateFrameSend(t, a, binding, 2)
 	lateFrameCloses(t, c, "a replayed frame sequence")
+}
+
+type lateFrameAccept struct {
+	c        *Client
+	gate     int
+	commits  int
+	entered  chan bool
+	returned chan struct{}
+	late     atomic.Int64
+	done     chan struct{}
+}
+
+func (g *lateFrameAccept) ScreenBufferRoom(int) bool { return true }
+func (g *lateFrameAccept) Done() <-chan struct{}     { return g.done }
+func (g *lateFrameAccept) TryWriteCommit(p []byte, commit func() error) (bool, error) {
+	after := lateFrameClosed(g.returned)
+	if e := commit(); e != nil {
+		return false, e
+	}
+	if after {
+		g.late.Add(int64(len(p)))
+	}
+	g.commits++
+	if g.commits == g.gate {
+		g.revoke()
+	}
+	return true, nil
+}
+
+func lateFrameClosed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+func (g *lateFrameAccept) revoke() {
+	b := g.c.broker
+	go func() {
+		g.c.broker.Revoke("stopped")
+		close(g.returned)
+	}()
+	deadline := time.Now().Add(time.Second)
+	for b.generation.Load().enabled() && time.Now().Before(deadline) {
+		<-time.After(time.Millisecond)
+	}
+	g.entered <- !b.generation.Load().enabled()
+	fenced := time.After(300 * time.Millisecond)
+	for {
+		if b.mu.TryLock() {
+			b.mu.Unlock()
+			select {
+			case <-g.returned:
+			case <-time.After(3 * time.Second):
+			}
+			g.acknowledged()
+			return
+		}
+		select {
+		case <-g.returned:
+			g.acknowledged()
+			return
+		case <-fenced:
+			return
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+func (g *lateFrameAccept) acknowledged() {
+	c := g.c
+	c.mu.Lock()
+	ack := c.revokeAck
+	c.mu.Unlock()
+	if ack == nil {
+		return
+	}
+	select {
+	case <-ack:
+	case <-time.After(time.Second):
+	}
+}
+
+func lateFrameFenced(t *testing.T, gate int) {
+	t.Helper()
+	g := &lateFrameAccept{gate: gate, entered: make(chan bool, 1), returned: make(chan struct{}), done: make(chan struct{})}
+	var armed atomic.Bool
+	c, a := lateFrameClient(t, lateFrameOptions{frame: func(conn *frameConn, write func() error) error {
+		if armed.CompareAndSwap(true, false) {
+			conn.s = g
+		}
+		return write()
+	}})
+	g.c = c
+	l := lateFrameLinks(t, c)
+	binding := lateFrameRealGrant(t, c, a, "1")
+	s := lateFrameSubscribe(t, c, l, binding)
+	lateFrameFirst(t, c, a, s, binding)
+	<-time.After(150 * time.Millisecond)
+	armed.Store(true)
+	lateFrameSend(t, a, binding, 2)
+	select {
+	case ok := <-g.entered:
+		if !ok {
+			t.Fatal("revoke did not invalidate between the commit and the enqueue")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("forwarded frame never reached the gated chunk")
+	}
+	if !lateFrameSettled(c, a, 2) {
+		t.Fatal("image reader did not continue after the revoked frame")
+	}
+	select {
+	case <-g.returned:
+	case <-time.After(3 * time.Second):
+		t.Fatal("revoke never returned")
+	}
+	if n := g.late.Load(); n != 0 || g.commits != gate {
+		t.Fatalf("after Revoke returned: %d bytes accepted, %d chunks committed, want 0 bytes and %d chunks", n, g.commits, gate)
+	}
+}
+
+func TestScreenLateFrameRevokeBeforeEnqueueAdmitsNothing(t *testing.T) { lateFrameFenced(t, 1) }
+
+func TestScreenLateFrameRevokeBeforeLaterChunkAdmitsNothing(t *testing.T) { lateFrameFenced(t, 3) }
+
+func TestScreenLateFrameHeldAtLockNotForwarded(t *testing.T) {
+	c, a := lateFrameClient(t, lateFrameOptions{})
+	l := lateFrameLinks(t, c)
+	binding := lateFrameRealGrant(t, c, a, "1")
+	s := lateFrameSubscribe(t, c, l, binding)
+	lateFrameFirst(t, c, a, s, binding)
+	<-time.After(150 * time.Millisecond)
+	started := make(chan struct{})
+	a.ageStart <- started
+	c.broker.mu.Lock()
+	if e := lateFrameWrite(a, binding, 2, lateFrameJPEG(t)); e != nil {
+		c.broker.mu.Unlock()
+		t.Fatal("frame send", e)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		c.broker.mu.Unlock()
+		t.Fatal("image reader never consumed the first length byte")
+	}
+	lease := c.broker.lastImage
+	<-time.After(700 * time.Millisecond)
+	c.broker.mu.Unlock()
+	if !lateFrameSettled(c, a, 2) {
+		t.Fatal("frame held at the broker lock not checked")
+	}
+	if lateFrameLease(c) != lease {
+		t.Fatal("frame held at the broker lock renewed the image lease")
+	}
+	<-time.After(150 * time.Millisecond)
+	lateFrameSend(t, a, binding, 3)
+	got, e := lateFrameReceive(t, s, 3*time.Second)
+	if e != nil || got.Seq != "3" {
+		t.Fatalf("frame held at the broker lock forwarded: %v %q", e, got.Seq)
+	}
+}
+
+func lateFrameLease(c *Client) time.Time {
+	c.broker.mu.Lock()
+	defer c.broker.mu.Unlock()
+	return c.broker.lastImage
+}
+
+type lateFrameRoom struct {
+	frameSink
+	until time.Time
+}
+
+func (r lateFrameRoom) ScreenBufferRoom(n int) bool {
+	return time.Now().After(r.until) && r.frameSink.ScreenBufferRoom(n)
+}
+
+func TestScreenLateFrameHeldForBufferRoomNotForwarded(t *testing.T) {
+	var armed atomic.Bool
+	c, a := lateFrameClient(t, lateFrameOptions{frame: func(conn *frameConn, write func() error) error {
+		if armed.CompareAndSwap(true, false) {
+			conn.s = lateFrameRoom{conn.s, time.Now().Add(700 * time.Millisecond)}
+		}
+		return write()
+	}})
+	l := lateFrameLinks(t, c)
+	binding := lateFrameRealGrant(t, c, a, "1")
+	s := lateFrameSubscribe(t, c, l, binding)
+	lateFrameFirst(t, c, a, s, binding)
+	<-time.After(150 * time.Millisecond)
+	armed.Store(true)
+	lateFrameSend(t, a, binding, 2)
+	if !lateFrameSettled(c, a, 2) || a.writes.Load() != 2 {
+		t.Fatalf("frame held for buffer room not checked: %d record writes", a.writes.Load())
+	}
+	<-time.After(150 * time.Millisecond)
+	lateFrameSend(t, a, binding, 3)
+	got, e := lateFrameReceive(t, s, 3*time.Second)
+	if e != nil || got.Seq != "3" {
+		t.Fatalf("frame held for buffer room forwarded or stream reset: %v %q", e, got.Seq)
+	}
+}
+
+func lateFrameActive(c *Client) (*link.Stream, *grantGeneration) {
+	c.broker.mu.Lock()
+	defer c.broker.mu.Unlock()
+	return c.broker.active, c.broker.generation.Load()
+}
+
+func TestScreenLateFrameHeldWithoutCreditStalls(t *testing.T) {
+	c, a := lateFrameClient(t, lateFrameOptions{})
+	l := lateFrameLinks(t, c)
+	binding := lateFrameRealGrant(t, c, a, "1")
+	s := lateFrameSubscribe(t, c, l, binding)
+	lateFrameFirst(t, c, a, s, binding)
+	native, generation := lateFrameActive(c)
+	fill := make([]byte, link.Window-2)
+	until := time.Now().Add(2 * time.Second)
+	for {
+		ok, e := native.TryWrite(fill)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if ok {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("credit for the first frame never returned")
+		}
+		<-time.After(time.Millisecond)
+	}
+	conn := func(age, wait time.Duration) *frameConn {
+		now := time.Now()
+		return &frameConn{s: native, b: c.broker, generation: generation, started: now.Add(-age), deadline: now.Add(wait)}
+	}
+	if _, e := conn(time.Second, 200*time.Millisecond).Write(make([]byte, 4)); !errors.Is(e, os.ErrDeadlineExceeded) {
+		t.Fatalf("held frame without credit: %v, want the stall deadline", e)
+	}
+	_ = s.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, e := io.ReadFull(s, fill); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := conn(time.Second, 2*time.Second).Write(make([]byte, 4)); !errors.Is(e, errHeld) {
+		t.Fatalf("held frame once credit returned: %v, want it dropped unsent", e)
+	}
+	fresh := []byte{1, 2, 3, 4}
+	if _, e := conn(0, 2*time.Second).Write(fresh); e != nil {
+		t.Fatal("fresh frame", e)
+	}
+	got := make([]byte, len(fresh))
+	_ = s.SetReadDeadline(time.Now().Add(time.Second))
+	if _, e := io.ReadFull(s, got); e != nil || !bytes.Equal(got, fresh) {
+		t.Fatalf("subscriber read %v, %v; want only the fresh bytes", got, e)
+	}
+}
+
+func TestScreenLateFrameHeldAtStreamLockNotForwarded(t *testing.T) {
+	c, a := lateFrameClient(t, lateFrameOptions{})
+	l := lateFrameLinks(t, c)
+	binding := lateFrameRealGrant(t, c, a, "1")
+	s := lateFrameSubscribe(t, c, l, binding)
+	lateFrameFirst(t, c, a, s, binding)
+	<-time.After(150 * time.Millisecond)
+	native, _ := lateFrameActive(c)
+	started := make(chan struct{})
+	a.ageStart <- started
+	release := native.LateFrameHold()
+	if e := lateFrameWrite(a, binding, 2, lateFrameJPEG(t)); e != nil {
+		release()
+		t.Fatal("frame send", e)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		release()
+		t.Fatal("image reader never consumed the first length byte")
+	}
+	<-time.After(700 * time.Millisecond)
+	release()
+	if !lateFrameSettled(c, a, 2) {
+		t.Fatal("frame held at the stream lock not checked")
+	}
+	<-time.After(150 * time.Millisecond)
+	lateFrameSend(t, a, binding, 3)
+	got, e := lateFrameReceive(t, s, 3*time.Second)
+	if e != nil || got.Seq != "3" {
+		t.Fatalf("frame held at the stream lock started late or reset the stream: %v %q", e, got.Seq)
+	}
+}
+
+type lateFrameEntered struct {
+	frameSink
+	entered chan struct{}
+	once    *sync.Once
+}
+
+func (s lateFrameEntered) TryWriteCommit(p []byte, commit func() error) (bool, error) {
+	s.once.Do(func() { close(s.entered) })
+	return s.frameSink.TryWriteCommit(p, commit)
+}
+
+func TestScreenLateFrameRevokeNotBlockedByStreamLock(t *testing.T) {
+	entered := make(chan struct{})
+	var armed atomic.Bool
+	c, a := lateFrameClient(t, lateFrameOptions{frame: func(conn *frameConn, write func() error) error {
+		if armed.CompareAndSwap(true, false) {
+			conn.s = lateFrameEntered{conn.s, entered, &sync.Once{}}
+		}
+		return write()
+	}})
+	l := lateFrameLinks(t, c)
+	binding := lateFrameRealGrant(t, c, a, "1")
+	s := lateFrameSubscribe(t, c, l, binding)
+	lateFrameFirst(t, c, a, s, binding)
+	<-time.After(150 * time.Millisecond)
+	native, _ := lateFrameActive(c)
+	var once sync.Once
+	hold := native.LateFrameHold()
+	release := func() { once.Do(hold) }
+	defer release()
+	time.AfterFunc(700*time.Millisecond, release)
+	armed.Store(true)
+	lateFrameSend(t, a, binding, 2)
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("frame never reached the enqueue")
+	}
+	<-time.After(20 * time.Millisecond)
+	start := time.Now()
+	c.broker.Revoke("stopped")
+	if took := time.Since(start); took > 300*time.Millisecond {
+		t.Fatalf("revoke waited %v for a busy stream lock", took)
+	}
+}
+
+func TestScreenLateFrameStalledWriterKeepsReplacement(t *testing.T) {
+	held := make(chan bool, 1)
+	release := make(chan struct{})
+	var armed atomic.Bool
+	c, a := lateFrameClient(t, lateFrameOptions{frame: func(conn *frameConn, write func() error) error {
+		if !armed.CompareAndSwap(true, false) {
+			return write()
+		}
+		conn.s = lateFrameRoom{conn.s, time.Now().Add(time.Hour)}
+		conn.deadline = time.Now().Add(100 * time.Millisecond)
+		e := write()
+		held <- errors.Is(e, os.ErrDeadlineExceeded)
+		<-release
+		return e
+	}})
+	l := lateFrameLinks(t, c)
+	old := lateFrameRealGrant(t, c, a, "1")
+	s := lateFrameSubscribe(t, c, l, old)
+	lateFrameFirst(t, c, a, s, old)
+	<-time.After(150 * time.Millisecond)
+	armed.Store(true)
+	lateFrameSend(t, a, old, 2)
+	select {
+	case ok := <-held:
+		if !ok {
+			close(release)
+			t.Fatal("writer did not miss its send deadline")
+		}
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("writer never finished")
+	}
+	c.broker.Revoke("stopped")
+	lateFrameAck(t, c, a, old)
+	next := lateFrameRealGrant(t, c, a, "2")
+	close(release)
+	select {
+	case <-a.reads:
+	case <-time.After(2 * time.Second):
+		t.Fatal("image reader did not continue after the stalled writer")
+	}
+	b := c.broker
+	b.mu.Lock()
+	kept := b.binding != nil && *b.binding == next && b.generation.Load().enabled() && b.state.Reason == "active"
+	b.mu.Unlock()
+	if !kept {
+		t.Fatal("the old grant's stalled writer revoked the replacement grant")
+	}
+}
+
+type lateFrameWatch struct {
+	frameSink
+	until    func() bool
+	admitted chan struct{}
+	sent     atomic.Int32
+	commits  atomic.Int32
+	late     atomic.Int32
+	once     sync.Once
+}
+
+func (w *lateFrameWatch) TryWriteCommit(p []byte, commit func() error) (bool, error) {
+	ok, e := w.frameSink.TryWriteCommit(p, func() error {
+		after := w.until()
+		e := commit()
+		if e == nil {
+			w.commits.Add(1)
+			if after {
+				w.late.Add(1)
+			}
+			w.once.Do(func() { close(w.admitted) })
+		}
+		return e
+	})
+	if ok {
+		w.sent.Add(1)
+	}
+	return ok, e
+}
+
+type lateFrameHeldLink struct {
+	c    *Client
+	a    *lateFrameApp
+	s    *link.Stream
+	b    Binding
+	hold *lateFrameSCTP
+	hook atomic.Pointer[func(*frameConn)]
+}
+
+func lateFrameHeldSetup(t *testing.T) *lateFrameHeldLink {
+	t.Helper()
+	h := &lateFrameHeldLink{hold: newLateFrameSCTP()}
+	h.c, h.a = lateFrameClient(t, lateFrameOptions{frame: func(conn *frameConn, write func() error) error {
+		if f := h.hook.Swap(nil); f != nil {
+			(*f)(conn)
+		}
+		return write()
+	}})
+	l := lateFrameLinksHeld(t, h.c, h.hold)
+	t.Cleanup(h.hold.Release)
+	h.b = lateFrameRealGrant(t, h.c, h.a, "1")
+	h.s = lateFrameSubscribe(t, h.c, l, h.b)
+	lateFrameFirst(t, h.c, h.a, h.s, h.b)
+	return h
+}
+
+func (h *lateFrameHeldLink) engage(t *testing.T) {
+	t.Helper()
+	<-time.After(150 * time.Millisecond)
+	img := lateFrameJPEG(t)
+	if e := lateFrameWrite(h.a, h.b, 2, img); e != nil {
+		t.Fatal("frame send", e)
+	}
+	if !lateFrameSettled(h.c, h.a, 2) {
+		t.Fatal("second frame not admitted")
+	}
+	forwarded := lateFrameHeader(h.a, h.b, 2)
+	forwarded.Launch, forwarded.Connection = "", ""
+	header, e := json.Marshal(forwarded)
+	if e != nil {
+		t.Fatal(e)
+	}
+	until := time.Now().Add(3 * time.Second)
+	for h.s.LateFrameBuffered() < len(lateFrameRecord(header, img)) {
+		if time.Now().After(until) {
+			t.Fatal("the subscriber never received the second frame")
+		}
+		<-time.After(time.Millisecond)
+	}
+	h.hold.armed.Store(true)
+	got, e := lateFrameReceive(t, h.s, 2*time.Second)
+	if e != nil || got.Seq != "2" {
+		t.Fatalf("second frame: %v %q", e, got.Seq)
+	}
+	select {
+	case <-h.hold.held:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the SCTP association lock was never held")
+	}
+}
+
+func (h *lateFrameHeldLink) watch(t *testing.T, until func() bool, deadline time.Duration) *lateFrameWatch {
+	t.Helper()
+	w := &lateFrameWatch{until: until, admitted: make(chan struct{})}
+	f := func(conn *frameConn) {
+		w.frameSink = conn.s
+		conn.s = w
+		if deadline > 0 {
+			conn.deadline = time.Now().Add(deadline)
+		}
+	}
+	h.hook.Store(&f)
+	<-time.After(150 * time.Millisecond)
+	lateFrameSend(t, h.a, h.b, 3)
+	select {
+	case <-w.admitted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("third frame's first chunk was never admitted")
+	}
+	<-time.After(50 * time.Millisecond)
+	if w.sent.Load() != 0 {
+		t.Fatal("the admitted chunk was not held below slicc by the SCTP lock")
+	}
+	return w
+}
+
+func lateFrameTail(t *testing.T, s *link.Stream) (int, string) {
+	t.Helper()
+	_ = s.SetReadDeadline(time.Now().Add(3 * time.Second))
+	total := 0
+	var p [64]byte
+	for {
+		n, e := s.Read(p[:])
+		total += n
+		if e != nil {
+			var reset *link.ResetError
+			if !errors.As(e, &reset) || !reset.Remote {
+				t.Fatal("subscriber stream was not reset by the node", e)
+			}
+			return total, reset.Code
+		}
+	}
+}
+
+func TestScreenLateFrameSCTPLockRevokeAdmitsNothing(t *testing.T) {
+	h := lateFrameHeldSetup(t)
+	h.engage(t)
+	returned := make(chan struct{})
+	w := h.watch(t, func() bool { return lateFrameClosed(returned) }, 0)
+	done := make(chan time.Duration, 1)
+	start := time.Now()
+	go func() {
+		h.c.broker.Revoke("stopped")
+		close(returned)
+		done <- time.Since(start)
+	}()
+	var took time.Duration
+	select {
+	case took = <-done:
+		<-time.After(100 * time.Millisecond)
+		h.hold.Release()
+	case <-time.After(time.Second):
+		h.hold.Release()
+		took = <-done
+	}
+	if took > 100*time.Millisecond {
+		t.Fatalf("revoke waited %v behind the SCTP lock", took)
+	}
+	if !lateFrameSettled(h.c, h.a, 3) {
+		t.Fatal("image reader did not continue after the revoke")
+	}
+	if w.late.Load() != 0 || w.commits.Load() != 1 {
+		t.Fatalf("admitted %d chunks after Revoke returned, %d in all; want 0 and 1", w.late.Load(), w.commits.Load())
+	}
+	if n, code := lateFrameTail(t, h.s); n > 4 || code != "EACCES" {
+		t.Fatalf("subscriber received %d bytes of the third frame and RESET %s, want at most its 4-byte prefix and EACCES", n, code)
+	}
+}
+
+func TestScreenLateFrameSCTPLockPastDeadlineNotAdmitted(t *testing.T) {
+	h := lateFrameHeldSetup(t)
+	h.engage(t)
+	var due atomic.Int64
+	due.Store(time.Now().Add(time.Hour).UnixNano())
+	w := h.watch(t, func() bool { return time.Now().UnixNano() > due.Load() }, 300*time.Millisecond)
+	due.Store(time.Now().Add(250 * time.Millisecond).UnixNano())
+	<-time.After(700 * time.Millisecond)
+	h.hold.Release()
+	if !lateFrameSettled(h.c, h.a, 3) {
+		t.Fatal("image reader did not continue after the stalled record")
+	}
+	if w.late.Load() != 0 || w.commits.Load() != 1 {
+		t.Fatalf("admitted %d chunks after the send deadline, %d in all; want 0 and 1", w.late.Load(), w.commits.Load())
+	}
+	if n, code := lateFrameTail(t, h.s); n > 4 || code != "ETIMEDOUT" {
+		h.c.broker.mu.Lock()
+		reason := h.c.broker.state.Reason
+		h.c.broker.mu.Unlock()
+		t.Fatalf("subscriber received %d bytes of the stalled frame and RESET %s with state %s and safety health %v, want at most its 4-byte prefix and ETIMEDOUT", n, code, reason, h.c.healthy())
+	}
+	h.c.broker.mu.Lock()
+	stalled := h.c.broker.binding == nil && h.c.broker.state.Reason == "stalled"
+	h.c.broker.mu.Unlock()
+	if !stalled {
+		t.Fatal("a record past its send deadline did not stall the grant")
+	}
+}
+
+func TestScreenLateFrameSCTPLockOverAgeNotAdmitted(t *testing.T) {
+	h := lateFrameHeldSetup(t)
+	native, _ := lateFrameActive(h.c)
+	fill := make([]byte, link.Window-2)
+	until := time.Now().Add(2 * time.Second)
+	for {
+		ok, e := native.TryWrite(fill)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if ok {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("credit for the first frame never returned")
+		}
+		<-time.After(time.Millisecond)
+	}
+	until = time.Now().Add(3 * time.Second)
+	for h.s.LateFrameBuffered() < len(fill) {
+		if time.Now().After(until) {
+			t.Fatal("the subscriber never received the filler")
+		}
+		<-time.After(time.Millisecond)
+	}
+	h.hold.armed.Store(true)
+	select {
+	case <-h.hold.held:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the SCTP association lock was never held")
+	}
+	h.c.broker.mu.Lock()
+	h.c.broker.lastImage = time.Now()
+	h.c.broker.mu.Unlock()
+	_ = h.s.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, e := io.ReadFull(h.s, fill); e != nil {
+		t.Fatal(e)
+	}
+	<-time.After(150 * time.Millisecond)
+	started := make(chan struct{})
+	h.a.ageStart <- started
+	if e := lateFrameWrite(h.a, h.b, 2, lateFrameJPEG(t)); e != nil {
+		t.Fatal("frame send", e)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("image reader never consumed the first length byte")
+	}
+	<-time.After(700 * time.Millisecond)
+	h.hold.Release()
+	if !lateFrameSettled(h.c, h.a, 2) {
+		t.Fatal("frame held behind the SCTP lock not checked")
+	}
+	<-time.After(150 * time.Millisecond)
+	lateFrameSend(t, h.a, h.b, 3)
+	got, e := lateFrameReceive(t, h.s, 3*time.Second)
+	if e != nil || got.Seq != "3" {
+		t.Fatalf("frame whose credit was held behind the SCTP lock was admitted over age: %v %q", e, got.Seq)
+	}
+}
+
+func TestScreenLateFrameStalledWriterKeepsPendingReplacement(t *testing.T) {
+	held := make(chan bool, 1)
+	release := make(chan struct{})
+	var armed, gating atomic.Bool
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	var opened sync.Once
+	c, a := lateFrameClient(t, lateFrameOptions{frame: func(conn *frameConn, write func() error) error {
+		if !armed.CompareAndSwap(true, false) {
+			return write()
+		}
+		conn.s = lateFrameRoom{conn.s, time.Now().Add(time.Hour)}
+		conn.deadline = time.Now().Add(100 * time.Millisecond)
+		e := write()
+		held <- errors.Is(e, os.ErrDeadlineExceeded)
+		<-release
+		return e
+	}, audit: func(event string) error {
+		if event == "grant-intent" && gating.CompareAndSwap(true, false) {
+			close(entered)
+			<-gate
+		}
+		return nil
+	}})
+	t.Cleanup(func() { opened.Do(func() { close(gate) }) })
+	l := lateFrameLinks(t, c)
+	old := lateFrameRealGrant(t, c, a, "1")
+	s := lateFrameSubscribe(t, c, l, old)
+	lateFrameFirst(t, c, a, s, old)
+	<-time.After(150 * time.Millisecond)
+	armed.Store(true)
+	lateFrameSend(t, a, old, 2)
+	select {
+	case ok := <-held:
+		if !ok {
+			close(release)
+			t.Fatal("writer did not miss its send deadline")
+		}
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("writer never finished")
+	}
+	c.broker.Revoke("stopped")
+	lateFrameAck(t, c, a, old)
+	gating.Store(true)
+	next := Binding{Link: c.broker.LinkID(), Session: ID(16), Source: ID(16), GrantEpoch: "2", SourceEpoch: "1", ProtectionEpoch: "1"}
+	request := ID(16)
+	if !a.write(map[string]any{"type": "grant", "request": request, "binding": next, "scope": "window", "limits": DefaultLimits()}) {
+		close(release)
+		t.Fatal("grant send failed")
+	}
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("replacement grant never reached its grant-intent audit")
+	}
+	notices := a.notices.Load()
+	close(release)
+	select {
+	case <-a.reads:
+	case <-time.After(2 * time.Second):
+		t.Fatal("image reader did not continue after the stalled writer")
+	}
+	opened.Do(func() { close(gate) })
+	select {
+	case got := <-a.granted:
+		if got != request {
+			t.Fatal("grant reply mismatch")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the old grant's stalled writer stopped the pending replacement grant")
+	}
+	b := c.broker
+	b.mu.Lock()
+	kept := b.binding != nil && *b.binding == next && b.generation.Load().enabled() && b.state.Reason == "active"
+	b.mu.Unlock()
+	if !kept || a.notices.Load() != notices {
+		t.Fatal("the old grant's stalled writer revoked the pending replacement or notified the app")
+	}
 }
