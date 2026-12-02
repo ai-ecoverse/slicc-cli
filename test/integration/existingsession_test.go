@@ -81,6 +81,11 @@ func esIdentityMutations() []esIdentityMutation {
 	fetchGateOR := "func (g *guard) docIdentityFetchGateCoversLocked(url string) bool {\n\tif g.o == nil || url == \"\" {\n\t\treturn false\n\t}\n\tcands := []string{url}\n\tif lower := strings.ToLower(url); lower != url {\n\t\tcands = append(cands, lower)\n\t}\n\tif can, ok := protect.Canonical(url); ok && can != \"\" {\n\t\tcands = append(cands, can)\n\t\tif lower := strings.ToLower(can); lower != can {\n\t\t\tcands = append(cands, lower)\n\t\t}\n\t}\n\tfor _, p := range g.o.DocumentPatterns() {\n\t\tfor _, cand := range cands {\n\t\t\tif fetchURLPatternMatch(p, cand) {\n\t\t\t\treturn true\n\t\t\t}\n\t\t}\n\t}\n\treturn false\n}\n"
 	return []esIdentityMutation{
 		{
+			name:    "sealed-reply-reported-as-revoked",
+			run:     "^TestExistingSessionChromeErrorReplyBeforeEventDuringHoldDelivers$",
+			replace: [][2]string{{"reason = refusedOutlived", "reason = refusedTarget"}},
+		},
+		{
 			name: "drop-taint-check",
 			run:  "^TestExistingSessionP1TaintSourceInFlightReply$/^frameStartedNavigating-protected$",
 			replace: [][2]string{{
