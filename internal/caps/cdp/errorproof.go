@@ -66,7 +66,7 @@ func (g *guard) resetFailedLoadProofOnNavLocked(nt *navTarget, method string) {
 		return
 	}
 	st := g.errorProofOfLocked(nt.target)
-	if method == "Page.frameNavigated" && g.sealedLocked(nt.target) {
+	if method == "Page.frameNavigated" && g.hasSealedFrameLocked(nt.target) {
 		return
 	}
 	switch {

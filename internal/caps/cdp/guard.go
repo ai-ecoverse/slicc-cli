@@ -1112,7 +1112,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		nt.revision++
 	}
 	if t.url != info.URL {
-		if info.URL != t.sealedURL && !chromeErrorDocument(info.URL) {
+		if !chromeErrorDocument(info.URL) {
 			t.sealedURL = ""
 		}
 		if t.opaqueDocument.url != info.URL {
@@ -1166,6 +1166,7 @@ func (g *guard) observeLocked(info targetInfo) [][]byte {
 	if info.TargetID == "" {
 		return nil
 	}
+	wasSealed := g.sealedLocked(info.TargetID)
 	prevURL := ""
 	if existing := g.targets[info.TargetID]; existing != nil {
 		prevURL = existing.url
@@ -1175,9 +1176,10 @@ func (g *guard) observeLocked(info targetInfo) [][]byte {
 	prev := t.protected
 	v := g.targetVerdictLocked(t)
 	g.noteSetupProtectedFromTargetLocked(g.navTargets[t.id], t, v)
-	if nt := g.navTargets[t.id]; !prev && navTypes[t.typ] && nt != nil && !nt.failed && v.loaded() && !g.sealedLocked(t.id) {
-		nt.historyLocked = true
+	if nt := g.navTargets[t.id]; !prev && navTypes[t.typ] && nt != nil && !nt.failed && !g.sealedLocked(t.id) && (v.loaded() || wasSealed && t.url != prevURL) {
+		nt.historyLocked = nt.historyLocked || v.loaded()
 		g.beginConfirmLocked(nt)
+		nt.confirm.targetHint = true
 		g.noteOrdinaryDocIdentityFromTargetLocked(t)
 		return append(send, g.confirmTargetLocked(nt)...)
 	}

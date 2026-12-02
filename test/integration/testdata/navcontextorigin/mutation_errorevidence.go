@@ -109,6 +109,7 @@ type navTarget struct {
 	initialUnknowns    int
 	confirm            *navTarget
 	confirming         bool
+	targetHint         bool
 	issuedSeq          int64
 	failedLoadGen      int
 	observeLate        bool

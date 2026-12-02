@@ -336,7 +336,7 @@ func unclassifiedTempFile(t *testing.T, dir, pattern string, data []byte) string
 
 func unclassifiedOverlay(t *testing.T, root, scratch string, sources map[string]string) string {
 	t.Helper()
-	replace := map[string]string{filepath.Join(root, unclassifiedTest): filepath.Join(root, unclassifiedFixture), filepath.Join(root, "internal/caps/cdp/sealed_wire_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/sealed.go")}
+	replace := map[string]string{filepath.Join(root, unclassifiedTest): filepath.Join(root, unclassifiedFixture), filepath.Join(root, "internal/caps/cdp/sealed_wire_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/sealed.go"), filepath.Join(root, "internal/caps/cdp/freshness_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/freshness.go")}
 	for path, source := range sources {
 		replace[path] = unclassifiedTempFile(t, scratch, "source-*.go", []byte(source))
 	}
@@ -347,11 +347,11 @@ func unclassifiedOverlay(t *testing.T, root, scratch string, sources map[string]
 	return unclassifiedTempFile(t, scratch, "overlay-*.json", data)
 }
 
-func unclassifiedChild(t *testing.T, root, cache, overlay string) (string, int) {
+func unclassifiedChild(t *testing.T, root, cache, overlay, run string) (string, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-overlay", overlay, "-v", "-run", unclassifiedRun, "./internal/caps/cdp")
+	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-overlay", overlay, "-v", "-run", run, "./internal/caps/cdp")
 	command.Dir = root
 	command.Env = append(os.Environ(), "GOCACHE="+cache)
 	output, err := command.CombinedOutput()
@@ -365,7 +365,7 @@ func unclassifiedChild(t *testing.T, root, cache, overlay string) (string, int) 
 	return string(output), exit.ExitCode()
 }
 
-var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): TestUnclassified(\S+) \(`)
+var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder)(\S+) \(`)
 
 func unclassifiedRowsOf(output string) map[string]string {
 	results := map[string]string{}
@@ -413,11 +413,24 @@ func unclassifiedCheck(t *testing.T, mutation unclassifiedMutation, baseline, re
 }
 
 func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
+	cache := t.TempDir()
+	t.Run("Ordering", func(t *testing.T) {
+		runGuardMatrix(t, cache, "^TestGuardOrder", 14, []unclassifiedMutation{
+			{name: "RefuseWithoutFreshRead", edits: []unclassifiedEdit{{"internal/caps/cdp/guard.go", "nt.confirm.targetHint = true", "nt.confirm.targetHint = true; nt.confirm.settle(true)"}}, named: []string{"Freshness/error-before-protected-document", "Freshness/error-before-protected-origin", "Freshness/error-before-confirmed-failure", "Freshness/hint-before-confirmed-failure", "Freshness/event-during-protected-confirm", "Freshness/event-during-error-confirm"}},
+			{name: "IgnoreDelayedSeal", edits: []unclassifiedEdit{{"internal/caps/cdp/guard.go", "v.loaded() || wasSealed && t.url != prevURL", "v.loaded() || wasSealed && false"}}, named: []string{"Freshness/error-before-confirmed-failure", "Freshness/hint-before-confirmed-failure", "Freshness/event-during-error-confirm"}},
+			{name: "WaitForPausedBlank", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "pausedRead := waiting && inheritingPopup(t)", "pausedRead := false && waiting && inheritingPopup(t)"}}, named: []string{"Popup/blank-success", "Popup/blank-failure", "Popup/blank-timeout", "Popup/blank-navigation-during-read"}},
+			{name: "ReleaseBeforeDestination", edits: []unclassifiedEdit{{"internal/caps/cdp/hold.go", "t.popupRead != nil || inheritingPopup(t) && h.waiting && !h.hasReply && t.url == \"\"", "t.popupRead != nil"}}, named: []string{"Popup/empty-success", "Popup/empty-failure", "Popup/empty-timeout"}},
+		})
+	})
+	runGuardMatrix(t, cache, unclassifiedRun, unclassifiedRows, unclassifiedMutations())
+}
+
+func runGuardMatrix(t *testing.T, cache, run string, count int, mutations []unclassifiedMutation) {
+	t.Helper()
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	mutations := unclassifiedMutations()
 	sources := make([]map[string]string, len(mutations))
 	for i, mutation := range mutations {
 		sources[i], err = unclassifiedSources(root, mutation)
@@ -427,11 +440,10 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 	}
 	t.Logf("checked %d mutation anchors", len(mutations))
 	scratch := t.TempDir()
-	cache := t.TempDir()
-	output, code := unclassifiedChild(t, root, cache, unclassifiedOverlay(t, root, scratch, nil))
+	output, code := unclassifiedChild(t, root, cache, unclassifiedOverlay(t, root, scratch, nil), run)
 	baseline := unclassifiedRowsOf(output)
-	if code != 0 || len(baseline) != unclassifiedRows {
-		t.Fatalf("guard rows: exit %d, %d rows, want %d\n%s", code, len(baseline), unclassifiedRows, output)
+	if code != 0 || len(baseline) != count {
+		t.Fatalf("guard rows: exit %d, %d rows, want %d\n%s", code, len(baseline), count, output)
 	}
 	for row, status := range baseline {
 		if status != "PASS" {
@@ -441,7 +453,7 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 	for i, mutation := range mutations {
 		t.Run(mutation.name, func(t *testing.T) {
 			t.Parallel()
-			output, code := unclassifiedChild(t, root, cache, unclassifiedOverlay(t, root, scratch, sources[i]))
+			output, code := unclassifiedChild(t, root, cache, unclassifiedOverlay(t, root, scratch, sources[i]), run)
 			if code != 1 || strings.Contains(output, "panic:") {
 				t.Errorf("guard rows: exit %d, want 1", code)
 			}

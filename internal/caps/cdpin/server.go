@@ -449,6 +449,10 @@ func (s *Server) newTarget(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		target = "about:blank"
 	}
+	if reason := newURLRefusal(target); reason != "" {
+		s.fail(w, r, &CDPError{Message: reason})
+		return
+	}
 	st, err := s.openStream(r)
 	if err != nil {
 		s.fail(w, r, err)
@@ -484,11 +488,6 @@ func (s *Server) newTarget(w http.ResponseWriter, r *http.Request) {
 	if sess.SessionID == "" {
 		closeCreated(91)
 		s.fail(w, r, &CDPError{Message: "no session for that target"})
-		return
-	}
-	if reason := newURLRefusal(target); reason != "" {
-		closeCreated(92)
-		s.fail(w, r, &CDPError{Message: reason})
 		return
 	}
 	if target != "about:blank" {

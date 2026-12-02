@@ -372,7 +372,7 @@ func TestCDPEndpointDiscovery(t *testing.T) {
 }
 
 func TestCDPRefusedNewLeavesTargetListUnchanged(t *testing.T) {
-	s := newCDPSeven(t)
+	s := newCDPSevenDriving(t, true)
 	c := s.start(t, nil)
 	listIDs := func(t *testing.T) []string {
 		t.Helper()
@@ -400,8 +400,8 @@ func TestCDPRefusedNewLeavesTargetListUnchanged(t *testing.T) {
 		}
 	}
 	st := s.state()
-	if !contains(st.Methods, "Target.closeTarget") {
-		t.Fatalf("a refused /json/new never closed the created target: %v", st.Methods)
+	if contains(st.Methods, "Target.createTarget") || contains(st.Methods, "Target.closeTarget") {
+		t.Fatalf("a locally refused /json/new changed browser targets: %v", st.Methods)
 	}
 }
 
