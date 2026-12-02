@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-ecoverse/slicc-cli/internal/browser"
 	"github.com/ai-ecoverse/slicc-cli/internal/cdp"
 	"github.com/ai-ecoverse/slicc-cli/internal/policy"
 	"github.com/ai-ecoverse/slicc-cli/internal/signal/tray"
@@ -792,7 +793,6 @@ func TestFollowExitProtectsEveryAddressOfACDPEndpoint(t *testing.T) {
 	wsPort := closedPort(t)
 	cdpSrv := fakeCDPVersion(t, wsPort)
 	cdpPort := cdpSrv.Listener.Addr().(*net.TCPAddr).Port
-	other := closedPortOn(t, lan, cdpPort, wsPort)
 	hosts := writeHosts(t, "127.0.0.1 localhost\n"+lan.String()+" localhost\n")
 	lanNet := netip.PrefixFrom(lan, min(24, lan.BitLen())).Masked().String()
 	cdpURL := "http://localhost:" + strconv.Itoa(cdpPort)
@@ -824,25 +824,42 @@ func TestFollowExitProtectsEveryAddressOfACDPEndpoint(t *testing.T) {
 			t.Fatalf("tcp to the cdp endpoint %s:%d: %+v", c.host, c.port, r)
 		}
 	}
+	other := quietPort(t, cdpPort, wsPort)
 	if r := open(lan.String(), other); r.Reset == "EACCES" {
 		t.Fatalf("tcp to another port on %s was refused by the policy: %+v", lan, r)
 	}
 }
 
-func closedPortOn(t *testing.T, addr netip.Addr, taken ...int) int {
+func quietPort(t *testing.T, taken ...int) int {
 	t.Helper()
+	named, err := browser.ProcessPorts(context.Background(), browser.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixed, err := browser.DebugPortRange()
+	if err != nil {
+		t.Fatal(err)
+	}
+	named = append(append(named, fixed...), browser.ActivePorts(browser.Options{})...)
+	var skipped []net.Listener
+	defer func() {
+		for _, ln := range skipped {
+			_ = ln.Close()
+		}
+	}()
 	for range 64 {
-		ln, err := net.Listen("tcp", netip.AddrPortFrom(addr, 0).String())
+		ln, err := net.Listen("tcp", ":0")
 		if err != nil {
 			t.Fatal(err)
 		}
 		port := ln.Addr().(*net.TCPAddr).Port
-		_ = ln.Close()
-		if !slices.Contains(taken, port) {
+		if !slices.Contains(taken, port) && !slices.Contains(named, uint16(port)) {
+			t.Cleanup(func() { _ = ln.Close() })
 			return port
 		}
+		skipped = append(skipped, ln)
 	}
-	t.Fatalf("every free port on %s was one of %v", addr, taken)
+	t.Fatalf("every free port was one of %v or a browser debugging port %v", taken, named)
 	return 0
 }
 
@@ -851,9 +868,9 @@ func TestAttachProtectsEveryAddressOfACDPEndpoint(t *testing.T) {
 	wsPort := closedPort(t)
 	cdpSrv := fakeCDPVersion(t, wsPort)
 	cdpPort := cdpSrv.Listener.Addr().(*net.TCPAddr).Port
-	other := closedPortOn(t, lan, cdpPort, wsPort)
 	hosts := writeHosts(t, "127.0.0.1 localhost\n"+lan.String()+" localhost\n")
 	env := setupLink(t, false, "--hosts", hosts, "--cdp-extra", "http://localhost:"+strconv.Itoa(cdpPort), "--allow", netip.PrefixFrom(lan, lan.BitLen()).String())
+	other := quietPort(t, cdpPort, wsPort, env.b.port)
 	for _, c := range []struct {
 		host string
 		port int
