@@ -261,33 +261,10 @@ func (m Model) stateLine() string {
 	return d.state + st.faint.Render(" · "+since)
 }
 
-func (m Model) spread(left, right string) string {
-	gap := 4
-	if m.width > 0 {
-		gap = max(m.width-lipgloss.Width(left)-lipgloss.Width(right)-1, 4)
-	}
-	return left + strings.Repeat(" ", gap) + right
-}
-
-func (m Model) sectionLine(label, desc string) string {
-	s := "  " + m.st.section.Render(label)
-	if desc != "" {
-		s += "  " + m.st.faint.Render(desc)
-	}
-	return s
-}
-
-func (m Model) field(label, value string) string {
-	return fmt.Sprintf("  %s %s", m.st.faint.Render(fmt.Sprintf("%-9s", label)), value)
-}
-
-func (m Model) keyBar(pairs ...[2]string) string {
-	parts := make([]string, 0, len(pairs))
-	for _, p := range pairs {
-		parts = append(parts, m.st.key.Render(p[0])+" "+m.st.faint.Render(p[1]))
-	}
-	return "  " + strings.Join(parts, "   ")
-}
+func (m Model) spread(left, right string) string      { return spread(m.width, left, right) }
+func (m Model) sectionLine(label, desc string) string { return m.st.sectionLine(label, desc) }
+func (m Model) field(label, value string) string      { return m.st.field(label, value) }
+func (m Model) keyBar(pairs ...[2]string) string      { return m.st.keyBar(pairs...) }
 
 func (m Model) logText(l logLine) string {
 	switch l.level {

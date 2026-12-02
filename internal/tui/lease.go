@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"io"
 	"runtime"
 	"strings"
@@ -19,6 +18,7 @@ type LeasePanel struct {
 	Title, Body, Code, Field, Insert string
 	Secret, Color                    bool
 	Buttons                          []LeaseButton
+	Fields                           []LeaseField
 	Validate                         func(string) error
 	Deadline                         time.Time
 	DeadlineLabel, Default           string
@@ -41,13 +41,16 @@ type leasePanelModel struct {
 	width, height, scroll, focus int
 	status, action, detail       string
 	now                          time.Time
-	wantClipboard                bool
+	wantClipboard, invalid       bool
 }
 
 func newLeasePanel(c LeasePanel) leasePanelModel {
 	in := textinput.New()
+	if !c.Color {
+		in.SetStyles(textinput.Styles{})
+	}
 	in.Prompt = "› "
-	in.Placeholder = c.Field
+	in.Placeholder = ""
 	in.CharLimit = 8192
 	if c.Secret {
 		in.EchoMode = textinput.EchoPassword
@@ -90,6 +93,7 @@ func (m leasePanelModel) press(i int) (tea.Model, tea.Cmd) {
 	if i < 0 || i >= len(m.cfg.Buttons) {
 		return m, nil
 	}
+	m.invalid = false
 	id := m.cfg.Buttons[i].ID
 	m.focus = i
 	switch id {
@@ -105,6 +109,7 @@ func (m leasePanelModel) press(i int) (tea.Model, tea.Cmd) {
 		if m.cfg.Validate != nil {
 			if err := m.cfg.Validate(m.input.Value()); err != nil {
 				m.focus = -1
+				m.invalid = true
 				m.status = err.Error()
 				m.input.SetValue("")
 				return m, nil
@@ -240,94 +245,45 @@ func clipboardAction(key string) string {
 func (m leasePanelModel) paste(s string) (tea.Model, tea.Cmd) {
 	s = strings.TrimSpace(s)
 	if len(s) > 8192 || strings.ContainsAny(s, "\x00\r\n\x1b") {
+		m.invalid = true
 		m.status = "Paste one pairing value, without extra lines."
 		return m, nil
 	}
 	m.focus = -1
 	m.input.SetValue(s)
+	m.invalid = false
 	m.status = "Inserted into the input buffer; not submitted."
 	return m, nil
 }
-func (m leasePanelModel) hint() string {
-	if !m.cfg.Secret {
-		return "Click  ·  Tab and Enter  ·  Esc to close"
-	}
-	paste := "Ctrl+Shift+V"
+func pasteKey() string {
 	if runtime.GOOS == "darwin" {
-		paste = "⌘V"
+		return "⌘V"
 	}
-	return paste + " to paste  ·  Enter to verify  ·  Tab for actions  ·  Esc to cancel"
+	return "Ctrl+Shift+V"
 }
 
 func (m leasePanelModel) View() tea.View {
 	st := m.st
-	names := []string{"Browser", "Pair", "Review", "Live"}
-	var steps []string
-	for i, n := range names {
-		if i+1 == m.cfg.Step {
-			n = st.cursor.Render(fmt.Sprintf("%d %s", i+1, n))
-		} else if i+1 < m.cfg.Step {
-			n = st.good.Render("✓ " + n)
-		} else {
-			n = st.faint.Render(n)
-		}
-		steps = append(steps, n)
-	}
 	var lines []string
 	add := func(s string) {
 		lines = append(lines, strings.Split(lipgloss.NewStyle().Width(m.width).Render(s), "\n")...)
 	}
-	add(st.section.Render("SLICC  /  BROWSER LEASE"))
-	add(strings.Join(steps, "   "))
-	add("")
-	add(st.title.Render(m.cfg.Title))
-	add(m.cfg.Body)
-	if m.detail != "" {
-		add(st.accent.Render(m.detail))
-	}
-	if m.cfg.Code != "" {
-		add(st.accent.Render(m.cfg.Code))
-	}
-	if m.cfg.Field != "" {
-		add("")
-		add(st.title.Render(m.cfg.Field))
-		add(m.input.View())
-	}
-	if !m.cfg.Deadline.IsZero() {
-		d := max(0, int(m.cfg.Deadline.Sub(m.now).Seconds()))
-		label := "Access remaining"
-		if m.cfg.Step == 3 {
-			label = "Review window remaining"
-		}
-		if m.cfg.DeadlineLabel != "" {
-			label = m.cfg.DeadlineLabel
-		}
-		add(fmt.Sprintf("%s: %d:%02d", label, d/60, d%60))
+	for _, line := range m.summaryLines() {
+		add(line)
 	}
 	add("")
+	add(st.sectionLine("ACTIONS", ""))
 	type hit struct{ y, w, i int }
 	var hits []hit
-	for i, b := range m.cfg.Buttons {
-		prefix := "  "
-		style := st.accent
-		if i == m.focus {
-			prefix = "› "
-			style = st.selected
-		}
-		s := prefix + "[ " + b.Label + " ]"
-		if b.Key != "" {
-			s += "  " + b.Key
-		}
+	for i := range m.cfg.Buttons {
 		y := len(lines)
-		text := style.MaxWidth(m.width).Render(s)
+		row, hitWidth := m.actionRow(i)
+		text := lipgloss.NewStyle().MaxWidth(m.width).Render(row)
 		lines = append(lines, text)
-		hits = append(hits, hit{y, lipgloss.Width(text), i})
+		hits = append(hits, hit{y, min(hitWidth, m.width), i})
 	}
 	add("")
-	if m.status != "" {
-		add(st.warn.Render(m.status))
-	}
-	add(st.faint.Render(m.hint()))
+	add(m.footer())
 	offset, visible := 0, len(lines)
 	if m.height > 1 && len(lines) > m.height {
 		visible = m.height - 1

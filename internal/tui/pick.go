@@ -410,7 +410,7 @@ func (m Model) window(body []line, avail int) []string {
 
 func (m Model) header() string {
 	if m.cfg.PickLease != nil {
-		return m.st.section.Render("SLICC  /  BROWSER LEASE") + "\n" + m.st.cursor.Render("1 Browser") + m.st.faint.Render("   Pair   Review   Live") + "\n\n" + m.st.title.Render("Choose the browser where you are signed in")
+		return m.st.leaseHeader(m.width, 1)
 	}
 	left := m.st.title.Render("slicc") + m.st.faint.Render(" · choose where seven runs")
 	var counts []string

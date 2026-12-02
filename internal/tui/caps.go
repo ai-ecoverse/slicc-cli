@@ -561,24 +561,7 @@ type span struct {
 }
 
 func (m Model) rowOf(cur bool, spans ...span) string {
-	base := lipgloss.NewStyle()
-	if cur {
-		base = m.st.row
-	}
-	s := "  "
-	if cur {
-		s = "› "
-		if m.cfg.Color {
-			s = m.st.cursor.Inherit(base).Render("▌") + base.Render(" ")
-		}
-	}
-	for _, sp := range spans {
-		s += sp.st.Inherit(base).Render(sp.text)
-	}
-	if cur && m.width > 0 && m.cfg.Color {
-		s += base.Render(strings.Repeat(" ", max(m.width-lipgloss.Width(s), 0)))
-	}
-	return s
+	return m.st.rowOf(m.width, m.cfg.Color, cur, spans...)
 }
 
 func (m Model) capsView() string {

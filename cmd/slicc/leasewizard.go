@@ -24,6 +24,10 @@ import (
 	"golang.org/x/term"
 )
 
+func wizardReceipt(out io.Writer, state, detail, command string) {
+	fmt.Fprintln(out, tui.LeaseReceipt(state, detail, command, wizardTerminal(out) && os.Getenv("NO_COLOR") == "", true))
+}
+
 func wizardTerminal(out io.Writer) bool {
 	f, ok := out.(*os.File)
 	return ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb"
@@ -236,7 +240,7 @@ func (f ownerFlags) wizardDecisionLoop(rules []lease.Rule, cp *coldPair, child *
 		case "deny":
 			err = cp.afterDecision("DENY", cp.childCall(match, ctl.Request{Op: ctl.OpLeaseDeny, Request: match.p.Request}))
 			if err == nil {
-				fmt.Fprintln(out, "Request denied. No browser access granted.")
+				wizardReceipt(out, "denied", "No browser access granted.", "")
 			}
 			return err
 		case "expired", "ended":
@@ -254,7 +258,7 @@ func (f ownerFlags) wizardDecisionLoop(rules []lease.Rule, cp *coldPair, child *
 		case "unknown":
 			return errors.New("broker status unavailable; no approval sent")
 		default:
-			fmt.Fprintln(out, "Review cancelled. No browser access granted.")
+			wizardReceipt(out, "cancelled", "No browser access granted.", "")
 			return nil
 		}
 	}
@@ -307,11 +311,12 @@ func wizardPair(out io.Writer, profile, hub string, src pairSource, label string
 		return verifyPairReply(pin, v, hub, label)
 	}
 	insert := src.buffer
-	body := "Browser: " + profile + "\n\n1  Copy this code and send it to the requester.\n2  Paste their reply below, then press Enter."
+	body := "Send the code to the requester, then paste their reply."
+	fields := []tui.LeaseField{{Label: "browser", Value: profile}}
 	code := pin
 	buttons := []tui.LeaseButton{button("verify", "enter", "Verify reply and connect")}
 	if insert != "" {
-		body = "Browser: " + profile + "\nThe requester’s reply is already filled in. Press Enter to verify.\nNo copying or pasting needed."
+		body = "The reply is already filled in. Verify it to continue."
 		code = ""
 	} else {
 		buttons = append(buttons, button("copy", "", "Copy code"))
@@ -320,7 +325,7 @@ func wizardPair(out io.Writer, profile, hub string, src pairSource, label string
 		body += "\nHub override: " + hub
 	}
 	buttons = append(buttons, button("paste", "", "Paste reply"))
-	a, value, err := leasePanel(out, tui.LeasePanel{Step: 2, Title: "Pair with the requester", Body: body, Code: code, Insert: insert, Field: "Requester’s pairing reply (hidden)", Secret: true, Buttons: buttons, Validate: func(s string) error { _, _, e := parsePairReply(s, hub); return e }})
+	a, value, err := leasePanel(out, tui.LeasePanel{Step: 2, Title: "Pair with the requester", Body: body, Fields: fields, Code: code, Insert: insert, Field: "Requester’s pairing reply (hidden)", Secret: true, Buttons: buttons, Validate: func(s string) error { _, _, e := parsePairReply(s, hub); return e }})
 	if err != nil {
 		return "", "", err
 	}
@@ -331,11 +336,12 @@ func wizardPair(out io.Writer, profile, hub string, src pairSource, label string
 }
 
 func connectLocalRequester(out io.Writer, profile, hub string, src pairSource, pin string) (string, error) {
-	body := "Browser: " + profile + "\nA local requester is ready. Pair with it to see what it wants to read.\nNo copying or pasting. No browser access yet."
+	body := "No copying or pasting. No browser access yet."
+	fields := []tui.LeaseField{{Label: "browser", Value: profile}, {Label: "requester", Value: "Local · ready to connect"}}
 	if os.Getenv("SLICC_LEASE_HUB") != "" {
 		body += "\nHub override: " + hub
 	}
-	a, _, err := leasePanel(out, tui.LeasePanel{Step: 2, Title: "Connect to the requester", Body: body, Default: "connect", Buttons: []tui.LeaseButton{button("connect", "enter", "Connect"), button("cancel", "q", "Cancel")}})
+	a, _, err := leasePanel(out, tui.LeasePanel{Step: 2, Title: "Connect to the requester", Body: body, Fields: fields, Default: "connect", Buttons: []tui.LeaseButton{button("connect", "enter", "Connect"), button("cancel", "q", "Cancel")}})
 	if err != nil {
 		return "", err
 	}
@@ -370,13 +376,12 @@ func wizardSnapshot(c selection) (lease.Snapshot, error) {
 	return s, e
 }
 func wizardConsent(c selection, profile string, out io.Writer) (string, error) {
-	var lines []string
-	lines = append(lines, "Browser     "+profile)
+	fields := []tui.LeaseField{{Label: "browser", Value: profile}}
 	for _, r := range c.p.Allow {
-		lines = append(lines, fmt.Sprintf("%-11s %s", r.Kind, r.URL))
+		fields = append(fields, tui.LeaseField{Label: r.Kind, Value: r.URL})
 	}
-	lines = append(lines, "Access      Navigate and read visible page text, including names if present.", "Duration    "+humanTTL(c.p.TTL)+" from approval. No clicks, typing or unrelated tabs.")
-	panel := tui.LeasePanel{Step: 3, Title: "Allow this requester to read the page?", Body: strings.Join(lines, "\n"), Buttons: []tui.LeaseButton{button("allow", "a", "Allow for "+humanTTL(c.p.TTL)), button("deny", "d", "Deny request")}, Poll: func() (bool, error) {
+	fields = append(fields, tui.LeaseField{Label: "access", Value: "Navigate and read visible page text, including names if present."}, tui.LeaseField{Label: "duration", Value: humanTTL(c.p.TTL) + " from approval. No clicks, typing or unrelated tabs."})
+	panel := tui.LeasePanel{Step: 3, Title: "Allow this requester to read the page?", Fields: fields, Buttons: []tui.LeaseButton{button("allow", "a", "Allow for "+humanTTL(c.p.TTL)), button("deny", "d", "Deny request")}, Poll: func() (bool, error) {
 		s, e := wizardSnapshot(c)
 		return !slices.ContainsFunc(s.Pending, func(p lease.Pending) bool { return p.Request == c.p.Request }), e
 	}}
@@ -388,7 +393,7 @@ func wizardConsent(c selection, profile string, out io.Writer) (string, error) {
 }
 func wizardLive(c selection, id, profile string, out io.Writer) error {
 	if !brokerID.MatchString(id) {
-		fmt.Fprintln(out, "Lease approved. Use slicc lease status to see the live lease and its revoke ID.")
+		wizardReceipt(out, "approved", "Use slicc lease status for the grant and its revoke ID.", "")
 		return nil
 	}
 	lookup := func() (lease.Active, bool, error) {
@@ -405,10 +410,10 @@ func wizardLive(c selection, id, profile string, out io.Writer) error {
 		return errors.New("lease approved, but live status is unavailable; check slicc lease status")
 	}
 	if !ok {
-		fmt.Fprintln(out, "Lease ended. No further reads on this lease.")
+		wizardReceipt(out, "ended", "No further reads on this lease.", "")
 		return nil
 	}
-	a, _, err := leasePanel(out, tui.LeasePanel{Step: 4, Title: "✓ Lease active", Body: "Browser: " + profile + "\nThe requester can now read the approved page.", Deadline: time.Unix(active.Exp, 0), Poll: func() (bool, error) { _, ok, e := lookup(); return !ok, e }, Buttons: []tui.LeaseButton{button("revoke", "r", "Revoke access now"), button("leave", "q", "Leave running and return to shell")}})
+	a, _, err := leasePanel(out, tui.LeasePanel{Step: 4, Title: "Lease active", Fields: []tui.LeaseField{{Label: "browser", Value: profile}, {Label: "scope", Value: "The approved page is readable"}}, Deadline: time.Unix(active.Exp, 0), Poll: func() (bool, error) { _, ok, e := lookup(); return !ok, e }, Buttons: []tui.LeaseButton{button("revoke", "r", "Revoke access now"), button("leave", "q", "Leave running and return to shell")}})
 	if err != nil {
 		return err
 	}
@@ -417,13 +422,13 @@ func wizardLive(c selection, id, profile string, out io.Writer) error {
 		if e = c.call(ctl.Request{Op: ctl.OpLeaseRevoke, Lease: id}); e != nil {
 			return e
 		}
-		fmt.Fprintln(out, "✓ Lease revoked. No further reads.")
+		wizardReceipt(out, "revoked", "No further reads.", "")
 	case "expired":
-		fmt.Fprintln(out, "Lease expired. No further reads.")
+		wizardReceipt(out, "expired", "No further reads.", "")
 	case "ended":
-		fmt.Fprintln(out, "Lease ended. No further reads.")
+		wizardReceipt(out, "ended", "No further reads on this lease.", "")
 	default:
-		fmt.Fprintf(out, "To revoke this lease: slicc lease revoke %s\n", id)
+		wizardReceipt(out, "active", "Still running until expiry or revocation.", "slicc lease revoke "+id)
 	}
 	return nil
 }
@@ -482,7 +487,7 @@ func (f ownerFlags) wizardWarm(choices []selection, routes []leaseRoute, out io.
 		return c.call(ctl.Request{Op: ctl.OpLeaseDeny, Request: c.p.Request})
 	}
 	if a != "allow" {
-		fmt.Fprintln(out, "Review closed. No browser access granted.")
+		wizardReceipt(out, "closed", "No browser access granted.", "")
 		return nil
 	}
 	r, e := ctl.CallPID(context.Background(), c.path, c.pid, ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request})
