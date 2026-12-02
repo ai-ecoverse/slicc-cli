@@ -101,6 +101,121 @@ func requireSealedIframeSetup(t *testing.T, c *ucChrome) {
 	c.g.leaseFrameReads = false
 }
 
+func TestCreatorIframeURLHold(t *testing.T) {
+	for _, destination := range []string{"protected", "ordinary", "no-url"} {
+		t.Run(destination, func(t *testing.T) {
+			for _, parent := range []string{"seven", "vault"} {
+				t.Run(parent, func(t *testing.T) {
+					c := ucNew(t)
+					c.target("P", "page", "https://"+parent+".sliccy.ai/doc", nil)
+					c.attach("S-P", "P", "")
+					if !c.g.sessionRefusedLocked("S-P") {
+						t.Fatal("parent session was not refused")
+					}
+					c.holdFrame["F"] = true
+					info := c.target("F", "iframe", "", map[string]any{"parentId": "P", "parentFrameId": "P"})
+					c.feed(ucEvent("", "Target.targetCreated", map[string]any{"targetInfo": info}))
+					c.feed(ucEvent("S-P", "Target.attachedToTarget", map[string]any{"sessionId": "AUTO-F", "waitingForDebugger": true, "targetInfo": info}))
+					missingTree := func() {
+						if raw := c.heldFrame["F"]; raw != nil {
+							delete(c.heldFrame, "F")
+							id, _, sid, _ := ucFields(raw)
+							c.feed(ucReply(id, sid, map[string]any{}))
+						}
+					}
+					if parent == "seven" {
+						missingTree()
+					}
+					lookup := c.command("", "Target.getTargetInfo", map[string]any{"targetId": "F"})
+					attach := c.command("", "Target.attachToTarget", map[string]any{"targetId": "F", "flatten": true})
+					lookupWait, attachWait := c.g.commandWait(lookup), c.g.commandWait(attach)
+					if parent == "vault" {
+						missingTree()
+					}
+					if !ucOpen(lookupWait) || !ucOpen(attachWait) {
+						v := c.g.fromCommand(lookup, lookup.id, true)
+						if v.forward != nil {
+							t.Fatalf("lookup escaped the URL hold before targetInfoChanged: %q", c.feed(ucReply(lookup.id, "", map[string]any{"targetInfo": info})))
+						}
+						t.Fatalf("lookup or attach settled before targetInfoChanged: %s", v.reply)
+					}
+					if destination == "no-url" {
+						page, send := c.g.expireHold("AUTO-F")
+						c.take(browserVerdict{page: page, send: send})
+					} else {
+						info["url"] = ucOrigin + "/inner-" + parent
+						if destination == "protected" {
+							info["url"] = "https://" + parent + ".sliccy.ai/embed"
+						}
+						for _, sid := range []string{"RELAY", ""} {
+							c.feed(ucEvent(sid, "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
+						}
+					}
+					if ucOpen(lookupWait) || ucOpen(attachWait) || !slices.Contains(c.detached, "AUTO-F") || c.attachedSeen("AUTO-F") != "" || !c.g.sessionRefusedLocked("AUTO-F") {
+						t.Fatal("hold did not settle both calls while discarding the refused parent route")
+					}
+					creatorCheckIframeListing(t, c, info, destination != "protected")
+					lv, av := c.g.fromCommand(lookup, lookup.id, true), c.g.fromCommand(attach, attach.id, true)
+					if destination != "ordinary" {
+						reason := refusedTarget
+						if destination == "no-url" {
+							reason = refusedAncestry
+						}
+						if string(lv.reply) != string(missingTarget(lookup.id, "")) || string(av.reply) != string(refusal(attach.id, "", reason)) {
+							t.Fatalf("%s destination: lookup=%s attach=%s", destination, lv.reply, av.reply)
+						}
+						if destination == "no-url" {
+							creatorCheckFreshSealedIframe(t, c)
+						}
+						return
+					}
+					if lv.forward == nil || av.forward == nil {
+						t.Fatalf("ordinary destination: lookup=%s attach=%s", lv.reply, av.reply)
+					}
+					reply := ucReply(lookup.id, "", map[string]any{"targetInfo": info})
+					if got := c.feed(reply); !slices.Equal(got, []string{string(reply)}) {
+						t.Fatalf("ordinary target info: got %q want %s", got, reply)
+					}
+					c.holdFrame["F"] = false
+					c.attach("FRESH-F", "F", "")
+					c.feed(ucReply(attach.id, "", map[string]any{"sessionId": "FRESH-F"}))
+					c.forwarded("FRESH-F", "Page.enable", nil)
+				})
+			}
+		})
+	}
+}
+
+func creatorCheckIframeListing(t *testing.T, c *ucChrome, info map[string]any, listed bool) {
+	t.Helper()
+	id, result := c.send("", "Target.getTargets", nil)
+	if !strings.HasPrefix(result, "forward ") {
+		t.Fatal(result)
+	}
+	list := map[string]any{"targetInfos": []any{info}}
+	got := c.feed(ucReply(id, "", list))
+	if !listed {
+		list["targetInfos"] = []any{}
+	}
+	if want := ucReply(id, "", list); !slices.Equal(got, []string{string(want)}) {
+		t.Fatalf("settled listing: got %q want %s", got, want)
+	}
+}
+
+func creatorCheckFreshSealedIframe(t *testing.T, c *ucChrome) {
+	t.Helper()
+	c.holdFrame["F"] = false
+	c.frameErr["F"] = true
+	id, result := c.send("", "Target.attachToTarget", map[string]any{"targetId": "F", "flatten": true})
+	if !strings.HasPrefix(result, "forward ") {
+		t.Fatal(result)
+	}
+	c.attach("FRESH-F", "F", "")
+	c.feed(ucReply(id, "", map[string]any{"sessionId": "FRESH-F"}))
+	c.forwarded("FRESH-F", "Page.enable", nil)
+	c.refused("FRESH-F", "Runtime.evaluate", refusedSealed)
+}
+
 func TestCreatorIframe(t *testing.T) {
 	for _, mode := range []string{"protected-creator", "protected-local-creator", "protected-context", "empty-url", "context-error", "failed-attach", "failed-frame", "timeout", "wrong-frame", "wrong-url", "missing-origin", "ordinary", "opaque"} {
 		t.Run(mode, func(t *testing.T) {
@@ -214,6 +329,13 @@ func TestCreatorIframe(t *testing.T) {
 					t.Fatal("protected executing child not concealed")
 				}
 				return
+			}
+			if mode == "empty-url" {
+				if c.attachedSeen("S-IF") != "" || c.g.held["S-IF"] == nil {
+					t.Fatal("an unreadable origin ended the auto-attach URL hold early")
+				}
+				page, send := c.g.expireHold("S-IF")
+				c.take(browserVerdict{page: page, send: send})
 			}
 			if c.attachedSeen("S-IF") == "" || c.g.targets["IF"].protected {
 				t.Fatal("unprotected iframe detached or hidden")
