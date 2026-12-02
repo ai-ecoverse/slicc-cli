@@ -13,50 +13,53 @@ import (
 )
 
 func ReadRecord(c net.Conn, header any, maxBody int, timeout time.Duration) ([]byte, error) {
-	return readRecord(c, header, maxBody, timeout, nil)
+	r, err := readRecord(c, header, maxBody, timeout)
+	return r.body, err
 }
 
-func readRecord(c net.Conn, header any, maxBody int, timeout time.Duration, start func(time.Time)) ([]byte, error) {
+type wireRecord struct {
+	header, body []byte
+	started      time.Time
+}
+
+func readRecord(c net.Conn, header any, maxBody int, timeout time.Duration) (wireRecord, error) {
 	if e := c.SetReadDeadline(time.Time{}); e != nil {
-		return nil, e
+		return wireRecord{}, e
 	}
 	var size [4]byte
 	if _, e := io.ReadFull(c, size[:1]); e != nil {
-		return nil, e
+		return wireRecord{}, e
 	}
 	now := time.Now()
-	if start != nil {
-		start(now)
-	}
 	if e := c.SetReadDeadline(now.Add(timeout)); e != nil {
-		return nil, e
+		return wireRecord{}, e
 	}
 	if _, e := io.ReadFull(c, size[1:]); e != nil {
-		return nil, e
+		return wireRecord{}, e
 	}
 	n := binary.BigEndian.Uint32(size[:])
 	if n == 0 || n > HeaderBytes {
-		return nil, ErrSize
+		return wireRecord{}, ErrSize
 	}
 	h := make([]byte, int(n))
 	if _, e := io.ReadFull(c, h); e != nil {
-		return nil, e
+		return wireRecord{}, e
 	}
 	if e := Strict(h, header, HeaderBytes); e != nil {
-		return nil, e
+		return wireRecord{}, e
 	}
 	if _, e := io.ReadFull(c, size[:]); e != nil {
-		return nil, e
+		return wireRecord{}, e
 	}
 	n = binary.BigEndian.Uint32(size[:])
 	if uint64(n) > uint64(maxBody) {
-		return nil, ErrSize
+		return wireRecord{}, ErrSize
 	}
 	body := make([]byte, int(n))
 	if _, e := io.ReadFull(c, body); e != nil {
-		return nil, e
+		return wireRecord{}, e
 	}
-	return body, nil
+	return wireRecord{header: h, body: body, started: now}, nil
 }
 func WriteRecord(c net.Conn, header any, body []byte, timeout time.Duration) error {
 	h, e := json.Marshal(header)
@@ -141,14 +144,14 @@ type frameConn struct {
 	net.Conn
 	s          frameSink
 	b          *Broker
-	generation uint64
+	generation *grantGeneration
 	deadline   time.Time
 }
 
 func (c frameConn) Write(p []byte) (int, error) {
 	total := 0
 	for len(p) > 0 {
-		if !c.b.enabled.Load() || c.b.generation.Load() != c.generation || (c.b.authorized != nil && !c.b.authorized()) {
+		if c.b.generation.Load() != c.generation || (c.b.authorized != nil && !c.b.authorized()) {
 			return total, ErrAccess
 		}
 		if c.expired() {

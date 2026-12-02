@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -60,14 +61,17 @@ type Audit func(event, reason, scope, session string) error
 type Broker struct {
 	mu                   sync.Mutex
 	writeMu              sync.Mutex
-	generation           atomic.Uint64
-	enabled              atomic.Bool
+	generation           atomic.Pointer[grantGeneration]
+	writeFrame           func(net.Conn, any, []byte, time.Duration) error
 	authorized           func() bool
 	grantSeq             Counter
 	l                    *link.Link
 	linkID               string
 	lastSession          *string
 	binding              *Binding
+	revoked              *Binding
+	revokedLimits        Limits
+	revokedUntil         time.Time
 	scope                string
 	limits               Limits
 	frameSeq             Counter
@@ -101,7 +105,7 @@ type Broker struct {
 }
 
 func NewBroker(audit Audit, revoke func(string)) *Broker {
-	return &Broker{wake: make(chan struct{}, 1), limits: DefaultLimits(), grantSeq: "0", frameSeq: "0", stateSeq: "0", audit: audit, revoke: revoke}
+	return &Broker{writeFrame: WriteRecord, wake: make(chan struct{}, 1), limits: DefaultLimits(), grantSeq: "0", frameSeq: "0", stateSeq: "0", audit: audit, revoke: revoke}
 }
 func (b *Broker) Register(n *node.Node) {
 	n.HandleKind(Cap, b.handleScreen)
@@ -188,13 +192,13 @@ func (b *Broker) Grant(binding Binding, scope string, limits Limits) error {
 	if auditErr != nil {
 		return ErrAudit
 	}
-	if b.closed.Load() || b.l != link || b.binding != nil || b.stopPending || link.Err() != nil || b.generation.Load() != generation || (b.authorized != nil && !b.authorized()) {
+	if b.closed.Load() || b.l != link || b.binding != nil || b.stopPending || link.Err() != nil || (b.authorized != nil && !b.authorized()) || !b.generation.CompareAndSwap(generation, &grantGeneration{binding: &binding}) {
 		return ErrAccess
 	}
-	b.enabled.Store(true)
 	b.grantSeq = binding.GrantEpoch
 	session := binding.Session
 	b.binding = &binding
+	b.revoked = nil
 	b.lastSession = &session
 	b.scope = scope
 	b.limits = limits
@@ -244,7 +248,7 @@ func (b *Broker) admitGrantLocked(binding Binding) error {
 func (b *Broker) publishLocked(reason string) bool {
 	next, e := b.stateSeq.Next()
 	if e != nil {
-		b.enabled.Store(false)
+		b.invalidate()
 		b.binding = nil
 		if b.l != nil {
 			go func() { _ = b.l.Close() }()
@@ -288,18 +292,24 @@ func (b *Broker) revokeExpected(reason string, expected *stopExpectation, forceN
 	if reason == "active" || !validReason(reason) {
 		reason = "peer-untrusted"
 	}
+	var invalidation *grantGeneration
 	if expected == nil {
-		b.enabled.Store(false)
-		b.generation.Add(1)
+		invalidation = b.invalidate()
 	}
+	return b.finishRevoke(reason, expected, forceNative, invalidation)
+}
+
+func (b *Broker) finishRevoke(reason string, expected *stopExpectation, forceNative bool, invalidation *grantGeneration) bool {
 	b.mu.Lock()
 	if expected != nil {
 		if !b.matchesStopLocked(expected) {
 			b.mu.Unlock()
 			return false
 		}
-		b.enabled.Store(false)
-		b.generation.Add(1)
+		invalidation = b.invalidate()
+	} else if invalidation.binding != b.generation.Load().binding {
+		b.mu.Unlock()
+		return false
 	}
 	had := b.binding != nil
 	firstResource := reason == "resource-limit" && !b.resourceLogged
@@ -309,6 +319,9 @@ func (b *Broker) revokeExpected(reason string, expected *stopExpectation, forceN
 	pending := b.pendingGrant && !b.pendingStopped
 	if pending {
 		b.pendingStopped = true
+	}
+	if had {
+		b.revoked, b.revokedLimits, b.revokedUntil = b.binding, b.limits, invalidation.until
 	}
 	b.binding = nil
 	s := b.active
@@ -337,6 +350,29 @@ func (b *Broker) revokeExpected(reason string, expected *stopExpectation, forceN
 	}
 
 	return true
+}
+
+type grantGeneration struct {
+	binding *Binding
+	until   time.Time
+}
+
+func (g *grantGeneration) enabled() bool { return g != nil && g.binding != nil && g.until.IsZero() }
+
+func (b *Broker) invalidate() *grantGeneration {
+	for {
+		current := b.generation.Load()
+		next := &grantGeneration{}
+		if current != nil {
+			*next = *current
+		}
+		if next.until.IsZero() {
+			next.until = time.Now().Add(LeaseMillis * time.Millisecond)
+		}
+		if b.generation.CompareAndSwap(current, next) {
+			return next
+		}
+	}
 }
 
 func (b *Broker) notifyRevokeLocked(reason string, expected *stopExpectation, had, pending, forceNative bool) {
@@ -427,7 +463,7 @@ func (b *Broker) handleScreen(s *link.Stream) {
 		_ = s.Reset("EBUSY")
 		return
 	}
-	if !b.enabled.Load() || b.l != s.Link() || b.binding == nil {
+	if !b.generation.Load().enabled() || b.l != s.Link() || b.binding == nil {
 		b.mu.Unlock()
 		_ = s.Reset("EACCES")
 		return
@@ -470,7 +506,7 @@ func (b *Broker) handleScreen(s *link.Stream) {
 		return
 	}
 	b.mu.Lock()
-	if b.active == s && b.binding != nil && *b.binding == o.Binding && b.enabled.Load() {
+	if b.active == s && b.binding != nil && *b.binding == o.Binding && b.generation.Load().enabled() {
 		b.streamReady = true
 	}
 	b.mu.Unlock()
@@ -538,21 +574,26 @@ func (b *Broker) handleStop(s *link.Stream) {
 		}
 	}
 }
-func (b *Broker) Frame(f Frame, jpeg []byte) error {
-	generation := b.generation.Load()
-	if b.authorized != nil && !b.authorized() {
-		return ErrAccess
-	}
+func (b *Broker) Frame(f Frame, jpeg []byte) error { return b.frame(f, jpeg, nil, false) }
+
+func (b *Broker) frame(f Frame, jpeg, header []byte, aged bool) error {
 	b.mu.Lock()
-	if !b.enabled.Load() || b.binding == nil || b.closed.Load() {
+	authorized := b.authorized == nil || b.authorized()
+	generation := b.generation.Load()
+	if !authorized || !generation.enabled() || b.binding == nil || b.closed.Load() {
+		e := b.lateLocked(f, jpeg, header)
 		b.mu.Unlock()
-		return ErrAccess
+		return e
 	}
 	if e := CheckFrame(f, jpeg, *b.binding, b.frameSeq, b.limits); e != nil {
 		b.mu.Unlock()
 		return e
 	}
 	b.frameSeq = f.Seq
+	if aged {
+		b.mu.Unlock()
+		return nil
+	}
 	b.lastImage = time.Now()
 	now := time.Now()
 	b.tokens = min(float64(b.limits.FrameBytes), b.tokens+now.Sub(b.byteAt).Seconds()*float64(b.limits.BytesPerSecond))
@@ -568,10 +609,6 @@ func (b *Broker) Frame(f Frame, jpeg []byte) error {
 		b.clearStream(s)
 		return nil
 	}
-	if !b.enabled.Load() || generation != b.generation.Load() {
-		b.mu.Unlock()
-		return ErrAccess
-	}
 	b.frameAt = now
 	b.tokens -= float64(len(jpeg))
 	f.Launch = ""
@@ -581,8 +618,11 @@ func (b *Broker) Frame(f Frame, jpeg []byte) error {
 		return nil
 	}
 	defer b.writeMu.Unlock()
+	if generation != b.generation.Load() {
+		return nil
+	}
 	conn := frameConn{Conn: s.Conn(), s: s, b: b, generation: generation, deadline: time.Now().Add(2 * time.Second)}
-	if e := WriteRecord(conn, f, jpeg, 2*time.Second); e != nil {
+	if e := b.writeFrame(conn, f, jpeg, 2*time.Second); e != nil {
 		if errors.Is(e, os.ErrDeadlineExceeded) {
 			b.Revoke("stalled")
 		}
@@ -591,6 +631,44 @@ func (b *Broker) Frame(f Frame, jpeg []byte) error {
 		return nil
 	}
 	return nil
+}
+
+var errLate = errors.New("late frame")
+
+func (b *Broker) lateLocked(f Frame, jpeg, header []byte) error {
+	target, limits, until := b.revoked, b.revokedLimits, b.revokedUntil
+	if b.binding != nil {
+		pending := b.generation.Load()
+		if pending == nil || pending.binding != b.binding || pending.until.IsZero() {
+			return ErrAccess
+		}
+		target, limits, until = b.binding, b.limits, pending.until
+	}
+	if b.closed.Load() || header == nil || target == nil || !time.Now().Before(until) || len(header) > limits.HeaderBytes || !canonicalFrame(header) {
+		return ErrAccess
+	}
+	if e := CheckFrame(f, jpeg, *target, b.frameSeq, limits); e != nil {
+		return e
+	}
+	b.frameSeq = f.Seq
+	return errLate
+}
+
+func canonicalFrame(header []byte) bool {
+	exact := func(raw []byte, keys ...string) map[string]json.RawMessage {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil || len(m) != len(keys) {
+			return nil
+		}
+		for _, k := range keys {
+			if _, ok := m[k]; !ok {
+				return nil
+			}
+		}
+		return m
+	}
+	m := exact(header, "type", "v", "binding", "frameSeq", "capturedMonoMs", "width", "height", "codec", "launch", "connection")
+	return m != nil && exact(m["binding"], "link", "session", "source", "grantEpoch", "sourceEpoch", "protectionEpoch") != nil
 }
 
 func parseOpen(payload []byte) (Open, error) {
