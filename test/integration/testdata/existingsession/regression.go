@@ -1296,6 +1296,9 @@ func TestExistingSessionChromeErrorThenLaterProtectedCommitCuts(t *testing.T) {
 		infoID := esHoldCoveredGetInfoID(t, g, &o, int64(esReadID), cmd, esContentReply(cmd, int64(esReadID), esOrdinary, true))
 		esDrain(g, &o, g.fromBrowser(esFrameNavigatedUnreachable("chrome-error://chromewebdata/", "L-ERR", failed)), failed)
 		esDrain(g, &o, g.fromBrowser(esRelay("Target.targetInfoChanged", esOrdinaryB)), esOrdinaryB)
+		if g.docIdentityLiveChromeErrorNavLocked(esTarget) {
+			t.Fatal("superseded error-page evidence remained live")
+		}
 		esDrain(g, &o, g.fromBrowser(esTargetInfoAnswer(infoID, failed)), failed)
 		if !esSessionCut(g) {
 			t.Fatal("chrome-error whose place seq is no longer latest must cut")

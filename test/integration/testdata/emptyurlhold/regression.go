@@ -984,17 +984,12 @@ func TestEmptyURLHoldProtectedOpenerPageHeld(t *testing.T) {
 	g.sessions["S-PROT"] = &session{id: "S-PROT", target: "PROT", typ: "page"}
 	tabV := g.fromBrowser(emptyURLNamedTabAttach("S-TAB-P", "TAB-P", "PROT", true))
 	tabPS := emptyURLHoldPayloads(tabV)
-	tabSends := emptyURLHoldSends(tabV)
-	if g.sessions["S-TAB-P"] != nil || emptyURLHoldAttachIndex(tabPS, "S-TAB-P") >= 0 {
-		t.Fatalf("protected-opener empty tab reached the client: sessions=%v payloads=%v", g.sessions["S-TAB-P"] != nil, tabPS)
-	}
-	if emptyURLHoldDetachIndex(tabSends, "S-TAB-P") < 0 && !g.hidden["S-TAB-P"] {
-		t.Fatalf("protected-opener empty tab was not hidden like main: sends=%v", tabSends)
-	}
 	v := g.fromBrowser(emptyURLNamedPageAttachURL("S-TAB-P", "S-PAGE-P", "PAGE-P", "PROT", "https://ordinary.test/from-prot", false))
-	ps := emptyURLHoldPayloads(v)
-	if emptyURLHoldAttachIndex(ps, "S-PAGE-P") >= 0 || g.sessions["S-PAGE-P"] != nil {
-		t.Fatalf("protected-opener page reached the client: %v", ps)
+	emptyURLAssertClientDrivesPage(t, g, append(tabPS, emptyURLHoldPayloads(v)...), "S-TAB-P", "S-PAGE-P")
+	bad := g.fromBrowser(emptyURLNamedPageAttachURL("S-TAB-P", "S-BAD", "BAD", "PROT", "https://seven.sliccy.ai/", false))
+	emptyURLAssertNeverAnnounced(t, emptyURLHoldPayloads(bad), "S-BAD")
+	if !g.targetProtectedLocked("BAD") || g.sessions["S-BAD"] != nil {
+		t.Fatal("positive protected URL was not refused")
 	}
 }
 
