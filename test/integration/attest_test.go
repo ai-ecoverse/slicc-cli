@@ -245,11 +245,38 @@ func TestAttestGeneratedBundles(t *testing.T) {
 		{"a caller branch", bundleOptions{san: pipelineSAN, config: "https://github.com/ai-ecoverse/slicc-cli/.github/workflows/ci.yml@refs/heads/feature"}},
 		{"the pipeline at a branch", bundleOptions{san: "https://github.com/ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@refs/heads/main", config: pipeline.config}},
 		{"the pipeline at v1", bundleOptions{san: "https://github.com/ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@refs/tags/v1.30.8", config: pipeline.config}},
-		{"the pipeline at v3", bundleOptions{san: "https://github.com/ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@refs/tags/v3.0.0", config: pipeline.config}},
+		{"the pipeline at v4", pipelineAt("v4.0.0", pipeline.config)},
+		{"the pipeline at v23", pipelineAt("v23.0.0", pipeline.config)},
+		{"the pipeline at a v3 prerelease", pipelineAt("v3.0.0-rc.1", pipeline.config)},
 		{"a pipeline in a fork", bundleOptions{san: "https://github.com/someone/slicc-shared-web/.github/workflows/pipeline.yml@refs/tags/v2.8.0", config: pipeline.config}},
 	} {
 		if got := step(attest.Verify(f.bundle(t, digest, c.o), digest, sliccPipeline, root)); got != "identity" {
 			t.Fatalf("%s for the pipeline identity: got %s, want identity", c.name, got)
+		}
+	}
+	for _, tag := range []string{"v2.20.0", "v3.0.0", "v3.3.2"} {
+		if err := attest.Verify(f.bundle(t, digest, pipelineAt(tag, pipeline.config)), digest, sliccPipeline, root); err != nil {
+			t.Fatalf("a pipeline bundle at %s: %v", tag, err)
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		o       bundleOptions
+		unknown bool
+	}{
+		{"v4", pipelineAt("v4.0.0", pipeline.config), true},
+		{"v1", pipelineAt("v1.30.8", pipeline.config), true},
+		{"v4 from a fork's ci.yml", pipelineAt("v4.0.0", callerConfig("ai-ecoverse/slicc-cli-fork")), false},
+		{"v4 with no build config", pipelineAt("v4.0.0", ""), false},
+		{"v3 from a fork's ci.yml", pipelineAt("v3.0.0", callerConfig("ai-ecoverse/slicc-cli-fork")), false},
+		{"a v4 prerelease", pipelineAt("v4.0.0-rc.1", pipeline.config), false},
+		{"the pipeline's main", bundleOptions{san: attest.PipelineWorkflow + "@refs/heads/main", config: pipeline.config}, false},
+		{"a pipeline in a fork", bundleOptions{san: "https://github.com/someone/slicc-shared-web/.github/workflows/pipeline.yml@refs/tags/v4.0.0", config: pipeline.config}, false},
+		{"release.yml", bundleOptions{san: san}, false},
+	} {
+		err := attest.Verify(f.bundle(t, digest, c.o), digest, sliccPipeline, root)
+		if step(err) != "identity" || errors.Is(err, attest.ErrUnknownPipelineRelease) != c.unknown {
+			t.Fatalf("%s: %v, unknown pipeline release %v, want %v", c.name, err, errors.Is(err, attest.ErrUnknownPipelineRelease), c.unknown)
 		}
 	}
 	if got := step(attest.Verify(f.bundle(t, digest, pipeline), digest, sliccRelease, root)); got != "identity" {

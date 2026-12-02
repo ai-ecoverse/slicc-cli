@@ -120,6 +120,10 @@ func callerConfig(repo string) string {
 	return "https://github.com/" + repo + "/.github/workflows/ci.yml@refs/heads/main"
 }
 
+func pipelineAt(tag, config string) bundleOptions {
+	return bundleOptions{san: "https://github.com/ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@refs/tags/" + tag, config: config}
+}
+
 func pipelineBundle(repo string) bundleOptions {
 	return bundleOptions{san: pipelineSAN, config: callerConfig(repo)}
 }

@@ -237,7 +237,7 @@ func TestInstallRequiresTheAttestation(t *testing.T) {
 	}
 }
 
-const jerkIdentity = "https://github.com/ai-ecoverse/slicc-jerk/.github/workflows/release.yml@refs/heads/main or https://github.com/ai-ecoverse/slicc-jerk/.github/workflows/ci.yml@refs/heads/main or https://github.com/ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@refs/tags/v2.* called from https://github.com/ai-ecoverse/slicc-jerk/.github/workflows/ci.yml@refs/heads/main"
+const jerkIdentity = "https://github.com/ai-ecoverse/slicc-jerk/.github/workflows/release.yml@refs/heads/main or https://github.com/ai-ecoverse/slicc-jerk/.github/workflows/ci.yml@refs/heads/main or https://github.com/ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@refs/tags/v2.* or v3.* called from https://github.com/ai-ecoverse/slicc-jerk/.github/workflows/ci.yml@refs/heads/main"
 
 func TestInstallTakesJerksReleaseAndCIWorkflowsAndNoOther(t *testing.T) {
 	for _, c := range []struct {

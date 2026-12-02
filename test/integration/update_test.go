@@ -440,8 +440,26 @@ func TestUpdateRequiresTheAttestation(t *testing.T) {
 		gh := newFakeGitHub(t, "v1.1.0", payload, withAttestations(list))
 		gh.sig = sig
 		bin := buildVersion(t, "1.0.0", t.TempDir())
-		if r := runBin(t, gh.env(t), bin, "update"); r.code != 1 || !strings.Contains(r.stderr, "attestation") {
+		if r := runBin(t, gh.env(t), bin, "update"); r.code != 1 || !strings.Contains(r.stderr, "attestation") || strings.Contains(r.stderr, "reinstall") {
 			t.Fatalf("%s: %+v", name, r)
+		}
+		assertUntouched(t, bin)
+	}
+	for tag, accepted := range map[string]bool{"v3.3.2": true, "v4.0.0": false} {
+		list := attestationList(sig.bundle(t, hex.EncodeToString(sum[:]), pipelineAt(tag, callerConfig("ai-ecoverse/slicc-cli"))))
+		gh := newFakeGitHub(t, "v1.1.0", payload, withAttestations(list))
+		gh.sig = sig
+		bin := buildVersion(t, "1.0.0", t.TempDir())
+		r := runBin(t, gh.env(t), bin, "update")
+		if accepted {
+			if r.code != 0 || versionOf(t, bin) != "slicc 1.1.0" {
+				t.Fatalf("pipeline %s: %+v", tag, r)
+			}
+			continue
+		}
+		hint := "reinstall it with: curl -fsSL https://github.com/ai-ecoverse/slicc-cli/releases/latest/download/install.sh | sh"
+		if r.code != 1 || !strings.Contains(r.stderr, "attestation identity") || !strings.Contains(r.stderr, hint) {
+			t.Fatalf("pipeline %s: %+v", tag, r)
 		}
 		assertUntouched(t, bin)
 	}

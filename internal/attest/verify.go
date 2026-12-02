@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/bits"
 	"net/url"
@@ -37,7 +38,8 @@ var (
 	oidIssuerV1      = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 1}
 	oidIssuerV2      = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 8}
 	oidBuildConfigV2 = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 18}
-	pipelineRef      = regexp.MustCompile(`^refs/tags/v2\.[0-9]+\.[0-9]+$`)
+	pipelineRef      = regexp.MustCompile(`^refs/tags/v[23]\.[0-9]+\.[0-9]+$`)
+	releaseTag       = regexp.MustCompile(`^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$`)
 )
 
 const PipelineWorkflow = "https://github.com/ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml"
@@ -71,17 +73,25 @@ func (id Identity) BuildConfig() string {
 func (id Identity) String() string {
 	names := id.SANs()
 	if id.Pipeline {
-		names = append(names, PipelineWorkflow+"@refs/tags/v2.* called from "+id.BuildConfig())
+		names = append(names, PipelineWorkflow+"@refs/tags/v2.* or v3.* called from "+id.BuildConfig())
 	}
 	return strings.Join(names, " or ")
 }
 
+var ErrUnknownPipelineRelease = errors.New("signed by an unknown release of the shared pipeline")
+
 type Error struct {
 	Step string
 	Msg  string
+
+	unknownPipelineRelease bool
 }
 
 func (e *Error) Error() string { return "attestation " + e.Step + ": " + e.Msg }
+
+func (e *Error) Is(target error) bool {
+	return target == ErrUnknownPipelineRelease && e.unknownPipelineRelease
+}
 
 func fail(step, format string, args ...any) error {
 	return &Error{Step: step, Msg: fmt.Sprintf(format, args...)}
@@ -294,7 +304,10 @@ func checkIdentity(leaf *x509.Certificate, id Identity) error {
 	}
 	workflow, ref, ok := strings.Cut(got, "@")
 	if !id.Pipeline || !ok || workflow != PipelineWorkflow || !pipelineRef.MatchString(ref) {
-		return fail("identity", "signed by %s, want %s", got, id)
+		return &Error{
+			Step: "identity", Msg: fmt.Sprintf("signed by %s, want %s", got, id),
+			unknownPipelineRelease: id.Pipeline && workflow == PipelineWorkflow && releaseTag.MatchString(ref) && config == id.BuildConfig(),
+		}
 	}
 	if config != id.BuildConfig() {
 		return fail("identity", "built by %q, want %s", config, id.BuildConfig())
