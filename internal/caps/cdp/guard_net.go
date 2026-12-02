@@ -11,7 +11,7 @@ func redactURL(raw string) string {
 }
 
 func (g *guard) siteProtected(site string) bool {
-	return site != "" && (g.o.URL(site) || g.o.CookieDomain(protect.Host(site)))
+	return g.o.Site(site)
 }
 
 func (g *guard) sevenCookie(c map[string]any) bool {

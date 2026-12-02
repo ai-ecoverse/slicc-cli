@@ -10,9 +10,9 @@ func TestSevenRolePageFlag(t *testing.T) {
 		name, page, refused string
 		want                []string
 	}{
-		{"Pilot", "https://lease-pilot.sliccy.ai/", "https://lease-pilot.sliccy.ai", nil},
-		{"PilotUpper", "https://LEASE-PILOT.SLICCY.AI/", "https://lease-pilot.sliccy.ai", nil},
-		{"Pilot443", "https://lease-pilot.sliccy.ai:443/", "https://lease-pilot.sliccy.ai", nil},
+		{"Pilot", "https://lease-pilot.sliccy.ai/", "", []string{"https://lease-pilot.sliccy.ai"}},
+		{"PilotUpper", "https://LEASE-PILOT.SLICCY.AI/", "", []string{"https://lease-pilot.sliccy.ai"}},
+		{"Pilot443", "https://lease-pilot.sliccy.ai:443/", "", []string{"https://lease-pilot.sliccy.ai"}},
 		{"Seven", "https://seven.sliccy.ai/", "", nil},
 		{"Default", DefaultPage, "", nil},
 		{"Six", SixPage, "", nil},

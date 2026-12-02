@@ -17,9 +17,16 @@ func TestCDPDomainPremiseHasNoOrdinaryOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	count := 0
+	count, apex := 0, 0
 	for _, item := range vectors.URLs {
 		if !strings.HasSuffix(item.URL, "/cdp-premise") {
+			continue
+		}
+		if !item.Protected && protect.Host(item.URL) == "sliccy.ai" {
+			apex++
+			if origins.Loaded(item.URL) || origins.TargetWith(item.URL, "page", false, protect.NoOpener, protect.Evidence{}) {
+				t.Errorf("the unprotected apex in the premise is refused: %s", item.URL)
+			}
 			continue
 		}
 		count++
@@ -27,7 +34,7 @@ func TestCDPDomainPremiseHasNoOrdinaryOrigin(t *testing.T) {
 			t.Errorf("ordinary origin or target in protected premise: %s", item.URL)
 		}
 	}
-	if count != 10 {
-		t.Fatalf("protected premise has %d cases, want 10", count)
+	if count != 10 || apex != 2 {
+		t.Fatalf("protected premise has %d cases and %d apex cases, want 10 and 2", count, apex)
 	}
 }

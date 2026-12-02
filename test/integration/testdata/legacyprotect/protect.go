@@ -273,7 +273,28 @@ func ZoneHost(host string) bool {
 			return true
 		}
 	}
+	for _, z := range rules.Zones {
+		if under(h, z.Domain) {
+			return true
+		}
+	}
 	return false
+}
+
+func catalogHost(h string) bool {
+	if slices.Contains(rules.Hosts, h) || slices.ContainsFunc(rules.Domains, func(d string) bool { return under(h, d) }) {
+		return true
+	}
+	return slices.ContainsFunc(rules.Zones, func(z sliccbrowsers.ProtectedZone) bool { return zoneLabel(h, z) })
+}
+
+func zoneLabel(h string, z sliccbrowsers.ProtectedZone) bool {
+	label, ok := strings.CutSuffix(h, "."+z.Domain)
+	return ok && !strings.Contains(label, ".") && !slices.Contains(z.UnprotectedLabels, label)
+}
+
+func zoneAncestor(h string) bool {
+	return slices.ContainsFunc(rules.Zones, func(z sliccbrowsers.ProtectedZone) bool { return under(z.Domain, h) })
 }
 
 func unwrap(u *whatwg.Url) *whatwg.Url {
@@ -309,14 +330,8 @@ func (o *Origins) URL(raw string) bool {
 		return !slices.Contains(rules.SchemeExceptions, s+"://"+hostOf(u))
 	}
 	if slices.Contains(rules.Schemes, s) {
-		h := hostOf(u)
-		if slices.Contains(rules.Hosts, h) {
+		if catalogHost(hostOf(u)) {
 			return true
-		}
-		for _, d := range rules.Domains {
-			if under(h, d) {
-				return true
-			}
 		}
 	}
 	origin := originOf(u)
@@ -324,7 +339,7 @@ func (o *Origins) URL(raw string) bool {
 }
 
 func vaultHost(host string) bool {
-	return host == "vault.sliccy.ai" || strings.HasPrefix(host, "vault-") && strings.HasSuffix(host, ".sliccy.ai")
+	return (host == "vault.sliccy.ai" || strings.HasPrefix(host, "vault-") && strings.HasSuffix(host, ".sliccy.ai")) && catalogHost(host)
 }
 
 func catalogSeven(u *whatwg.Url) bool {
@@ -404,6 +419,9 @@ func (o *Origins) MayNameHost(raw string) bool {
 	}
 	raw = strings.ToLower(raw)
 	mentions := func(host string) bool { return strings.Contains(raw, host) }
+	if slices.ContainsFunc(rules.Zones, func(z sliccbrowsers.ProtectedZone) bool { return mentions(z.Domain) }) {
+		return true
+	}
 	return slices.ContainsFunc(rules.Domains, mentions) || slices.ContainsFunc(rules.Hosts, mentions) || o != nil && slices.ContainsFunc(o.hosts, mentions)
 }
 
@@ -459,6 +477,9 @@ func (o *Origins) CookieDomain(domain string) bool {
 	if d == "" {
 		return false
 	}
+	if catalogHost(d) || zoneAncestor(d) {
+		return true
+	}
 	for _, x := range rules.Domains {
 		if under(d, x) || under(x, d) {
 			return true
@@ -486,11 +507,16 @@ func (o *Origins) StorageKey(key string) bool {
 		return true
 	}
 	for _, p := range parts[1:] {
-		if site, ok := strings.CutPrefix(p, "0"); ok && o.URL(site) {
+		if site, ok := strings.CutPrefix(p, "0"); ok && (o.URL(site) || zoneSite(site)) {
 			return true
 		}
 	}
 	return false
+}
+
+func zoneSite(site string) bool {
+	u := parse(site)
+	return u != nil && slices.Contains(rules.Schemes, scheme(u)) && zoneAncestor(hostOf(u))
 }
 
 func (o *Origins) DocumentPatterns() []string {
@@ -511,8 +537,15 @@ func (o *Origins) DocumentPatterns() []string {
 		add("*://*", d, "")
 		add("*://*", d, ":*")
 	}
+	for _, z := range rules.Zones {
+		add("*://*", z.Domain, "")
+		add("*://*", z.Domain, ":*")
+	}
 	for _, h := range rules.Hosts {
 		if slices.ContainsFunc(rules.Domains, func(d string) bool { return under(h, d) }) {
+			continue
+		}
+		if slices.ContainsFunc(rules.Zones, func(z sliccbrowsers.ProtectedZone) bool { return under(h, z.Domain) }) {
 			continue
 		}
 		add("*://*", h, "")

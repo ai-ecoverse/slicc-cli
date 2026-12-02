@@ -258,8 +258,8 @@ func TestNavContextOriginVectors(t *testing.T) {
 			nonEmpty++
 		}
 	}
-	if len(vectors) != 26 || nonEmpty != 25 {
-		t.Fatalf("%d contextOrigin vectors (%d non-empty), want 26 (25 non-empty)", len(vectors), nonEmpty)
+	if len(vectors) != 31 || nonEmpty != 30 {
+		t.Fatalf("%d contextOrigin vectors (%d non-empty), want 31 (30 non-empty)", len(vectors), nonEmpty)
 	}
 	protectedURL := strings.TrimSuffix(origins[len(origins)-1], "/") + "/"
 	for _, v := range vectors {

@@ -634,6 +634,9 @@ func ipShapeSuffix(host string) bool {
 func (g *guard) protectedHostNames() []string {
 	rules := sliccbrowsers.Default().ProtectedOrigins
 	names := append(slices.Clone(rules.Hosts), rules.Domains...)
+	for _, z := range rules.Zones {
+		names = append(names, z.Domain)
+	}
 	for _, origin := range g.o.Extra() {
 		names = append(names, protect.Host(origin))
 	}

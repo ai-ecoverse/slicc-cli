@@ -82,6 +82,9 @@ func checkOrdinaryOrigin(t *testing.T, raw, origin string, extras []string) {
 			t.Fatalf("%q widened to origin %q in protected zone %q", raw, origin, zone)
 		}
 	}
+	if r.ProtectsHost(host) {
+		t.Fatalf("%q widened to origin %q on a host the catalog protects", raw, origin)
+	}
 }
 
 func checkMemo(t *testing.T, o *Origins, k input) {

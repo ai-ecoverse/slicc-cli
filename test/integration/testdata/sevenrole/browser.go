@@ -28,25 +28,25 @@ func TestSevenRolePilotHost(t *testing.T) {
 	o := protect.MustNew(nil)
 	for _, s := range sevenRolePilot {
 		t.Run(s.name, func(t *testing.T) {
-			t.Run("Protected", func(t *testing.T) {
-				if !o.Loaded(s.url) {
-					t.Errorf("Loaded(%q) = false, want protected", s.url)
+			t.Run("Unprotected", func(t *testing.T) {
+				if o.Loaded(s.url) {
+					t.Errorf("Loaded(%q) = true, want the zone's unprotected label", s.url)
 				}
-				if !o.URL(s.url) {
-					t.Errorf("URL(%q) = false, want protected", s.url)
+				if o.URL(s.url) {
+					t.Errorf("URL(%q) = true, want the zone's unprotected label", s.url)
 				}
-				if !o.Target(s.url, false, protect.NoOpener) {
-					t.Errorf("Target(%q) = false, want protected", s.url)
+				if o.Target(s.url, false, protect.NoOpener) {
+					t.Errorf("Target(%q) = true, want the zone's unprotected label", s.url)
 				}
-				if !o.CookieDomain(s.cookie) {
-					t.Errorf("CookieDomain(%q) = false, want protected", s.cookie)
+				if o.CookieDomain(s.cookie) {
+					t.Errorf("CookieDomain(%q) = true, want the zone's unprotected label", s.cookie)
 				}
 				key := strings.TrimSuffix(s.url, "/")
-				if !o.StorageKey(key) {
-					t.Errorf("StorageKey(%q) = false, want protected", key)
+				if o.StorageKey(key) {
+					t.Errorf("StorageKey(%q) = true, want the zone's unprotected label", key)
 				}
-				if part := "https://example.com/^0" + key; !o.StorageKey(part) {
-					t.Errorf("StorageKey(%q) = false, want protected", part)
+				if part := "https://example.com/^0" + key; o.StorageKey(part) {
+					t.Errorf("StorageKey(%q) = true, want the zone's unprotected label", part)
 				}
 			})
 			t.Run("OrdinarySeven", func(t *testing.T) {

@@ -695,6 +695,8 @@
     "TestProtectParserRefusals": 0,
     "TestProtectKeptDocuments": 0,
     "TestProtectRefusalAndRedaction": 0,
+    "TestProtectZones": 2.4,
+    "TestProtectZonesCatchMutants": 37.8,
     "TestProtectURLDecisionTable": 3.5,
     "TestProtectURLDecisionTableCatchesHostCheckMutants": 20.6,
     "TestProtectUnicode15TableIsFrozen": 0,

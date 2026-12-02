@@ -372,7 +372,24 @@ func ZoneHost(host string) bool {
 			return true
 		}
 	}
+	for _, z := range rules.Zones {
+		if under(h, z.Domain) {
+			return true
+		}
+	}
 	return false
+}
+
+func catalogHost(h string) bool {
+	if slices.Contains(rules.Hosts, h) || slices.ContainsFunc(rules.Domains, func(d string) bool { return under(h, d) }) {
+		return true
+	}
+	return slices.ContainsFunc(rules.Zones, func(z sliccbrowsers.ProtectedZone) bool { return zoneLabel(h, z) })
+}
+
+func zoneLabel(h string, z sliccbrowsers.ProtectedZone) bool {
+	label, ok := strings.CutSuffix(h, "."+z.Domain)
+	return ok && !strings.Contains(label, ".") && !slices.Contains(z.UnprotectedLabels, label)
 }
 
 func unwrap(u *whatwg.Url) *whatwg.Url {
@@ -387,7 +404,7 @@ func (o *Origins) URL(raw string) bool {
 }
 
 func vaultHost(host string) bool {
-	return host == "vault.sliccy.ai" || strings.HasPrefix(host, "vault-") && strings.HasSuffix(host, ".sliccy.ai")
+	return (host == "vault.sliccy.ai" || strings.HasPrefix(host, "vault-") && strings.HasSuffix(host, ".sliccy.ai")) && catalogHost(host)
 }
 
 func catalogSeven(u *whatwg.Url) bool {
@@ -476,6 +493,9 @@ func (o *Origins) MayNameHost(raw string) bool {
 	}
 	raw = strings.ToLower(raw)
 	mentions := func(host string) bool { return strings.Contains(raw, host) }
+	if slices.ContainsFunc(rules.Zones, func(z sliccbrowsers.ProtectedZone) bool { return mentions(z.Domain) }) {
+		return true
+	}
 	return slices.ContainsFunc(rules.Domains, mentions) || slices.ContainsFunc(rules.Hosts, mentions) || o != nil && slices.ContainsFunc(o.hosts, mentions)
 }
 
@@ -531,6 +551,10 @@ func (o *Origins) StorageKey(key string) bool {
 	return o.refuses(input{op: storageOp, raw: key})
 }
 
+func (o *Origins) Site(site string) bool {
+	return site != "" && (o.URL(site) || o.CookieDomain(Host(site)))
+}
+
 func (o *Origins) DocumentPatterns() []string {
 	if o.invalidExtras() {
 		return []string{"*"}
@@ -552,8 +576,15 @@ func (o *Origins) DocumentPatterns() []string {
 		add("*://*", d, "")
 		add("*://*", d, ":*")
 	}
+	for _, z := range rules.Zones {
+		add("*://*", z.Domain, "")
+		add("*://*", z.Domain, ":*")
+	}
 	for _, h := range rules.Hosts {
 		if slices.ContainsFunc(rules.Domains, func(d string) bool { return under(h, d) }) {
+			continue
+		}
+		if slices.ContainsFunc(rules.Zones, func(z sliccbrowsers.ProtectedZone) bool { return under(h, z.Domain) }) {
 			continue
 		}
 		add("*://*", h, "")
