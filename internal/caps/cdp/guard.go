@@ -853,7 +853,7 @@ func (g *guard) iframeParentTargetLocked(t *target) *target {
 }
 
 func (g *guard) iframePendingLocked(t *target) bool {
-	return t != nil && !t.gone && t.typ == "iframe" && !t.protected && (t.originProbe != nil || g.inheritedOriginNeededLocked(t) || g.explicit[t.id] == 0 && t.url == "" && !t.originChecked)
+	return t != nil && !t.gone && t.typ == "iframe" && !t.protected && (t.originProbe != nil || g.inheritedOriginNeededLocked(t) || g.explicit[t.id] == 0 && t.url == "")
 }
 
 func (g *guard) iframeHeldLocked(id string) bool {
