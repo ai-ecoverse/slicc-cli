@@ -18,7 +18,7 @@ const (
 	cookieScopeFixture = "test/integration/testdata/cookiescope/regression.go"
 	cookieScopeTest    = "internal/caps/cdp/cookie_scope_test.go"
 	cookieScopeRun     = "^TestCookieScope"
-	cookieScopeRows    = 390
+	cookieScopeRows    = 490
 	cookieScopeNet     = "internal/caps/cdp/guard_net.go"
 	cookieScopeExtra   = "internal/caps/cdp/extra.go"
 	cookieScopePlant   = "internal/caps/cdp/guard_plant.go"
@@ -37,10 +37,11 @@ var (
 	cookieScopeLines     = append(append([]string{}, cookieScopeDomains...), cookieScopeAmbiguous...)
 	cookieScopeOrdinary  = []string{"host-only", "own-domain", "adobe", "sign-in", "zone-sibling", "deletion", "two-lines"}
 	cookieScopePlants    = []string{"fulfill", "fulfill-binary", "continue-response", "continue-response-binary"}
-	cookieScopeFetchDom  = []string{"seven-host", "parent", "bare-parent-upper", "trailing-dot", "quoted", "second-domain", "vault", "zone-apex", "seven-ip", "set-cookie2", "second-header"}
-	cookieScopeFetchHost = []string{"host-only-parent", "host-only-zone-apex", "host-only-seven-ip", "empty-domain-parent"}
+	cookieScopeFetchDom  = []string{"seven-host", "parent", "bare-parent-upper", "trailing-dot", "quoted", "second-domain", "vault", "zone-apex", "zone-apex-bare", "parent-on-apex", "ipv6-domain", "seven-ip", "set-cookie2", "second-header"}
+	cookieScopeFetchHost = []string{"host-only-seven-ip", "host-only-seven-ip-https", "empty-domain-seven-ip"}
+	cookieScopeFetchOpen = []string{"host-only-zone-apex", "host-only-zone-apex-https", "host-only-shared-parent", "empty-domain-shared-parent"}
 	cookieScopeBlind     = []string{"finished-only/request", "finished-only/response", "failed-only/request", "failed-only/response", "forgotten-session/request", "expired/request", "expired/response", "expired-seen/request", "expired-seen/response", "no-request-id/request", "no-request-id/response"}
-	cookieScopeUnclass   = []string{"domain-missing", "domain-not-a-string", "domain-empty", "domain-dot", "domain-space", "domain-non-ascii", "partition-opaque", "partition-opaque-not-bool", "partition-not-a-site", "partition-not-http", "partition-object-without-site", "partition-site-not-a-string", "partition-not-a-key", "partition-nested"}
+	cookieScopeUnclass   = []string{"domain-missing", "domain-not-a-string", "domain-empty", "domain-dot", "domain-space", "domain-non-ascii", "authority-port", "empty-label", "edge-hyphen", "bad-bracket", "long-label", "invalid-alabel", "repeated-dot", "partition-opaque", "partition-opaque-not-bool", "partition-not-a-site", "partition-not-http", "partition-object-without-site", "partition-site-not-a-string", "partition-not-a-key", "partition-nested"}
 	cookieScopeAssocBad  = []string{"entry-not-an-object", "entry-without-cookie-or-line", "cookie-not-an-object", "cookie-unclassified-domain", "cookie-opaque-partition", "cookie-partition-not-a-site"}
 	cookieScopePartBad   = []string{"opaque", "opaque-not-bool", "key-not-a-site", "key-not-http", "key-object-without-site", "key-not-a-key", "key-protected-site", "key-protected-string"}
 )
@@ -68,19 +69,24 @@ func cookieScopeJoin(sets ...[]string) []string {
 }
 
 func cookieScopeResponses(kind string, surfaces, lines []string) []string {
-	return cookieScopeCross("TestCookieScopeResponses/"+kind, surfaces, lines)
+	return cookieScopeCross("TestCookieScope/"+kind+"/Responses", surfaces, lines)
 }
 
 func cookieScopeRowsOf(test string, names ...string) []string {
-	return cookieScopeCross("TestCookieScope"+test, names)
+	var rows []string
+	for _, name := range names {
+		kind, row, _ := strings.Cut(name, "/")
+		rows = append(rows, "TestCookieScope/"+kind+"/"+test+"/"+row)
+	}
+	return rows
 }
 
 func cookieScopeFetch(lines []string) []string {
-	return cookieScopeCross("TestCookieScopeFetch/protected-first", lines, cookieScopePlants)
+	return cookieScopeCross("TestCookieScope/protected-first/Fetch", lines, cookieScopePlants)
 }
 
 func cookieScopeMutations() []cookieScopeMutation {
-	text := cookieScopeRowsOf("HeadersText", "protected-first/lf-protected-domain", "protected-first/lf-ambiguous", "protected-first/cr-protected-domain", "protected-first/fold-ordinary", "protected-first/fold-named-ordinary")
+	text := cookieScopeRowsOf("HeadersText", "protected-first/lf-protected-domain", "protected-first/lf-ambiguous", "protected-first/cr-protected-domain", "protected-first/fold-ordinary", "protected-first/fold-named-ordinary", "protected-first/named-fold-value")
 	return []cookieScopeMutation{
 		{
 			name: "EarlyHintsUnhandled", file: cookieScopeBrowser,
@@ -96,20 +102,20 @@ func cookieScopeMutations() []cookieScopeMutation {
 		},
 		{
 			name: "EarlyHintsMarkedKept", file: cookieScopeNet,
-			anchor:      "if g.requestMarkedLocked(k.session, k.request) || !g.urlSeen[k] || g.setCookieGuarded(p[\"headers\"]) {",
-			replacement: "if !g.urlSeen[k] || g.setCookieGuarded(p[\"headers\"]) {",
+			anchor:      "if g.requestMarkedLocked(k.session, k.request) || g.urlSeen[k] == 0 || g.setCookieGuarded(p[\"headers\"]) {",
+			replacement: "if g.urlSeen[k] == 0 || g.setCookieGuarded(p[\"headers\"]) {",
 			named:       cookieScopeRowsOf("EarlyHints", "protected-first/seven-url"),
 		},
 		{
 			name: "EarlyHintsUnseenKept", file: cookieScopeNet,
-			anchor:      "if g.requestMarkedLocked(k.session, k.request) || !g.urlSeen[k] || g.setCookieGuarded(p[\"headers\"]) {",
+			anchor:      "if g.requestMarkedLocked(k.session, k.request) || g.urlSeen[k] == 0 || g.setCookieGuarded(p[\"headers\"]) {",
 			replacement: "if g.requestMarkedLocked(k.session, k.request) || g.setCookieGuarded(p[\"headers\"]) {",
 			named:       cookieScopeRowsOf("EarlyHints", "protected-first/unseen-request", "protected-first/no-request-id"),
 		},
 		{
 			name: "EarlyHintsLinesKept", file: cookieScopeNet,
-			anchor:      "if g.requestMarkedLocked(k.session, k.request) || !g.urlSeen[k] || g.setCookieGuarded(p[\"headers\"]) {",
-			replacement: "if g.requestMarkedLocked(k.session, k.request) || !g.urlSeen[k] {",
+			anchor:      "if g.requestMarkedLocked(k.session, k.request) || g.urlSeen[k] == 0 || g.setCookieGuarded(p[\"headers\"]) {",
+			replacement: "if g.requestMarkedLocked(k.session, k.request) || g.urlSeen[k] == 0 {",
 			named:       cookieScopeResponses("protected-first", []string{"early-hints"}, cookieScopeLines),
 		},
 		{
@@ -126,31 +132,31 @@ func cookieScopeMutations() []cookieScopeMutation {
 		},
 		{
 			name: "ExchangeMarkedInnerKept", file: cookieScopeNet,
-			anchor:      "\t\t\treturn true, stripHeaders(header[\"responseHeaders\"], responseCookies...) || changed, nil\n",
+			anchor:      "\t\t\treturn true, stripHeaders(header, \"responseHeaders\", responseCookies...) || changed, nil\n",
 			replacement: "\t\t\treturn true, changed, nil\n",
 			named:       cookieScopeRowsOf("SignedExchange", "protected-first/seven-outer", "protected-first/seven-inner"),
 		},
 		{
 			name: "ExchangeOuterLinesKept", file: cookieScopeNet,
-			anchor:      "if !g.urlSeen[k] || g.responseGuarded(outer) {",
-			replacement: "if !g.urlSeen[k] {",
+			anchor:      "} else if g.responseGuarded(outer) {",
+			replacement: "} else if false {",
 			named:       cookieScopeResponses("protected-first", []string{"exchange-outer"}, cookieScopeLines),
 		},
 		{
 			name: "ExchangeOuterUnseenKept", file: cookieScopeNet,
-			anchor:      "if !g.urlSeen[k] || g.responseGuarded(outer) {",
-			replacement: "if g.responseGuarded(outer) {",
+			anchor:      "if g.urlSeen[k] == 0 {\n\t\t\tchanged = stripResponse(outer)",
+			replacement: "if false {\n\t\t\tchanged = stripResponse(outer)",
 			named:       cookieScopeRowsOf("SignedExchange", "protected-first/unseen-no-url"),
 		},
 		{
 			name: "ExchangeInnerLinesKept", file: cookieScopeNet,
-			anchor:      "if !g.urlSeen[k] || g.setCookieGuarded(header[\"responseHeaders\"]) {",
-			replacement: "if !g.urlSeen[k] {",
+			anchor:      "if g.urlSeen[k] == 0 || g.setCookieGuarded(header[\"responseHeaders\"]) {",
+			replacement: "if g.urlSeen[k] == 0 {",
 			named:       cookieScopeResponses("protected-first", []string{"exchange-inner"}, cookieScopeLines),
 		},
 		{
 			name: "ExchangeInnerUnseenKept", file: cookieScopeNet,
-			anchor:      "if !g.urlSeen[k] || g.setCookieGuarded(header[\"responseHeaders\"]) {",
+			anchor:      "if g.urlSeen[k] == 0 || g.setCookieGuarded(header[\"responseHeaders\"]) {",
 			replacement: "if g.setCookieGuarded(header[\"responseHeaders\"]) {",
 			named:       cookieScopeRowsOf("SignedExchange", "protected-first/unseen-no-url"),
 		},
@@ -159,6 +165,7 @@ func cookieScopeMutations() []cookieScopeMutation {
 			anchor:      "\t\tif u != \"\" {\n\t\t\tg.noteURLLocked(k)\n\t\t}\n",
 			replacement: "",
 			named:       cookieScopeResponses("ordinary", []string{"exchange-outer", "exchange-inner"}, cookieScopeOrdinary),
+			incidental:  cookieScopeJoin(cookieScopeResponses("protected-first", []string{"exchange-outer"}, cookieScopeLines), cookieScopeResponses("protected-first", []string{"exchange-inner"}, cookieScopeLines)),
 		},
 		{
 			name: "LFNotALineEnd", file: cookieScopeNet,
@@ -171,19 +178,21 @@ func cookieScopeMutations() []cookieScopeMutation {
 			anchor:      "\t\tif c != '\\r' && c != '\\n' {\n",
 			replacement: "\t\tif c != '\\n' {\n",
 			named:       cookieScopeRowsOf("HeadersText", "protected-first/seven-lone-cr", "protected-first/cr-protected-domain"),
-			incidental:  cookieScopeJoin(cookieScopeResponses("ordinary", []string{"extra-text", "socket-text"}, cookieScopeOrdinary), cookieScopeRowsOf("HeadersText", "ordinary/fold-other-header", "ordinary/crlf", "protected-first/seven-last-line"), cookieScopeRowsOf("Partition", "ordinary/key-object", "ordinary/key-string", "ordinary/key-null", "ordinary/opaque-false"), cookieScopeRowsOf("SignedExchange", "ordinary/seen-no-url"), cookieScopeRowsOf("Unseen", "ordinary/seen-request/response")),
+			incidental:  cookieScopeJoin(cookieScopeResponses("ordinary", []string{"extra-text", "socket-text"}, cookieScopeOrdinary), cookieScopeRowsOf("HeadersText", "ordinary/fold-other-header", "ordinary/crlf", "protected-first/seven-last-line"), cookieScopeRowsOf("Partition", "ordinary/key-object", "ordinary/key-string", "ordinary/key-null", "ordinary/opaque-false"), cookieScopeRowsOf("SignedExchange", "ordinary/seen-no-url"), cookieScopeRowsOf("Unseen", "ordinary/seen-request/response"), cookieScopeResponses("protected-first", []string{"socket-text"}, cookieScopeDomains), cookieScopeRowsOf("Wire", "protected-first/blockedCookies-object", "protected-first/blockedCookies-null", "protected-first/exemptedCookies-object", "protected-first/exemptedCookies-null", "ordinary/blockedCookies-absent", "ordinary/exemptedCookies-absent", "ordinary/handshake-response", "ordinary/idp-reads/ims-na1.adobelogin.com", "ordinary/idp-reads/ims-na1-stg1.adobelogin.com")),
 		},
 		{
 			name: "FoldNotDropped", file: cookieScopeNet,
-			anchor:      "\t\tif !headerFolded(l.text) {\n\t\t\tdropping = headerLineNamed(l.text, names)\n\t\t}\n",
-			replacement: "\t\tdropping = headerLineNamed(l.text, names)\n",
+			anchor:      "dropping = headerLineNamed(l.text, names) || dropping && headerFolded(l.text)",
+			replacement: "dropping = headerLineNamed(l.text, names)",
 			named:       cookieScopeRowsOf("HeadersText", "protected-first/seven-fold", "protected-first/fold-ordinary", "protected-first/request-text-fold"),
+			incidental:  cookieScopeRowsOf("HeadersText", "protected-first/named-fold-value"),
 		},
 		{
 			name: "FoldNameKept", file: cookieScopeNet,
-			anchor:      "\t\tif !dropping && !headerLineNamed(l.text, names) {\n",
-			replacement: "\t\tif !dropping {\n",
+			anchor:      "dropping = headerLineNamed(l.text, names) || dropping && headerFolded(l.text)",
+			replacement: "dropping = !headerFolded(l.text) && headerLineNamed(l.text, names) || dropping && headerFolded(l.text)",
 			named:       cookieScopeRowsOf("HeadersText", "protected-first/seven-fold-named", "protected-first/fold-named-ordinary"),
+			incidental:  cookieScopeRowsOf("HeadersText", "protected-first/named-fold-value"),
 		},
 		{
 			name: "FoldAfterCookieMissed", file: cookieScopeNet,
@@ -208,17 +217,19 @@ func cookieScopeMutations() []cookieScopeMutation {
 			anchor:      "(setCookieMatch(r[\"headers\"], bad) || setCookieLinesMatch(r, \"headersText\", bad))",
 			replacement: "(setCookieMatch(r[\"headers\"], bad))",
 			named:       cookieScopeJoin(cookieScopeResponses("protected-first", []string{"extra-text", "socket-text"}, cookieScopeLines), text),
+			incidental:  cookieScopeRowsOf("Wire", "protected-first/not-text"),
 		},
 		{
 			name: "UnseenForwarded", file: cookieScopeExtra,
-			anchor:      "if !g.requestMarkedLocked(k.session, k.request) && (marked || !g.urlSeen[k]) {",
-			replacement: "if !g.requestMarkedLocked(k.session, k.request) && marked {",
+			anchor:      "if g.urlSeen[k] == 0 || marked && !g.requestMarkedLocked(k.session, k.request) {",
+			replacement: "if marked && !g.requestMarkedLocked(k.session, k.request) {",
 			named:       cookieScopeRowsOf("Unseen", "protected-first/finished-only/request", "protected-first/finished-only/response", "protected-first/failed-only/request", "protected-first/failed-only/response", "protected-first/forgotten-session/request"),
+			incidental:  cookieScopeRowsOf("Wire", "protected-first/saturated-request", "protected-first/saturated-response"),
 		},
 		{
 			name: "ExpiredFiltered", file: cookieScopeExtra,
-			anchor:      "if !g.requestMarkedLocked(k.session, k.request) && (marked || !g.urlSeen[k]) {",
-			replacement: "if !g.requestMarkedLocked(k.session, k.request) && !g.urlSeen[k] {",
+			anchor:      "if g.urlSeen[k] == 0 || marked && !g.requestMarkedLocked(k.session, k.request) {",
+			replacement: "if g.urlSeen[k] == 0 {",
 			named:       cookieScopeRowsOf("Unseen", "protected-first/expired-seen/request"),
 			incidental:  cookieScopeRowsOf("Unseen", "protected-first/expired-seen/response"),
 		},
@@ -233,6 +244,7 @@ func cookieScopeMutations() []cookieScopeMutation {
 			anchor:      "\t\tif u != \"\" {\n\t\t\tg.noteURLLocked(requestKey{m.SessionID, id})\n\t\t}\n\t\tif !g.requestMarkedLocked(m.SessionID, id) {\n\t\t\tif g.responseGuarded(r) {",
 			replacement: "\t\tif !g.requestMarkedLocked(m.SessionID, id) {\n\t\t\tif g.responseGuarded(r) {",
 			named:       cookieScopeRowsOf("Unseen", "ordinary/seen-response/request"),
+			incidental:  cookieScopeJoin(cookieScopeRowsOf("Wire", "protected-first/associatedCookies-object", "protected-first/associatedCookies-null", "protected-first/blockedCookies-object", "protected-first/blockedCookies-null", "protected-first/exemptedCookies-object", "protected-first/exemptedCookies-null"), cookieScopeRowsOf("Wire", "ordinary/associatedCookies-absent", "ordinary/blockedCookies-absent", "ordinary/exemptedCookies-absent", "ordinary/blocked-opaque")),
 		},
 		{
 			name: "PauseURLNotNoted", file: cookieScopeNet,
@@ -242,9 +254,10 @@ func cookieScopeMutations() []cookieScopeMutation {
 		},
 		{
 			name: "SocketURLNotNoted", file: cookieScopeNet,
-			anchor:      "\t\tif u != \"\" {\n\t\t\tg.noteURLLocked(requestKey{m.SessionID, id})\n\t\t}\n\t\treturn true, false, nil\n",
-			replacement: "\t\treturn true, false, nil\n",
+			anchor:      "\t\tif u != \"\" && id != \"\" {\n\t\t\tk := requestKey{m.SessionID, id}\n\t\t\tg.noteURLLocked(k)\n\t\t\tif m.Method == \"Network.webSocketCreated\" {\n\t\t\t\tg.urlSeen[k] = observedWebSocket\n\t\t\t}\n\t\t}\n",
+			replacement: "",
 			named:       cookieScopeRowsOf("Unseen", "ordinary/seen-socket/request"),
+			incidental:  cookieScopeJoin(cookieScopeRowsOf("Wire", "ordinary/handshake-request", "ordinary/handshake-response"), cookieScopeResponses("ordinary", []string{"socket-map", "socket-text"}, cookieScopeOrdinary), cookieScopeResponses("protected-first", []string{"socket-map", "socket-text"}, cookieScopeDomains)),
 		},
 		{
 			name: "ForgetKeepsURLs", file: cookieScopeExtra,
@@ -262,73 +275,54 @@ func cookieScopeMutations() []cookieScopeMutation {
 			name: "BlindListsKept", file: cookieScopeExtra,
 			anchor:      "\t\t\tp[k] = []any{}\n",
 			replacement: "\t\t\t_ = p\n",
-			named:       cookieScopeCross("TestCookieScopeUnseen/protected-first", cookieScopeBlind),
+			named:       cookieScopeCross("TestCookieScope/protected-first/Unseen", cookieScopeBlind),
+			incidental:  cookieScopeRowsOf("Wire", "protected-first/saturated-request", "protected-first/saturated-response"),
 		},
 		{
 			name: "BlindRequestKept", file: cookieScopeExtra,
-			anchor:      "\t\tchanged = stripHeaders(p[\"headers\"], requestCredentials...)\n",
+			anchor:      "\t\tchanged = stripHeaders(p, \"headers\", requestCredentials...)\n",
 			replacement: "\t\tchanged = false\n",
 			named:       cookieScopeRowsOf("Unseen", "protected-first/finished-only/request", "protected-first/failed-only/request", "protected-first/forgotten-session/request", "protected-first/expired/request", "protected-first/expired-seen/request", "protected-first/no-request-id/request"),
+			incidental:  cookieScopeRowsOf("Wire", "protected-first/saturated-request"),
 		},
 		{
 			name: "BlindResponseMapKept", file: cookieScopeExtra,
-			anchor:      "\t\tchanged = stripHeaders(p[\"headers\"], responseCookies...)\n",
+			anchor:      "\t\tchanged = stripHeaders(p, \"headers\", responseCookies...)\n",
 			replacement: "\t\tchanged = false\n",
 			named:       cookieScopeRowsOf("Unseen", "protected-first/finished-only/response", "protected-first/failed-only/response", "protected-first/expired/response", "protected-first/expired-seen/response", "protected-first/no-request-id/response"),
+			incidental:  cookieScopeRowsOf("Wire", "protected-first/saturated-response"),
 		},
 		{
 			name: "BlindResponseTextKept", file: cookieScopeExtra,
 			anchor:      "\t\tchanged = stripHeaderLines(p, \"headersText\", responseCookies...) || changed\n",
 			replacement: "",
 			named:       cookieScopeRowsOf("Unseen", "protected-first/finished-only/response", "protected-first/failed-only/response", "protected-first/expired/response", "protected-first/expired-seen/response", "protected-first/no-request-id/response"),
+			incidental:  cookieScopeRowsOf("Wire", "protected-first/saturated-response"),
 		},
 		{
 			name: "CookieListShapeKept", file: cookieScopeNet,
 			anchor:      "\tif !ok {\n\t\treturn []any{}\n\t}\n",
 			replacement: "\tif !ok {\n\t\treturn v\n\t}\n",
 			named:       cookieScopeRowsOf("Records", "protected-first/list-not-a-list", "protected-first/list-a-string"),
+			incidental:  cookieScopeRowsOf("Records", "protected-first/null-list"),
 		},
 		{
-			name: "CookieNilListed", file: cookieScopeNet,
-			anchor:      "\tif v == nil {\n\t\treturn v\n\t}\n\tlist, ok := v.([]any)\n",
-			replacement: "\tlist, ok := v.([]any)\n",
+			name: "CookieNilListed", file: cookieScopeBrowser,
+			anchor:      "if cookies, present := res[\"cookies\"]; present {",
+			replacement: "if cookies := res[\"cookies\"]; true {",
 			named:       cookieScopeRowsOf("Records", "ordinary/no-list"),
 		},
 		{
 			name: "CookieEntryShapeKept", file: cookieScopeNet,
-			anchor:      "if c, ok := item.(map[string]any); !ok || g.sevenCookie(c) || cookieUnclassified(c) {",
-			replacement: "if c, ok := item.(map[string]any); ok && (g.sevenCookie(c) || cookieUnclassified(c)) {",
+			anchor:      "if !ok || protected || unknown {",
+			replacement: "if ok && (protected || unknown) {",
 			named:       cookieScopeRowsOf("Records", "protected-first/entry-not-an-object", "protected-first/entry-null", "protected-first/reply"),
 		},
 		{
 			name: "CookieUnclassifiedKept", file: cookieScopeNet,
-			anchor:      "if c, ok := item.(map[string]any); !ok || g.sevenCookie(c) || cookieUnclassified(c) {",
-			replacement: "if c, ok := item.(map[string]any); !ok || g.sevenCookie(c) {",
-			named:       cookieScopeJoin(cookieScopeCross("TestCookieScopeRecords/protected-first", cookieScopeUnclass), cookieScopeRowsOf("Records", "protected-first/reply")),
-		},
-		{
-			name: "DomainCaseStrict", file: cookieScopeNet,
-			anchor:      "\th := strings.Trim(strings.ToLower(d), \".\")\n",
-			replacement: "\th := strings.Trim(d, \".\")\n",
-			named:       cookieScopeRowsOf("Records", "ordinary/upper-trailing-dot", "protected-first/reply"),
-		},
-		{
-			name: "DomainDotsKept", file: cookieScopeNet,
-			anchor:      "\th := strings.Trim(strings.ToLower(d), \".\")\n",
-			replacement: "\th := strings.ToLower(d)\n",
-			named:       cookieScopeRowsOf("Records", "protected-first/domain-dot", "protected-first/reply"),
-		},
-		{
-			name: "DomainEmptyKept", file: cookieScopeNet,
-			anchor:      "\treturn h != \"\" && cookieHost(h)\n",
-			replacement: "\treturn cookieHost(h)\n",
-			named:       cookieScopeRowsOf("Records", "protected-first/domain-missing", "protected-first/domain-not-a-string", "protected-first/domain-empty", "protected-first/domain-dot", "protected-first/reply"),
-		},
-		{
-			name: "DomainHostUnchecked", file: cookieScopeNet,
-			anchor:      "\treturn h != \"\" && cookieHost(h)\n",
-			replacement: "\treturn h != \"\"\n",
-			named:       cookieScopeJoin(cookieScopeRowsOf("Records", "protected-first/domain-space", "protected-first/domain-non-ascii", "protected-first/reply"), cookieScopeRowsOf("Associated", "protected-first/request/cookie-unclassified-domain", "protected-first/blocked/cookie-unclassified-domain")),
+			anchor:      "if !ok || protected || unknown {",
+			replacement: "if !ok || protected || false && unknown {",
+			named:       cookieScopeJoin(cookieScopeCross("TestCookieScope/protected-first/Records", cookieScopeUnclass), cookieScopeRowsOf("Records", "protected-first/reply")),
 		},
 		{
 			name: "PartitionOpaqueBoolOnly", file: cookieScopeNet,
@@ -341,6 +335,7 @@ func cookieScopeMutations() []cookieScopeMutation {
 			anchor:      "\tif opaque, has := m[opaqueKey]; has && opaque != false {\n",
 			replacement: "\tif opaque, has := m[opaqueKey]; false && has && opaque != false {\n",
 			named:       cookieScopeJoin(cookieScopeRowsOf("Records", "protected-first/partition-opaque", "protected-first/partition-opaque-not-bool", "protected-first/reply"), cookieScopeRowsOf("Partition", "protected-first/opaque", "protected-first/opaque-not-bool"), cookieScopeRowsOf("Associated", "protected-first/request/cookie-opaque-partition", "protected-first/blocked/cookie-opaque-partition")),
+			incidental:  cookieScopeRowsOf("Wire", "ordinary/blocked-opaque"),
 		},
 		{
 			name: "PartitionMissingUnclassified", file: cookieScopeNet,
@@ -348,12 +343,13 @@ func cookieScopeMutations() []cookieScopeMutation {
 			replacement: "\tpk := m[key]\n",
 			named:       cookieScopeRowsOf("Records", "ordinary/partition-null"),
 			incidental: cookieScopeJoin(
-				cookieScopeCross("TestCookieScopeAssociated/protected-first", []string{"request", "blocked"}, cookieScopeAssocBad),
+				cookieScopeCross("TestCookieScope/protected-first/Associated", []string{"request", "blocked"}, cookieScopeAssocBad),
 				cookieScopeRowsOf("Associated", "ordinary/request/cookie", "ordinary/request/cookie-and-line"),
 				cookieScopeRowsOf("HeadersText", "ordinary/crlf", "ordinary/fold-other-header", "ordinary/lf", "ordinary/lone-cr"),
 				cookieScopeRowsOf("Partition", "ordinary/key-null", "ordinary/key-object", "ordinary/key-string", "ordinary/opaque-false"),
-				cookieScopeRowsOf("Records", "ordinary/dotted-parent", "ordinary/host", "ordinary/ip", "ordinary/opaque-false", "ordinary/upper-trailing-dot", "protected-first/entry-not-an-object", "protected-first/entry-null", "protected-first/protected-partition", "protected-first/seven-domain", "protected-first/reply"),
-				cookieScopeCross("TestCookieScopeRecords/protected-first", cookieScopeUnclass),
+				cookieScopeRowsOf("Records", "ordinary/dotted-parent", "ordinary/host", "ordinary/ip", "ordinary/ipv6", "ordinary/alabel", "protected-first/ipv4-alias", "protected-first/ipv6-alias", "ordinary/opaque-false", "ordinary/upper-trailing-dot", "protected-first/entry-not-an-object", "protected-first/entry-null", "protected-first/protected-partition", "protected-first/seven-domain", "protected-first/reply"),
+				cookieScopeCross("TestCookieScope/protected-first/Records", cookieScopeUnclass),
+				cookieScopeJoin(cookieScopeRowsOf("Wire", "ordinary/blocked-opaque", "ordinary/blockedCookies-absent", "ordinary/exemptedCookies-absent", "ordinary/idp-reads/ims-na1.adobelogin.com", "ordinary/idp-reads/ims-na1-stg1.adobelogin.com"), cookieScopeRowsOf("Wire", "protected-first/blockedCookies-object", "protected-first/blockedCookies-null", "protected-first/exemptedCookies-object", "protected-first/exemptedCookies-null")),
 				cookieScopeResponses("ordinary", []string{"extra-map", "extra-text"}, cookieScopeOrdinary),
 				cookieScopeRowsOf("Unseen", "ordinary/seen-pause/request", "ordinary/seen-request/request", "ordinary/seen-request/response", "ordinary/seen-request-failed/request", "ordinary/seen-response/request", "ordinary/seen-socket/request"),
 			),
@@ -386,36 +382,37 @@ func cookieScopeMutations() []cookieScopeMutation {
 			name: "PartitionIgnored", file: cookieScopeNet,
 			anchor:      "\tif !marked && !g.responseGuarded(p) && !g.partitionGuarded(p) {\n",
 			replacement: "\tif !marked && !g.responseGuarded(p) {\n",
-			named:       cookieScopeCross("TestCookieScopePartition/protected-first", cookieScopePartBad),
+			named:       cookieScopeCross("TestCookieScope/protected-first/Partition", cookieScopePartBad),
 		},
 		{
 			name: "AssociatedShapeKept", file: cookieScopeNet,
-			anchor:      "\t\tif !hasCookie && !hasLine || hasCookie && (!isCookie || cookieUnclassified(c)) {\n",
-			replacement: "\t\tif hasCookie && (!isCookie || cookieUnclassified(c)) {\n",
+			anchor:      "\t\tif !hasCookie && !hasLine || hasCookie && (!isCookie || unknown) {\n",
+			replacement: "\t\tif hasCookie && (!isCookie || unknown) {\n",
 			named:       cookieScopeRowsOf("Associated", "protected-first/request/entry-not-an-object", "protected-first/blocked/entry-not-an-object", "protected-first/request/entry-without-cookie-or-line", "protected-first/blocked/entry-without-cookie-or-line"),
 		},
 		{
 			name: "AssociatedCookieShapeKept", file: cookieScopeNet,
-			anchor:      "\t\tif !hasCookie && !hasLine || hasCookie && (!isCookie || cookieUnclassified(c)) {\n",
-			replacement: "\t\tif !hasCookie && !hasLine || hasCookie && isCookie && cookieUnclassified(c) {\n",
+			anchor:      "\t\tif !hasCookie && !hasLine || hasCookie && (!isCookie || unknown) {\n",
+			replacement: "\t\tif !hasCookie && !hasLine || hasCookie && isCookie && unknown {\n",
 			named:       cookieScopeRowsOf("Associated", "protected-first/request/cookie-not-an-object", "protected-first/blocked/cookie-not-an-object"),
 		},
 		{
 			name: "AssociatedUnclassifiedKept", file: cookieScopeNet,
-			anchor:      "\t\tif !hasCookie && !hasLine || hasCookie && (!isCookie || cookieUnclassified(c)) {\n",
-			replacement: "\t\tif !hasCookie && !hasLine || hasCookie && !isCookie {\n",
-			named:       cookieScopeCross("TestCookieScopeAssociated/protected-first", []string{"request", "blocked"}, []string{"cookie-unclassified-domain", "cookie-opaque-partition", "cookie-partition-not-a-site"}),
+			anchor:      "\t\tif !hasCookie && !hasLine || hasCookie && (!isCookie || unknown) {\n",
+			replacement: "\t\tif !hasCookie && !hasLine || hasCookie && (!isCookie || false && unknown) {\n",
+			named:       cookieScopeCross("TestCookieScope/protected-first/Associated", []string{"request", "blocked"}, []string{"cookie-unclassified-domain", "cookie-opaque-partition", "cookie-partition-not-a-site"}),
+			incidental:  cookieScopeRowsOf("Wire", "ordinary/blocked-opaque"),
 		},
 		{
 			name: "HandshakeTextIgnored", file: cookieScopeNet,
-			anchor:      "r != nil && g.responseGuarded(r) {",
-			replacement: "r != nil && g.setCookieGuarded(r[\"headers\"]) {",
+			anchor:      "} else if g.responseGuarded(r) {",
+			replacement: "} else if g.setCookieGuarded(r[\"headers\"]) {",
 			named:       cookieScopeResponses("protected-first", []string{"socket-text"}, cookieScopeLines),
 		},
 		{
 			name: "HandshakeUnchecked", file: cookieScopeNet,
-			anchor:      "r != nil && g.responseGuarded(r) {",
-			replacement: "r != nil && false {",
+			anchor:      "} else if g.responseGuarded(r) {",
+			replacement: "} else if false {",
 			named:       cookieScopeResponses("protected-first", []string{"socket-map", "socket-text"}, cookieScopeLines),
 		},
 		{
@@ -435,6 +432,7 @@ func cookieScopeMutations() []cookieScopeMutation {
 			anchor:      "\t\t\tif g.responseGuarded(r) {\n\t\t\t\treturn true, stripCookieResponse(r), nil",
 			replacement: "\t\t\tif false {\n\t\t\t\treturn true, stripCookieResponse(r), nil",
 			named:       cookieScopeResponses("protected-first", []string{"response"}, cookieScopeLines),
+			incidental:  cookieScopeRowsOf("Wire", "protected-first/map-value", "protected-first/list-value", "protected-first/list-entry", "protected-first/not-headers", "protected-first/not-text"),
 		},
 		{
 			name: "RedirectOpen", file: cookieScopeNet,
@@ -456,20 +454,22 @@ func cookieScopeMutations() []cookieScopeMutation {
 		},
 		{
 			name: "FetchScopeForwarded", file: cookieScopePlant,
-			anchor:      "\t\tcase len(domains) == 0 && g.o.CookieDomain(host), slices.ContainsFunc(domains, g.o.CookieDomain):\n",
-			replacement: "\t\tcase false && (len(domains) == 0 && g.o.CookieDomain(host) || slices.ContainsFunc(domains, g.o.CookieDomain)):\n",
+			anchor:      "\t\tcase len(domains) == 0 && g.o.HostOnlyCookie(host), slices.ContainsFunc(domains, g.o.CookieDomain):\n",
+			replacement: "\t\tcase false && (len(domains) == 0 && g.o.HostOnlyCookie(host) || slices.ContainsFunc(domains, g.o.CookieDomain)):\n",
 			named:       cookieScopeFetch(append(append([]string{}, cookieScopeFetchDom...), cookieScopeFetchHost...)),
+			incidental:  cookieScopeRowsOf("ProtectedHost", "protected-first/127.0.0.1", "protected-first/seven.guard.test", "protected-first/seven.sliccy.ai", "protected-first/vault.sliccy.ai", "protected-first/www.sliccy.ai", "protected-first/main--seven.sliccy.ai", "protected-first/vault-x.sliccy.ai"),
 		},
 		{
 			name: "FetchHostOnlyForwarded", file: cookieScopePlant,
-			anchor:      "\t\tcase len(domains) == 0 && g.o.CookieDomain(host), slices.ContainsFunc(domains, g.o.CookieDomain):\n",
+			anchor:      "\t\tcase len(domains) == 0 && g.o.HostOnlyCookie(host), slices.ContainsFunc(domains, g.o.CookieDomain):\n",
 			replacement: "\t\tcase slices.ContainsFunc(domains, g.o.CookieDomain):\n",
 			named:       cookieScopeFetch(cookieScopeFetchHost),
+			incidental:  cookieScopeRowsOf("ProtectedHost", "protected-first/127.0.0.1", "protected-first/seven.guard.test", "protected-first/seven.sliccy.ai", "protected-first/vault.sliccy.ai", "protected-first/www.sliccy.ai", "protected-first/main--seven.sliccy.ai", "protected-first/vault-x.sliccy.ai"),
 		},
 		{
 			name: "FetchDomainForwarded", file: cookieScopePlant,
-			anchor:      "\t\tcase len(domains) == 0 && g.o.CookieDomain(host), slices.ContainsFunc(domains, g.o.CookieDomain):\n",
-			replacement: "\t\tcase len(domains) == 0 && g.o.CookieDomain(host), false && slices.ContainsFunc(domains, g.o.CookieDomain):\n",
+			anchor:      "\t\tcase len(domains) == 0 && g.o.HostOnlyCookie(host), slices.ContainsFunc(domains, g.o.CookieDomain):\n",
+			replacement: "\t\tcase len(domains) == 0 && g.o.HostOnlyCookie(host), false && slices.ContainsFunc(domains, g.o.CookieDomain):\n",
 			named:       cookieScopeFetch(cookieScopeFetchDom),
 		},
 		{
@@ -477,18 +477,129 @@ func cookieScopeMutations() []cookieScopeMutation {
 			anchor:      "\t\tcase len(domains) == 0 && host == \"\":\n",
 			replacement: "\t\tcase false:\n",
 			named:       cookieScopeFetch([]string{"host-only-hostless"}),
+			incidental:  cookieScopeRowsOf("ProtectedHost", "protected-first/hostless"),
 		},
 		{
 			name: "FetchRefusalText", file: cookieScopePlant,
 			anchor:      "\t\t\treturn refusedCookies\n",
 			replacement: "\t\t\treturn refusedPlant\n",
 			named:       cookieScopeFetch(append(append([]string{}, cookieScopeFetchDom...), cookieScopeFetchHost...)),
+			incidental:  cookieScopeRowsOf("ProtectedHost", "protected-first/127.0.0.1", "protected-first/seven.guard.test", "protected-first/seven.sliccy.ai", "protected-first/vault.sliccy.ai", "protected-first/www.sliccy.ai", "protected-first/main--seven.sliccy.ai", "protected-first/vault-x.sliccy.ai"),
 		},
 		{
 			name: "FetchHostMissing", file: cookieScopePlant,
 			anchor:      "\thost := protect.Host(url)\n",
 			replacement: "\thost := protect.Host(\"\")\n",
-			named:       cookieScopeJoin(cookieScopeFetch(append([]string{"second-header"}, cookieScopeFetchHost...)), cookieScopeCross("TestCookieScopeFetch/ordinary", []string{"host-only", "deletion", "empty-domain", "zone-sibling-host-only"}, cookieScopePlants)),
+			named:       cookieScopeJoin(cookieScopeFetch(append([]string{"second-header"}, cookieScopeFetchHost...)), cookieScopeCross("TestCookieScope/ordinary/Fetch", append([]string{"host-only", "deletion", "empty-domain", "zone-sibling-host-only", "host-only-other-ip"}, cookieScopeFetchOpen...), cookieScopePlants)),
+			incidental:  cookieScopeJoin(cookieScopeRowsOf("ProtectedHost", "protected-first/127.0.0.1", "protected-first/seven.guard.test", "protected-first/seven.sliccy.ai", "protected-first/vault.sliccy.ai", "protected-first/www.sliccy.ai", "protected-first/main--seven.sliccy.ai", "protected-first/vault-x.sliccy.ai"), cookieScopeRowsOf("ProtectedHost", "ordinary/sliccy.ai", "ordinary/guard.test", "ordinary/echo.sliccy.ai", "ordinary/a.seven.sliccy.ai", "ordinary/ordinary.guard.test", "ordinary/127.0.0.2")),
+		},
+		{
+			name: "FetchHostByCookieDomain", file: cookieScopePlant,
+			anchor:      "\t\tcase len(domains) == 0 && g.o.HostOnlyCookie(host), slices.ContainsFunc(domains, g.o.CookieDomain):\n",
+			replacement: "\t\tcase len(domains) == 0 && g.o.CookieDomain(host), slices.ContainsFunc(domains, g.o.CookieDomain):\n",
+			named:       cookieScopeCross("TestCookieScope/ordinary/Fetch", cookieScopeFetchOpen, cookieScopePlants),
+			incidental:  cookieScopeRowsOf("ProtectedHost", "ordinary/sliccy.ai", "ordinary/guard.test"),
+		},
+		{
+			name: "ProtectedHostCatalogIgnored", file: "internal/protect/protect.go",
+			anchor:      "return host != \"\" && (o.URL(\"https://\"+host+\"/\") || o != nil && slices.Contains(o.hosts, host))",
+			replacement: "return host != \"\" && o != nil && slices.Contains(o.hosts, host)",
+			named:       cookieScopeRowsOf("ProtectedHost", "protected-first/seven.sliccy.ai", "protected-first/vault.sliccy.ai", "protected-first/www.sliccy.ai", "protected-first/main--seven.sliccy.ai", "protected-first/vault-x.sliccy.ai"),
+		},
+		{
+			name: "ProtectedHostExtrasIgnored", file: "internal/protect/protect.go",
+			anchor:      "return host != \"\" && (o.URL(\"https://\"+host+\"/\") || o != nil && slices.Contains(o.hosts, host))",
+			replacement: "return host != \"\" && o.URL(\"https://\"+host+\"/\")",
+			named:       cookieScopeJoin(cookieScopeRowsOf("ProtectedHost", "protected-first/127.0.0.1", "protected-first/seven.guard.test"), cookieScopeFetch(cookieScopeFetchHost)),
+		},
+		{
+			name: "RequestCookieCoupled", file: cookieScopeNet,
+			anchor:      "return stripResponseFields(r)\n",
+			replacement: "return stripResponseFields(r, requestCookies...)\n",
+			named:       cookieScopeResponses("protected-first", []string{"response", "redirect", "exchange-outer", "socket-map", "socket-text"}, cookieScopeDomains),
+		},
+		{
+			name: "NextRequestCookieCoupled", file: cookieScopeNet,
+			anchor:      "if responseCookiesMatch(redirect, cookieLineAmbiguous) {",
+			replacement: "if true {",
+			named:       cookieScopeResponses("protected-first", []string{"redirect"}, cookieScopeDomains),
+		},
+		{
+			name: "PauseCookieCoupled", file: cookieScopeNet,
+			anchor:      "if setCookieAmbiguous(p[\"responseHeaders\"]) {",
+			replacement: "if true {",
+			named:       cookieScopeResponses("protected-first", []string{"paused-list"}, cookieScopeDomains),
+		},
+		{
+			name: "BlockedUnknownStrips", file: cookieScopeNet,
+			anchor:      "d.sentAmbiguous = d.sentAmbiguous || sent",
+			replacement: "d.sentAmbiguous = true",
+			named:       cookieScopeRowsOf("Wire", "ordinary/blocked-opaque"),
+		},
+		{
+			name: "MalformedCollectionKept", file: cookieScopeNet,
+			anchor:      "p[field] = []any{}\n\t\treturn associatedDrop{ambiguous: true, sentAmbiguous: true}",
+			replacement: "return d",
+			named:       cookieScopeRowsOf("Wire", "protected-first/associatedCookies-object", "protected-first/associatedCookies-null", "protected-first/blockedCookies-object", "protected-first/blockedCookies-null", "protected-first/exemptedCookies-object", "protected-first/exemptedCookies-null"),
+		},
+		{
+			name: "SocketUnseenOpen", file: cookieScopeNet,
+			anchor:      "blind := g.urlSeen[requestKey{m.SessionID, id}] != observedWebSocket",
+			replacement: "blind := false",
+			named:       cookieScopeRowsOf("Wire", "protected-first/handshake-request", "protected-first/handshake-response", "protected-first/handshake-request-other-url", "protected-first/handshake-response-other-url"),
+		},
+		{
+			name: "DomainNotCanonical", file: cookieScopeNet,
+			anchor:      "return ok && g.o.CookieDomain(host) || g.sevenPartition(c),",
+			replacement: "return ok && host != \"\" && g.o.CookieDomain(d) || g.sevenPartition(c),",
+			named:       cookieScopeRowsOf("Records", "protected-first/ipv4-alias", "protected-first/ipv6-alias", "protected-first/reply"),
+		},
+		{
+			name: "DomainDNSUnchecked", file: "internal/caps/cdp/guard_cookielines.go",
+			anchor:      "len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-'",
+			replacement: "len(label) == 0",
+			named:       cookieScopeRowsOf("Records", "protected-first/edge-hyphen", "protected-first/long-label", "protected-first/reply"),
+		},
+		{
+			name: "DomainIPv6Unparsed", file: "internal/caps/cdp/guard_cookielines.go",
+			anchor:      "return protect.Hostname(\"[\" + ip.String() + \"]\")",
+			replacement: "return h, true",
+			named:       cookieScopeRowsOf("Records", "protected-first/ipv6-alias", "protected-first/reply"),
+			incidental:  cookieScopeFetch([]string{"ipv6-domain"}),
+		},
+		{
+			name: "DomainDotsNotTrimmed", file: "internal/caps/cdp/guard_cookielines.go",
+			anchor:      "h := strings.TrimSuffix(strings.TrimPrefix(d, \".\"), \".\")",
+			replacement: "h := d",
+			named:       cookieScopeJoin(cookieScopeRowsOf("Records", "ordinary/dotted-parent", "ordinary/upper-trailing-dot"), cookieScopeRowsOf("Records", "protected-first/reply")),
+			incidental: cookieScopeJoin(
+				cookieScopeResponses("ordinary", cookieScopeSurfaces, []string{"adobe", "sign-in"}),
+				cookieScopeResponses("protected-first", []string{"response", "redirect", "exchange-outer", "paused-list", "socket-map", "socket-text"}, []string{"parent", "trailing-dot", "quoted", "zone-apex", "second-line"}),
+				cookieScopeFetch([]string{"parent", "trailing-dot", "quoted", "zone-apex", "set-cookie2", "second-header"}),
+				cookieScopeCross("TestCookieScope/ordinary/Fetch", []string{"adobe", "sign-in"}, cookieScopePlants),
+			),
+		},
+		{
+			name: "DNSNotParsed", file: "internal/caps/cdp/guard_cookielines.go",
+			anchor: "return protect.Hostname(h)", replacement: "return strings.ToLower(h), true",
+			named: cookieScopeRowsOf("Records", "protected-first/invalid-alabel", "protected-first/ipv4-alias", "protected-first/reply"),
+		},
+		{
+			name: "DomainAuthorityAccepted", file: "internal/caps/cdp/guard_cookielines.go",
+			anchor: "if err != nil || !ip.Is6()", replacement: "if err != nil { return h, true }; if !ip.Is6()",
+			named: cookieScopeJoin(cookieScopeRowsOf("Records", "protected-first/authority-port", "protected-first/reply"), cookieScopeFetch([]string{"domain-port"})),
+		},
+		{
+			name: "BinaryNameUnchecked", file: cookieScopePlant,
+			anchor:      "if !found || !httpguts.ValidHeaderFieldName(name) {",
+			replacement: "if !found {",
+			named:       cookieScopeCross("TestCookieScope/protected-first/Fetch", []string{"name-empty", "name-separator", "name-non-ascii"}, []string{"fulfill-binary", "continue-response-binary"}),
+		},
+		{
+			name: "ListNameUnchecked", file: cookieScopePlant,
+			anchor:      "!valOK || !httpguts.ValidHeaderFieldName(name) ||",
+			replacement: "!valOK ||",
+			named:       cookieScopeCross("TestCookieScope/protected-first/Fetch", []string{"name-empty", "name-separator", "name-non-ascii"}, []string{"fulfill", "continue-response"}),
 		},
 	}
 }

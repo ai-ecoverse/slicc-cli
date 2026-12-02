@@ -291,7 +291,7 @@
     "TestCDPAnswersDropOnlyProtectedEntries": 1.0,
     "TestCDPStorageParametersNestedTooDeeplyAreRefused": 1.0,
     "TestCDPCookieLinesRowsAndMutants": 60.0,
-    "TestCDPCookieScopeRowsAndMutants": 175.5,
+    "TestCDPCookieScopeRowsAndMutants": 190.2,
     "TestCDPKnownProtectedRedirectOverridesRefusedAcrossFreshTargets": 54.1,
     "TestCDPLaterRefusalKeepsTheListener": 3.2,
     "TestCDPLeaseHopEdges": 2,
