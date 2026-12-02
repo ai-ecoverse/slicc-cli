@@ -135,9 +135,11 @@ func CheckFrame(f Frame, body []byte, b Binding, last Counter, limits Limits) er
 	return nil
 }
 
+const holdLimit = 500 * time.Millisecond
+
 type frameSink interface {
 	ScreenBufferRoom(int) bool
-	TryWrite([]byte) (bool, error)
+	TryWriteCommit([]byte, func() error) (bool, error)
 	Done() <-chan struct{}
 }
 type frameConn struct {
@@ -145,23 +147,19 @@ type frameConn struct {
 	s          frameSink
 	b          *Broker
 	generation *grantGeneration
+	started    time.Time
 	deadline   time.Time
+	begun      bool
 }
 
-func (c frameConn) Write(p []byte) (int, error) {
+func (c *frameConn) Write(p []byte) (int, error) {
 	total := 0
 	for len(p) > 0 {
-		if c.b.generation.Load() != c.generation || (c.b.authorized != nil && !c.b.authorized()) {
-			return total, ErrAccess
-		}
-		if c.expired() {
-			return total, os.ErrDeadlineExceeded
-		}
 		n := min(len(p), link.MaxPayload)
 		ok := false
 		var e error
 		if c.s.ScreenBufferRoom(n + link.HeaderSize) {
-			ok, e = c.s.TryWrite(p[:n])
+			ok, e = c.admit(p[:n])
 		}
 		if e != nil {
 			return total, e
@@ -184,4 +182,25 @@ func (c frameConn) Write(p []byte) (int, error) {
 	}
 	return total, nil
 }
-func (c frameConn) expired() bool { return time.Now().After(c.deadline) }
+
+func (c *frameConn) admit(p []byte) (bool, error) {
+	return c.s.TryWriteCommit(p, c.commit)
+}
+
+func (c *frameConn) commit() error {
+	c.b.mu.Lock()
+	defer c.b.mu.Unlock()
+	if c.b.generation.Load() != c.generation || (c.b.authorized != nil && !c.b.authorized()) {
+		return ErrAccess
+	}
+	if c.expired() {
+		return os.ErrDeadlineExceeded
+	}
+	if !c.begun && time.Since(c.started) > holdLimit {
+		return errHeld
+	}
+	c.begun = true
+	return nil
+}
+func (c *frameConn) expired() bool                    { return time.Now().After(c.deadline) }
+func (c *frameConn) SetWriteDeadline(time.Time) error { return nil }

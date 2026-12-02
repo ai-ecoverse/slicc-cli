@@ -242,6 +242,18 @@ func (s *Stream) Write(p []byte) (int, error) {
 func (s *Stream) TryWrite(p []byte) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.tryWriteLocked(p, nil)
+}
+
+func (s *Stream) TryWriteCommit(p []byte, commit func() error) (bool, error) {
+	if !s.mu.TryLock() {
+		return false, nil
+	}
+	defer s.mu.Unlock()
+	return s.tryWriteLocked(p, commit)
+}
+
+func (s *Stream) tryWriteLocked(p []byte, commit func() error) (bool, error) {
 	switch {
 	case s.reset != nil:
 		return false, s.reset
@@ -251,6 +263,11 @@ func (s *Stream) TryWrite(p []byte) (bool, error) {
 		return false, ErrNotAccepted
 	case len(p) > Window-s.outstanding:
 		return false, nil
+	}
+	if commit != nil {
+		if e := commit(); e != nil {
+			return false, e
+		}
 	}
 	for len(p) > 0 {
 		n := min(len(p), MaxPayload)

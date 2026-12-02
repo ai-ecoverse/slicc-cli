@@ -733,7 +733,7 @@ func (c *Client) images(frames net.Conn) {
 			c.Close()
 			return
 		}
-		if e = c.broker.frame(frame, r.body, r.header, time.Since(r.started) > 500*time.Millisecond); e != nil && !errors.Is(e, errLate) {
+		if e = c.broker.frame(frame, r.body, r.header, r.started); e != nil && !errors.Is(e, errLate) {
 			c.Close()
 			return
 		}

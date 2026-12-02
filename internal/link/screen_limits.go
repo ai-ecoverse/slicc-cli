@@ -202,22 +202,36 @@ func (l *Link) screenNow() time.Time {
 func (s *Stream) ScreenBufferRoom(n int) bool {
 	l := s.l
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.screen.frameChannels == nil {
 		l.screen.frameChannels = map[*channel]struct{}{}
 	}
 	l.screen.frameChannels[s.ch] = struct{}{}
-	total := uint64(n)
+	channels := make([]*channel, 0, len(l.screen.frameChannels))
 	for ch := range l.screen.frameChannels {
+		channels = append(channels, ch)
+	}
+	l.mu.Unlock()
+	total := uint64(n)
+	var closed []*channel
+	room := true
+	for _, ch := range channels {
 		queued := ch.dc.BufferedAmount()
 		if queued == 0 && ch != s.ch && (ch.dc.ReadyState() == webrtc.DataChannelStateClosed || ch.dc.ReadyState() == webrtc.DataChannelStateClosing) {
-			delete(l.screen.frameChannels, ch)
+			closed = append(closed, ch)
 			continue
 		}
 		total += queued
 		if total > 1<<20 {
-			return false
+			room = false
+			break
 		}
 	}
-	return true
+	if len(closed) > 0 {
+		l.mu.Lock()
+		for _, ch := range closed {
+			delete(l.screen.frameChannels, ch)
+		}
+		l.mu.Unlock()
+	}
+	return room
 }

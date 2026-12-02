@@ -21,6 +21,10 @@ const (
 	screenLateDest      = "internal/caps/screen/late_frame_test.go"
 	screenLateBroker    = "internal/caps/screen/broker.go"
 	screenLateTransport = "internal/caps/screen/transport.go"
+	screenLateConn      = "internal/caps/screen/record.go"
+	screenLateStream    = "internal/link/stream.go"
+	screenLateHold      = "test/integration/testdata/screenlateframe/hold.go"
+	screenLateHoldDest  = "internal/link/late_frame_hold.go"
 	screenLateCheck     = "CheckFrame(f, jpeg, *target, b.frameSeq, limits)"
 	screenLateRecord    = "\t\tb.revoked, b.revokedLimits, b.revokedUntil = b.binding, b.limits, invalidation.until\n"
 )
@@ -43,6 +47,18 @@ var screenLateRows = []string{
 	"TestScreenLateFrameOverlappingRevokesAndRegrant",
 	"TestScreenLateFrameWireHeaderAtLimit",
 	"TestScreenLateFrameWireHeaderOneOverCloses",
+	"TestScreenLateFrameRevokeBeforeEnqueueAdmitsNothing",
+	"TestScreenLateFrameHeldAtLockNotForwarded",
+	"TestScreenLateFrameHeldForBufferRoomNotForwarded",
+	"TestScreenLateFrameHeldWithoutCreditStalls",
+	"TestScreenLateFrameRevokeBeforeLaterChunkAdmitsNothing",
+	"TestScreenLateFrameHeldAtStreamLockNotForwarded",
+	"TestScreenLateFrameRevokeNotBlockedByStreamLock",
+	"TestScreenLateFrameStalledWriterKeepsReplacement",
+	"TestScreenLateFrameSCTPLockRevokeAdmitsNothing",
+	"TestScreenLateFrameSCTPLockPastDeadlineNotAdmitted",
+	"TestScreenLateFrameSCTPLockOverAgeNotAdmitted",
+	"TestScreenLateFrameStalledWriterKeepsPendingReplacement",
 }
 
 type screenLateEdit struct{ file, anchor, to string }
@@ -52,6 +68,8 @@ type screenLateMutant struct {
 	edits []screenLateEdit
 	red   []string
 }
+
+var screenLateIncidental = map[string][]string{"CommitGenerationUnchecked": screenLateRed("SCTPLockRevokeAdmitsNothing")}
 
 func screenLateRed(names ...string) []string {
 	out := make([]string, len(names))
@@ -73,7 +91,23 @@ func screenLateMutants() []screenLateMutant {
 			broker("\tb.frameAt = now\n\tb.tokens -= float64(len(jpeg))\n", "\tif generation != b.generation.Load() {\n\t\tb.mu.Unlock()\n\t\treturn ErrAccess\n\t}\n\tb.frameAt = now\n\tb.tokens -= float64(len(jpeg))\n"),
 		}, screenLateRed("InsideTheFrameDecision")},
 		{"AgeDropFirst", []screenLateEdit{{screenLateTransport, "\t\tif e = c.broker.frame(", "\t\tif time.Since(r.started) > 500*time.Millisecond {\n\t\t\tcontinue\n\t\t}\n\t\tif e = c.broker.frame("}}, screenLateRed("AgedAuthorizedNotForwarded", "AgedForAnotherBindingCloses")},
-		{"AgedForwarded", []screenLateEdit{broker("\tif aged {\n\t\tb.mu.Unlock()\n\t\treturn nil\n\t}\n", "")}, screenLateRed("AgedAuthorizedNotForwarded")},
+		{"AgedPastDecision", []screenLateEdit{broker("\tif time.Since(started) > holdLimit {\n\t\tb.mu.Unlock()\n\t\treturn nil\n\t}\n", "")}, screenLateRed("AgedAuthorizedNotForwarded", "HeldAtLockNotForwarded")},
+		{"SendAgeRemoved", []screenLateEdit{{screenLateConn, "!c.begun && time.Since(c.started) > holdLimit", "false"}}, screenLateRed("HeldForBufferRoomNotForwarded", "HeldWithoutCreditStalls", "HeldAtStreamLockNotForwarded", "SCTPLockOverAgeNotAdmitted")},
+		{"AgeSampledAtRead", []screenLateEdit{{screenLateTransport, "r.header, r.started)", "r.header, func() time.Time {\n\t\t\tif time.Since(r.started) > 500*time.Millisecond {\n\t\t\t\treturn r.started\n\t\t\t}\n\t\t\treturn time.Now().Add(time.Hour)\n\t\t}())"}}, screenLateRed("HeldAtLockNotForwarded", "HeldForBufferRoomNotForwarded", "HeldAtStreamLockNotForwarded", "SCTPLockOverAgeNotAdmitted")},
+		{"HeldDropsWithoutCredit", []screenLateEdit{{screenLateStream, "\tcase len(p) > Window-s.outstanding:\n\t\treturn false, nil\n\t}\n\tif commit != nil {\n\t\tif e := commit(); e != nil {\n\t\t\treturn false, e\n\t\t}\n\t}\n", "\t}\n\tif commit != nil {\n\t\tif e := commit(); e != nil {\n\t\t\treturn false, e\n\t\t}\n\t}\n\tif len(p) > Window-s.outstanding {\n\t\treturn false, nil\n\t}\n"}}, screenLateRed("HeldWithoutCreditStalls", "SCTPLockOverAgeNotAdmitted")},
+		{"HeldResets", []screenLateEdit{broker("\t\tcase errors.Is(e, errHeld), errors.Is(e, ErrAccess):\n", "\t\tcase errors.Is(e, ErrAccess):\n")}, screenLateRed("HeldForBufferRoomNotForwarded", "HeldAtStreamLockNotForwarded", "SCTPLockOverAgeNotAdmitted")},
+		{"CommitGenerationUnchecked", []screenLateEdit{{screenLateConn, "c.b.generation.Load() != c.generation || ", ""}}, screenLateRed("RevokeBeforeEnqueueAdmitsNothing", "RevokeBeforeLaterChunkAdmitsNothing")},
+		{"CommitBeforeStreamLock", []screenLateEdit{{screenLateStream, "\tif !s.mu.TryLock() {\n\t\treturn false, nil\n\t}\n\tdefer s.mu.Unlock()\n\treturn s.tryWriteLocked(p, commit)\n", "\tif e := commit(); e != nil {\n\t\treturn false, e\n\t}\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\treturn s.tryWriteLocked(p, nil)\n"}}, screenLateRed("HeldWithoutCreditStalls", "HeldAtStreamLockNotForwarded", "SCTPLockOverAgeNotAdmitted")},
+		{"SendUnderBrokerLock", []screenLateEdit{
+			{screenLateConn, "\treturn c.s.TryWriteCommit(p, c.commit)\n", "\tc.b.mu.Lock()\n\tdefer c.b.mu.Unlock()\n\treturn c.s.TryWriteCommit(p, c.commit)\n"},
+			{screenLateConn, "func (c *frameConn) commit() error {\n\tc.b.mu.Lock()\n\tdefer c.b.mu.Unlock()\n", "func (c *frameConn) commit() error {\n"},
+			{screenLateStream, "\tif !s.mu.TryLock() {\n\t\treturn false, nil\n\t}\n", "\ts.mu.Lock()\n"},
+		}, screenLateRed("RevokeNotBlockedByStreamLock", "SCTPLockRevokeAdmitsNothing")},
+		{"AdmitDeadlineUnchecked", []screenLateEdit{{screenLateConn, "\tif c.expired() {\n\t\treturn os.ErrDeadlineExceeded\n\t}\n", ""}}, screenLateRed("SCTPLockPastDeadlineNotAdmitted")},
+		{"StallOwnerUnchecked", []screenLateEdit{broker("\tif !b.ownsLocked(grant) {\n", "\tif grant == nil {\n")}, screenLateRed("StalledWriterKeepsReplacement", "StalledWriterKeepsPendingReplacement")},
+		{"RevokeResetsTimeout", []screenLateEdit{broker("go func() { _ = s.Reset(code) }()", "go func() { _ = s.Reset(\"ETIMEDOUT\") }()")}, screenLateRed("SCTPLockRevokeAdmitsNothing")},
+		{"StallResetsAccess", []screenLateEdit{broker("b.revokeGrant(\"stalled\", \"ETIMEDOUT\", generation.binding)", "b.revokeGrant(\"stalled\", \"EACCES\", generation.binding)")}, screenLateRed("SCTPLockPastDeadlineNotAdmitted")},
+		{"StallUnscoped", []screenLateEdit{broker("b.revokeGrant(\"stalled\", \"ETIMEDOUT\", generation.binding)", "b.Revoke(\"stalled\")")}, screenLateRed("StalledWriterKeepsReplacement", "SCTPLockPastDeadlineNotAdmitted", "StalledWriterKeepsPendingReplacement")},
 		{"AnyBinding", []screenLateEdit{broker(screenLateCheck, "CheckFrame(f, jpeg, f.Binding, b.frameSeq, limits)")}, screenLateRed("ForAnotherBindingCloses", "AgedForAnotherBindingCloses")},
 		{"NoWindow", []screenLateEdit{broker("!time.Now().Before(until)", "until.IsZero()")}, screenLateRed("AfterConfirmationWindowCloses", "WindowStartsAtFirstInvalidation")},
 		{"DeadlineAtDetach", []screenLateEdit{broker(screenLateRecord, "\t\tb.revoked, b.revokedLimits, b.revokedUntil = b.binding, b.limits, time.Now().Add(LeaseMillis*time.Millisecond)\n")}, screenLateRed("WindowStartsAtFirstInvalidation")},
@@ -85,7 +119,7 @@ func screenLateMutants() []screenLateMutant {
 			broker(" else if invalidation.binding != b.generation.Load().binding {\n\t\tb.mu.Unlock()\n\t\treturn false\n\t}", ""),
 			broker("if had {\n"+screenLateRecord, "if had && invalidation.binding == b.binding {\n"+screenLateRecord),
 		}, screenLateRed("OverlappingRevokesAndRegrant")},
-		{"TrimmedWireHeader", []screenLateEdit{{"internal/caps/screen/record.go", "header: h, body: body", "header: bytes.TrimSpace(h), body: body"}}, screenLateRed("WireHeaderOneOverCloses")},
+		{"TrimmedWireHeader", []screenLateEdit{{screenLateConn, "header: h, body: body", "header: bytes.TrimSpace(h), body: body"}}, screenLateRed("WireHeaderOneOverCloses")},
 		{"ExclusiveHeaderLimit", []screenLateEdit{broker("len(header) > limits.HeaderBytes", "len(header) >= limits.HeaderBytes")}, screenLateRed("WireHeaderAtLimit")},
 		{"SlowDiscardRemoved", []screenLateEdit{{screenLateTransport, "e != nil && !errors.Is(e, errLate) {", "e != nil {\n\t\t\ttime.Sleep(100 * time.Millisecond)"}}, discarded},
 		{"DiscardReaderExits", []screenLateEdit{{screenLateTransport, "e != nil && !errors.Is(e, errLate) {", "errors.Is(e, errLate) {\n\t\t\treturn\n\t\t} else if e != nil {"}}, discarded},
@@ -104,7 +138,7 @@ func screenLateRun() string {
 
 func screenLateChild(t *testing.T, root, scratch, name string, edits []screenLateEdit) (map[string]string, int, string) {
 	t.Helper()
-	replace := map[string]string{filepath.Join(root, screenLateDest): filepath.Join(root, screenLateFixture)}
+	replace := map[string]string{filepath.Join(root, screenLateDest): filepath.Join(root, screenLateFixture), filepath.Join(root, screenLateHoldDest): filepath.Join(root, screenLateHold)}
 	sources := map[string]string{}
 	for _, edit := range edits {
 		source, ok := sources[edit.file]
@@ -189,6 +223,9 @@ func TestScreenLateFrameRowsAndMutants(t *testing.T) {
 				want := "PASS"
 				if slices.Contains(m.red, row) {
 					want = "FAIL"
+				}
+				if slices.Contains(screenLateIncidental[m.name], row) && (results[row] == "PASS" || results[row] == "FAIL") {
+					continue
 				}
 				if results[row] != want {
 					t.Errorf("%s: got %q, want %s", row, results[row], want)
