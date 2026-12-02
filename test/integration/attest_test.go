@@ -279,6 +279,25 @@ func TestAttestGeneratedBundles(t *testing.T) {
 			t.Fatalf("%s: %v, unknown pipeline release %v, want %v", c.name, err, errors.Is(err, attest.ErrUnknownPipelineRelease), c.unknown)
 		}
 	}
+	unknown := f.bundle(t, digest, pipelineAt("v4.0.0", pipeline.config))
+	for name, fn := range map[string]func(jsonMap){
+		"a bad SET": func(m jsonMap) {
+			p := entry(m)["inclusionPromise"].(jsonMap)
+			p["signedEntryTimestamp"] = flipB64(p["signedEntryTimestamp"].(string), -3)
+		},
+		"no inclusion proof": func(m jsonMap) { delete(entry(m), "inclusionProof") },
+		"a bad checkpoint": func(m jsonMap) {
+			cp := entry(m)["inclusionProof"].(jsonMap)["checkpoint"].(jsonMap)
+			lines := strings.SplitN(cp["envelope"].(string), "\n", 3)
+			lines[1] = "1"
+			cp["envelope"] = strings.Join(lines, "\n")
+		},
+	} {
+		err := attest.Verify(mutate(t, unknown, fn), digest, sliccPipeline, root)
+		if step(err) != "identity" || errors.Is(err, attest.ErrUnknownPipelineRelease) {
+			t.Fatalf("v4 with %s: %v, want an identity refusal without the unknown pipeline release", name, err)
+		}
+	}
 	if got := step(attest.Verify(f.bundle(t, digest, pipeline), digest, sliccRelease, root)); got != "identity" {
 		t.Fatalf("a pipeline bundle for release.yml's identity: got %s, want identity", got)
 	}

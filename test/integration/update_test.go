@@ -425,6 +425,13 @@ func TestUpdateNoticeKeepsItsOwnCacheApartFromSixs(t *testing.T) {
 	}
 }
 
+func reinstallHint() string {
+	if runtime.GOOS == "windows" {
+		return "reinstall it: download slicc-windows-" + runtime.GOARCH + ".exe from https://github.com/ai-ecoverse/slicc-cli/releases/latest"
+	}
+	return "reinstall it with: curl -fsSL https://github.com/ai-ecoverse/slicc-cli/releases/latest/download/install.sh | sh"
+}
+
 func TestUpdateRequiresTheAttestation(t *testing.T) {
 	payload := newRelease(t, "1.1.0")
 	sum := sha256.Sum256(payload)
@@ -457,9 +464,34 @@ func TestUpdateRequiresTheAttestation(t *testing.T) {
 			}
 			continue
 		}
-		hint := "reinstall it with: curl -fsSL https://github.com/ai-ecoverse/slicc-cli/releases/latest/download/install.sh | sh"
-		if r.code != 1 || !strings.Contains(r.stderr, "attestation identity") || !strings.Contains(r.stderr, hint) {
+		if r.code != 1 || !strings.Contains(r.stderr, "attestation identity") || !strings.Contains(r.stderr, reinstallHint()) {
 			t.Fatalf("pipeline %s: %+v", tag, r)
+		}
+		assertUntouched(t, bin)
+	}
+	unknown := sig.bundle(t, hex.EncodeToString(sum[:]), pipelineAt("v4.0.0", callerConfig("ai-ecoverse/slicc-cli")))
+	other := sig.bundle(t, hex.EncodeToString(sum[:]), bundleOptions{san: releaseSAN("ai-ecoverse/slicc-cli")})
+	known := sig.bundle(t, hex.EncodeToString(sum[:]), pipelineBundle("ai-ecoverse/slicc-cli"))
+	for name, c := range map[string]struct {
+		list     []byte
+		accepted bool
+	}{
+		"unknown before another":     {attestationList(unknown, other), false},
+		"unknown after another":      {attestationList(other, unknown), false},
+		"unknown before an accepted": {attestationList(unknown, known), true},
+	} {
+		gh := newFakeGitHub(t, "v1.1.0", payload, withAttestations(c.list))
+		gh.sig = sig
+		bin := buildVersion(t, "1.0.0", t.TempDir())
+		r := runBin(t, gh.env(t), bin, "update")
+		if c.accepted {
+			if r.code != 0 || strings.Contains(r.stderr, reinstallHint()) || versionOf(t, bin) != "slicc 1.1.0" {
+				t.Fatalf("%s: %+v", name, r)
+			}
+			continue
+		}
+		if r.code != 1 || !strings.Contains(r.stderr, reinstallHint()) {
+			t.Fatalf("%s: %+v", name, r)
 		}
 		assertUntouched(t, bin)
 	}

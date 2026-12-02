@@ -186,10 +186,21 @@ func Verify(bundleJSON []byte, digest string, id Identity, root *TrustedRoot) er
 	if err := checkSCT(leaf, issuer, root); err != nil {
 		return err
 	}
-	if err := checkIdentity(leaf, id); err != nil {
+	identity := checkIdentity(leaf, id)
+	if identity != nil && !errors.Is(identity, ErrUnknownPipelineRelease) {
+		return identity
+	}
+	if err := checkLogged(entry, env.Payload, sig, leaf, at, integrated, root); err != nil {
+		if identity != nil {
+			return fail("identity", "%s", strings.TrimPrefix(identity.Error(), "attestation identity: "))
+		}
 		return err
 	}
-	if err := checkBody(entry, env.Payload, sig, leaf); err != nil {
+	return identity
+}
+
+func checkLogged(entry tlogEntry, payload, sig []byte, leaf *x509.Certificate, at time.Time, integrated int64, root *TrustedRoot) error {
+	if err := checkBody(entry, payload, sig, leaf); err != nil {
 		return err
 	}
 	log, err := findLog(entry, at, root)

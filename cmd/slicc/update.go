@@ -93,7 +93,7 @@ func applyUpdate(ctx context.Context, checker *update.Checker, rel *update.Relea
 	if err := checker.Apply(ctx, rel, exe); err != nil {
 		fmt.Fprintf(stderr, "slicc update: %s\n", err)
 		if errors.Is(err, attest.ErrUnknownPipelineRelease) {
-			fmt.Fprintf(stderr, "slicc update: release %s was built by a newer release pipeline than this slicc knows; %s\n", rel.Version, reinstallAdvice(runtime.GOOS, runtime.GOARCH))
+			fmt.Fprintf(stderr, "slicc update: release %s was signed by a release pipeline version this slicc does not recognize; %s\n", rel.Version, reinstallAdvice(runtime.GOOS, runtime.GOARCH))
 		}
 		telemetry.ReportError(telemetry.Update, err)
 		return 1
