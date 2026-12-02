@@ -22,6 +22,7 @@ func TestZoneGuardCookies(t *testing.T) {
 		{"PreviewDot", map[string]any{"name": "a", "domain": ".main--seven.sliccy.ai"}, false},
 		{"PartitionedOnApex", map[string]any{"name": "a", "domain": "widget.example", "partitionKey": map[string]any{"topLevelSite": "https://sliccy.ai", "hasCrossSiteAncestor": false}}, false},
 		{"PartitionedOnSeven", map[string]any{"name": "a", "domain": "widget.example", "partitionKey": "https://seven.sliccy.ai"}, false},
+		{"PartitionedOnApexDoubleDot", map[string]any{"name": "a", "domain": "widget.example", "partitionKey": map[string]any{"topLevelSite": "https://sliccy.ai..", "hasCrossSiteAncestor": false}}, false},
 		{"Echo", map[string]any{"name": "a", "domain": "echo.sliccy.ai"}, true},
 		{"EchoDot", map[string]any{"name": "a", "domain": ".echo.sliccy.ai"}, true},
 		{"LeasePilot", map[string]any{"name": "a", "domain": "lease-pilot.sliccy.ai"}, true},
@@ -61,6 +62,7 @@ func TestZoneGuardCookies(t *testing.T) {
 		{"Apex", "https://sliccy.ai", true},
 		{"TopLevel", "https://ai", true},
 		{"Preview", "https://main--seven.sliccy.ai", true},
+		{"ApexDoubleDot", "https://sliccy.ai..", true},
 		{"Echo", "https://echo.sliccy.ai", false},
 		{"MultiLabel", "https://a.b.sliccy.ai", false},
 	} {

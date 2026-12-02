@@ -214,12 +214,12 @@ func TestZoneDifferential(t *testing.T) {
 					}
 					zoneCompare(t, partition, map[string]bool{"StorageKeyPartition": o.StorageKey("https://widget.example/^0" + v.site)})
 					if v.stricter {
-						if site || !(o.URL(v.site) || o.CookieDomain(Host(v.site))) {
+						if site || !o.Site(v.site) {
 							t.Errorf("site %q: module %v; want the guard's site rule to refuse it although the module doesn't", v.site, site)
 						}
 						return
 					}
-					zoneCompare(t, site, map[string]bool{"URLOrCookieDomain": o.URL(v.site) || o.CookieDomain(Host(v.site))})
+					zoneCompare(t, site, map[string]bool{"Site": o.Site(v.site)})
 				})
 			}
 			for _, v := range zoneURLs {

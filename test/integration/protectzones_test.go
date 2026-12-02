@@ -169,6 +169,12 @@ func protectZoneMutants() []protectZoneMutant {
 			[]string{"TestZoneMatchers/Patterns/List"}, nil,
 		},
 		{
+			"SiteSecondDotTrimRemoved", protectGo,
+			"\treturn site != \"\" && (o.URL(site) || o.CookieDomain(Host(site)))\n", "\treturn site != \"\" && (o.URL(site) || o.CookieDomain(Host(site)+\".\"))\n",
+			[]string{"TestZoneDifferential/Zones/Site/ApexDoubleDot", "TestZoneDifferential/Legacy145/Site/ApexDoubleDot"},
+			[]string{"TestZoneGuardCookies/Site/ApexDoubleDot", "TestZoneGuardCookies/Filter/PartitionedOnApexDoubleDot"},
+		},
+		{
 			"ScrubNamesZoneHalf", scrubGo,
 			"\tfor _, z := range rules.Zones {\n\t\tnames = append(names, z.Domain)\n\t}\n", "",
 			protectZoneRows("TestZoneGuardScrubNames/", "IDNZoneDomain", "IDNZoneLabel"), nil,

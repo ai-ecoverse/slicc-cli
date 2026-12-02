@@ -551,6 +551,10 @@ func (o *Origins) StorageKey(key string) bool {
 	return o.refuses(input{op: storageOp, raw: key})
 }
 
+func (o *Origins) Site(site string) bool {
+	return site != "" && (o.URL(site) || o.CookieDomain(Host(site)))
+}
+
 func (o *Origins) DocumentPatterns() []string {
 	if o.invalidExtras() {
 		return []string{"*"}
