@@ -74,33 +74,6 @@ func TestCreatorWorker(t *testing.T) {
 	}
 }
 
-func requireSealedIframeSetup(t *testing.T, c *ucChrome) {
-	t.Helper()
-	cmd := c.command("S-IF", "Page.getFrameTree", nil)
-	v := c.g.fromCommand(cmd, cmd.id, true)
-	want := ucReply(cmd.id, "S-IF", map[string]any{"frameTree": map[string]any{"frame": map[string]any{"id": "IF", "url": "about:blank"}}})
-	if len(v.forward) != 0 || string(v.reply) != string(want) {
-		t.Errorf("stock frame initialization needs a local root-only tree: got %s; forward %s", v.reply, v.forward)
-	}
-	for _, step := range []struct {
-		method string
-		params map[string]any
-	}{
-		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Page.setLifecycleEventsEnabled", map[string]any{"enabled": true}}, {"Network.enable", nil}, {"Log.enable", nil}, {"Target.setAutoAttach", map[string]any{"autoAttach": true, "flatten": true, "waitForDebuggerOnStart": true}},
-	} {
-		if _, s := c.send("S-IF", step.method, step.params); !strings.HasPrefix(s, "forward ") {
-			t.Errorf("stock setup %s: %s", step.method, s)
-		}
-	}
-	c.g.leaseFrameReads = true
-	cmd = c.command("S-IF", "Page.getFrameTree", nil)
-	v = c.g.fromCommand(cmd, cmd.id, true)
-	if v.forward != nil || string(v.reply) != string(refusal(cmd.id, cmd.session, refusedSealed)) {
-		t.Fatalf("lease read must refuse unreadable origin, not supply metadata: %s", v.reply)
-	}
-	c.g.leaseFrameReads = false
-}
-
 func TestCreatorIframeURLHold(t *testing.T) {
 	for _, destination := range []string{"protected", "ordinary", "no-url"} {
 		t.Run(destination, func(t *testing.T) {
@@ -154,7 +127,7 @@ func TestCreatorIframeURLHold(t *testing.T) {
 					if ucOpen(lookupWait) || ucOpen(attachWait) || !slices.Contains(c.detached, "AUTO-F") || c.attachedSeen("AUTO-F") != "" || !c.g.sessionRefusedLocked("AUTO-F") {
 						t.Fatal("hold did not settle both calls while discarding the refused parent route")
 					}
-					creatorCheckIframeListing(t, c, info, destination != "protected")
+					creatorCheckIframeListing(t, c, info, destination == "ordinary")
 					lv, av := c.g.fromCommand(lookup, lookup.id, true), c.g.fromCommand(attach, attach.id, true)
 					if destination != "ordinary" {
 						reason := refusedTarget
@@ -165,7 +138,7 @@ func TestCreatorIframeURLHold(t *testing.T) {
 							t.Fatalf("%s destination: lookup=%s attach=%s", destination, lv.reply, av.reply)
 						}
 						if destination == "no-url" {
-							creatorCheckFreshSealedIframe(t, c)
+							creatorCheckHiddenIframe(t, c, "F")
 						}
 						return
 					}
@@ -202,18 +175,16 @@ func creatorCheckIframeListing(t *testing.T, c *ucChrome, info map[string]any, l
 	}
 }
 
-func creatorCheckFreshSealedIframe(t *testing.T, c *ucChrome) {
+func creatorCheckHiddenIframe(t *testing.T, c *ucChrome, id string) {
 	t.Helper()
-	c.holdFrame["F"] = false
-	c.frameErr["F"] = true
-	id, result := c.send("", "Target.attachToTarget", map[string]any{"targetId": "F", "flatten": true})
-	if !strings.HasPrefix(result, "forward ") {
-		t.Fatal(result)
+	cmd := c.command("", "Target.getTargetInfo", map[string]any{"targetId": id})
+	if v := c.g.fromCommand(cmd, cmd.id, true); v.forward != nil || string(v.reply) != string(missingTarget(cmd.id, "")) {
+		t.Fatalf("hidden child lookup: %+v", v)
 	}
-	c.attach("FRESH-F", "F", "")
-	c.feed(ucReply(id, "", map[string]any{"sessionId": "FRESH-F"}))
-	c.forwarded("FRESH-F", "Page.enable", nil)
-	c.refused("FRESH-F", "Runtime.evaluate", refusedSealed)
+	cmd = c.command("", "Target.attachToTarget", map[string]any{"targetId": id, "flatten": true})
+	if v := c.g.fromCommand(cmd, cmd.id, true); v.forward != nil || string(v.reply) != string(refusal(cmd.id, "", refusedSealed)) {
+		t.Fatalf("hidden child attach: %+v", v)
+	}
 }
 
 func TestCreatorIframe(t *testing.T) {
@@ -337,49 +308,127 @@ func TestCreatorIframe(t *testing.T) {
 				page, send := c.g.expireHold("S-IF")
 				c.take(browserVerdict{page: page, send: send})
 			}
-			if c.attachedSeen("S-IF") == "" || c.g.targets["IF"].protected {
-				t.Fatal("unprotected iframe detached or hidden")
-			}
 			if mode == "ordinary" || mode == "opaque" {
+				if c.attachedSeen("S-IF") == "" || c.g.targets["IF"].protected {
+					t.Fatal("verified ordinary or opaque child not attached")
+				}
 				c.forwarded("S-IF", "Runtime.evaluate", nil)
 				return
 			}
-			if mode == "failed-frame" || mode == "timeout" {
-				requireSealedIframeSetup(t, c)
+			if c.attachedSeen("S-IF") != "" || !slices.Contains(c.detached, "S-IF") {
+				t.Fatal("sealed child attachment was not discarded")
 			}
-			for _, m := range []string{"Runtime.evaluate", "DOM.getDocument", "Page.captureScreenshot", "Network.getCookies"} {
-				c.refused("S-IF", m, refusedSealed)
+			creatorCheckIframeListing(t, c, info, false)
+			creatorCheckHiddenIframe(t, c, "IF")
+			for _, method := range []string{"Page.enable", "Page.getFrameTree", "Runtime.evaluate", "DOM.getDocument", "Page.captureScreenshot", "Network.getCookies"} {
+				if _, s := c.send("S-IF", method, nil); !strings.Contains(s, "refused") && !strings.Contains(s, "No session") {
+					t.Fatalf("sealed child %s: %s", method, s)
+				}
 			}
-			if _, s := c.send("S-IF", "Page.reload", map[string]any{"scriptToEvaluateOnLoad": "1"}); !strings.Contains(s, "refused") {
-				t.Fatal("sealed iframe admitted scripted reload")
+			if got := c.feed(ucEvent("S-IF", "Runtime.consoleAPICalled", map[string]any{"args": []any{}})); len(got) != 0 {
+				t.Fatal("sealed child event published")
 			}
-			if got := c.feed(ucEvent("S-IF", "Runtime.consoleAPICalled", map[string]any{"type": "log", "args": []any{}})); len(got) != 0 {
-				t.Fatal("sealed content event published")
-			}
-			if strings.Contains(c.attachedSeen("S-IF"), "hidden-title") {
-				t.Fatal("sealed attach revealed child title")
+			tree := ucNode(ucFrame(ucPage, "", ucOrdinary, ucOrigin, ""), ucNode(ucFrame("IF", ucPage, "about:blank", "://", "private-child")))
+			c.g.scrubFrameCarriers(map[string]any{"sessionId": ucClient, "result": map[string]any{"frameTree": tree}})
+			kid := tree["childFrames"].([]any)[0]
+			if string(encode(kid)) != `{"frame":{}}` {
+				t.Fatalf("sealed child is not a placeholder: %s", encode(kid))
 			}
 			if mode == "failed-frame" {
 				v := c.feed(ucEvent("S-IF", "Target.attachedToTarget", map[string]any{"sessionId": "GRAND", "waitingForDebugger": true, "targetInfo": map[string]any{"targetId": "G", "type": "worker"}}))
 				if len(v) != 0 || !slices.Contains(c.detached, "GRAND") {
-					t.Fatal("nested attachment from sealed session was published or stranded")
+					t.Fatal("nested sealed-child route was published or stranded")
 				}
-			}
-			c.forwarded("S-IF", "Page.navigate", map[string]any{"url": ucOrdinary})
-			c.forwarded("", "Target.closeTarget", map[string]any{"targetId": "IF"})
-			c.forwarded("", "Target.attachToTarget", map[string]any{"targetId": "IF", "flatten": true})
-			if c.g.listingHiddenLocked(targetInfo{TargetID: "IF", Type: "iframe", URL: "about:blank"}) {
-				t.Fatal("sealed child hidden from listing")
-			}
-			if mode == "failed-frame" {
-				c.feed(ucEvent(ucNav("IF"), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 71, "origin": ucSevenOrig, "auxData": map[string]any{"frameId": "IF", "isDefault": true}}}))
-				if !c.g.targets["IF"].protected || !slices.Contains(c.detached, "S-IF") {
-					t.Fatal("later protected context did not revoke sealed attachment")
+				c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": ucFrame("IF", ucPage, "about:blank", ucSevenOrig, "")}))
+				if !c.g.targets["IF"].protected || c.attachedSeen("S-IF") != "" {
+					t.Fatal("later protected own origin did not keep the child hidden")
 				}
 			}
 			if mode == "wrong-url" {
 				c.target("IF", "iframe", ucOrdinary, extra)
-				c.forwarded("S-IF", "Runtime.evaluate", nil)
+				c.forwarded("", "Target.attachToTarget", map[string]any{"targetId": "IF", "flatten": true})
+				c.refused("S-IF", "Runtime.evaluate", refusedTarget)
+			}
+		})
+	}
+}
+
+func TestCreatorSealedPolicy(t *testing.T) {
+	for _, row := range []string{"error", "popup", "ordinary"} {
+		t.Run(row, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			session := ucClient
+			if row == "error" {
+				f := ucFrame(ucPage, "", ucErrorDoc, "://", "")
+				f["unreachableUrl"] = ucSeven + "failed?private-token"
+				c.frames[ucPage] = f
+				c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": f}))
+				c.target(ucPage, "page", ucErrorDoc, nil)
+			}
+			if row == "popup" {
+				c.target("SEVEN", "page", ucSeven, nil)
+				c.target("POP", "page", "about:blank", map[string]any{"openerId": "SEVEN"})
+				cmd := c.command("", "Target.attachToTarget", map[string]any{"targetId": "POP", "flatten": true})
+				v := c.g.fromCommand(cmd, cmd.id, true)
+				if !ucOpen(v.wait) || len(v.send) != 1 {
+					t.Fatal("missing popup origin read")
+				}
+				id, _, sid, _ := ucFields(v.send[0])
+				c.attach("S-POP", "POP", "")
+				c.feed(ucError(id, sid))
+				c.forwarded("", "Target.attachToTarget", map[string]any{"targetId": "POP", "flatten": true})
+				session = "S-POP"
+			}
+			sealed := row != "ordinary"
+			if (c.g.sealedSessionLocked(session) != nil) != sealed {
+				t.Fatal("wrong fixture seal")
+			}
+			for _, method := range []string{"Runtime.enable", "Network.enable", "Log.enable", "DOM.enable", "CSS.enable", "Target.setAutoAttach"} {
+				cmd := c.command(session, method, nil)
+				v := c.g.fromCommand(cmd, cmd.id, true)
+				if sealed {
+					if v.forward != nil || !strings.Contains(string(v.reply), "slicc: refused:") {
+						t.Fatalf("stock setup %s must be refused, not forwarded or acknowledged: %+v", method, v)
+					}
+				} else if v.forward == nil {
+					t.Fatalf("ordinary setup %s refused: %s", method, v.reply)
+				}
+			}
+			c.forwarded(session, "Page.enable", nil)
+			for _, method := range []string{"Runtime.executionContextCreated", "Runtime.executionContextsCleared", "Runtime.bindingCalled", "Log.entryAdded", "Accessibility.nodesUpdated", "Debugger.scriptParsed", "Page.screencastFrame"} {
+				p := map[string]any{"context": map[string]any{"id": 42, "origin": ucOrigin, "name": "safe-ordinary-world", "auxData": map[string]any{"isDefault": false, "frameId": ucPage}}}
+				out := c.feed(ucEvent(session, method, p))
+				if sealed && c.g.scrub(ucEvent(session, method, p)) != nil {
+					t.Fatalf("queued %s was not withheld at publication", method)
+				}
+				if sealed && len(out) != 0 {
+					t.Fatalf("pre-enabled %s on sealed document: %v", method, out)
+				}
+				if !sealed && method == "Runtime.executionContextsCleared" && len(out) == 0 {
+					t.Fatal("ordinary Runtime event lost")
+				}
+			}
+			id, result := c.send(session, "Page.getNavigationHistory", nil)
+			if !strings.HasPrefix(result, "forward") {
+				t.Fatal(result)
+			}
+			entry := map[string]any{"id": 1, "url": ucOrdinary, "userTypedURL": ucOrdinary, "title": "private-token", "transitionType": "link"}
+			res := map[string]any{"currentIndex": 0, "entries": []any{entry}}
+			got := c.feed(ucReply(id, session, res))
+			if sealed {
+				safe := ""
+				if row == "error" {
+					safe = ucSevenOrig
+				}
+				entry["url"], entry["userTypedURL"], entry["title"] = safe, safe, ""
+			}
+			if len(got) != 1 {
+				t.Fatalf("history reply count: %q", got)
+			}
+			obj, _ := decodeObject([]byte(got[0]))
+			if want := ucReply(id, session, res); string(encode(obj)) != string(want) {
+				t.Fatalf("history projection: got %v want %s", got, want)
 			}
 		})
 	}

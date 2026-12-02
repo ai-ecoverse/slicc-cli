@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	sliccbrowsers "github.com/ai-ecoverse/slicc-browsers"
+	"github.com/ai-ecoverse/slicc-browsers/engine"
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
@@ -41,7 +42,15 @@ func TestProtectedVectors(t *testing.T) {
 			t.Fatalf("target vector %+v: unknown opener", c)
 		}
 		ev := protect.Evidence{DocumentURL: c.DocumentURL, UnreachableURL: c.UnreachableURL, Navigating: c.Navigating, ContextOrigin: c.ContextOrigin}
-		if got := o.TargetWith(c.URL, c.Type, c.Previous, op, ev); got != c.Protected {
+		f := engine.TargetFacts{URL: c.URL, Type: c.Type, Previous: c.Previous, Opener: c.Opener, Navigating: c.Navigating, DocumentURL: c.DocumentURL, SecurityOrigin: c.SecurityOrigin, ContextOrigin: c.ContextOrigin}
+		if c.UnreachableURL != "" {
+			f.UnreachableURL = &c.UnreachableURL
+		}
+		dc, err := o.DocumentClass(f.WithOriginRead(c.OriginRead))
+		if err != nil || dc.Protected != c.Protected || c.Sealed != nil && dc.Sealed != *c.Sealed {
+			t.Errorf("DocumentClass(%+v) = %+v, %v", c, dc, err)
+		}
+		if got := o.TargetWith(c.URL, c.Type, c.Previous, op, ev); c.OriginRead == "" && c.SecurityOrigin == "" && got != c.Protected {
 			t.Errorf("Target(%+v) = %v, want %v", c, got, c.Protected)
 		}
 	}

@@ -595,7 +595,7 @@ func (g *guard) errorPageNavLocked(sessionID string) *navTarget {
 
 func (g *guard) errorPageSessionLocked(sessionID string) bool {
 	t := g.sessionTargetLocked(sessionID)
-	return g.errorPageNavLocked(sessionID) != nil || popupSealed(t) || iframeOriginRestricted(t)
+	return g.errorPageNavLocked(sessionID) != nil || popupSealed(t)
 }
 
 var errorPageRecovery = map[string]bool{"Page.navigate": true, "Page.reload": true, "Page.navigateToHistoryEntry": true, "Page.close": true}
@@ -612,7 +612,10 @@ func (g *guard) errorPageCheckLocked(c *command) string {
 	if !g.errorPageSessionLocked(c.session) {
 		return ""
 	}
-	if g.sealedSessionLocked(c.session) != nil && (c.method == "Target.getTargets" || c.method == "Target.attachToTarget") {
+	if g.sealedSessionLocked(c.session) != nil && c.method != "Page.getFrameTree" {
+		if !protect.SealedCommandAllowed(c.method) || c.method == "Page.reload" && c.params["scriptToEvaluateOnLoad"] != nil {
+			return refusedErrorPage
+		}
 		return ""
 	}
 	if c.method == "Page.reload" && c.params["scriptToEvaluateOnLoad"] != nil {
@@ -638,9 +641,10 @@ func errorPageEvent(method string) bool {
 }
 
 type commitMark struct {
-	nt            *navTarget
-	commits       int
-	historyLocked bool
+	sealedSensitive bool
+	nt              *navTarget
+	commits         int
+	historyLocked   bool
 }
 
 type failedForm struct {
@@ -675,7 +679,7 @@ func (g *guard) failedFormsLocked(sessionID string) []failedForm {
 }
 
 func (g *guard) noteCommitLocked(k callKey, c *command) {
-	if errorPageMethods[c.method] || continueOK[c.method] {
+	if (errorPageMethods[c.method] || continueOK[c.method]) && (protect.SealedCommandAllowed(c.method) || c.method == "Page.getFrameTree") {
 		return
 	}
 	s, ok := g.sessions[c.session]
@@ -683,12 +687,12 @@ func (g *guard) noteCommitLocked(k callKey, c *command) {
 		return
 	}
 	if nt, ok := g.navTargets[s.target]; ok {
-		g.commitMarks[k] = commitMark{nt: nt, commits: nt.commits, historyLocked: nt.historyLocked}
+		g.commitMarks[k] = commitMark{nt: nt, commits: nt.commits, historyLocked: nt.historyLocked, sealedSensitive: !protect.SealedCommandAllowed(c.method)}
 	}
 }
 
 func (g *guard) outlivedLocked(k callKey) bool {
 	mk, ok := g.commitMarks[k]
 	delete(g.commitMarks, k)
-	return ok && (iframeOriginRestricted(g.sessionTargetLocked(k.session)) || popupSealed(g.sessionTargetLocked(k.session)) || mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
+	return ok && (mk.sealedSensitive && g.sealedSessionLocked(k.session) != nil || mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
 }

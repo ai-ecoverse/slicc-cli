@@ -25,6 +25,7 @@ func iframeOriginRestricted(t *target) bool {
 
 func (g *guard) sealIframeOriginLocked(t *target) {
 	t.originUnreadable = true
+	g.contextSettleSend = append(g.contextSettleSend, g.detachTargetSessionsLocked(t, "sealed-child")...)
 	g.finishIframeOriginLocked(t, true)
 }
 
@@ -45,7 +46,7 @@ func (g *guard) finishIframeOriginLocked(t *target, checked bool) {
 	t.originProbe = nil
 	p.timer.Stop()
 	close(p.ready)
-	if checked && !t.gone && !t.protected && len(p.event) != 0 && !g.gone[p.eventSession] && !g.sessionRefusedLocked(p.eventSession) {
+	if checked && !t.gone && !t.protected && !t.originUnreadable && len(p.event) != 0 && !g.gone[p.eventSession] && !g.sessionRefusedLocked(p.eventSession) {
 		g.pendingPage = append(g.pendingPage, p.event)
 		t.shown = true
 	}

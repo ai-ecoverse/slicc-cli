@@ -486,6 +486,9 @@ func (rl *relay) writePage(data []byte) error {
 	rl.pageMu.Lock()
 	defer rl.pageMu.Unlock()
 	data = rl.g.scrub(data)
+	if data == nil {
+		return nil
+	}
 	reservation := rl.s.ReserveAllocation(len(data)+4, false)
 	if reservation == nil {
 		rl.kill("ENOBUFS: shared HTTP/CDP allocation limit")

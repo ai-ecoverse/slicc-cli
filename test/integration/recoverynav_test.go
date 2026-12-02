@@ -56,8 +56,8 @@ type rnMutation struct {
 
 func rnMutations() []rnMutation {
 	health := "\tnt := g.errorPageNavLocked(c.session)\n\treturn nt != nil && nt.done && !nt.failed\n"
-	errorPageRefusal := "\t\treturn \"\"\n\t}\n\treturn refusedErrorPage\n}\n"
-	errorPageAdmit := "\t\treturn \"\"\n\t}\n\treturn \"\"\n}\n"
+	errorPageRefusal := "if !protect.SealedCommandAllowed(c.method) ||"
+	errorPageAdmit := "if false && !protect.SealedCommandAllowed(c.method) ||"
 	return []rnMutation{
 		{name: "sealed-tree-loses-failed-origin", edits: []rnEdit{{"sealed.go", "redactURL(t.sealedURL)", "\"\""}}, run: "^TestRecoveryNavReadsKeepConfirmGate$/^frame-tree$/^fail$/^after-confirmError$", failing: "TestRecoveryNavReadsKeepConfirmGate/frame-tree/fail/after-confirmError"},
 		{
@@ -92,7 +92,7 @@ func rnMutations() []rnMutation {
 		},
 		{
 			name:    "error-page-methods-widened-to-navigation-controls",
-			edits:   []rnEdit{{"navguard.go", "\t\treturn refusedErrorPage\n\t}\n\tif errorPageMethods[c.method] || continueOK[c.method] {\n", "\t\treturn refusedErrorPage\n\t}\n\tif errorPageMethods[c.method] || navigationControls[c.method] || continueOK[c.method] {\n"}},
+			edits:   []rnEdit{{"navguard.go", errorPageRefusal, "if !navigationControls[c.method] && !protect.SealedCommandAllowed(c.method) ||"}},
 			run:     "^TestRecoveryNavContentStaysRefused$/^resource-tree$/^settle$/^after-confirm$",
 			failing: "TestRecoveryNavContentStaysRefused/resource-tree/settle/after-confirm",
 		},

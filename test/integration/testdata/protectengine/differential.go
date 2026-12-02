@@ -183,11 +183,21 @@ func checkEngineVectors(t *testing.T, v *browsers.ProtectedVectors, old *legacy.
 		}
 	}
 	openers := map[string]Opener{"": NoOpener, "unknown": OpenerUnknown, "protected": OpenerProtected, "unprotected": OpenerUnprotected}
-	for _, r := range v.Targets {
+	for _, r := range slices.Concat(v.Targets, v.Frames) {
 		op, known := openers[r.Opener]
 		ev := Evidence{r.DocumentURL, r.UnreachableURL, r.Navigating, r.ContextOrigin}
 		checkMemo(t, o, input{op: targetOp, raw: r.URL, typ: r.Type, previous: r.Previous, opener: op, ev: ev})
-		if !known || o.TargetWith(r.URL, r.Type, r.Previous, op, ev) != r.Protected {
+		f := engine.TargetFacts{URL: r.URL, Type: r.Type, Previous: r.Previous, Opener: r.Opener, DocumentURL: r.DocumentURL, ContextOrigin: r.ContextOrigin, SecurityOrigin: r.SecurityOrigin, Navigating: r.Navigating}
+		if r.UnreachableURL != "" {
+			f.UnreachableURL = &r.UnreachableURL
+		}
+		facts := f.WithOriginRead(r.OriginRead)
+		dc, err := o.classifier().TargetDocumentClass(facts)
+		fc, ferr := o.classifier().FrameDocumentClass(facts)
+		if err != nil || ferr != nil || dc.Protected != r.Protected || fc.Protected != r.Protected || r.Sealed != nil && (dc.Sealed != *r.Sealed || fc.Sealed != *r.Sealed) || r.Role != "" && string(dc.Role) != r.Role || r.Origin != nil && (dc.Origin == nil || *dc.Origin != *r.Origin) {
+			t.Errorf("document %+v: target=%+v (%v) frame=%+v (%v)", r, dc, err, fc, ferr)
+		}
+		if !known || r.OriginRead == "" && r.SecurityOrigin == "" && o.TargetWith(r.URL, r.Type, r.Previous, op, ev) != r.Protected {
 			t.Errorf("target %+v", r)
 		}
 	}

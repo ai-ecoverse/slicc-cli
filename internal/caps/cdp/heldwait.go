@@ -225,7 +225,7 @@ func (g *guard) independentIframeForLookupLocked(id string) bool {
 	if t == nil || t.gone || t.typ != "iframe" || t.protected || g.stickyFrameLocked(id) || g.targetUnconfirmedLocked(id) || g.iframePendingLocked(t) {
 		return false
 	}
-	return t.originUnreadable || g.ordinaryOwnOrigin(t.url) || g.verifiedOwnOrdinaryLocked(t)
+	return !iframeOriginRestricted(t) && (g.ordinaryOwnOrigin(t.url) || g.verifiedOwnOrdinaryLocked(t))
 }
 
 func (g *guard) resolveHeldWaitsLocked() {

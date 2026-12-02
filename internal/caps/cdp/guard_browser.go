@@ -103,7 +103,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	if v, handled := g.originReaderEventLocked(&m); handled {
 		return v
 	}
-	if v, handled := g.debuggerEventLocked(&m, data); handled {
+	if v, handled := g.subscriptionEventLocked(&m, data); handled {
 		return v
 	}
 	if m.SessionID != "" && m.SessionID == g.relaySession {
@@ -117,11 +117,11 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	if m.SessionID != "" && g.gone[m.SessionID] {
 		return browserVerdict{}
 	}
-	if g.sessionRefusedLocked(m.SessionID) {
-		return g.refusedSessionEventLocked(&m, data)
-	}
 	if v, handled := g.restrictedIframeEventLocked(&m); handled {
 		return v
+	}
+	if g.sessionRefusedLocked(m.SessionID) {
+		return g.refusedSessionEventLocked(&m, data)
 	}
 	if !errorPageEvent(m.Method) && (g.errorPageSessionLocked(m.SessionID) || g.sessionUnconfirmedLocked(m.SessionID)) {
 		switch m.Method {
@@ -340,6 +340,27 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	return meta, true
 }
 
+func (g *guard) staleResponseLocked(m *message, meta responseMeta) (browserVerdict, bool) {
+	if !g.debuggerReplyLocked(meta.k, m) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget)}, true
+	}
+	if g.sessionRefusedLocked(m.SessionID) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.closeStreamLocked(meta.bc, m)}, true
+	}
+	if meta.treeCall && g.sealedSessionLocked(m.SessionID) != nil {
+		reason := refusedOutlived
+		if g.leaseFrameReads || g.frameLockLocked(g.worldTargetLocked(m.SessionID), true) {
+			reason = refusedTarget
+		}
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(g.sessionTargetLocked(m.SessionID), reason))}, true
+	}
+	if meta.outlived {
+		g.logf("cdp: dropped an answer from a previous document")
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(g.sessionTargetLocked(m.SessionID), refusedOutlived)), send: g.closeStreamLocked(meta.bc, m)}, true
+	}
+	return browserVerdict{}, false
+}
+
 func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	k := callKey{m.SessionID, *m.ID}
 	if v, handled := g.relayAnswerLocked(k, m); handled {
@@ -355,22 +376,8 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 			g.dropPendingTouchLocked(meta.k)
 		}
 	}()
-	if !g.debuggerReplyLocked(meta.k, m) {
-		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget)}
-	}
-	if g.sessionRefusedLocked(m.SessionID) {
-		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.closeStreamLocked(meta.bc, m)}
-	}
-	if meta.treeCall && g.sealedSessionLocked(m.SessionID) != nil {
-		reason := refusedOutlived
-		if g.leaseFrameReads || g.frameLockLocked(g.worldTargetLocked(m.SessionID), true) {
-			reason = refusedTarget
-		}
-		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(g.sessionTargetLocked(m.SessionID), reason))}
-	}
-	if meta.outlived {
-		g.logf("cdp: dropped an answer from a previous document")
-		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(g.sessionTargetLocked(m.SessionID), refusedOutlived)), send: g.closeStreamLocked(meta.bc, m)}
+	if v, stop := g.staleResponseLocked(m, meta); stop {
+		return v
 	}
 	data = g.plainErrorLocked(m, data)
 	if stripped, drop, handled := g.stripChildDocReplyBeforeHoldLocked(m, data, meta.childMethod); handled {
@@ -392,6 +399,9 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 		return tree
 	}
 	treePage, treeSend := tree.page, tree.send
+	if meta.kind == kindHistory && m.Error == nil {
+		return g.historyReplyLocked(m, data)
+	}
 	if m.Error != nil || meta.kind == kindPlain {
 		return browserVerdict{forward: data, send: treeSend, page: treePage}
 	}
@@ -820,7 +830,7 @@ func (g *guard) attachedShouldHideLocked(info targetInfo, parentSession string) 
 	if workerTypes[info.Type] && g.sessionRefusedLocked(parentSession) {
 		return true
 	}
-	return g.targetProtectedLocked(info.TargetID)
+	return g.targetProtectedLocked(info.TargetID) || info.URL != "" && g.targets[info.TargetID] != nil && g.targets[info.TargetID].originUnreadable
 }
 
 func (g *guard) attachedHoldParams(m *message, pSession string, waiting bool, info targetInfo) map[string]any {

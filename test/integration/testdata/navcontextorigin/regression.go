@@ -205,13 +205,14 @@ func TestNavContextOriginJudge(t *testing.T) {
 }
 
 type ncoVector struct {
-	typ       string
-	idx       int
-	url       string
-	origin    string
-	opener    string
-	previous  bool
-	protected bool
+	securityOrigin, originRead string
+	typ                        string
+	idx                        int
+	url                        string
+	origin                     string
+	opener                     string
+	previous                   bool
+	protected                  bool
 }
 
 func ncoVectors(t *testing.T) ([]string, []ncoVector) {
@@ -239,13 +240,15 @@ func ncoVectors(t *testing.T) ([]string, []ncoVector) {
 			continue
 		}
 		var c struct {
-			Type          string `json:"type"`
-			URL           string `json:"url"`
-			ContextOrigin string `json:"contextOrigin"`
-			Opener        string `json:"opener"`
-			Previous      bool   `json:"previous"`
-			Protected     bool   `json:"protected"`
-			DocumentURL   string `json:"documentUrl"`
+			Type           string `json:"type"`
+			URL            string `json:"url"`
+			ContextOrigin  string `json:"contextOrigin"`
+			Opener         string `json:"opener"`
+			Previous       bool   `json:"previous"`
+			Protected      bool   `json:"protected"`
+			SecurityOrigin string `json:"securityOrigin"`
+			OriginRead     string `json:"originRead"`
+			Sealed         bool   `json:"sealed"`
 		}
 		b, _ := json.Marshal(row)
 		if err := json.Unmarshal(b, &c); err != nil {
@@ -253,7 +256,7 @@ func ncoVectors(t *testing.T) ([]string, []ncoVector) {
 		}
 		for k := range row {
 			switch k {
-			case "url", "contextOrigin", "opener", "previous", "protected", "type", "role":
+			case "url", "contextOrigin", "opener", "previous", "protected", "type", "role", "securityOrigin", "originRead", "sealed":
 			default:
 				t.Fatalf("vector %d has a field the guard row does not drive: %s", i, k)
 			}
@@ -261,7 +264,10 @@ func ncoVectors(t *testing.T) ([]string, []ncoVector) {
 		if c.Type == "" {
 			c.Type = "page"
 		}
-		out = append(out, ncoVector{c.Type, i, c.URL, c.ContextOrigin, c.Opener, c.Previous, c.Protected})
+		if c.Sealed || c.OriginRead != "" && c.OriginRead != "ok" {
+			t.Fatalf("unsupported context witness: %s", b)
+		}
+		out = append(out, ncoVector{c.SecurityOrigin, c.OriginRead, c.Type, i, c.URL, c.ContextOrigin, c.Opener, c.Previous, c.Protected})
 	}
 	return npm.Origins, out
 }
@@ -309,6 +315,27 @@ func TestNavContextOriginVectors(t *testing.T) {
 				ncoCreate(g, "P", v.url, opener)
 			}
 			ncoNav(g, "P", "L0P")
+			if v.originRead == "ok" {
+				g.relaySession = "RELAY"
+				g.navTargets["P"].securityOrigin = v.securityOrigin
+				_, send := g.popupOriginLocked(g.targets["P"])
+				if len(send) != 1 {
+					t.Fatalf("vector %d: missing private read", v.idx)
+				}
+				var m message
+				_ = json.Unmarshal(send[0], &m)
+				g.fromBrowser(encode(map[string]any{"id": *m.ID, "sessionId": "RELAY", "result": map[string]any{"sessionId": "READ"}}))
+				ncoContext(g, "READ", "P", v.origin, 11, true)
+				if popupSealed(g.targets["P"]) {
+					t.Fatalf("verified context was sealed: %+v", v)
+				}
+				cmd := &command{id: 41, method: "Target.attachToTarget", params: map[string]any{"targetId": "P", "flatten": true}}
+				got := g.fromCommand(cmd, cmd.id, true)
+				if g.targets["P"].protected != v.protected || (got.forward != nil) == v.protected || v.protected && !strings.Contains(string(got.reply), "slicc: refused:") {
+					t.Fatalf("private read did not govern fresh attachment: %+v %+v", v, got)
+				}
+				return
+			}
 			before := ncoState(g, "P", "").protected
 			admitted := ncoAttach(g, "P", "SP")
 			if admitted == before {

@@ -1,11 +1,14 @@
 package cdp
 
-import "github.com/ai-ecoverse/slicc-cli/internal/protect"
+import (
+	"encoding/json"
+	"github.com/ai-ecoverse/slicc-cli/internal/protect"
+)
 
 const refusedSealed = "this document is sealed because its origin or failed destination could not be verified; content and capture are unavailable"
 
 func sealedRefusal(t *target, fallback string) string {
-	if t != nil && !t.protected && (popupSealed(t) || iframeOriginRestricted(t) || t.sealedURL != "" && protect.Unparseable(t.sealedURL)) {
+	if t != nil && !t.protected && (popupSealed(t) || t.sealedURL != "" && protect.Unparseable(t.sealedURL)) {
 		return refusedSealed
 	}
 	return fallback
@@ -19,7 +22,7 @@ func (g *guard) observeSealedLocked(t *target, nt *navTarget, f confirmFrame) {
 		t.sealedURL = ""
 		return
 	}
-	if f.UnreachableURL == "" || !g.o.Loaded(f.UnreachableURL) {
+	if f.UnreachableURL == "" || !g.o.SealedErrorDocument(f.URL, f.UnreachableURL, f.SecurityOrigin) {
 		t.sealedURL = ""
 		return
 	}
@@ -54,10 +57,67 @@ func (g *guard) hasSealedFrameLocked(id string) bool {
 
 func (g *guard) sealedSessionLocked(sid string) *target {
 	t := g.sessionTargetLocked(sid)
-	if t != nil && (g.sealedLocked(t.id) || popupSealed(t) || iframeOriginRestricted(t)) {
+	if t != nil && (g.sealedLocked(t.id) || popupSealed(t)) {
 		return t
 	}
 	return nil
+}
+
+func (g *guard) historyReplyLocked(m *message, data []byte) browserVerdict {
+	t := g.sealedSessionLocked(m.SessionID)
+	if t == nil {
+		return browserVerdict{forward: data}
+	}
+	if g.framesProtectedLocked(t.id) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedErrorPage))}
+	}
+	url, read := "chrome-error://chromewebdata/", ""
+	if t.sealedURL == "" {
+		url, read = "about:blank", "failed"
+	}
+	result, ok := g.o.SealedHistory(t.id, url, t.sealedURL, read, m.Result)
+	if !ok {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedErrorPage))}
+	}
+	m.Result = result
+	return browserVerdict{forward: encode(m)}
+}
+
+func (g *guard) subscriptionEventLocked(m *message, data []byte) (browserVerdict, bool) {
+	if v, handled := g.sealedEventLocked(m, data); handled {
+		return v, true
+	}
+	return g.debuggerEventLocked(m, data)
+}
+
+func (g *guard) sealedEventLocked(m *message, data []byte) (browserVerdict, bool) {
+	t := g.sealedSessionLocked(m.SessionID)
+	if !g.errorPageSessionLocked(m.SessionID) || g.sessionRefusedLocked(m.SessionID) {
+		return browserVerdict{}, false
+	}
+	if t != nil && (m.Method == "Target.targetCreated" || m.Method == "Target.targetInfoChanged") {
+		var p struct{ TargetInfo targetInfo }
+		if json.Unmarshal(m.Params, &p) != nil || p.TargetInfo.TargetID != t.id {
+			return browserVerdict{}, true
+		}
+	}
+	if m.Method == "Target.attachedToTarget" {
+		return g.hideSealedChildAttachLocked(m), true
+	}
+	if !protect.SealedContentEvent(m.Method) {
+		return browserVerdict{}, false
+	}
+	switch m.Method {
+	case "Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared":
+		v := eventHandlers[m.Method](g, m, data)
+		v.forward = nil
+		return v, true
+	case "Debugger.paused", "Debugger.resumed", "Debugger.scriptParsed", "Debugger.scriptFailedToParse":
+		v, _ := g.debuggerEventLocked(m, data)
+		v.forward = nil
+		return v, true
+	}
+	return browserVerdict{}, true
 }
 
 func (g *guard) sealedMetadataLocked(c *command) []byte {
@@ -69,7 +129,7 @@ func (g *guard) sealedMetadataLocked(c *command) []byte {
 		return refusal(c.id, c.session, sealedRefusal(t, refusedTarget))
 	}
 	frame := map[string]any{"id": t.id}
-	if popupSealed(t) || iframeOriginRestricted(t) {
+	if popupSealed(t) {
 		frame["url"] = "about:blank"
 	} else {
 		frame["url"] = "chrome-error://chromewebdata/"

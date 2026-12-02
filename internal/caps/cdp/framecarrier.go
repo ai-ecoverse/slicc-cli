@@ -170,7 +170,7 @@ func (g *guard) carrierTreeLocked(node map[string]any, root bool, sc *carrierSco
 	changed := false
 	if f, _ := node["frame"].(map[string]any); f != nil {
 		protected := g.carrierOwnProtected(f) || g.carrierErrorFrameLocked(f, sc) || root && carrierInherits(f) && g.targetProtectedLocked(sc.target)
-		if protected && !root && g.carrierExecutesProtectedLocked(f) {
+		if protected && !root {
 			g.replaceProtectedFrameLocked(node, f)
 			return true
 		}
