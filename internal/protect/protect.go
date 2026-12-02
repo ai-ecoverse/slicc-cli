@@ -541,7 +541,7 @@ type Evidence struct {
 }
 
 func ErrorPage(raw string, ev Evidence) bool {
-	return rules.ErrorPage.Target == "previous" && rules.ErrorPage.URL != "" && ev.DocumentURL == rules.ErrorPage.URL &&
+	return rules.ErrorPage.Target == "ownOrigin" && rules.ErrorPage.URL != "" && ev.DocumentURL == rules.ErrorPage.URL &&
 		ev.UnreachableURL == raw && !ev.Navigating && !Unparseable(raw)
 }
 
