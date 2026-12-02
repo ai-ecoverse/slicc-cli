@@ -31,7 +31,7 @@ import (
 )
 
 const leaseUsage = `The lease broker in this release carries out goto and scoped top-document snapshots; it refuses clicks, fills and form submissions.
-usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <duration>
+usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <duration> [--plain] [--pair-fd <pipe fd>]
        slicc lease grant --no-input --link <label> --browser <loopback HTTP origin> --to jkt:<thumbprint> --allow <rule> --for <duration>
        slicc lease grant <request> --add <rule> --keep-expiry
        slicc lease status | deny <request> | revoke <lease>
@@ -119,7 +119,8 @@ type selection struct {
 type ownerFlags struct {
 	op, target, label, endpoint, to, peer string
 	ttl                                   time.Duration
-	keep, noInput                         bool
+	keep, noInput, plain                  bool
+	replyFD                               int
 	scope, delta                          stringList
 }
 
@@ -136,6 +137,10 @@ func parseOwner(args []string) (ownerFlags, error) {
 	}
 	fs := flag.NewFlagSet("lease", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	if f.op == "review" {
+		fs.BoolVar(&f.plain, "plain", false, "")
+		fs.IntVar(&f.replyFD, "pair-fd", -1, "")
+	}
 	fs.StringVar(&f.label, "link", "", "")
 	fs.StringVar(&f.endpoint, "browser", "", "")
 	fs.StringVar(&f.to, "to", "", "")
@@ -247,10 +252,33 @@ func ownerLease(args []string, out, errOut io.Writer) error {
 	if e != nil {
 		return e
 	}
+	wizard := f.op == "review" && !f.plain && wizardTerminal(errOut)
+	if f.op == "review" && f.replyFD != -1 && !wizard {
+		return errors.New("--pair-fd needs the interactive wizard")
+	}
 	rd := bufio.NewReaderSize(os.Stdin, 2048)
 	if len(routes) == 0 && f.op == "review" {
+		if wizard {
+			return f.wizardCold(rules, errOut)
+		}
 		return f.coldReview(rules, rd, errOut)
 	}
+	choices := f.pendingChoices(routes, rules)
+	if wizard {
+		if len(choices) > 0 {
+			return f.wizardWarm(choices, routes, errOut)
+		}
+		if len(routes) == 1 && idleLeaseRoute(routes[0]) {
+			return f.replaceIdleRoute(routes[0], rules, errOut)
+		}
+	}
+	_, e = f.decide(choices, rd, errOut)
+	if len(choices) == 0 && f.op == "review" {
+		return fmt.Errorf("%w. A first pair starts only while no lease-only link is running, and one is; slicc tray lists it by PID with offers cdp-lease-v1. Review on that link, or stop that process first", e)
+	}
+	return e
+}
+func (f ownerFlags) pendingChoices(routes []leaseRoute, rules []lease.Rule) []selection {
 	var choices []selection
 	for _, r := range routes {
 		if r.status.State != ctl.StateConnected {
@@ -262,11 +290,7 @@ func ownerLease(args []string, out, errOut io.Writer) error {
 			}
 		}
 	}
-	_, e = f.decide(choices, rd, errOut)
-	if len(choices) == 0 && f.op == "review" {
-		return fmt.Errorf("%w. A first pair starts only while no lease-only link is running, and one is; slicc tray lists it by PID with offers cdp-lease-v1. Review on that link, or stop that process first", e)
-	}
-	return e
+	return choices
 }
 func (f ownerFlags) decide(choices []selection, rd *bufio.Reader, errOut io.Writer) (string, error) {
 	if len(choices) == 0 {
@@ -362,7 +386,11 @@ func (cp *coldPair) approve(c selection) error {
 	if !cp.beginApprove() {
 		return errInterrupted
 	}
-	e := c.call(ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request})
+	reply, callErr := ctl.CallPID(context.Background(), c.path, c.pid, ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request})
+	e := ownerResult(reply, callErr)
+	if e == nil {
+		cp.issued = reply.Lease
+	}
 	if afterApproveReply != nil {
 		afterApproveReply()
 	}
@@ -428,6 +456,7 @@ type leaseChild struct {
 }
 
 type coldPair struct {
+	issued         string
 	endpoint       string
 	rd             *bufio.Reader
 	out            io.Writer
@@ -447,11 +476,7 @@ func (f ownerFlags) coldReview(rules []lease.Rule, rd *bufio.Reader, out io.Writ
 	if !ctl.PeerPIDs {
 		return errors.New("a first pair needs the control socket peer check, which this platform lacks; nothing was dialed or issued")
 	}
-	endpoint, e := selectLeaseBrowser(out)
-	if e != nil {
-		return fmt.Errorf("%w; nothing was issued", e)
-	}
-	cp := &coldPair{rd: rd, out: out, endpoint: endpoint}
+	cp := &coldPair{rd: rd, out: out}
 	cp.secret = func(show func()) ([]byte, error) { return readHidden(os.Stdin, show, cp) }
 	done := cp.watchSignals()
 	defer done()
@@ -642,15 +667,7 @@ func (cp *coldPair) pair(f ownerFlags, rules []lease.Rule) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	fmt.Fprintln(cp.out, "Press Enter for the public hub: https://www.sliccy.ai")
-	raw, e := cp.answer("Tray hub origin the requester uses (https://www.sliccy.ai for Seven in production; not a page address): ")
-	if e != nil {
-		return "", e
-	}
-	if raw == "" {
-		raw = "https://www.sliccy.ai"
-	}
-	hub, e := reviewHubOrigin(raw)
+	hub, e := reviewHubOrigin(configuredLeaseHub())
 	if e != nil {
 		return "", e
 	}

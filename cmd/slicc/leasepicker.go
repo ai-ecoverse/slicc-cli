@@ -20,33 +20,30 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/tui"
 )
 
-func selectLeaseBrowser(out io.Writer) (string, error) {
+func selectLeaseBrowser(out io.Writer) (browser.Entry, error) {
 	file, ok := out.(*os.File)
 	if !ok || !term.IsTerminal(int(file.Fd())) || os.Getenv("TERM") == "dumb" {
-		return "", nil
+		return browser.Entry{}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	entries := browser.RunningSessions(ctx, browser.Options{})
 	if len(entries) == 0 {
-		fmt.Fprintln(out, "No running browser advertising a local debugging port was found. Use an existing browser endpoint, or cancel with Ctrl-C.")
-		return "", nil
+		return browser.Entry{}, nil
 	}
-	var endpoint string
+	var selected browser.Entry
 	picked := false
 	cfg := tui.Config{Entries: entries, Color: os.Getenv("NO_COLOR") == "", PickLease: func(e browser.Entry) {
 		picked = true
-		if e.Endpoint != nil {
-			endpoint = e.Endpoint.CDP
-		}
+		selected = e
 	}}
 	if _, err := tea.NewProgram(tui.New(cfg), tea.WithInput(os.Stdin), tea.WithOutput(file)).Run(); err != nil {
-		return "", err
+		return browser.Entry{}, err
 	}
 	if !picked {
-		return "", errors.New("browser selection cancelled")
+		return browser.Entry{}, errors.New("browser selection cancelled")
 	}
-	return endpoint, nil
+	return selected, nil
 }
 
 func (cp *coldPair) answer(prompt string) (string, error) {
@@ -71,9 +68,13 @@ func (cp *coldPair) askBrowserOrigin() (string, error) {
 	}
 }
 
-func (cp *coldPair) askLinkLabel(holder string) (string, error) {
+func leasePairLabel(holder string) string {
 	digest := sha256.Sum256([]byte(holder))
-	fallback := fmt.Sprintf("lease-%x", digest[:6])
+	return fmt.Sprintf("lease-%x", digest[:6])
+}
+
+func (cp *coldPair) askLinkLabel(holder string) (string, error) {
+	fallback := leasePairLabel(holder)
 	fmt.Fprintf(cp.out, "Name this pairing, or press Enter for %s.\n", fallback)
 	for {
 		v, err := cp.answer("Local link label: ")

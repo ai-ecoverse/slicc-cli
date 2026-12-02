@@ -203,6 +203,7 @@ func TestLeaseReviewPrompts(t *testing.T) {
 	const sevenPin = "1111111111111111111111111111111111111111111111111111111111111111"
 	const otherPin = "2222222222222222222222222222222222222222222222222222222222222222"
 	const join = "https://hub.example/join/secret-token"
+	t.Setenv("SLICC_LEASE_HUB", "https://hub.example")
 	f := ownerFlags{op: "review", to: "jkt:x"}
 	run := func(input, secret string) (string, *coldPair, error) {
 		var out bytes.Buffer
@@ -216,7 +217,7 @@ func TestLeaseReviewPrompts(t *testing.T) {
 		_, err := cp.pair(f, nil)
 		return out.String(), cp, err
 	}
-	full := "http://127.0.0.1:9222\nfirst\nhttps://hub.example\n" + sevenPin + "\n"
+	full := "http://127.0.0.1:9222\nfirst\n" + sevenPin + "\n"
 	t.Run("Order", func(t *testing.T) {
 		leaseReviewHome(t)
 		pin, err := leaseDevice("https://hub.example")
@@ -227,7 +228,7 @@ func TestLeaseReviewPrompts(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "not on https://hub.example") || cp.child != nil {
 			t.Fatalf("a join URL on another hub was not refused before any start: %v", err)
 		}
-		order := []string{"loopback HTTP origin:", "Local link label:", "Tray hub origin", "Broker SHA-256 fingerprint for https://hub.example: " + pin + "\n", "Nothing has been dialed yet. Give this fingerprint to the requester", "Requester's DTLS SHA-256 fingerprint", "join URL here (hidden; a Seven shows it under Network → Link a device):"}
+		order := []string{"loopback HTTP origin:", "Local link label:", "Broker SHA-256 fingerprint for https://hub.example: " + pin + "\n", "Nothing has been dialed yet. Give this fingerprint to the requester", "Requester's DTLS SHA-256 fingerprint", "join URL here (hidden; a Seven shows it under Network → Link a device):"}
 		at := 0
 		for _, want := range order {
 			i := strings.Index(out[at:], want)
@@ -240,7 +241,7 @@ func TestLeaseReviewPrompts(t *testing.T) {
 			t.Fatal("the prompts echoed a secret")
 		}
 	})
-	for cut, name := range []string{"EOFAtBrowser", "EOFAtLabel", "EOFAtHub", "EOFAtRequesterPin", "EOFAtJoinURL"} {
+	for cut, name := range []string{"EOFAtBrowser", "EOFAtLabel", "EOFAtRequesterPin", "EOFAtJoinURL"} {
 		t.Run(name, func(t *testing.T) {
 			leaseReviewHome(t)
 			lines := strings.SplitAfter(full, "\n")
@@ -249,7 +250,7 @@ func TestLeaseReviewPrompts(t *testing.T) {
 				t.Fatalf("EOF after %d answers did not abort before any start: %v", cut, err)
 			}
 			base, _ := tray.DefaultCertsPath()
-			if _, err := os.Stat(base + ".lease"); (err == nil) != (cut >= 3) {
+			if _, err := os.Stat(base + ".lease"); (err == nil) != (cut >= 2) {
 				t.Fatalf("EOF after %d answers: identity present=%v", cut, err == nil)
 			}
 		})
@@ -260,7 +261,8 @@ func TestLeaseReviewPrompts(t *testing.T) {
 			{"https://hub.example", "https://hub.example./join/secret-token"},
 			{"https://bücher.example", "https://bücher.example/join/secret-token"},
 		} {
-			input := "http://127.0.0.1:9222\ncanon\n" + row.hub + "\n" + sevenPin + "\n"
+			t.Setenv("SLICC_LEASE_HUB", row.hub)
+			input := "http://127.0.0.1:9222\ncanon\n" + sevenPin + "\n"
 			out, cp, err := run(input, row.secret)
 			if err == nil || !strings.Contains(err.Error(), "as the join URL spells") || cp.child != nil {
 				t.Fatalf("%s / %s was not refused before start: %v\n%s", row.hub, row.secret, err, out)
@@ -281,18 +283,19 @@ func TestLeaseReviewPrompts(t *testing.T) {
 		if err := pairPin("first", sevenPin); err != nil {
 			t.Fatal(err)
 		}
-		_, cp, err := run("http://127.0.0.1:9222\nfirst\nhttps://other.example\n"+otherPin+"\n", join)
+		t.Setenv("SLICC_LEASE_HUB", "https://other.example")
+		_, cp, err := run("http://127.0.0.1:9222\nfirst\n"+otherPin+"\n", join)
 		if err == nil || !strings.Contains(err.Error(), "choose a new label") || cp.child != nil {
 			t.Fatalf("a different pin under a stored label was accepted: %v", err)
 		}
-		_, cp, err = run("http://127.0.0.1:9222\nfirst\nhttps://other.example\n"+sevenPin+"\n", join)
+		_, cp, err = run("http://127.0.0.1:9222\nfirst\n"+sevenPin+"\n", join)
 		if err == nil || !strings.Contains(err.Error(), "not on https://other.example") || cp.child != nil {
 			t.Fatalf("the retyped pin did not reach the join URL check: %v", err)
 		}
 	})
 	t.Run("FingerprintWrite", func(t *testing.T) {
 		leaseReviewHome(t)
-		input := "http://127.0.0.1:9222\nfirst\nhttps://hub.example\n"
+		input := "http://127.0.0.1:9222\nfirst\n"
 		for _, row := range []struct{ needle, want string }{
 			{"Broker SHA-256 fingerprint", "could not show the broker fingerprint"},
 			{"Nothing has been dialed yet", "could not show the broker fingerprint"},

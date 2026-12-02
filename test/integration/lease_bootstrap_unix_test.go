@@ -185,13 +185,18 @@ func coldEntries(t *testing.T) []ctl.Entry {
 	return rows
 }
 
-func (fx *coldFixture) review(t *testing.T) *ttyProc {
+func (fx *coldFixture) review(t *testing.T, override ...string) *ttyProc {
 	t.Helper()
+	hub := fx.hub.srv.URL
+	if len(override) > 0 {
+		hub = override[0]
+	}
+	env := overrideEnv(fx.env, map[string]string{"SLICC_LEASE_HUB": hub})
 	jkt := fx.jkt
 	if jkt == "" {
 		jkt = strings.Repeat("A", 43)
 	}
-	return startTTY(t, fx.env, "lease", "review", "--to", "jkt:"+jkt, "--allow", coldOrigin, "--for", "5m")
+	return startTTY(t, env, "lease", "review", "--plain", "--to", "jkt:"+jkt, "--allow", coldOrigin, "--for", "5m")
 }
 
 func (fx *coldFixture) toPin(t *testing.T, p *ttyProc, hub string) (string, string) {
@@ -200,11 +205,9 @@ func (fx *coldFixture) toPin(t *testing.T, p *ttyProc, hub string) (string, stri
 	p.keys(t, fx.endpoint+"\n")
 	p.wait(t, 0, "Local link label:")
 	p.keys(t, "first-pair\n")
-	p.wait(t, 0, coldHubPrompt)
-	p.keys(t, hub+"\n")
 	screen := p.wait(t, 0, coldRequesterPrompt)
 	m := preDialPin.FindStringSubmatchIndex(screen)
-	if m == nil || m[1] > strings.Index(screen, coldRequesterPrompt) || !strings.Contains(screen[m[1]:], coldNothingDialed) {
+	if m == nil || !strings.EqualFold(strings.TrimSuffix(hub, "/"), screen[m[2]:m[3]]) || m[1] > strings.Index(screen, coldRequesterPrompt) || !strings.Contains(screen[m[1]:], coldNothingDialed) {
 		t.Fatalf("no full broker pin before the requester pin prompt:\n%s", screen)
 	}
 	if n := fx.conns.Load(); n != 0 || len(fx.hub.requestLog()) != 0 || len(coldEntries(t)) != 0 {
@@ -392,7 +395,7 @@ func gone(t *testing.T) {
 func TestSignedLeaseFirstPairReview(t *testing.T) {
 	t.Run("ApproveMatchingHolder", func(t *testing.T) {
 		fx := newColdFixture(t, true)
-		p := fx.review(t)
+		p := fx.review(t, strings.ToUpper(fx.hub.srv.URL)+"/")
 		hub, pin := fx.toPin(t, p, strings.ToUpper(fx.hub.srv.URL)+"/")
 		if hub != fx.hub.srv.URL {
 			t.Fatalf("printed hub origin %q is not canonical", hub)
@@ -1000,10 +1003,10 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 				u := fx.hub.srv.Listener.Addr().(*net.TCPAddr)
 				join = strings.Replace(join, ":"+strconv.Itoa(u.Port), ":"+strconv.Itoa(u.Port+1), 1)
 			}
-			p := fx.review(t)
+			p := fx.review(t, hub)
 			if strings.Contains(tc.want, "origin") {
 				p.wait(t, 0, "literal loopback HTTP origin:")
-				p.keys(t, fx.endpoint+"\nfirst-pair\n"+hub+"\n")
+				p.keys(t, fx.endpoint+"\nfirst-pair\n")
 				p.exit(t, 1, 10*time.Second)
 				if _, err := os.Stat(fx.certs); err == nil {
 					t.Fatal("an invalid hub origin created an identity")
@@ -1092,7 +1095,7 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 		}
 		fx.secretsHidden(t, p)
 		other, _ := countedHub(t)
-		p = fx.review(t)
+		p = fx.review(t, other.srv.URL)
 		fx.toPin(t, p, other.srv.URL)
 		p.keys(t, strings.Repeat("ab", 32)+"\n")
 		p.exit(t, 1, 10*time.Second)
@@ -1100,7 +1103,7 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 			t.Fatalf("a different requester pin under a stored label was accepted:\n%s", p.text())
 		}
 		fx.secretsHidden(t, p)
-		p = fx.review(t)
+		p = fx.review(t, other.srv.URL)
 		fx.toPin(t, p, other.srv.URL)
 		p.keys(t, fx.seven+"\n")
 		p.wait(t, 0, coldJoinPrompt)

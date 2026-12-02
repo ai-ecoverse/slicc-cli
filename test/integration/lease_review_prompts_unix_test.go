@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const reviewPromptLeaves = "EOFAtBrowser EOFAtHub EOFAtJoinURL EOFAtLabel EOFAtRequesterPin FingerprintWrite JoinHostNotCanonical Order PinConflict"
+const reviewPromptLeaves = "EOFAtBrowser EOFAtJoinURL EOFAtLabel EOFAtRequesterPin FingerprintWrite JoinHostNotCanonical Order PinConflict"
 
 const (
 	reviewPinBlock = "\tpin, e := leaseDevice(hub)\n\tif e != nil {\n\t\treturn \"\", e\n\t}\n\tif _, e = fmt.Fprintf(cp.out, \"Broker SHA-256 fingerprint for %s: %s\\n\", hub, pin); e != nil {\n\t\treturn \"\", errors.New(\"could not show the broker fingerprint; nothing was dialed\")\n\t}\n\tif _, e = fmt.Fprintln(cp.out, \"Nothing has been dialed yet. Give this fingerprint to the requester over a channel you trust; the requester pins this broker with it.\"); e != nil {\n\t\treturn \"\", errors.New(\"could not show the broker fingerprint; nothing was dialed\")\n\t}\n"

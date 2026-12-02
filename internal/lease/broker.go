@@ -15,13 +15,14 @@ import (
 )
 
 type Pending struct {
-	Request string `json:"request"`
-	JKT     string `json:"jkt"`
-	Browser string `json:"browser"`
-	Link    string `json:"link"`
-	Allow   []Rule `json:"allow"`
-	TTL     int    `json:"ttlSeconds,omitempty"`
-	Parent  string `json:"parent,omitempty"`
+	Request  string `json:"request"`
+	JKT      string `json:"jkt"`
+	Browser  string `json:"browser"`
+	Link     string `json:"link"`
+	Allow    []Rule `json:"allow"`
+	TTL      int    `json:"ttlSeconds,omitempty"`
+	Parent   string `json:"parent,omitempty"`
+	ReviewBy int64  `json:"reviewBy,omitempty"`
 }
 type Active struct {
 	Lease   string `json:"lease"`
@@ -180,7 +181,8 @@ func (b *Broker) register(jkt string, o open, done <-chan struct{}) (*pending, e
 			}
 		}
 	}
-	p := &pending{Pending: Pending{id(), jkt, b.browser, b.link, slices.Clone(o.Allow), o.TTL, o.Parent}, deliver: make(chan Decision, 1), done: done, until: time.Now().Add(5 * time.Minute)}
+	until := time.Now().Add(5 * time.Minute)
+	p := &pending{Pending: Pending{id(), jkt, b.browser, b.link, slices.Clone(o.Allow), o.TTL, o.Parent, until.Unix()}, deliver: make(chan Decision, 1), done: done, until: until}
 	b.pending[p.Request] = p
 	return p, nil
 }
@@ -221,14 +223,18 @@ func (b *Broker) Revoke(id string) error {
 	return nil
 }
 func (b *Broker) Approve(id_ string) error {
+	_, err := b.ApproveID(id_)
+	return err
+}
+func (b *Broker) ApproveID(id_ string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.pending[id_]
 	if b.closed || p == nil || p.stale() {
-		return retired
+		return "", retired
 	}
 	if len(b.active) >= 4 && p.Parent == "" {
-		return busy
+		return "", busy
 	}
 	end := time.Now().Unix() + int64(p.TTL)
 	rules := slices.Clone(p.Allow)
@@ -236,7 +242,7 @@ func (b *Broker) Approve(id_ string) error {
 	if p.Parent != "" {
 		a := b.active[p.Parent]
 		if a == nil || a.Exp <= time.Now().Unix() || a.CNF.JKT != p.JKT {
-			return retired
+			return "", retired
 		}
 		t = a.tab
 		rules = append(slices.Clone(a.Allow), rules...)
@@ -245,10 +251,10 @@ func (b *Broker) Approve(id_ string) error {
 	c := claims{b.issuer, b.audience, id(), end, confirmation{p.JKT}, b.epoch, rules}
 	jwt, e := b.sign(c)
 	if e != nil {
-		return e
+		return "", e
 	}
 	if c.Exp <= time.Now().Unix() {
-		return expired
+		return "", expired
 	}
 	delete(b.pending, id_)
 	if p.Parent != "" {
@@ -259,7 +265,7 @@ func (b *Broker) Approve(id_ string) error {
 	a.timer = time.AfterFunc(time.Until(time.Unix(end, 0)), func() { _ = b.Revoke(c.ID) })
 	b.active[c.ID] = a
 	p.deliver <- Decision{jwt: jwt}
-	return nil
+	return c.ID, nil
 }
 func (b *Broker) current(c claims) (*active, error) { return b.currentAt(c, time.Now()) }
 func (b *Broker) currentAt(c claims, now time.Time) (*active, error) {
