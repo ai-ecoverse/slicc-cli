@@ -435,7 +435,7 @@ func line(r *bufio.Reader, out io.Writer, prompt string) string {
 }
 
 const (
-	leaseDiscovery     = 15 * time.Second
+	leaseDiscovery     = 5 * time.Minute
 	leaseDecisionFlush = 3 * time.Second
 )
 
@@ -905,7 +905,7 @@ func (c *leaseChild) discover(f ownerFlags, rules []lease.Rule) (selection, erro
 	defer cancel()
 	miss := fmt.Errorf("no matching proven request from %s within %s; ask the job for a fresh request and review again", f.to, leaseDiscovery)
 	for {
-		found, e := c.matching(ctx, f, rules)
+		found, _, e := c.matching(ctx, f, rules)
 		switch {
 		case e != nil:
 			return selection{}, e
@@ -928,31 +928,44 @@ func (c *leaseChild) discover(f ownerFlags, rules []lease.Rule) (selection, erro
 		}
 	}
 }
-func (c *leaseChild) matching(parent context.Context, f ownerFlags, rules []lease.Rule) ([]selection, error) {
+func (c *leaseChild) matching(parent context.Context, f ownerFlags, rules []lease.Rule) ([]selection, string, error) {
 	if !c.alive() {
-		return nil, errors.New("the lease-only link stopped")
+		return nil, "", errLeaseLinkStopped
 	}
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	path, pid := c.socket(), c.proc.Pid
-	st, e := ctl.QueryPID(ctx, path, pid)
-	if e == nil && st.Device != c.pin {
-		return nil, errors.New("the started broker changed its fingerprint")
+	st, err := ctl.QueryPID(ctx, path, pid)
+	if err != nil {
+		return c.matchError(err)
 	}
-	var r *ctl.Reply
-	if e == nil && st.State == ctl.StateConnected {
-		r, e = ctl.CallPID(ctx, path, pid, ctl.Request{Op: ctl.OpLeaseList})
+	if st.Device != c.pin {
+		return nil, "", errors.New("the started broker changed its fingerprint")
 	}
-	if errors.Is(e, ctl.ErrPeer) {
-		c.trust("")
-		return nil, errors.New("another process answers the started broker's control socket; it was not trusted")
+	if st.State != ctl.StateConnected {
+		switch st.Code {
+		case tray.CodeTrayExpired, tray.CodeInvalidJoin, tray.CodeSupersededForeignOrigin:
+			return nil, "", errors.New("the hub refused this pairing; ask the requester for a fresh reply")
+		}
+		switch st.State {
+		case ctl.StateStopped:
+			return nil, "", errLeaseLinkStopped
+		case ctl.StateOffer:
+			return nil, "Hub reached · waiting for the requester to answer", nil
+		case ctl.StateConnecting:
+			return nil, "Requester answered · establishing the browser link", nil
+		case ctl.StateReconnecting:
+			return nil, "Link disconnected · broker is reconnecting", nil
+		}
+		return nil, "Connecting to the signaling hub", nil
 	}
-	if parent.Err() != nil {
-		return nil, nil
+	r, err := ctl.CallPID(ctx, path, pid, ctl.Request{Op: ctl.OpLeaseList})
+	if err != nil {
+		return c.matchError(err)
 	}
 	var pending []lease.Pending
-	if e != nil || r == nil || !r.OK || json.Unmarshal(r.Pending, &pending) != nil {
-		return nil, nil
+	if !r.OK || json.Unmarshal(r.Pending, &pending) != nil {
+		return nil, "", errors.New("broker could not report pending requests")
 	}
 	var out []selection
 	for _, p := range pending {
@@ -960,7 +973,18 @@ func (c *leaseChild) matching(parent context.Context, f ownerFlags, rules []leas
 			out = append(out, selection{path: path, p: p, pid: pid})
 		}
 	}
-	return out, nil
+	if len(out) == 0 && len(pending) > 0 {
+		return nil, "Requester linked · pending requests do not match this holder, scope and duration", nil
+	}
+	return out, "Requester linked · waiting for its signed request", nil
+}
+
+func (c *leaseChild) matchError(err error) ([]selection, string, error) {
+	if errors.Is(err, ctl.ErrPeer) {
+		c.trust("")
+		return nil, "", errors.New("another process answers the started broker's control socket; it was not trusted")
+	}
+	return nil, "Waiting for the local broker to respond", nil
 }
 func (c *leaseChild) alive() bool {
 	c.mu.Lock()

@@ -3,11 +3,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,31 +47,67 @@ func parsePairReply(s, hub string) (string, string, error) {
 	return pin, join, nil
 }
 
-func suppliedReply(fd int) (string, error) {
+type pairSource struct {
+	buffer string
+	live   net.Conn
+}
+
+func suppliedReply(fd int) (pairSource, error) {
+	var src pairSource
 	if fd == -1 {
-		return "", nil
+		return src, nil
 	}
 	if fd < 3 || fd > 1023 {
-		return "", errors.New("--pair-fd must be an inherited pipe descriptor from 3 to 1023")
+		return src, errors.New("--pair-fd requires an inherited pairing descriptor")
 	}
 	if err := preparePairPipe(fd); err != nil {
-		return "", err
+		return src, err
 	}
 	f := os.NewFile(uintptr(fd), "pairing response")
 	if f == nil {
-		return "", errors.New("pairing pipe is missing")
+		return src, errors.New("pairing descriptor is missing")
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
-		return "", errors.New("--pair-fd expects a pipe, not a file or terminal")
+	if err != nil {
+		return src, err
+	}
+	if info.Mode()&os.ModeSocket != 0 {
+		conn, e := net.FileConn(f)
+		if e != nil {
+			return src, e
+		}
+		if _, ok := conn.(*net.UnixConn); !ok || conn.LocalAddr().Network() != "unix" {
+			_ = conn.Close()
+			return src, errors.New("pairing needs a local Unix stream")
+		}
+		src.live = conn
+		return src, nil
+	}
+	if info.Mode()&os.ModeNamedPipe == 0 {
+		return src, errors.New("pairing descriptor must be a pipe or local Unix stream")
 	}
 	if err = f.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
-		return "", errors.New("pairing pipe does not support a bounded read")
+		return src, err
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 8193))
 	if err != nil || len(b) == 0 || len(b) > 8192 {
-		return "", errors.New("no complete pairing reply on pipe")
+		return src, errors.New("no complete pairing reply on pipe")
+	}
+	src.buffer = strings.TrimSpace(string(b))
+	return src, nil
+}
+
+func (src pairSource) exchange(pin string) (string, error) {
+	if err := src.live.SetDeadline(time.Now().Add(45 * time.Second)); err != nil {
+		return "", err
+	}
+	if _, err := fmt.Fprintln(src.live, pin); err != nil {
+		return "", errors.New("local requester disconnected before pairing")
+	}
+	b, err := bufio.NewReaderSize(src.live, 8193).ReadSlice('\n')
+	if err != nil || len(b) > 8192 {
+		return "", errors.New("no complete pairing reply returned by the local requester")
 	}
 	return strings.TrimSpace(string(b)), nil
 }
@@ -99,7 +137,10 @@ func (f ownerFlags) wizardCold(rules []lease.Rule, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("SLICC_LEASE_HUB: %w", err)
 	}
-	insert, err := suppliedReply(f.replyFD)
+	src, err := suppliedReply(f.replyFD)
+	if src.live != nil {
+		defer func() { _ = src.live.Close() }()
+	}
 	if err != nil {
 		return err
 	}
@@ -108,7 +149,7 @@ func (f ownerFlags) wizardCold(rules []lease.Rule, out io.Writer) error {
 		return err
 	}
 	label := leasePairLabel(f.to)
-	pin, join, err := wizardPair(out, profile, hub, insert, label)
+	pin, join, err := wizardPair(out, profile, hub, src, label)
 	if err != nil {
 		return err
 	}
@@ -116,19 +157,64 @@ func (f ownerFlags) wizardCold(rules []lease.Rule, out io.Writer) error {
 	defer cp.abandon()
 	fmt.Fprintln(out, "Pairing verified · waiting for the matching request…")
 	var child *leaseChild
-	var match selection
 	func() {
 		stop := cp.watchSignals()
 		defer stop()
 		child, err = cp.start(endpoint, label, pin, []byte(join))
-		if err == nil {
-			match, err = child.discover(f, rules)
-		}
 	}()
 	if err != nil {
 		return err
 	}
+	match, err := f.waitForRequest(child, rules, out)
+	if err != nil {
+		return err
+	}
 	return f.wizardDecisionLoop(rules, cp, child, match, profile, out)
+}
+
+func (f ownerFlags) waitForRequest(child *leaseChild, rules []lease.Rule, out io.Writer) (selection, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type reply struct {
+		s   selection
+		err error
+	}
+	matched := make(chan reply, 1)
+	observe := func() (string, bool, error) {
+		list, detail, e := child.matching(ctx, f, rules)
+		if len(list) > 1 {
+			e = errors.New("more than one matching request; ambiguous")
+		}
+		if e != nil {
+			matched <- reply{err: e}
+			return "", false, e
+		}
+		if len(list) == 1 {
+			matched <- reply{s: list[0]}
+			return "", true, nil
+		}
+		return detail, false, nil
+	}
+	for {
+		a, _, err := leasePanel(out, tui.LeasePanel{Step: 2, Title: "Waiting for the requester", Body: "Pairing reply verified. No browser access has been granted.", Deadline: time.Now().Add(leaseDiscovery), DeadlineLabel: "Connection wait remaining", Observe: observe, Buttons: []tui.LeaseButton{button("cancel", "q", "Cancel request")}})
+		if err != nil {
+			return selection{}, err
+		}
+		switch a {
+		case "ended", "unknown":
+			r := <-matched
+			return r.s, r.err
+		case "expired":
+			a, _, err = leasePanel(out, tui.LeasePanel{Step: 2, Title: "The requester hasn’t sent a matching request yet", Body: "Check that the requester is still running. You can keep this pairing open without repeating setup. No access granted.", Buttons: []tui.LeaseButton{button("wait", "w", "Keep waiting"), button("cancel", "q", "Cancel")}})
+			if err != nil {
+				return selection{}, err
+			}
+			if a == "wait" {
+				continue
+			}
+		}
+		return selection{}, errors.New("cancelled; no access granted")
+	}
 }
 
 func (f ownerFlags) wizardDecisionLoop(rules []lease.Rule, cp *coldPair, child *leaseChild, match selection, profile string, out io.Writer) error {
@@ -165,7 +251,7 @@ func (f ownerFlags) wizardDecisionLoop(rules []lease.Rule, cp *coldPair, child *
 			if a != "retry" {
 				return nil
 			}
-			func() { stop := cp.watchSignals(); defer stop(); match, err = child.discover(f, rules) }()
+			match, err = f.waitForRequest(child, rules, out)
 			if err != nil {
 				return err
 			}
@@ -191,7 +277,7 @@ func wizardBrowser(out io.Writer) (string, string, error) {
 			profile += " · " + filepath.Base(ep.UserDataDir)
 		}
 	} else {
-		a, v, e := leasePanel(out, tui.LeasePanel{Step: 1, Title: "Choose a browser session", Body: "Use the running, signed-in browser’s loopback address. No access is granted here.", Field: "Local browser address", Buttons: []tui.LeaseButton{button("verify", "ctrl+j", "Use this browser")}, Validate: func(s string) error {
+		a, v, e := leasePanel(out, tui.LeasePanel{Step: 1, Title: "Choose a browser session", Body: "Use the running, signed-in browser’s loopback address. No access is granted here.", Field: "Local browser address", Buttons: []tui.LeaseButton{button("verify", "enter", "Use this browser")}, Validate: func(s string) error {
 			if !guarded.LocalEndpoint(s) {
 				return errors.New("use a local HTTP address and port, e.g. http://127.0.0.1:9222")
 			}
@@ -212,30 +298,59 @@ func wizardBrowser(out io.Writer) (string, string, error) {
 	return endpoint, profile, nil
 }
 
-func wizardPair(out io.Writer, profile, hub, insert, label string) (string, string, error) {
+func wizardPair(out io.Writer, profile, hub string, src pairSource, label string) (string, string, error) {
 	pin, err := leaseDevice(hub)
 	if err != nil {
 		return "", "", err
 	}
-	body := "Browser: " + profile + "\n\n1  Send this broker code to the requester.\n2  Insert their private reply below, then verify."
+	if src.live != nil {
+		v, e := connectLocalRequester(out, profile, hub, src, pin)
+		if e != nil {
+			return "", "", e
+		}
+		return verifyPairReply(pin, v, hub, label)
+	}
+	insert := src.buffer
+	body := "Browser: " + profile + "\n\n1  Copy this code and send it to the requester.\n2  Paste their reply below, then press Enter."
+	code := pin
+	buttons := []tui.LeaseButton{button("verify", "enter", "Verify reply and connect")}
 	if insert != "" {
-		body = "Browser: " + profile + "\nA pairing reply is ready. Insert it below, then verify.\nBroker code for remote pairing:"
+		body = "Browser: " + profile + "\nThe requester’s reply is already filled in. Press Enter to verify.\nNo copying or pasting needed."
+		code = ""
+	} else {
+		buttons = append(buttons, button("copy", "", "Copy code"))
 	}
 	if os.Getenv("SLICC_LEASE_HUB") != "" {
 		body += "\nHub override: " + hub
 	}
-	buttons := []tui.LeaseButton{}
-	if insert != "" {
-		buttons = append(buttons, button("insert", "ctrl+g", "Insert reply from requester"))
-	}
-	buttons = append(buttons, button("copy", "ctrl+y", "Copy broker code"), button("paste", "ctrl+v", "Insert clipboard into field"), button("verify", "ctrl+j", "Verify reply and connect"))
-	a, value, err := leasePanel(out, tui.LeasePanel{Step: 2, Title: "Pair with the requester", Body: body, Code: pin, Insert: insert, Field: "Requester’s pairing reply (hidden)", Secret: true, Buttons: buttons, Validate: func(s string) error { _, _, e := parsePairReply(s, hub); return e }})
+	buttons = append(buttons, button("paste", "", "Paste reply"))
+	a, value, err := leasePanel(out, tui.LeasePanel{Step: 2, Title: "Pair with the requester", Body: body, Code: code, Insert: insert, Field: "Requester’s pairing reply (hidden)", Secret: true, Buttons: buttons, Validate: func(s string) error { _, _, e := parsePairReply(s, hub); return e }})
 	if err != nil {
 		return "", "", err
 	}
 	if a != "verify" {
 		return "", "", errors.New("pairing cancelled; nothing issued")
 	}
+	return verifyPairReply(pin, value, hub, label)
+}
+
+func connectLocalRequester(out io.Writer, profile, hub string, src pairSource, pin string) (string, error) {
+	body := "Browser: " + profile + "\nA local requester is ready. Pair with it to see what it wants to read.\nNo copying or pasting. No browser access yet."
+	if os.Getenv("SLICC_LEASE_HUB") != "" {
+		body += "\nHub override: " + hub
+	}
+	a, _, err := leasePanel(out, tui.LeasePanel{Step: 2, Title: "Connect to the requester", Body: body, Default: "connect", Buttons: []tui.LeaseButton{button("connect", "enter", "Connect"), button("cancel", "q", "Cancel")}})
+	if err != nil {
+		return "", err
+	}
+	if a != "connect" {
+		return "", errors.New("cancelled; no access granted")
+	}
+	fmt.Fprintln(out, "Connecting to local requester…")
+	return src.exchange(pin)
+}
+
+func verifyPairReply(pin, value, hub, label string) (string, string, error) {
 	peer, join, err := parsePairReply(value, hub)
 	if err != nil {
 		return "", "", err

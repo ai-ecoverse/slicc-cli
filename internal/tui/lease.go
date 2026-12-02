@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"time"
 
@@ -20,13 +21,16 @@ type LeasePanel struct {
 	Buttons                          []LeaseButton
 	Validate                         func(string) error
 	Deadline                         time.Time
+	DeadlineLabel, Default           string
+	Observe                          func() (detail string, done bool, err error)
 	Poll                             func() (ended bool, err error)
 }
 
 type leaseTick time.Time
 type leasePoll struct {
-	ended bool
-	err   error
+	detail string
+	ended  bool
+	err    error
 }
 type leaseClick int
 
@@ -35,7 +39,7 @@ type leasePanelModel struct {
 	st                           styles
 	input                        textinput.Model
 	width, height, scroll, focus int
-	status, action               string
+	status, action, detail       string
 	now                          time.Time
 	wantClipboard                bool
 }
@@ -49,6 +53,7 @@ func newLeasePanel(c LeasePanel) leasePanelModel {
 		in.EchoMode = textinput.EchoPassword
 	}
 	if c.Field != "" {
+		in.SetValue(c.Insert)
 		in.Focus()
 	}
 	in.SetWidth(48)
@@ -72,7 +77,7 @@ func (m leasePanelModel) Init() tea.Cmd {
 	if m.cfg.Color {
 		cmds = append(cmds, tea.RequestBackgroundColor)
 	}
-	if !m.cfg.Deadline.IsZero() || m.cfg.Poll != nil {
+	if !m.cfg.Deadline.IsZero() || m.cfg.Poll != nil || m.cfg.Observe != nil {
 		cmds = append(cmds, nextLeaseTick())
 	}
 	return tea.Batch(cmds...)
@@ -96,11 +101,6 @@ func (m leasePanelModel) press(i int) (tea.Model, tea.Cmd) {
 		m.wantClipboard = true
 		m.status = "Use your terminal’s Paste if clipboard access is unavailable."
 		return m, tea.ReadClipboard
-	case "insert":
-		m.focus = -1
-		m.input.SetValue(m.cfg.Insert)
-		m.status = "Reply inserted. Verify it to continue."
-		return m, nil
 	case "verify":
 		if m.cfg.Validate != nil {
 			if err := m.cfg.Validate(m.input.Value()); err != nil {
@@ -130,12 +130,19 @@ func (m leasePanelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.cfg.Deadline.IsZero() && !m.now.Before(m.cfg.Deadline) {
 			return m.finish("expired")
 		}
+		if observe := m.cfg.Observe; observe != nil {
+			return m, func() tea.Msg {
+				detail, done, err := observe()
+				return leasePoll{detail: detail, ended: done, err: err}
+			}
+		}
 		if m.cfg.Poll != nil {
 			poll := m.cfg.Poll
-			return m, func() tea.Msg { ended, err := poll(); return leasePoll{ended, err} }
+			return m, func() tea.Msg { ended, err := poll(); return leasePoll{ended: ended, err: err} }
 		}
 		return m, nextLeaseTick()
 	case leasePoll:
+		m.detail = v.detail
 		if v.err != nil {
 			return m.finish("unknown")
 		}
@@ -169,6 +176,13 @@ func (m leasePanelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 func (m leasePanelModel) key(v tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := v.String()
+	if action := clipboardAction(key); action != "" {
+		for i, b := range m.cfg.Buttons {
+			if b.ID == action {
+				return m.press(i)
+			}
+		}
+	}
 	switch key {
 	case "esc", "ctrl+c":
 		return m.finish("cancel")
@@ -192,17 +206,15 @@ func (m leasePanelModel) key(v tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.focus >= 0 {
 			return m.press(m.focus)
 		}
-		if m.cfg.Field != "" {
-			for i, b := range m.cfg.Buttons {
-				if b.ID == "verify" {
-					return m.press(i)
-				}
+		for i, b := range m.cfg.Buttons {
+			if m.cfg.Field != "" && b.ID == "verify" || m.cfg.Step == 2 && m.cfg.Default == b.ID {
+				return m.press(i)
 			}
 		}
 		return m, nil
 	}
 	for i, b := range m.cfg.Buttons {
-		if key == b.Key {
+		if b.Key != "" && key == b.Key {
 			return m.press(i)
 		}
 	}
@@ -215,6 +227,16 @@ func (m leasePanelModel) key(v tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+func clipboardAction(key string) string {
+	switch key {
+	case "super+c", "ctrl+shift+c":
+		return "copy"
+	case "super+v", "ctrl+shift+v", "ctrl+v":
+		return "paste"
+	}
+	return ""
+}
+
 func (m leasePanelModel) paste(s string) (tea.Model, tea.Cmd) {
 	s = strings.TrimSpace(s)
 	if len(s) > 8192 || strings.ContainsAny(s, "\x00\r\n\x1b") {
@@ -226,6 +248,17 @@ func (m leasePanelModel) paste(s string) (tea.Model, tea.Cmd) {
 	m.status = "Inserted into the input buffer; not submitted."
 	return m, nil
 }
+func (m leasePanelModel) hint() string {
+	if !m.cfg.Secret {
+		return "Click  ·  Tab and Enter  ·  Esc to close"
+	}
+	paste := "Ctrl+Shift+V"
+	if runtime.GOOS == "darwin" {
+		paste = "⌘V"
+	}
+	return paste + " to paste  ·  Enter to verify  ·  Tab for actions  ·  Esc to cancel"
+}
+
 func (m leasePanelModel) View() tea.View {
 	st := m.st
 	names := []string{"Browser", "Pair", "Review", "Live"}
@@ -249,6 +282,9 @@ func (m leasePanelModel) View() tea.View {
 	add("")
 	add(st.title.Render(m.cfg.Title))
 	add(m.cfg.Body)
+	if m.detail != "" {
+		add(st.accent.Render(m.detail))
+	}
 	if m.cfg.Code != "" {
 		add(st.accent.Render(m.cfg.Code))
 	}
@@ -263,6 +299,9 @@ func (m leasePanelModel) View() tea.View {
 		if m.cfg.Step == 3 {
 			label = "Review window remaining"
 		}
+		if m.cfg.DeadlineLabel != "" {
+			label = m.cfg.DeadlineLabel
+		}
 		add(fmt.Sprintf("%s: %d:%02d", label, d/60, d%60))
 	}
 	add("")
@@ -275,7 +314,10 @@ func (m leasePanelModel) View() tea.View {
 			prefix = "› "
 			style = st.selected
 		}
-		s := prefix + "[" + b.Key + "]  " + b.Label
+		s := prefix + "[ " + b.Label + " ]"
+		if b.Key != "" {
+			s += "  " + b.Key
+		}
 		y := len(lines)
 		text := style.MaxWidth(m.width).Render(s)
 		lines = append(lines, text)
@@ -285,7 +327,7 @@ func (m leasePanelModel) View() tea.View {
 	if m.status != "" {
 		add(st.warn.Render(m.status))
 	}
-	add(st.faint.Render("Click an action  ·  Tab to focus  ·  Esc to close"))
+	add(st.faint.Render(m.hint()))
 	offset, visible := 0, len(lines)
 	if m.height > 1 && len(lines) > m.height {
 		visible = m.height - 1

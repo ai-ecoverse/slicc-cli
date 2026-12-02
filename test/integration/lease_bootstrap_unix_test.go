@@ -496,7 +496,7 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 		}
 		fx.secretsHidden(t, p)
 	})
-	t.Run("NoMatchWithinTheBound", func(t *testing.T) {
+	t.Run("UnmatchedWaitSurvives15SecondsAndCancels", func(t *testing.T) {
 		fx := newColdFixture(t, true)
 		p := fx.review(t)
 		fx.toReview(t, p)
@@ -508,10 +508,16 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 		fx.watch("otherHolder")
 		start := time.Now()
 		p.keys(t, "REVIEW\n")
-		p.exit(t, 1, 40*time.Second)
+		select {
+		case err := <-p.done:
+			t.Fatalf("unmatched request exited early: %v", err)
+		case <-time.After(16 * time.Second):
+		}
+		p.keys(t, "\x03")
+		p.exit(t, 1, 10*time.Second)
 		took := time.Since(start)
-		if took < 15*time.Second || took > 20*time.Second || strings.Contains(p.text(), "Type APPROVE") || !p.saw("no matching proven request from jkt:"+fx.jkt+" within 15s", "nothing was issued") {
-			t.Fatalf("no-match review after %s:\n%s", took, p.text())
+		if strings.Contains(p.text(), "Type APPROVE") || !p.saw("interrupted", "nothing was issued") {
+			t.Fatal("wrong request reached approval or cancellation failed")
 		}
 		t.Logf("no-match review ended %s after REVIEW", took.Round(100*time.Millisecond))
 		gone(t)
@@ -1291,7 +1297,7 @@ func TestSignedLeaseReviewCatchesMutants(t *testing.T) {
 		{"ControlAccepted", "func refuseHiddenControl(f *os.File, fd int, b []byte) error {\n\tfor {\n\t\tif n, e := f.Read(b); e != nil || n == 0 {\n\t\t\tbreak\n\t\t}\n\t\tswitch b[0] {\n\t\tcase 3:\n\t\t\tflushLeaseInput(fd)\n\t\t\tquietDrainLeaseInput(fd)\n\t\t\treturn errInterrupted\n\t\tcase 4:\n\t\t\tflushLeaseInput(fd)\n\t\t\tquietDrainLeaseInput(fd)\n\t\t\treturn io.EOF\n\t\tcase '\\r', '\\n':\n\t\t\tflushLeaseInput(fd)\n\t\t\tquietDrainLeaseInput(fd)\n\t\t\treturn errors.New(\"join URL refused\")\n\t\t}\n\t}\n\tflushLeaseInput(fd)\n\tquietDrainLeaseInput(fd)\n\treturn errors.New(\"join URL refused\")\n}", "func refuseHiddenControl(f *os.File, fd int, b []byte) error {\n\treturn nil\n}", "cmd/slicc/lease.go", "TestLeaseReviewHiddenPaste"},
 		{"FlushRemoved", "func endHiddenLine(fd int, over bool) error {\n\tflushLeaseInput(fd)\n\tquietDrainLeaseInput(fd)\n\tif over {\n\t\treturn errors.New(\"join URL too long\")\n\t}\n\treturn nil\n}", "func endHiddenLine(fd int, over bool) error {\n\tif over {\n\t\treturn errors.New(\"join URL too long\")\n\t}\n\treturn nil\n}", "cmd/slicc/lease.go", "TestLeaseReviewHiddenCRLF"},
 		{"BeginApproveCheckRemoved", "if cp.interrupted {\n\t\treturn false\n\t}\n\tcp.approving = true\n\treturn true", "cp.approving = true\n\treturn true", "cmd/slicc/lease.go", "TestLeaseReviewApproveInterruptRace"},
-		{"FinishApproveSplit", "e := c.call(ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request})\n\tif afterApproveReply != nil {\n\t\tafterApproveReply()\n\t}\n\tif e == nil {\n\t\tcp.finishApprove(approveGranted)\n\t\tfmt.Fprintf(cp.out, \"Approved for %s from approval.\\n\", (time.Duration(c.p.TTL) * time.Second).String())\n\t\treturn nil\n\t}", "e := c.call(ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request})\n\tif e == nil {\n\t\tcp.mu.Lock()\n\t\tcp.approving = false\n\t\tcp.mu.Unlock()\n\t\tif afterApproveReply != nil {\n\t\t\tafterApproveReply()\n\t\t}\n\t\tcp.mu.Lock()\n\t\tcp.kept = true\n\t\tcp.mu.Unlock()\n\t\tfmt.Fprintf(cp.out, \"Approved for %s from approval.\\n\", (time.Duration(c.p.TTL) * time.Second).String())\n\t\treturn nil\n\t}", "cmd/slicc/lease.go", "TestLeaseReviewApproveInterruptRace"},
+		{"FinishApproveSplit", "if afterApproveReply != nil {\n\t\tafterApproveReply()\n\t}\n\tif e == nil {\n\t\tcp.finishApprove(approveGranted)\n\t\tfmt.Fprintf(cp.out, \"Approved for %s from approval.\\n\", (time.Duration(c.p.TTL) * time.Second).String())\n\t\treturn nil\n\t}", "if e == nil {\n\t\tcp.mu.Lock()\n\t\tcp.approving = false\n\t\tcp.mu.Unlock()\n\t\tif afterApproveReply != nil {\n\t\t\tafterApproveReply()\n\t\t}\n\t\tcp.mu.Lock()\n\t\tcp.kept = true\n\t\tcp.mu.Unlock()\n\t\tfmt.Fprintf(cp.out, \"Approved for %s from approval.\\n\", (time.Duration(c.p.TTL) * time.Second).String())\n\t\treturn nil\n\t}", "cmd/slicc/lease.go", "TestLeaseReviewApproveInterruptRace"},
 		{"StartInterruptedCheckRemoved", "cp.mu.Lock()\n\tif cp.interrupted {\n\t\tcp.mu.Unlock()\n\t\treturn nil, errInterrupted\n\t}\n\tif e := cmd.Start(); e != nil {\n\t\tcp.mu.Unlock()\n\t\treturn nil, e\n\t}\n\tc := &leaseChild{proc: cmd.Process, exited: make(chan struct{}), pin: pin}\n\tcp.child = c\n\trace := cp.interrupted\n\tcp.mu.Unlock()", "cp.mu.Lock()\n\tif e := cmd.Start(); e != nil {\n\t\tcp.mu.Unlock()\n\t\treturn nil, e\n\t}\n\tc := &leaseChild{proc: cmd.Process, exited: make(chan struct{}), pin: pin}\n\tcp.child = c\n\trace := false\n\tcp.mu.Unlock()", "cmd/slicc/lease.go", "TestLeaseReviewStartInterrupted"},
 		{"StaleAsUnknown", "if errors.Is(e, errDecisionRefused) {\n\t\tcp.finishApprove(approveClear)\n\t\treturn e\n\t}\n\tcp.finishApprove(approveUnknown)\n\tfmt.Fprintln(cp.out, \"The approval result is unknown; check slicc lease status and slicc lease revoke <lease-id>; the lease-only link was kept.\")\n\treturn nil", "cp.finishApprove(approveUnknown)\n\tfmt.Fprintln(cp.out, \"The approval result is unknown; check slicc lease status and slicc lease revoke <lease-id>; the lease-only link was kept.\")\n\treturn nil", "cmd/slicc/lease.go", "TestLeaseReviewApproveStaleReject"},
 		{"DeviceBusyUnbounded", "wg.Add(1)\n\t\tgo func(i int, path string, pid int) {\n\t\t\tdefer wg.Done()\n\t\t\tif st, err := ctl.QueryPID(ctx, path, pid); err == nil {\n\t\t\t\trows[i] = &found{pid, st}\n\t\t\t}\n\t\t}(i, path, pid)", "wg.Add(1)\n\t\tfunc(i int, path string, pid int) {\n\t\t\tdefer wg.Done()\n\t\t\tif st, err := ctl.QueryPID(context.Background(), path, pid); err == nil {\n\t\t\t\trows[i] = &found{pid, st}\n\t\t\t}\n\t\t}(i, path, pid)", "cmd/slicc/leaseclaim.go", "TestLeaseReviewDeviceBusyBound"},
