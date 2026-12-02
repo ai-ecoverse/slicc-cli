@@ -198,10 +198,17 @@ func (g *guard) carrierExecutesProtectedLocked(f map[string]any) bool {
 }
 
 func (g *guard) replaceProtectedFrameLocked(node, f map[string]any) {
-	origin := g.placeholderOriginLocked(f)
 	clear(node)
 	frame := map[string]any{}
-	if origin != "" {
+	url, _ := f["url"].(string)
+	failed, _ := f["unreachableUrl"].(string)
+	security, _ := f["securityOrigin"].(string)
+	if url == "chrome-error://chromewebdata/" && failed != "" && g.o.SealedErrorDocument(url, failed, security) {
+		frame["url"] = url
+		if bare := redactURL(failed); strings.HasPrefix(bare, "https://") || strings.HasPrefix(bare, "http://") {
+			frame["unreachableUrl"] = bare
+		}
+	} else if origin := g.placeholderOriginLocked(f); origin != "" {
 		frame["securityOrigin"] = origin
 	}
 	node["frame"] = frame
