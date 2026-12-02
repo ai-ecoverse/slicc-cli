@@ -54,13 +54,13 @@ func TestCDPNavContextOriginEdges(t *testing.T) {
 func TestCDPNavContextOriginMutants(t *testing.T) {
 	for _, m := range []struct{ file, mutant, test, row string }{
 		{"contextmark.go", "mutation_oldjudge.go", "Judge", "protected/kitesurf"},
-		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx74"},
-		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx75"},
-		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx80"},
+		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx95"},
+		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx96"},
+		{"contextmark.go", "mutation_oldjudge.go", "Vectors", "idx101"},
 		{"contextmark.go", "mutation_foldjudge.go", "Judge", "protected/upper"},
 		{"contextmark.go", "mutation_opaqueclears.go", "MarkClear", "kitesurf-holds"},
 		{"contextmark.go", "mutation_navoff.go", "Order", "before-client/protected"},
-		{"contextmark.go", "mutation_navoff.go", "Vectors", "idx131"},
+		{"contextmark.go", "mutation_navoff.go", "Vectors", "idx152"},
 		{"contextmark.go", "mutation_noredecide.go", "Order", "admitted-then/unparseable"},
 		{"contextmark.go", "mutation_noredecide.go", "Order", "admitted-then/protected"},
 		{"contextmark.go", "mutation_childframe.go", "Frames", "child-frame"},

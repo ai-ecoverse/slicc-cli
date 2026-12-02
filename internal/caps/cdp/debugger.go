@@ -107,7 +107,7 @@ func debuggerDomain(method string) bool {
 
 func (g *guard) debuggerAdmissionLocked(c *command) string {
 	t := g.sessionTargetLocked(c.session)
-	if t == nil || t.gone || !navTypes[t.typ] || g.targetLoadedLocked(t) {
+	if t == nil || t.gone || !navTypes[t.typ] || g.targetLoadedLocked(t) || g.sealedSessionLocked(c.session) != nil {
 		return refusedTarget
 	}
 	if reason := g.frameContentCheckLocked(&command{method: "Page.getFrameTree", params: map[string]any{}}, t.id); reason != "" {
@@ -752,6 +752,9 @@ func (rl *relay) publishDebuggerFrames(p *debuggerPause, page [][]byte) []byte {
 	total := 0
 	for i, msg := range page {
 		page[i] = rl.g.scrub(msg)
+		if page[i] == nil {
+			return rl.g.cancelDebuggerPublication(p)
+		}
 		if len(page[i]) > link.AllocationLimit-total-4 {
 			rl.kill(errAllocation.Error())
 			return nil

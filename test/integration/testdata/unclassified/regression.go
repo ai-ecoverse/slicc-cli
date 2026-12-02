@@ -444,10 +444,10 @@ func (c *ucChrome) requireProtectedRecovery() {
 			c.t.Errorf("%s: recovery not forwarded: %s", row.method, v.reply)
 		}
 	}
-	for _, method := range []string{"Page.getNavigationHistory", "Page.enable", "Runtime.enable", "Network.enable", "Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.detachFromTarget"} {
+	for _, method := range []string{"Page.getNavigationHistory", "Page.enable", "Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.detachFromTarget"} {
 		c.forwarded(ucClient, method, nil)
 	}
-	for _, method := range []string{"Runtime.evaluate", "Page.captureScreenshot", "DOM.getDocument"} {
+	for _, method := range []string{"Runtime.enable", "Network.enable", "Runtime.evaluate", "Page.captureScreenshot", "DOM.getDocument"} {
 		c.refused(ucClient, method, refusedErrorPage)
 	}
 	cmd := c.command(ucClient, "Page.getFrameTree", nil)

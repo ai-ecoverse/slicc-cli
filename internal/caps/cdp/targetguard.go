@@ -274,6 +274,9 @@ func (g *guard) confirmReasonLocked(nt *navTarget) string {
 }
 
 func (g *guard) targetReasonLocked(id string) string {
+	if t := g.targets[id]; t != nil && !t.gone && !t.protected && t.originUnreadable {
+		return refusedSealed
+	}
 	if g.targetProtectedLocked(id) || g.workerConcealedLocked(id) || g.iframeConcealedLocked(id) {
 		return refusedTarget
 	}

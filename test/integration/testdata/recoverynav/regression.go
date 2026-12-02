@@ -544,7 +544,9 @@ func TestRecoveryNavReadsKeepConfirmGate(t *testing.T) {
 					c := rnSettledErrorPage(t, rnProtected)
 					res := c.run(sc.script, at, "direct", cmd.method, cmd.params)
 					want := cmd.settled
-					if res.confirmAt && !res.sealedAt {
+					if res.sealedAt && (cmd.method == "Runtime.enable" || cmd.method == "Page.resetNavigationHistory") {
+						want = "refused: " + refusedErrorPage
+					} else if res.confirmAt && !res.sealedAt {
 						want = "refused: " + refusedGuard
 					} else if res.sealedAt && cmd.method == "Page.getFrameTree" {
 						want = "reply"

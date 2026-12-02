@@ -294,6 +294,8 @@ func resultKind(method string) callKind {
 	switch method {
 	case "Target.getTargets":
 		return kindTargets
+	case "Page.getNavigationHistory":
+		return kindHistory
 	case "Target.getTargetInfo":
 		return kindTargetInfo
 	case "Network.getCookies", "Network.getAllCookies", "Storage.getCookies", "Page.getCookies":
@@ -334,7 +336,7 @@ func (g *guard) sessionRefusedLocked(id string) bool {
 		return true
 	}
 	if s, ok := g.sessions[id]; ok {
-		return s.refused || g.targetProtectedLocked(s.target) || g.awaitingWorkerWitnessLocked(g.targets[s.target])
+		return s.refused || g.targetProtectedLocked(s.target) || iframeOriginRestricted(g.targets[s.target]) || g.awaitingWorkerWitnessLocked(g.targets[s.target])
 	}
 	return false
 }
