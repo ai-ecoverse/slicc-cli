@@ -2,6 +2,7 @@ package cdp
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
@@ -19,7 +20,51 @@ type urlEvidence uint8
 const (
 	observedURL urlEvidence = iota + 1
 	observedWebSocket
+	observedCookieSocket
 )
+
+type requestEvidence struct {
+	source   urlEvidence
+	sent     uint64
+	ahead    int
+	overflow bool
+	exchange bool
+	promised bool
+	lost     bool
+	done     bool
+}
+
+func (e requestEvidence) missing(promised bool) int {
+	if promised && e.ahead <= 0 && !e.lost {
+		return 1 - e.ahead
+	}
+	return 0
+}
+
+func (e *requestEvidence) noteExtra(withhold bool) {
+	if withhold && e.ahead >= 0 {
+		if e.ahead < 64 {
+			e.sent |= 1 << e.ahead
+		} else {
+			e.overflow = true
+		}
+	}
+	e.ahead++
+}
+
+func (e *requestEvidence) nextHop() {
+	e.exchange, e.promised = false, false
+	e.sent >>= 1
+	e.ahead--
+	if e.overflow {
+		e.sent |= 1 << 63
+		e.overflow = e.ahead > 64
+	}
+}
+
+func (e requestEvidence) withholdCookie() bool {
+	return e.lost || e.sent&1 != 0 || e.source == observedCookieSocket
+}
 
 type reqLevel uint8
 
@@ -37,6 +82,7 @@ type heldExtra struct {
 	reservation *link.Reservation
 	m           message
 	data        []byte
+	drop        associatedDrop
 }
 
 func requestIDOf(m *message) string {
@@ -64,18 +110,65 @@ func (g *guard) extraReadyLocked(k requestKey) bool {
 }
 
 func (g *guard) noteURLLocked(k requestKey) {
-	if k.request == "" || g.urlSeen[k] != 0 {
-		return
+	if k.request != "" {
+		e := g.trackEvidenceLocked(k)
+		if e.source == 0 {
+			e.source = observedURL
+		}
+	}
+}
+
+func (g *guard) trackEvidenceLocked(k requestKey) *requestEvidence {
+	if e := g.urlSeen[k]; e != nil {
+		return e
 	}
 	if g.urlSeen == nil {
-		g.urlSeen = map[requestKey]urlEvidence{}
+		g.urlSeen = map[requestKey]*requestEvidence{}
 	}
-	g.urlSeen[k] = observedURL
+	e := &requestEvidence{lost: g.cookieEvidenceLostLocked(k)}
+	g.urlSeen[k] = e
 	g.urlSeenOrder = append(g.urlSeenOrder, k)
 	for len(g.urlSeenOrder) > maxSettled {
-		delete(g.urlSeen, g.urlSeenOrder[0])
+		old := g.urlSeenOrder[0]
+		if ev := g.urlSeen[old]; ev.withholdCookie() || ev.sent != 0 || ev.overflow || ev.exchange || !ev.done && (ev.ahead != 0 || ev.promised) {
+			g.noteCookieLossLocked(old)
+		}
+		delete(g.urlSeen, old)
 		g.urlSeenOrder = g.urlSeenOrder[1:]
 	}
+	return e
+}
+
+func (g *guard) observedRequestLocked(k requestKey) requestEvidence {
+	if e := g.urlSeen[k]; e != nil {
+		return *e
+	}
+	return requestEvidence{lost: g.cookieEvidenceLostLocked(k)}
+}
+
+func (g *guard) cookieEvidenceLostLocked(k requestKey) bool {
+	if s := g.sessions[k.session]; s != nil {
+		return s.cookieLossFull || g.cookieLoss[k]
+	}
+	return g.cookieLossFull || g.cookieLoss[k]
+}
+
+func (g *guard) noteCookieLossLocked(k requestKey) {
+	if g.cookieEvidenceLostLocked(k) {
+		return
+	}
+	if len(g.cookieLoss) >= maxSettled {
+		if s := g.sessions[k.session]; s != nil {
+			s.cookieLossFull = true
+		} else {
+			g.cookieLossFull = true
+		}
+		return
+	}
+	if g.cookieLoss == nil {
+		g.cookieLoss = map[requestKey]bool{}
+	}
+	g.cookieLoss[k] = true
 }
 
 func blindExtra(m *message, p map[string]any) bool {
@@ -97,37 +190,53 @@ func blindExtra(m *message, p map[string]any) bool {
 	return changed
 }
 
-func (g *guard) filterExtraLocked(m *message, data []byte, marked bool) browserVerdict {
+func (g *guard) filterExtraLocked(m *message, data []byte, marked bool, d associatedDrop) browserVerdict {
 	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
 		k := requestKey{m.SessionID, requestIDOf(m)}
-		if g.urlSeen[k] == 0 || marked && !g.requestMarkedLocked(k.session, k.request) {
+		if g.observedRequestLocked(k).source == 0 || marked && !g.requestMarkedLocked(k.session, k.request) {
 			return true, blindExtra(m, p), nil
 		}
 		if m.Method == requestExtraInfo {
-			return true, g.requestExtra(p, marked), nil
+			return true, stripRequestExtra(p, marked, d), nil
 		}
 		return true, g.responseExtra(p, marked), nil
 	})
 }
 
-func (g *guard) extraEvent(m *message, data []byte) browserVerdict {
+func (g *guard) extraEvent(m *message, data []byte) (v browserVerdict) {
 	k := requestKey{m.SessionID, requestIDOf(m)}
+	var d associatedDrop
+	if m.Method == requestExtraInfo && k.request != "" {
+		if p, ok := decodeObject(m.Params); ok {
+			d = g.dropAssociated(p, "associatedCookies")
+			hide := d.sentSeven || d.sentAmbiguous
+			e := g.trackEvidenceLocked(k)
+			e.noteExtra(hide)
+			if g.heldRecorded[k] != nil {
+				page := g.decideRecordedLocked(k, hide || e.lost)
+				defer func() { v = prependRecorded(g.orderRecordedForwardLocked(v, m), page) }()
+			}
+			if d.seven || d.ambiguous {
+				m.Params = encode(p)
+			}
+		}
+	}
 	if k.request == "" {
-		return g.filterExtraLocked(m, data, true)
+		return g.filterExtraLocked(m, data, true, d)
 	}
 	if g.extraReadyLocked(k) {
-		return g.filterExtraLocked(m, data, g.requestMarkedLocked(k.session, k.request))
+		return g.filterExtraLocked(m, data, g.requestMarkedLocked(k.session, k.request), d)
 	}
 	if g.heldExtraCount >= maxHeldExtras {
 		g.logf("cdp: too many network extra-info events wait for their request; stripping one")
-		return g.filterExtraLocked(m, data, true)
+		return g.filterExtraLocked(m, data, true, d)
 	}
 	reservation, ok := g.holdReservation(data)
 	if !ok {
 		return browserVerdict{}
 	}
 	first := len(g.heldExtras[k]) == 0
-	g.heldExtras[k] = append(g.heldExtras[k], heldExtra{m: *m, data: data, reservation: reservation})
+	g.heldExtras[k] = append(g.heldExtras[k], heldExtra{m: *m, data: data, reservation: reservation, drop: d})
 	g.heldExtraCount++
 	if !first {
 		return browserVerdict{}
@@ -154,9 +263,12 @@ func (g *guard) releaseExtrasLocked(k requestKey, expired bool) [][]byte {
 	marked := expired || g.requestMarkedLocked(k.session, k.request)
 	var out [][]byte
 	for i := range list {
-		if v := g.filterExtraLocked(&list[i].m, list[i].data, marked); v.forward != nil {
+		v := g.filterExtraLocked(&list[i].m, list[i].data, marked, list[i].drop)
+		v = g.orderRecordedForwardLocked(v, &list[i].m)
+		if v.forward != nil {
 			out = append(out, v.forward)
 		}
+		out = append(out, v.page...)
 	}
 	return out
 }
@@ -214,6 +326,13 @@ func (g *guard) forgetExtrasLocked(session string) {
 			delete(g.urlSeen, k)
 		}
 	}
+	for k := range g.cookieLoss {
+		if k.session == session {
+			delete(g.cookieLoss, k)
+		}
+	}
+	g.discardRecordedLocked(session)
+	g.urlSeenOrder = slices.DeleteFunc(g.urlSeenOrder, func(k requestKey) bool { return k.session == session })
 	g.forgetAnswersLocked(session)
 }
 
@@ -223,10 +342,15 @@ func afterRequest(h eventHandler, level reqLevel) eventHandler {
 
 func afterRequestBy(h eventHandler, level reqLevel, idOf func(m *message) string) eventHandler {
 	return func(g *guard, m *message, data []byte) browserVerdict {
-		v := h(g, m, data)
+		v := g.orderRecordedForwardLocked(h(g, m, data), m)
 		k := requestKey{m.SessionID, idOf(m)}
 		if k.request == "" {
 			return v
+		}
+		if m.Method == "Network.loadingFinished" || m.Method == "Network.loadingFailed" {
+			if e := g.urlSeen[k]; e != nil {
+				e.done = true
+			}
 		}
 		g.settleLocked(k, level)
 		if g.extraReadyLocked(k) {

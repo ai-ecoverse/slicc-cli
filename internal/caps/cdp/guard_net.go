@@ -105,7 +105,10 @@ func (g *guard) socketCreatedEvent(m *message, data []byte) browserVerdict {
 			k := requestKey{m.SessionID, id}
 			g.noteURLLocked(k)
 			if m.Method == "Network.webSocketCreated" {
-				g.urlSeen[k] = observedWebSocket
+				g.urlSeen[k].source = observedWebSocket
+				if g.o.HostOnlyCookie(protect.Host(u)) {
+					g.urlSeen[k].source = observedCookieSocket
+				}
 			}
 		}
 		return true, false, nil
@@ -119,15 +122,19 @@ func (g *guard) markedDropEvent(m *message, data []byte) browserVerdict {
 			return false, false, nil
 		}
 		changed := false
-		blind := g.urlSeen[requestKey{m.SessionID, id}] != observedWebSocket
+		e := g.observedRequestLocked(requestKey{m.SessionID, id})
+		blind := e.source < observedWebSocket
 		if req, _ := p["request"].(map[string]any); req != nil {
 			if blind {
 				changed = stripHeaders(req, "headers", requestCredentials...)
-			} else if setCookieAmbiguous(req["headers"]) {
+			} else if e.withholdCookie() || setCookieAmbiguous(req["headers"]) {
 				changed = stripHeaders(req, "headers", requestCookies...)
 			}
 		}
 		if r, _ := p["response"].(map[string]any); r != nil {
+			if !blind {
+				changed = g.stripRecordedCookie(r, e) || changed
+			}
 			if blind {
 				changed = stripResponse(r) || changed
 			} else if g.responseGuarded(r) {
@@ -142,6 +149,20 @@ var (
 	requestCookies  = []string{"cookie"}
 	responseCookies = []string{"set-cookie", "set-cookie2"}
 )
+
+func (g *guard) stripRecordedCookie(r map[string]any, e requestEvidence) bool {
+	_, headers := r["requestHeaders"]
+	_, text := r["requestHeadersText"]
+	if !headers && !text {
+		return false
+	}
+	url, _ := r["url"].(string)
+	if !e.withholdCookie() && !g.o.HostOnlyCookie(protect.Host(url)) {
+		return false
+	}
+	changed := stripHeaders(r, "requestHeaders", requestCookies...)
+	return stripHeaderLines(r, "requestHeadersText", requestCookies...) || changed
+}
 
 func stripCookieResponse(r map[string]any) bool {
 	if responseCookiesMatch(r, cookieLineAmbiguous) {
@@ -354,7 +375,7 @@ func stripHeaderLines(p map[string]any, field string, names ...string) bool {
 }
 
 func (g *guard) requestEvent(m *message, data []byte) browserVerdict {
-	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
+	return g.withRecordedParams(m, data, func(p map[string]any, wait *int) (bool, bool, [][]byte) {
 		id, _ := p["requestId"].(string)
 		req, _ := p["request"].(map[string]any)
 		u, _ := req["url"].(string)
@@ -371,10 +392,12 @@ func (g *guard) requestEvent(m *message, data []byte) browserVerdict {
 			g.noteURLLocked(requestKey{m.SessionID, id})
 		}
 		if !g.requestMarkedLocked(m.SessionID, id) {
+			k := requestKey{m.SessionID, id}
+			e := g.redirectEvidenceLocked(k, p, redirect, wait)
+			changed := g.stripRecordedCookie(redirect, e) || world
 			if !g.responseGuarded(redirect) {
-				return true, world, nil
+				return true, changed, nil
 			}
-			changed := world
 			if responseCookiesMatch(redirect, cookieLineAmbiguous) {
 				changed = stripHeaders(req, "headers", requestCookies...) || changed
 			}
@@ -385,8 +408,22 @@ func (g *guard) requestEvent(m *message, data []byte) browserVerdict {
 	})
 }
 
-func (g *guard) requestExtra(p map[string]any, marked bool) bool {
-	d := g.dropAssociated(p, "associatedCookies")
+func (g *guard) redirectEvidenceLocked(k requestKey, p, redirect map[string]any, wait *int) requestEvidence {
+	e := g.observedRequestLocked(k)
+	promised := e.exchange || p["redirectHasExtraInfo"] == true
+	if !promised && p["redirectHasExtraInfo"] == false {
+		e.sent, e.overflow = 0, false
+	}
+	if redirect != nil && promised {
+		*wait = e.missing(true)
+		if k.request != "" {
+			g.trackEvidenceLocked(k).nextHop()
+		}
+	}
+	return e
+}
+
+func stripRequestExtra(p map[string]any, marked bool, d associatedDrop) bool {
 	changed := d.seven || d.ambiguous
 	switch {
 	case d.sentSeven || marked:
@@ -461,7 +498,7 @@ func (g *guard) dropAssociated(p map[string]any, field string) associatedDrop {
 }
 
 func (g *guard) responseEvent(m *message, data []byte) browserVerdict {
-	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
+	return g.withRecordedParams(m, data, func(p map[string]any, wait *int) (bool, bool, [][]byte) {
 		id, _ := p["requestId"].(string)
 		r, _ := p["response"].(map[string]any)
 		u, _ := r["url"].(string)
@@ -472,10 +509,20 @@ func (g *guard) responseEvent(m *message, data []byte) browserVerdict {
 			g.noteURLLocked(requestKey{m.SessionID, id})
 		}
 		if !g.requestMarkedLocked(m.SessionID, id) {
-			if g.responseGuarded(r) {
-				return true, stripCookieResponse(r), nil
+			k := requestKey{m.SessionID, id}
+			if e := g.urlSeen[k]; e != nil {
+				if e.exchange {
+					e.nextHop()
+				}
+				e.promised = p["hasExtraInfo"] == true
 			}
-			return true, false, nil
+			e := g.observedRequestLocked(k)
+			*wait = e.missing(p["hasExtraInfo"] == true)
+			changed := g.stripRecordedCookie(r, e)
+			if g.responseGuarded(r) {
+				return true, stripCookieResponse(r) || changed, nil
+			}
+			return true, changed, nil
 		}
 		return true, stripResponse(r), nil
 	})
@@ -526,7 +573,7 @@ func (g *guard) earlyHintsEvent(m *message, data []byte) browserVerdict {
 	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
 		id, _ := p["requestId"].(string)
 		k := requestKey{m.SessionID, id}
-		if g.requestMarkedLocked(k.session, k.request) || g.urlSeen[k] == 0 || g.setCookieGuarded(p["headers"]) {
+		if g.requestMarkedLocked(k.session, k.request) || g.observedRequestLocked(k).source == 0 || g.setCookieGuarded(p["headers"]) {
 			return true, stripHeaders(p, "headers", responseCookies...), nil
 		}
 		return true, false, nil
@@ -534,7 +581,7 @@ func (g *guard) earlyHintsEvent(m *message, data []byte) browserVerdict {
 }
 
 func (g *guard) signedExchangeEvent(m *message, data []byte) browserVerdict {
-	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
+	return g.withRecordedParams(m, data, func(p map[string]any, wait *int) (bool, bool, [][]byte) {
 		id, _ := p["requestId"].(string)
 		k := requestKey{m.SessionID, id}
 		info, _ := p["info"].(map[string]any)
@@ -552,13 +599,17 @@ func (g *guard) signedExchangeEvent(m *message, data []byte) browserVerdict {
 			changed := stripResponse(outer)
 			return true, stripHeaders(header, "responseHeaders", responseCookies...) || changed, nil
 		}
-		changed := false
-		if g.urlSeen[k] == 0 {
-			changed = stripResponse(outer)
-		} else if g.responseGuarded(outer) {
-			changed = stripCookieResponse(outer)
+		if id != "" && info["hasExtraInfo"] == true {
+			g.trackEvidenceLocked(k).exchange = true
+			*wait = g.observedRequestLocked(k).missing(true)
 		}
-		if g.urlSeen[k] == 0 || g.setCookieGuarded(header["responseHeaders"]) {
+		changed := g.stripRecordedCookie(outer, g.observedRequestLocked(k))
+		if g.observedRequestLocked(k).source == 0 {
+			changed = stripResponse(outer) || changed
+		} else if g.responseGuarded(outer) {
+			changed = stripCookieResponse(outer) || changed
+		}
+		if g.observedRequestLocked(k).source == 0 || g.setCookieGuarded(header["responseHeaders"]) {
 			changed = stripHeaders(header, "responseHeaders", responseCookies...) || changed
 		}
 		return true, changed, nil
@@ -576,7 +627,7 @@ func pausedIDs(method string, p map[string]any) (string, string) {
 }
 
 func (g *guard) pausedEvent(m *message, data []byte) browserVerdict {
-	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
+	return g.withRecordedParams(m, data, func(p map[string]any, wait *int) (bool, bool, [][]byte) {
 		id, other := pausedIDs(m.Method, p)
 		g.linkPauseLocked(m.SessionID, id, other)
 		req, _ := p["request"].(map[string]any)
@@ -599,12 +650,12 @@ func (g *guard) pausedEvent(m *message, data []byte) browserVerdict {
 			g.markRequestLocked(m.SessionID, other)
 		}
 		if !g.requestMarkedLocked(m.SessionID, id) {
+			changed := g.stripPausedCookie(m, p, req, other, u, wait)
 			if !g.setCookieGuarded(p["responseHeaders"]) {
-				return true, false, nil
+				return true, changed, nil
 			}
-			changed := false
 			if setCookieAmbiguous(p["responseHeaders"]) {
-				changed = stripHeaders(req, "headers", requestCookies...)
+				changed = stripHeaders(req, "headers", requestCookies...) || changed
 			}
 			changed = stripHeaders(p, "responseHeaders", responseCookies...) || changed
 			return true, changed, nil
@@ -613,6 +664,19 @@ func (g *guard) pausedEvent(m *message, data []byte) browserVerdict {
 		changed = stripHeaders(req, "headers", requestCredentials...) || changed
 		return true, changed, nil
 	})
+}
+
+func (g *guard) stripPausedCookie(m *message, p, req map[string]any, other, u string, wait *int) bool {
+	_, status := p["responseStatusCode"]
+	_, failed := p["responseErrorReason"]
+	if m.Method == "Fetch.requestPaused" && (status || failed) {
+		e := g.observedRequestLocked(requestKey{m.SessionID, other})
+		*wait = e.missing(e.promised || e.exchange)
+		if e.withholdCookie() || g.o.HostOnlyCookie(protect.Host(u)) {
+			return stripHeaders(req, "headers", requestCookies...)
+		}
+	}
+	return false
 }
 
 func (g *guard) noteContinueLocked(k callKey, c *command) {

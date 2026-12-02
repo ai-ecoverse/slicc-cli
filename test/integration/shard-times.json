@@ -340,6 +340,8 @@
     "TestCDPQuarantinedTreeRepliesRedactProtectedDocumentURLs": 0.8,
     "TestCDPReDecidesAWorkerWhenItsCreatorFrameArrives": 0.8,
     "TestCDPReconnectsAfterTheLinkDrops": 4.3,
+    "TestCDPRecordedCookiesRowsAndMutants": 82.1,
+    "TestCDPRecordedEventsStayInOrder": 35.2,
     "TestCDPRecoveryNavEdges": 2.7,
     "TestCDPRecoveryNavMutations": 21,
     "TestCDPRedecidesIframesWhenParentAncestryArrivesLate": 1.2,

@@ -766,7 +766,7 @@ func csRowsAssociated(run csRun) {
 		run("protected-first/request/"+c.name, func(t *testing.T) {
 			g := csGuard(t)
 			p := csNormal(t, map[string]any{"associatedCookies": []any{c.entry, csOrdinaryEntry("o")}, "headers": map[string]any{"Cookie": "o=m-o; c=m", "Authorization": csAuth}}).(map[string]any)
-			g.requestExtra(p, false)
+			stripRequestExtra(p, false, g.dropAssociated(p, "associatedCookies"))
 			if want := csNormal(t, []any{csOrdinaryEntry("o")}); !reflect.DeepEqual(p["associatedCookies"], want) {
 				t.Errorf("associatedCookies: got %v, want %v", p["associatedCookies"], want)
 			}
@@ -795,7 +795,7 @@ func csRowsAssociated(run csRun) {
 			g := csGuard(t)
 			sent := csNormal(t, map[string]any{"associatedCookies": []any{c.entry}, "headers": map[string]any{"Cookie": "c=m", "Authorization": csAuth}}).(map[string]any)
 			p := csNormal(t, sent).(map[string]any)
-			g.requestExtra(p, false)
+			stripRequestExtra(p, false, g.dropAssociated(p, "associatedCookies"))
 			if !reflect.DeepEqual(p, sent) {
 				t.Errorf("an ordinary request's extra-info changed:\n got %v\nwant %v", p, sent)
 			}

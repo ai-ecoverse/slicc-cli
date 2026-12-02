@@ -97,8 +97,9 @@ func (r *Registry) serveStream(s relayStream) {
 	}
 	rl := &relay{s: s, conn: conn, logf: r.logf, id: req.Browser, g: newGuard(r.origins(), r.logf), reader: reader, parked: map[parkKey][]parkedMessage{}}
 	rl.g.setHostTarget(r.hostTargetID)
+	rl.g.tryReserveBytes = func(n int) *link.Reservation { return s.ReserveAllocation(n, false) }
 	rl.g.reserveBytes = func(n int) (*link.Reservation, bool) {
-		r := s.ReserveAllocation(n, false)
+		r := rl.g.tryReserveBytes(n)
 		if r == nil {
 			rl.kill(errAllocation.Error())
 		}
@@ -310,34 +311,41 @@ func (rl *relay) toPage() {
 		if typ != websocket.MessageText || filtered(data) {
 			continue
 		}
-		v := rl.g.fromBrowser(data)
-		if v.lost {
-			time.AfterFunc(LostGrace, func() {
-				if !rl.browserDone.Load() {
-					rl.kill("ECONNRESET: " + refusedLost)
-				}
-			})
-		}
-		for _, p := range v.extensionPaints {
-			rl.expireExtensionPaintLater(p)
-		}
-		if !rl.sendGuardVerdict(ctx, v) {
-			releaseReservations(v.releases)
+		if !rl.deliverBrowser(ctx, data) {
 			return
 		}
-		rl.scheduleBrowserVerdict(v)
-		if v.forward != nil {
-			v.page = append([][]byte{v.forward}, v.page...)
-		}
-		for _, msg := range v.page {
-			if err := rl.writePage(msg); err != nil {
-				_ = rl.conn.CloseNow()
-				releaseReservations(v.releases)
-				return
-			}
-		}
-		releaseReservations(v.releases)
 	}
+}
+
+func (rl *relay) deliverBrowser(ctx context.Context, data []byte) bool {
+	rl.g.deliveryMu.Lock()
+	defer rl.g.deliveryMu.Unlock()
+	v := rl.g.fromBrowser(data)
+	defer releaseReservations(v.releases)
+	if v.lost {
+		time.AfterFunc(LostGrace, func() {
+			if !rl.browserDone.Load() {
+				rl.kill("ECONNRESET: " + refusedLost)
+			}
+		})
+	}
+	for _, p := range v.extensionPaints {
+		rl.expireExtensionPaintLater(p)
+	}
+	if !rl.sendGuardVerdict(ctx, v) {
+		return false
+	}
+	rl.scheduleBrowserVerdict(v)
+	if v.forward != nil {
+		v.page = append([][]byte{v.forward}, v.page...)
+	}
+	for _, msg := range v.page {
+		if err := rl.writePage(msg); err != nil {
+			_ = rl.conn.CloseNow()
+			return false
+		}
+	}
+	return true
 }
 
 func (rl *relay) scheduleBrowserVerdict(v browserVerdict) {
@@ -399,6 +407,8 @@ func (rl *relay) expireLater(sessionID string) {
 
 func (rl *relay) expireExtrasLater(k requestKey) {
 	time.AfterFunc(ExtraHold, func() {
+		rl.g.deliveryMu.Lock()
+		defer rl.g.deliveryMu.Unlock()
 		page, releases := rl.g.expireExtras(k)
 		defer releaseReservations(releases)
 		for _, msg := range page {
@@ -411,6 +421,8 @@ func (rl *relay) expireExtrasLater(k requestKey) {
 
 func (rl *relay) expirePauseLater(k requestKey) {
 	time.AfterFunc(ExtraHold, func() {
+		rl.g.deliveryMu.Lock()
+		defer rl.g.deliveryMu.Unlock()
 		page, send, releases := rl.g.expirePause(k)
 		defer releaseReservations(releases)
 		for _, msg := range send {

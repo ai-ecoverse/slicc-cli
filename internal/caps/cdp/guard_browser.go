@@ -199,7 +199,7 @@ func (g *guard) pageBrowserEventAfterChildDocLocked(m *message, data []byte) bro
 }
 
 func (g *guard) pageBrowserEventLocked(m *message, data []byte) browserVerdict {
-	return g.pageBrowserEventAfterChildDocLocked(m, data)
+	return g.orderRecordedForwardLocked(g.pageBrowserEventAfterChildDocLocked(m, data), m)
 }
 
 func (g *guard) storageEventDropped(m *message) bool {
