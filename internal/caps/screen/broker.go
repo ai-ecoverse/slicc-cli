@@ -642,6 +642,9 @@ func (b *Broker) frame(f Frame, jpeg, header []byte, started time.Time) error {
 	conn := &frameConn{Conn: s.Conn(), s: s, b: b, generation: generation, started: started, deadline: time.Now().Add(2 * time.Second)}
 	if e := b.writeFrame(conn, f, jpeg, 2*time.Second); e != nil {
 		switch {
+		case errors.Is(e, ErrAccess) && conn.begun && generation == b.generation.Load():
+			_ = s.Reset("ETIMEDOUT")
+			b.clearStream(s)
 		case errors.Is(e, errHeld), errors.Is(e, ErrAccess):
 		case errors.Is(e, os.ErrDeadlineExceeded):
 			b.revokeGrant("stalled", "ETIMEDOUT", generation.binding)
