@@ -108,8 +108,8 @@ func cookieLinesMutations() []cookieLinesMutation {
 		},
 		{
 			name: "ResponseExtraAmbiguousOpen", file: "internal/caps/cdp/guard_net.go",
-			anchor:      "\tif !marked && !g.responseGuarded(p) && !g.partitionGuarded(p) {\n",
-			replacement: "\tif !marked && !g.partitionGuarded(p) {\n",
+			anchor:      "\tif !marked && !g.responseGuarded(p) && !guardedPartition {\n",
+			replacement: "\tif !marked && !guardedPartition {\n",
 			red:         []string{"ResponseExtra/protected-first/ambiguous-header", "ResponseExtra/protected-first/ambiguous-text"},
 		},
 		{

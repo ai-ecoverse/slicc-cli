@@ -26,7 +26,12 @@ var csOrigins = protect.MustNew([]string{"http://127.0.0.1:7001", "http://[2001:
 
 func csGuard(t *testing.T) *guard {
 	t.Helper()
-	g := newGuard(csOrigins, t.Logf)
+	return csGuardWithOrigins(t, csOrigins)
+}
+
+func csGuardWithOrigins(t *testing.T, origins *protect.Origins) *guard {
+	t.Helper()
+	g := newGuard(origins, t.Logf)
 	page := map[string]any{"targetId": "P", "type": "page", "url": csBase + "/blank", "attached": true}
 	g.fromBrowser(encode(map[string]any{"method": "Target.targetCreated", "params": map[string]any{"targetInfo": page}}))
 	g.fromBrowser(encode(map[string]any{"method": "Target.attachedToTarget", "params": map[string]any{"sessionId": "S", "waitingForDebugger": false, "targetInfo": page}}))
@@ -179,12 +184,12 @@ func csResponseRow(t *testing.T, surface, value string, guarded, ambiguous bool)
 	method, field, status := "Network.responseReceived", "headers", "HTTP/1.1 200 OK"
 	var request, recorded map[string]any
 	switch surface {
-	case "response":
+	case "response", "response-text":
 		recorded = r
-	case "redirect":
+	case "redirect", "redirect-text":
 		method = "Network.requestWillBeSent"
 		p = csRequest(id, csBase+"/next")
-		r["status"] = 302
+		r["status"], status = 302, "HTTP/1.1 302 Found"
 		p["redirectResponse"], request, recorded = r, p["request"].(map[string]any), r
 	case "extra-map", "extra-text":
 		method = "Network.responseReceivedExtraInfo"
@@ -224,7 +229,7 @@ func csResponseRow(t *testing.T, surface, value string, guarded, ambiguous bool)
 	switch surface {
 	case "paused-list":
 		clean = []any{map[string]any{"name": "X-Kept", "value": "k"}}
-	case "extra-text", "socket-text":
+	case "extra-text", "socket-text", "response-text", "redirect-text":
 		r["headers"] = kept
 		field = "headersText"
 		r[field], clean = csHeaderText(status, value), status+"\r\nX-Kept: k\r\n\r\n"
@@ -294,6 +299,14 @@ func csOrdinaryLines() [][2]string {
 }
 
 func csRowsResponses(run csRun) {
+	for _, surface := range []string{"response-text", "redirect-text"} {
+		run("protected-first/"+surface+"/parent", func(t *testing.T) {
+			csResponseRow(t, surface, "pref=blue; Domain=.guard.test", true, false)
+		})
+	}
+	run("ordinary/response/underscore", func(t *testing.T) {
+		csResponseRow(t, "response", "pref=blue; Domain=my_host.example", false, false)
+	})
 	for _, surface := range []string{"response", "redirect", "extra-map", "extra-text", "paused-list", "early-hints", "exchange-outer", "exchange-inner", "socket-map", "socket-text"} {
 		for _, l := range csProtectedLines() {
 			run("protected-first/"+surface+"/"+l[0], func(t *testing.T) {
@@ -654,6 +667,7 @@ func csRecordCases() (protected, ordinary [][2]any) {
 	}
 	ordinary = [][2]any{
 		{"host", csCookie("ordinary.guard.test")},
+		{"underscore", csCookie("my_host.example")},
 		{"dotted-parent", csCookie(".adobe.com")},
 		{"upper-trailing-dot", csCookie("IMS-NA1-STG1.adobelogin.com.")},
 		{"ip", csCookie("10.0.0.1")},
@@ -790,6 +804,57 @@ func csRowsAssociated(run csRun) {
 }
 
 func csRowsPartition(run csRun) {
+	for _, c := range []struct{ name, field string }{
+		{"protected-first/partitioned-map", "headers"},
+		{"protected-first/partitioned-text", "headersText"},
+		{"protected-first/cross-site", "cross-site"},
+		{"protected-first/unknown-ancestor", "unknown-ancestor"},
+		{"protected-first/malformed-exemption", "exemptedCookies"},
+		{"ordinary/c7-control", ""},
+	} {
+		run(c.name, func(t *testing.T) {
+			g := csGuard(t)
+			const id, url = "R1", csBase + "/ordinary-cookie?n=t"
+			csSend(t, g, "Network.requestWillBeSent", csRequest(id, url))
+			entries := []any{}
+			for _, name := range []string{"ordinary-t", "batch-t"} {
+				cookie := map[string]any{"name": name, "value": "t", "domain": "ordinary.guard.test", "path": "/", "httpOnly": true}
+				entries = append(entries, map[string]any{"cookie": cookie, "blockedReasons": []any{}})
+			}
+			req := map[string]any{"requestId": id, "headers": map[string]any{"Cookie": "ordinary-t=t; batch-t=t", "Accept": "*/*"}, "associatedCookies": entries}
+			csNone(t, csSend(t, g, requestExtraInfo, req), requestExtraInfo)
+			value := "ordinary-t=t; Path=/; HttpOnly\nresponse-t=t; Path=/; HttpOnly\nkeep-t=t; Path=/; HttpOnly"
+			p := map[string]any{
+				"requestId": id, "statusCode": 200, "resourceIPAddressSpace": "Loopback",
+				"blockedCookies": []any{}, "exemptedCookies": []any{}, "cookiePartitionKeyOpaque": false,
+				"cookiePartitionKey": map[string]any{"topLevelSite": "http://guard.test", "hasCrossSiteAncestor": false},
+				"headers":            csHeaderMap(value), "headersText": csHeaderText("HTTP/1.1 200 OK", value),
+			}
+			switch c.field {
+			case "cross-site":
+				p["cookiePartitionKey"].(map[string]any)["hasCrossSiteAncestor"] = true
+			case "unknown-ancestor":
+				delete(p["cookiePartitionKey"].(map[string]any), "hasCrossSiteAncestor")
+			case "exemptedCookies":
+				p[c.field] = nil
+			case "headers":
+				p[c.field] = csHeaderMap(value + "; pArTiTiOnEd")
+			case "headersText":
+				p[c.field] = csHeaderText("HTTP/1.1 200 OK", value+";\tPartitioned ")
+			}
+			const responseExtra = "Network.responseReceivedExtraInfo"
+			csNone(t, csSend(t, g, responseExtra, p), responseExtra)
+			msgs := csSend(t, g, "Network.responseReceived", csResponse(id, url))
+			csEqual(t, csOne(t, msgs, requestExtraInfo), req)
+			if c.field != "" {
+				p["headers"] = map[string]any{"X-Kept": "k"}
+				p["headersText"] = "HTTP/1.1 200 OK\r\nX-Kept: k\r\n\r\n"
+				delete(p, "blockedCookies")
+				delete(p, "exemptedCookies")
+			}
+			csEqual(t, csOne(t, msgs, responseExtra), p)
+		})
+	}
 	for _, c := range []struct {
 		name   string
 		params map[string]any
@@ -947,6 +1012,7 @@ func csRowsFetch(run csRun) {
 		row{"protected-first/name-empty", csBase + "/x", []string{"", "pref"}, csNoPlant},
 		row{"protected-first/name-separator", csBase + "/x", []string{"X/Pref", "p"}, csNoPlant},
 		row{"protected-first/name-non-ascii", csBase + "/x", []string{"X-é", "p"}, csNoPlant},
+		row{"ordinary/underscore", "http://my_host.example/x", []string{"Set-Cookie", "pref=blue; Domain=my_host.example"}, ""},
 		row{"ordinary/token-punctuation", csBase + "/x", []string{"X!#$%&'*+-.^_`|~9", "p"}, ""},
 		row{"protected-first/set-cookie2", csBase + "/x", []string{"Set-Cookie2", "j=m; Domain=.guard.test"}, csNoCookie},
 		row{"protected-first/second-header", csBase + "/x", []string{"Set-Cookie", "o=k; Path=/", "set-cookie", "k=m; Domain=.guard.test"}, csNoCookie},
@@ -969,6 +1035,20 @@ func csRowsFetch(run csRun) {
 		row{"ordinary/zone-sibling-host-only", csEcho + "/x", []string{"Set-Cookie", "o=k; Path=/"}, ""},
 		row{"ordinary/zone-sibling-domain", csEcho + "/x", []string{"Set-Cookie", "o=k; Domain=echo.sliccy.ai"}, ""},
 		row{"ordinary/hostless-explicit-domain", "data:text/plain,x", []string{"Set-Cookie", "o=k; Domain=ordinary.guard.test"}, ""},
+	)
+	for _, attr := range [][2]string{
+		{"nbsp-name", "\u00a0Domain=ordinary.guard.test"},
+		{"nel-name", "\u0085Domain=ordinary.guard.test"},
+		{"empty-last", "Domain=ordinary.guard.test; Domain="},
+		{"empty-first", "Domain=; Domain=ordinary.guard.test"},
+	} {
+		lines := []string{"Set-Cookie", "pref=blue;" + attr[1]}
+		rows = append(rows, row{"protected-first/" + attr[0], "http://127.0.0.1:7002/x", lines, csNoCookie}, row{"ordinary/" + attr[0], csBase + "/x", lines, ""})
+	}
+	rows = append(rows,
+		row{"protected-first/nbsp-value", csBase + "/x", []string{"Set-Cookie", "pref=blue; Domain=ordinary.guard.test\u00a0"}, csNoPlant},
+		row{"protected-first/nel-quoted-value", csBase + "/x", []string{"Set-Cookie", "pref=blue; Domain=\"\u0085ordinary.guard.test\""}, csNoPlant},
+		row{"ordinary/sp-htab", csBase + "/x", []string{"Set-Cookie", "pref=blue;\tDomain \t=\t\" ordinary.guard.test\t\" "}, ""},
 	)
 	for _, r := range rows {
 		for _, plant := range csPlants() {
@@ -1139,6 +1219,18 @@ func csRowsWire(run csRun) {
 }
 
 func csRowsProtectedHost(run csRun) {
+	run("ordinary/unconfigured-loopback", func(t *testing.T) {
+		g := csGuardWithOrigins(t, protect.MustNew(nil))
+		params := csPlants()[0].params([]string{"Set-Cookie", "pref=blue; Path=/"})
+		csOne(t, csPause(t, g, "I1", csPauseEvent("I1", "http://127.0.0.1:7002/x", nil)), "Fetch.requestPaused")
+		cmd := map[string]any{"id": 41, "sessionId": "S", "method": "Fetch.fulfillRequest", "params": params}
+		c, n, ok := parseCommand(encode(cmd))
+		v := g.fromCommand(c, n, ok)
+		if v.reply != nil || v.forward == nil {
+			t.Fatalf("unconfigured loopback: reply=%s forward=%v", v.reply, v.forward != nil)
+		}
+		csEqual(t, csDecode(t, v.forward).Params, params)
+	})
 	for _, c := range []struct {
 		host string
 		want bool
