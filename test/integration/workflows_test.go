@@ -71,16 +71,29 @@ func TestCIIsOneCallerOfTheSharedPipelineAtTheHarnessRelease(t *testing.T) {
 		}
 	}
 	version := manifest(t).DevDependencies["@ai-ecoverse/slicc-shared-web"]
-	if !regexp.MustCompile(`^2\.[0-9]+\.[0-9]+$`).MatchString(version) {
-		t.Fatalf("the @ai-ecoverse/slicc-shared-web devDependency is %q, want an exact 2.x", version)
+	if !regexp.MustCompile(`^3\.[0-9]+\.[0-9]+$`).MatchString(version) {
+		t.Fatalf("the @ai-ecoverse/slicc-shared-web devDependency is %q, want an exact 3.x", version)
 	}
-	ci := ciYAML(t)
-	head := "\njobs:\n  ci:\n    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v" + version + "\n    secrets: inherit\n    with:\n"
-	if !strings.Contains(ci, head) {
-		t.Fatalf("ci.yml doesn't call pipeline.yml@v%s with secrets: inherit:\n%s", version, ci)
+	jobs := strings.SplitN(ciYAML(t), "\njobs:\n", 2)[1]
+	names := regexp.MustCompile(`(?m)^  [a-z-]+:$`).FindAllString(jobs, -1)
+	if strings.Join(names, " ") != "  ci:   release:" {
+		t.Fatalf("ci.yml has jobs %v, want ci and release", names)
 	}
-	if jobs := regexp.MustCompile(`(?m)^  [a-z-]+:$`).FindAllString(strings.SplitN(ci, "\njobs:\n", 2)[1], -1); len(jobs) != 1 {
-		t.Fatalf("ci.yml has jobs %v, want only ci", jobs)
+	ci, release, _ := strings.Cut(jobs, "\n  release:\n")
+	head := "  ci:\n    if: github.event_name != 'push'\n    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v" + version + "\n    secrets:\n      AWS_BEARER_TOKEN_BEDROCK: ${{ secrets.AWS_BEARER_TOKEN_BEDROCK }}\n      SLICC_ISSUES_TOKEN: ${{ secrets.SLICC_ISSUES_TOKEN }}\n      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n    with:\n"
+	if !strings.HasPrefix(ci, head) {
+		t.Fatalf("ci.yml's ci job doesn't call pipeline.yml@v%s off pushes with the three secrets:\n%s", version, ci)
+	}
+	if !regexp.MustCompile(`^    if: github\.event_name == 'push'\n    uses: ai-ecoverse/slicc-shared-web/\.github/workflows/pipeline\.yml@v2\.[0-9]+\.[0-9]+\n    secrets: inherit\n    with:\n`).MatchString(release) {
+		t.Fatalf("ci.yml's release job doesn't run pushes on a v2 pipeline, whose signature released slicc binaries accept:\n%s", release)
+	}
+	for _, name := range []string{"release-secrets", "attest", "after-release", "release-timeout-minutes"} {
+		if strings.Contains(ci, "\n      "+name+":") || !strings.Contains(release, "\n      "+name+":") {
+			t.Errorf("%s belongs to the release job only", name)
+		}
+	}
+	if !strings.Contains(ci, "\n      review-prompt: |\n") || strings.Contains(release, "review-prompt") {
+		t.Error("review-prompt belongs to the ci job only")
 	}
 }
 
@@ -135,8 +148,8 @@ func TestTheWindowsWorkflowRunsOnlyTheArgumentTestOnPushesToMain(t *testing.T) {
 
 func TestThePipelineLintsAndTestsWhatThisRepoRunsLocally(t *testing.T) {
 	lint := "      lint: |\n        # renovate: datasource=github-releases depName=golangci/golangci-lint\n        GOLANGCI_LINT=v2.15.0\n        for attempt in 1 2 3 4 5; do\n          curl -fsSL \"https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT/install.sh\" | sh -s -- -b \"$RUNNER_TEMP/golangci-lint\" \"$GOLANGCI_LINT\" && break\n          [ \"$attempt\" = 5 ] && exit 1\n          sleep $((attempt * 15))\n        done\n        PATH=\"$RUNNER_TEMP/golangci-lint:$PATH\" npm run lint\n        npm run lint:sh\n"
-	if !strings.Contains(ciYAML(t), lint) {
-		t.Errorf("ci.yml's lint doesn't install the pinned golangci-lint with retries and run npm run lint and npm run lint:sh:\n%s", ciYAML(t))
+	if strings.Count(ciYAML(t), lint) != 2 || strings.Count(ciYAML(t), "\n      node-version: '>=26.13.0 <27'\n") != 2 {
+		t.Errorf("ci.yml's two jobs don't both install the pinned golangci-lint with retries, run npm run lint and npm run lint:sh, on Node 26:\n%s", ciYAML(t))
 	}
 	for _, name := range []string{"test", "test-glob", "require-tests", "node-options"} {
 		if got := ciInput(t, name); got != "" {

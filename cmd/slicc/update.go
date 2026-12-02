@@ -4,12 +4,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 
+	"github.com/ai-ecoverse/slicc-cli/internal/attest"
 	"github.com/ai-ecoverse/slicc-cli/internal/telemetry"
 	"github.com/ai-ecoverse/slicc-cli/internal/update"
 )
@@ -19,7 +22,7 @@ const updateUsage = `usage: slicc update [--check] [--checksum-only]
 Replaces this binary with the latest release of ai-ecoverse/slicc-cli,
 once it matches the release's SHA256SUMS and its GitHub build provenance
 attestation verifies (signed by slicc-shared-web's pipeline.yml at a v2
-tag, called from the repo's ci.yml on main).
+or v3 tag, called from the repo's ci.yml on main).
 --check only reports whether a newer release exists. --checksum-only skips
 the attestation, with a warning. A copy installed with go install, npm or
 an app bundle is not replaced; slicc update prints how to update it instead.
@@ -89,11 +92,21 @@ func applyUpdate(ctx context.Context, checker *update.Checker, rel *update.Relea
 	fmt.Fprintf(stdout, "updating slicc %s to %s\n", update.Normalize(version), rel.Version)
 	if err := checker.Apply(ctx, rel, exe); err != nil {
 		fmt.Fprintf(stderr, "slicc update: %s\n", err)
+		if errors.Is(err, attest.ErrUnknownPipelineRelease) {
+			fmt.Fprintf(stderr, "slicc update: release %s was signed by a release pipeline version this slicc does not recognize; %s\n", rel.Version, reinstallAdvice(runtime.GOOS, runtime.GOARCH))
+		}
 		telemetry.ReportError(telemetry.Update, err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "updated %s to slicc %s (%s)\n", exe, rel.Version, verified(checker))
 	return 0
+}
+
+func reinstallAdvice(goos, goarch string) string {
+	if goos == "windows" {
+		return "reinstall it: download slicc-windows-" + goarch + ".exe from https://github.com/" + update.Repo + "/releases/latest"
+	}
+	return "reinstall it with: curl -fsSL https://github.com/" + update.Repo + "/releases/latest/download/install.sh | sh"
 }
 
 func startUpdateNotice(stderr io.Writer) func() {

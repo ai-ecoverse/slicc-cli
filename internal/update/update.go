@@ -398,11 +398,17 @@ func (c *Checker) attestedBy(ctx context.Context, root *attest.TrustedRoot, name
 	if err := json.Unmarshal(body, &list); err != nil || len(list.Attestations) == 0 {
 		return fmt.Errorf("%s has no attestation (%w)", name, errNoAttestation)
 	}
-	var last error
+	var last, unknown error
 	for _, a := range list.Attestations {
 		if last = attest.Verify(a.Bundle, digest, c.Identity(), root); last == nil {
 			return nil
 		}
+		if errors.Is(last, attest.ErrUnknownPipelineRelease) {
+			unknown = last
+		}
+	}
+	if unknown != nil {
+		last = unknown
 	}
 	return fmt.Errorf("no attestation of %s by %s verifies: %w", name, c.Identity(), last)
 }
