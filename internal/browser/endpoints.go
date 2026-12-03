@@ -117,6 +117,9 @@ func NormalizeCDPURL(raw string) (string, string, error) {
 func (o Options) withDefaults() Options {
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
+		if o.LookupEnv == nil {
+			o.LookupEnv = os.LookupEnv
+		}
 	}
 	if o.Home == "" {
 		o.Home, _ = os.UserHomeDir()
@@ -135,7 +138,7 @@ func (o Options) httpClient() *http.Client {
 }
 
 func (o Options) platform(goos string) platform {
-	return platform{goos: goos, home: o.Home, env: o.Getenv}
+	return platform{goos: goos, home: o.Home, env: o.Getenv, lookup: o.LookupEnv}
 }
 
 func (o Options) profilesDir(p platform) string {
@@ -416,6 +419,36 @@ func markSix(cands []candidate, six sixMatcher) {
 	}
 }
 
+type claims struct {
+	six, other bool
+	dir        string
+}
+
+func claimsOf(cands []candidate, results []*Endpoint) map[string]*claims {
+	out := map[string]*claims{}
+	for i, ep := range results {
+		if ep == nil || cands[i].dir == "" {
+			continue
+		}
+		key := endpointKey(cands[i].base)
+		c := out[key]
+		if c == nil {
+			c = &claims{}
+			out[key] = c
+		}
+		switch {
+		case cands[i].six:
+			c.six = true
+			if c.dir == "" {
+				c.dir = cands[i].dir
+			}
+		case !ep.WSOnly:
+			c.other = true
+		}
+	}
+	return out
+}
+
 func mergeEndpoints(cands []candidate, results []*Endpoint) []Endpoint {
 	best := map[string]*Endpoint{}
 	for i, ep := range results {
@@ -443,22 +476,16 @@ func mergeEndpoints(cands []candidate, results []*Endpoint) []Endpoint {
 		}
 		headless[key] = headless[key] || cands[i].headless
 	}
-	sixDirs := map[string]string{}
-	for i, ep := range results {
-		if ep != nil && ep.Six {
-			if key := endpointKey(cands[i].base); sixDirs[key] == "" {
-				sixDirs[key] = ep.UserDataDir
-			}
-		}
-	}
+	claimed := claimsOf(cands, results)
 	out := make([]Endpoint, 0, len(best))
 	for key, ep := range best {
 		e := *ep
 		e.App, e.headless = apps[key], headless[key]
-		if dir, ok := sixDirs[key]; ok {
-			e.Six = true
+		e.Six, e.Conflict = false, false
+		if c := claimed[key]; c != nil && c.six {
+			e.Six, e.Conflict = true, c.other
 			if e.UserDataDir == "" {
-				e.UserDataDir = dir
+				e.UserDataDir = c.dir
 			}
 		}
 		e.CDP = normalizedCDP(e.CDP)

@@ -5,8 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +25,7 @@ func TestSixSignallingRechecksSameDocumentPath(t *testing.T) {
 
 func testSixNavigation(t *testing.T, method string) {
 	t.Helper()
-	b := launchBrowserOn(t, 0, "--host-resolver-rules=MAP www.sliccy.ai ~NOTFOUND, MAP seven.sliccy.ai ~NOTFOUND")
+	h, _, b := launchSixChrome(t, noSliccyRules)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	var target struct {
@@ -92,15 +90,6 @@ func testSixNavigation(t *testing.T, method string) {
 	}
 	navigate("/7/")
 	waitTabs(t, b, flow.SixPage, 1)
-	v, err := getVersion(b.endpoint)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ws, _ := url.Parse(fmt.Sprint(v["webSocketDebuggerUrl"]))
-	h := newFakeHome(t)
-	dir := filepath.Join(sixRootIn(h), "browser-coding-agent-chrome")
-	makeSixTree(t, dir, fmt.Sprintf("%d\n%s", b.port, ws.Path))
-	holdSixLock(t, dir, b.cmd.Process.Pid)
 	f := startFlow(t, append(sixEnv(h, "isolated"), "SLICC_DEBUG=1"), "--plain", "--profile", "six", "--cdp", b.endpoint, "--no-kernel")
 	waitLeft := func(want int) {
 		t.Helper()

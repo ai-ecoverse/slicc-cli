@@ -141,7 +141,12 @@ func Profiles(o browser.Options, in browser.Installed) []string {
 	}
 	var out []string
 	for _, d := range list {
-		if d.IsDir() && browser.ValidProfileName(d.Name()) {
+		isDir := d.IsDir()
+		if d.Type()&os.ModeSymlink != 0 {
+			fi, err := os.Stat(filepath.Join(filepath.Dir(dir), d.Name()))
+			isDir = err == nil && fi.IsDir()
+		}
+		if isDir && browser.ValidProfileName(d.Name()) {
 			out = append(out, d.Name())
 		}
 	}

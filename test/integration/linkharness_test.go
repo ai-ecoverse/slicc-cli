@@ -81,6 +81,11 @@ func launchBrowserOn(t *testing.T, debugPort int, extra ...string) *chromeProc {
 
 func launchBrowserWith(t *testing.T, debugPort int, prep func(cmd *exec.Cmd) func(), extra ...string) *chromeProc {
 	t.Helper()
+	return launchBrowserIn(t, "", debugPort, prep, extra...)
+}
+
+func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(cmd *exec.Cmd) func(), extra ...string) *chromeProc {
+	t.Helper()
 	chrome := findChrome()
 	if chrome == "" {
 		if os.Getenv("CI") != "" {
@@ -88,9 +93,15 @@ func launchBrowserWith(t *testing.T, debugPort int, prep func(cmd *exec.Cmd) fun
 		}
 		t.Skip(harnessChromeNotice)
 	}
-	dir, err := os.MkdirTemp("", "slicc-it-chrome-")
-	if err != nil {
-		t.Fatal(err)
+	dir, logDir, owned := userDataDir, "", false
+	if dir == "" {
+		var err error
+		if dir, err = os.MkdirTemp("", "slicc-it-chrome-"); err != nil {
+			t.Fatal(err)
+		}
+		logDir, owned = dir, true
+	} else {
+		logDir = t.TempDir()
 	}
 	mode, chromeEnv := chromeScreen(t)
 	args := []string{
@@ -106,7 +117,7 @@ func launchBrowserWith(t *testing.T, debugPort int, prep func(cmd *exec.Cmd) fun
 	}
 	cmd := exec.Command(chrome, args...)
 	cmd.Env = chromeEnv
-	stderr := filepath.Join(dir, "slicc-it-chrome.log")
+	stderr := filepath.Join(logDir, "slicc-it-chrome.log")
 	logFile, err := os.Create(stderr)
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +145,9 @@ func launchBrowserWith(t *testing.T, debugPort int, prep func(cmd *exec.Cmd) fun
 	t.Cleanup(func() {
 		life.cut()
 		reap(t, cmd, "Chrome")
-		_ = os.RemoveAll(dir)
+		if owned {
+			_ = os.RemoveAll(dir)
+		}
 	})
 	port := 0
 	started := time.Now()

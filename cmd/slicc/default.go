@@ -49,6 +49,9 @@ slicc (as slicc update does) and restarts it without closing them.
 With no SLICC profile and no CDP endpoint (and no --browser, --cdp or
 --profile), slicc links seven in your default browser instead, as slicc
 pair does; in a terminal (or with --open) it opens the pairing URL there.
+When SLICC six's Chrome profile holds six's data (and no --page is given),
+slicc uses that profile instead, as --profile six does, so six moves into
+seven in place on ` + flow.SixPage + `.
 
 flags for slicc with no command:
   --default-browser   link seven in your everyday browser instead, without
@@ -97,6 +100,7 @@ type defaultFlags struct {
 	cdp        []string
 	page       string
 	pageSet    bool
+	chose      bool
 	origins    []string
 	profile    string
 	six        *int
@@ -193,7 +197,10 @@ func parseDefault(args []string, stderr io.Writer) (defaultFlags, int) {
 		fmt.Fprintf(stderr, "slicc: %v\n", err)
 		return f, 2
 	}
-	fs.Visit(func(fl *flag.Flag) { f.pageSet = f.pageSet || fl.Name == "page" })
+	fs.Visit(func(fl *flag.Flag) {
+		f.pageSet = f.pageSet || fl.Name == "page"
+		f.chose = f.chose || sixHomeOptOuts[fl.Name]
+	})
 	return f, -1
 }
 
@@ -330,6 +337,7 @@ func runDefault(args []string, stdout, stderr io.Writer) int {
 	}
 	origins, _ := flow.PageOrigins(f.page, f.origins)
 	cfg.Browser = browser.Options{CDPURLs: append(slices.Clone(f.cdp), resume.cdps()...), Origins: origins}
+	six := f.sixData(cfg.Browser)
 	if interactive {
 		cfg.Chosen = true
 		var pair pairFunc
@@ -338,13 +346,13 @@ func runDefault(args []string, stdout, stderr io.Writer) int {
 				return servePairIn(ctx, f, mounts, st, emit, renew)
 			}
 		}
-		return runTUI(cfg, pair, lc, st, tuiRun{args: args, resume: resume}, stdout, stderr)
+		return runTUI(cfg, pair, lc, st, tuiRun{args: args, resume: resume, six: six}, stdout, stderr)
 	}
 	cfg.Chosen = len(f.browsers) > 0 || f.six != nil
-	return runPlain(cfg, f, mounts, st, stdout, stderr)
+	return runPlain(cfg, f, six, mounts, st, stdout, stderr)
 }
 
-func runPlain(cfg flow.Config, f defaultFlags, mounts []hostfs.Mount, st *stopper, stdout, stderr io.Writer) int {
+func runPlain(cfg flow.Config, f defaultFlags, six browser.SixData, mounts []hostfs.Mount, st *stopper, stdout, stderr io.Writer) int {
 	flushNotice(stderr)
 	out := plainOut{stdout: stdout, stderr: stderr, json: f.json}
 	cfg.Emit = out.event
@@ -355,6 +363,12 @@ func runPlain(cfg flow.Config, f defaultFlags, mounts []hostfs.Mount, st *stoppe
 		fmt.Fprintf(stderr, "slicc: %v\n", err)
 	}
 	out.event(flow.Event{Schema: flow.Schema, Event: flow.Discovered, Entries: r.Entries})
+	six = flow.DecideSix(six, cfg.Browser, r.Entries)
+	printSixNotices(stderr, six)
+	if six.Chosen {
+		port := 0
+		f.six, cfg.Chosen = &port, true
+	}
 	if f.fallbackAllowed() && flow.Fallback(cfg.Browser, r.Entries) {
 		stop()
 		return runFallback(f, mounts, st, stdout, stderr)
@@ -499,6 +513,7 @@ var errPairFailed = errors.New("pairing seven in the default browser failed")
 type tuiRun struct {
 	args   []string
 	resume *resumeState
+	six    browser.SixData
 }
 
 func runTUI(cfg flow.Config, pair pairFunc, lc *liveCaps, st *stopper, tr tuiRun, stdout, stderr io.Writer) int {
@@ -580,10 +595,11 @@ func runTUI(cfg flow.Config, pair pairFunc, lc *liveCaps, st *stopper, tr tuiRun
 	p = tea.NewProgram(tui.New(tcfg), tea.WithOutput(stdout))
 	go func() {
 		entries := browser.Discover(ctx, cfg.Browser).Entries
-		if pair != nil {
-			entries = flow.WithPair(cfg.Browser, entries)
+		entries, six := flow.PickerEntries(cfg.Browser, entries, tr.six, pair != nil)
+		six.Chosen = false
+		if notices := flow.SixNotices(six); len(notices) > 0 {
+			p.Send(tui.WarningMsg(strings.Join(notices, "\n")))
 		}
-		entries = flow.WithSixRows(cfg.Browser, entries)
 		if c, ok := tr.resume.choice(entries); ok {
 			p.Send(tui.GoMsg(c))
 			return

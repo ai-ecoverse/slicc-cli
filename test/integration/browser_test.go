@@ -18,12 +18,14 @@ import (
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/browser"
+	"github.com/coder/websocket"
 )
 
 type fakeCDP struct {
 	*httptest.Server
 	wsPath string
 	port   int
+	mux    *http.ServeMux
 }
 
 func newFakeCDP(t *testing.T, product string, pages []map[string]string) *fakeCDP {
@@ -41,10 +43,42 @@ func newFakeCDP(t *testing.T, product string, pages []map[string]string) *fakeCD
 	mux.HandleFunc("/json/list", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(pages)
 	})
+	f.mux = mux
 	f.Server = httptest.NewServer(mux)
 	t.Cleanup(f.Close)
 	f.port = f.Listener.Addr().(*net.TCPAddr).Port
 	return f
+}
+
+func (f *fakeCDP) answerAsBrowser(pid int) {
+	f.mux.HandleFunc(f.wsPath, func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.CloseNow() }()
+		for {
+			_, msg, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var req struct {
+				ID     int64  `json:"id"`
+				Method string `json:"method"`
+			}
+			if json.Unmarshal(msg, &req) != nil {
+				return
+			}
+			reply := map[string]any{"id": req.ID, "error": map[string]any{"code": -32601, "message": "'" + req.Method + "' wasn't found"}}
+			if req.Method == "SystemInfo.getProcessInfo" {
+				reply = map[string]any{"id": req.ID, "result": map[string]any{"processInfo": []map[string]any{{"type": "renderer", "id": pid + 1, "cpuTime": 0}, {"type": "browser", "id": pid, "cpuTime": 0}}}}
+			}
+			b, _ := json.Marshal(reply)
+			if c.Write(r.Context(), websocket.MessageText, b) != nil {
+				return
+			}
+		}
+	})
 }
 
 func (f *fakeCDP) activePort() string {

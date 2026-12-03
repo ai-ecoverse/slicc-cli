@@ -25,6 +25,7 @@ type Config struct {
 	Update    func()
 	Color     bool
 	Notice    string
+	Warning   string
 	Now       func() time.Time
 
 	Settings    Settings
@@ -48,6 +49,8 @@ type EventMsg flow.Event
 type DoneMsg struct{ Err error }
 
 type NoticeMsg string
+
+type WarningMsg string
 
 type GoMsg Choice
 
@@ -151,6 +154,16 @@ func (m Model) Init() tea.Cmd {
 	return tea.RequestBackgroundColor
 }
 
+func (m Model) noticed(msg tea.Msg) Model {
+	switch v := msg.(type) {
+	case NoticeMsg:
+		m.dash.notice = string(v)
+	case WarningMsg:
+		m.cfg.Warning = string(v)
+	}
+	return m
+}
+
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case leasePickRow:
@@ -166,9 +179,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.mode = ModePick
 		}
 		return m, nil
-	case NoticeMsg:
-		m.dash.notice = string(msg)
-		return m, nil
+	case NoticeMsg, WarningMsg:
+		return m.noticed(msg), nil
 	case GoMsg:
 		if m.mode != ModeDiscover && m.mode != ModePick {
 			return m, nil

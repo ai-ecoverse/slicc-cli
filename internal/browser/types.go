@@ -73,6 +73,7 @@ type Endpoint struct {
 	Profile      string `json:"profile,omitempty"`
 	WSOnly       bool   `json:"wsOnly,omitempty"`
 	Six          bool   `json:"six,omitempty"`
+	Conflict     bool   `json:"conflict,omitempty"`
 	App          string `json:"-"`
 	headless     bool
 	SevenOpen    bool  `json:"sevenOpen"`
@@ -101,6 +102,7 @@ type Entry struct {
 type Options struct {
 	Home         string
 	Getenv       func(string) string
+	LookupEnv    func(string) (string, bool)
 	ProbePorts   []int
 	CDPURLs      []string
 	Origins      []string

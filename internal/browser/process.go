@@ -219,6 +219,9 @@ func flagValue(cmd, marker string) string {
 		}
 		i := start + rel
 		after := i + len(marker)
+		if v, ok := quotedSwitch(cmd, i, after); ok {
+			return v
+		}
 		if i > 0 && !unicode.IsSpace(rune(cmd[i-1])) {
 			start = i + 1
 			continue
@@ -232,6 +235,22 @@ func flagValue(cmd, marker string) string {
 		}
 		start = after
 	}
+}
+
+func quotedSwitch(cmd string, i, after int) (string, bool) {
+	if i == 0 || !strings.HasPrefix(cmd[after:], "=") || !strings.ContainsRune(`"'`, rune(cmd[i-1])) {
+		return "", false
+	}
+	if i > 1 && !unicode.IsSpace(rune(cmd[i-2])) {
+		return "", false
+	}
+	q := cmd[i-1]
+	rest := cmd[after+1:]
+	end := strings.IndexByte(rest, q)
+	if end < 0 || (end+1 < len(rest) && !unicode.IsSpace(rune(rest[end+1]))) {
+		return "", false
+	}
+	return rest[:end], true
 }
 
 func takeValue(s string) string {
@@ -273,6 +292,10 @@ func underLegacyProfiles(dir string) bool {
 }
 
 func processCandidates(ctx context.Context, o Options, d discovery, six sixMatcher) []candidate {
+	return candidatesFrom(processHits(ctx, o, d), six)
+}
+
+func processHits(ctx context.Context, o Options, d discovery) []procHit {
 	if !d.process {
 		return nil
 	}
@@ -284,9 +307,17 @@ func processCandidates(ctx context.Context, o Options, d discovery, six sixMatch
 	if err != nil {
 		return nil
 	}
+	return parseProcessTable(out, runtime.GOOS == "windows", os.Getpid())
+}
+
+func candidatesFrom(hits []procHit, six sixMatcher) []candidate {
 	var cands []candidate
-	for _, h := range parseProcessTable(out, runtime.GOOS == "windows", os.Getpid()) {
+	owners := six.owners(hits)
+	for _, h := range hits {
 		isSix := six.is(h.dir)
+		if d, ok := owners[h.pid]; ok && !isSix {
+			h.dir, isSix = d, true
+		}
 		app := ""
 		if h.exe != "" {
 			app = processApp(h.exe)

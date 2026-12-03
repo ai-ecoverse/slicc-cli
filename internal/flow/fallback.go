@@ -15,9 +15,14 @@ const PairID = "default-browser"
 var errPairAlone = errors.New("your default browser links without cdp, so it can't go with other browsers")
 
 func Fallback(o browser.Options, entries []browser.Entry) bool {
+	return nothingToHost(o, entries, false)
+}
+
+func nothingToHost(o browser.Options, entries []browser.Entry, skipSix bool) bool {
 	for _, e := range entries {
 		switch {
 		case IsPair(e) || e.Kind == browser.KindSix:
+		case skipSix && IsSix(e):
 		case e.Kind == browser.KindEndpoint:
 			return false
 		case e.Kind == browser.KindInstalled && e.Installed != nil && e.Installed.Engine != browser.EngineElectron && len(Profiles(o, *e.Installed)) > 0:

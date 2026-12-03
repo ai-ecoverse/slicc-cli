@@ -14,7 +14,7 @@ func MigrateProfiles(o Options) []string {
 		return nil
 	}
 	o = o.withDefaults()
-	p := platform{goos: runtime.GOOS, home: o.Home, env: o.Getenv}
+	p := o.platform(runtime.GOOS)
 	pairs := [][2]string{{p.legacyProfilesDir(), p.profilesDir()}}
 	if p.goos == "linux" {
 		for _, k := range knownBrowsers {
@@ -39,9 +39,6 @@ func MigrateProfiles(o Options) []string {
 const MigratedMarker = ".migrated-from-profiles"
 
 func migrateProfiles(from, to string, six sixMatcher) []string {
-	if six.within(from) {
-		return nil
-	}
 	marker := filepath.Join(to, MigratedMarker)
 	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -50,12 +47,24 @@ func migrateProfiles(from, to string, six sixMatcher) []string {
 	if err != nil {
 		return nil
 	}
+	var names []string
+	for _, e := range entries {
+		if name := e.Name(); e.IsDir() && !strings.HasPrefix(name, ".") && !sixNameRE.MatchString(name) && ValidProfileName(name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	if six.within(from) || six.within(to) {
+		return []string{fmt.Sprintf("SLICC profiles stay in %s: it or %s is in SLICC six's Chrome profile, so slicc moves nothing; move them to a folder outside six's profile yourself", from, to)}
+	}
 	if err := os.MkdirAll(to, 0o700); err != nil {
 		return []string{fmt.Sprintf("can't create %s (%v); SLICC profiles stay in %s", to, err, from)}
 	}
 	var notices []string
-	for _, e := range entries {
-		if n := migrateProfile(e, from, to, six); n != "" {
+	for _, name := range names {
+		if n := migrateProfile(name, from, to, six); n != "" {
 			notices = append(notices, n)
 		}
 	}
@@ -63,14 +72,10 @@ func migrateProfiles(from, to string, six sixMatcher) []string {
 	return notices
 }
 
-func migrateProfile(e os.DirEntry, from, to string, six sixMatcher) string {
-	name := e.Name()
-	if !e.IsDir() || strings.HasPrefix(name, ".") || sixNameRE.MatchString(name) || !ValidProfileName(name) {
-		return ""
-	}
+func migrateProfile(name, from, to string, six sixMatcher) string {
 	src, dst := filepath.Join(from, name), filepath.Join(to, name)
-	if six.within(src) {
-		return ""
+	if six.within(src) || six.holds(src) || six.within(dst) {
+		return fmt.Sprintf("profile %s stays in %s, since SLICC six's Chrome profile is in it or it would land in six's; move six's profile out of it, then move %s to %s yourself", name, from, src, dst)
 	}
 	if pid := profileOwner(src); pid > 0 {
 		return fmt.Sprintf("profile %s is in use by process %d, so it stays in %s; quit that browser, then move it to %s", name, pid, from, to)

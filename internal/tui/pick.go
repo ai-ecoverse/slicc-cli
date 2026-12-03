@@ -60,7 +60,10 @@ type line struct {
 func (m *Model) setEntries(entries []browser.Entry) {
 	entries = flow.Demoted(entries)
 	m.last = m.lastEntry(entries)
-	if i := slices.IndexFunc(entries, func(e browser.Entry) bool { return e.ID == m.last }); i > 0 {
+	if i := slices.IndexFunc(entries, func(e browser.Entry) bool { return e.ID == m.last }); i > 0 && (!flow.IsSix(entries[i]) || flow.IsSixHome(entries[i])) {
+		entries = append([]browser.Entry{entries[i]}, slices.Delete(slices.Clone(entries), i, i+1)...)
+	}
+	if i := slices.IndexFunc(entries, flow.IsSixHome); i > 0 {
 		entries = append([]browser.Entry{entries[i]}, slices.Delete(slices.Clone(entries), i, i+1)...)
 	}
 	m.entries = entries
@@ -87,6 +90,7 @@ func (m *Model) setEntries(entries []browser.Entry) {
 	}
 	m.order = append(m.order, folded...)
 	m.cursor = m.firstEntry()
+	m.focusEligible()
 	m.used = map[string]time.Time{}
 	for _, e := range entries {
 		if e.Six != nil {
@@ -170,6 +174,23 @@ func (m Model) firstEntry() int {
 		}
 	}
 	return 0
+}
+
+func (m *Model) focusEligible() {
+	eligible := func(e browser.Entry) bool { return flow.CanHost(e) == nil && (!flow.IsSix(e) || flow.IsSixHome(e)) }
+	if cur, ok := m.current(); m.cfg.PickLease != nil || (ok && eligible(cur)) {
+		return
+	}
+	ei := slices.IndexFunc(m.entries, eligible)
+	if ei < 0 {
+		return
+	}
+	if g := groupOf(m.entries[ei]); g.folds() {
+		m.open[g] = true
+	}
+	if i := slices.IndexFunc(m.items(), func(it item) bool { return it.entry == ei }); i >= 0 {
+		m.cursor = i
+	}
 }
 
 func (m Model) at() (item, bool) {
@@ -292,7 +313,7 @@ func (m Model) choice() []browser.Entry {
 
 func (m Model) goChoice() (tea.Model, tea.Cmd) {
 	sel := m.choice()
-	if len(m.selected) == 0 && !m.moved && len(sel) == 1 && flow.IsSix(sel[0]) {
+	if len(m.selected) == 0 && !m.moved && len(sel) == 1 && flow.IsSix(sel[0]) && !flow.IsSixHome(sel[0]) {
 		m.message = sixUnpicked
 		return m, nil
 	}
@@ -313,7 +334,7 @@ func (m Model) start(sel []browser.Entry, profiles map[string]string) (tea.Model
 	if len(sel) == 0 {
 		return m, nil
 	}
-	notice := m.dash.notice
+	notice := strings.TrimSpace(strings.TrimSpace(m.dash.notice) + "\n" + m.cfg.Warning)
 	m.went = true
 	m.mode = ModeDashboard
 	m.dash = newDashboard(m.cfg.Now())
@@ -366,6 +387,11 @@ func (m Model) pickView() string {
 	}
 	if m.message != "" {
 		bottom = append(bottom, "", m.st.bad.Render(m.message))
+	}
+	for _, w := range strings.Split(strings.TrimSpace(m.cfg.Warning), "\n") {
+		if w != "" {
+			bottom = append(bottom, "", "  "+m.risk().Render(w))
+		}
 	}
 	if m.note != "" {
 		bottom = append(bottom, "", "  "+m.st.faint.Render(m.note))
@@ -450,6 +476,9 @@ func (m Model) sectionHeader(g group) string {
 	case groupSix:
 		if m.cfg.PickLease != nil {
 			return m.sectionLine("Running six profiles", "select one session")
+		}
+		if slices.ContainsFunc(m.entries, flow.IsSixHome) {
+			return m.sectionLine("SLICC six profiles", sixMoves)
 		}
 		return m.sectionLine("SLICC six profiles", "") + "  " + m.risk().Render("re-use existing SLICC profile (might lose data)")
 	case groupPair:
@@ -611,10 +640,13 @@ func (m Model) chipWidth(items []item, g group) int {
 func (m Model) chips(ei int) []span {
 	e := m.entries[ei]
 	var out []span
+	best := m.cfg.PickLease == nil && ei == 0 && len(m.selected) == 0 && (!flow.IsSix(e) || flow.IsSixHome(e)) && flow.CanHost(e) == nil
 	switch {
+	case e.ID == m.last && best && flow.IsSixHome(e):
+		out = append(out, span{m.st.accent, "best match"}, span{m.st.good, "last launched"})
 	case e.ID == m.last:
 		out = append(out, span{m.st.good, "last launched"})
-	case m.cfg.PickLease == nil && ei == 0 && len(m.selected) == 0 && !flow.IsSix(e) && flow.CanHost(e) == nil:
+	case best:
 		out = append(out, span{m.st.accent, "best match"})
 	}
 	switch groupOf(e) {
@@ -705,6 +737,9 @@ func (m Model) opens(e browser.Entry) string {
 		}
 		return "Opens seven in " + name + " at " + hostPort(e.Endpoint.CDP) + " (new tab)"
 	case groupSix:
+		if flow.IsSixHome(e) {
+			return m.sixHomeOpens(e, name)
+		}
 		if e.Endpoint != nil && e.Endpoint.SevenOpen {
 			return "Links the seven tab in SLICC profile " + name + ", running in " + m.sixBrowser(e) + " at " + hostPort(e.Endpoint.CDP)
 		}
@@ -716,6 +751,15 @@ func (m Model) opens(e browser.Entry) string {
 		return "Opens seven in your " + m.st.title.Render("default browser") + " and pairs it over loopback (no cdp: slicc controls no browser)"
 	}
 	return "Adds " + name + " as an extra browser"
+}
+
+const sixMoves = "moves SLICC six into seven in place, on www.sliccy.ai/7/"
+
+func (m Model) sixHomeOpens(e browser.Entry, name string) string {
+	if e.Endpoint != nil {
+		return "Moves SLICC six into seven in place: opens " + flow.SixPage + " in SLICC profile " + name + ", running in " + m.sixBrowser(e) + " at " + hostPort(e.Endpoint.CDP)
+	}
+	return "Moves SLICC six into seven in place: opens " + flow.SixPage + " in SLICC profile " + name + " in " + m.sixBrowser(e)
 }
 
 func (m Model) risk() lipgloss.Style {

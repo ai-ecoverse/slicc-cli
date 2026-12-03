@@ -5,9 +5,13 @@ import "runtime"
 func PrivateDirs(o Options) []string {
 	o = o.withDefaults()
 	p := o.platform(runtime.GOOS)
-	dirs := []string{o.profilesDir(p), p.profilesDir(), p.legacyProfilesDir(), p.sixRoot()}
+	dirs := []string{o.profilesDir(p), p.profilesDir(), p.legacyProfilesDir()}
+	six := p.sixRoots()
 	if d := p.sixEnvDir(); d != "" {
-		dirs = append(dirs, d)
+		six = append(six, d)
+	}
+	for _, d := range six {
+		dirs = append(dirs, d, resolvedPath(d))
 	}
 	for _, k := range knownBrowsers {
 		dirs = append(dirs, p.userDataDirs(k)...)

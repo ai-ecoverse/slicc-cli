@@ -8,9 +8,10 @@ import (
 )
 
 type platform struct {
-	goos string
-	home string
-	env  func(string) string
+	goos   string
+	home   string
+	env    func(string) string
+	lookup func(string) (string, bool)
 }
 
 func (p platform) getenv(key string) string {
@@ -18,6 +19,14 @@ func (p platform) getenv(key string) string {
 		return ""
 	}
 	return p.env(key)
+}
+
+func (p platform) lookupenv(key string) (string, bool) {
+	if p.lookup != nil {
+		return p.lookup(key)
+	}
+	v := p.getenv(key)
+	return v, v != ""
 }
 
 func (p platform) join(parts ...string) string {
