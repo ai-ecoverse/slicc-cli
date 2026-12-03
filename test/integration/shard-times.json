@@ -924,7 +924,7 @@
     "TestTheProcessScanIsFakedOrOff": 0.8,
     "TestTheReleaseSignsAndNotarizesBothDarwinBinariesBeforeItsChecksums": 131.9,
     "TestTheSevenTabThatIsReadyIsLinkedOverAnEmptyOne": 0,
-    "TestTheWindowsWorkflowRunsOnlyTheArgumentTestOnPushesToMain": 1,
+    "TestTheWindowsWorkflowRunsArgsAndSixProfileTestsOnPushesToMain": 1,
     "TestTheWorkflowHasNoCommentsButRenovateAnnotations": 0,
     "TestTrackerSkipsWhatWasShown": 0,
     "TestTrayAttachSignalsWithICEServers": 0,

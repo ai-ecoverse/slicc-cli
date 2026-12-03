@@ -23,4 +23,6 @@ jobs:
           node-version: '26'
           cache: npm
       - run: npm ci
-      - run: go test -count=1 -v -run '^TestWindowsArgs$' ./test/integration/
+      - run: go test -count=1 -v -run '^TestWindows(Args|SixLock|SixAttach)$' ./test/integration/
+        env:
+          SLICC_HEADLESS: '1'
