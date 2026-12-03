@@ -50,6 +50,34 @@ func (g *guard) noteSealedAckLocked(k callKey, c *command) {
 	}
 }
 
+type sealedPreloadDocument struct {
+	session   *session
+	target    *target
+	document  documentStamp
+	revision  uint64
+	failedURL string
+	popup     popupVerdict
+}
+
+func (g *guard) sealedPreloadDocumentLocked(sid string) sealedPreloadDocument {
+	t := g.sealedSessionLocked(sid)
+	if g.lost || t == nil || t.gone || g.gone[sid] || g.sessionRefusedLocked(sid) {
+		return sealedPreloadDocument{}
+	}
+	nt := g.navTargets[t.id]
+	if nt == nil || !nt.done || nt.failed || nt.session == "" || nt.navigationURL != "" || nt.unsure || len(nt.loading) != 0 {
+		return sealedPreloadDocument{}
+	}
+	return sealedPreloadDocument{session: g.sessions[sid], target: t, document: documentStamp{nt, nt.loaderID, nt.documentURL, nt.commits, nt.navGen}, revision: t.documentRevision, failedURL: t.sealedURL, popup: t.popupVerdict}
+}
+
+func (g *guard) sealChangedLocked(sid string, m commitMark) bool {
+	if m.preload != nil {
+		return m.preload.target == nil || *m.preload != g.sealedPreloadDocumentLocked(sid)
+	}
+	return m.sealedSensitive && g.sealedSessionLocked(sid) != nil
+}
+
 func safeSetupReply(kind callKind, m *message) bool {
 	r, ok := decodeObject(m.Result)
 	if m.Error != nil || !ok {
