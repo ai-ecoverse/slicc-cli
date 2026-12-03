@@ -1,10 +1,7 @@
 package cdp
 
 import (
-	"net/url"
 	"time"
-
-	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
 type errorProofState int
@@ -43,9 +40,6 @@ func (g *guard) setErrorProofLocked(id string, st errorProofState) {
 		delete(g.errorTitles, id)
 		return
 	}
-	if nt := g.navTargets[id]; st == errorProofOrdinary && nt != nil && nt.blankAnnounced {
-		nt.originProof = true
-	}
 	g.errorProof[id] = st
 }
 
@@ -72,6 +66,9 @@ func (g *guard) resetFailedLoadProofOnNavLocked(nt *navTarget, method string) {
 		return
 	}
 	st := g.errorProofOfLocked(nt.target)
+	if method == "Page.frameNavigated" && g.hasSealedFrameLocked(nt.target) {
+		return
+	}
 	switch {
 	case st == errorProofOrdinary || st == errorProofProtected || st == errorProofFailed:
 		g.resetFailedLoadProofLocked(nt.target)
@@ -118,9 +115,20 @@ func (g *guard) blankFailedLoadInfoLocked(obj map[string]any, info targetInfo) b
 	t := g.targets[info.TargetID]
 	if t != nil && chromeErrorDocument(t.url) {
 		if prev := g.errorTitles[t.id]; prev != "" && title != "" && title != prev {
+			t.sealedURL = ""
 			g.resetFailedLoadProofLocked(t.id)
 			g.setErrorProofLocked(t.id, errorProofPending)
 		}
+	}
+	if nt := g.navTargets[info.TargetID]; nt != nil && info.URL != "" && info.URL == nt.errorURL && g.o.Loaded(info.URL) {
+		safe := redactURL(info.URL)
+		obj["url"], obj["title"] = safe, safe
+		return true
+	}
+	if g.sealedLocked(info.TargetID) {
+		safe := redactURL(t.sealedURL)
+		obj["url"], obj["title"] = safe, safe
+		return true
 	}
 	if t == nil {
 		if !chromeErrorDocument(info.URL) || (info.Type != "page" && info.Type != "tab" && info.Type != "") {
@@ -155,18 +163,28 @@ func titleField(obj map[string]any) string {
 }
 
 func (g *guard) armFailedLoadProofLocked(t *target) [][]byte {
-	if t == nil || !g.failedLoadNeedsProofLocked(t) {
+	if t == nil || g.sealedLocked(t.id) || !g.failedLoadNeedsProofLocked(t) {
 		return nil
 	}
 	g.setErrorProofLocked(t.id, errorProofPending)
 	if g.relaySession == "" {
 		return nil
 	}
+	var send [][]byte
 	if nt := g.navTargets[t.id]; nt != nil {
 		g.beginConfirmLocked(nt)
-		return g.confirmTargetLocked(nt)
+		send = g.confirmTargetLocked(nt)
+	} else {
+		send = g.touchLocked(t.id, t.typ)
 	}
-	return g.touchLocked(t.id, t.typ)
+	if nt := g.navTargets[t.id]; nt != nil {
+		for _, h := range g.held {
+			if h.target == t.id && h.failedCheck == nil {
+				h.failedCheck, h.failedRevision = nt.confirm, nt.revision
+			}
+		}
+	}
+	return send
 }
 
 func (g *guard) holdFailedLoadAttachLocked(m *message, pSession string, waiting bool, info targetInfo, send [][]byte) (browserVerdict, bool) {
@@ -178,6 +196,9 @@ func (g *guard) holdFailedLoadAttachLocked(m *message, pSession string, waiting 
 	}
 	t := g.targets[info.TargetID]
 	if t == nil {
+		return browserVerdict{}, false
+	}
+	if g.sealedLocked(t.id) {
 		return browserVerdict{}, false
 	}
 	switch g.errorProofOfLocked(t.id) {
@@ -233,23 +254,6 @@ func (g *guard) heldFailedLoadLocked(targetID string) bool {
 	return g.errorProofOfLocked(targetID) == errorProofPending
 }
 
-func ordinaryFailedUnreachable(o *protect.Origins, raw string) bool {
-	if raw == "" || o == nil || protect.Unparseable(raw) || protect.Inheriting(raw) {
-		return false
-	}
-	s := protect.Scheme(raw)
-	if s != "http" && s != "https" {
-		return false
-	}
-	if protect.Host(raw) == "" {
-		return false
-	}
-	if u, err := url.Parse(raw); err != nil || u.User != nil {
-		return false
-	}
-	return !o.Loaded(raw)
-}
-
 func (g *guard) finishFailedLoadAfterConfirmLocked(t *target, frame confirmFrame) [][]byte {
 	if t == nil || (t.typ != "page" && t.typ != "tab") || !chromeErrorDocument(frame.URL) {
 		return nil
@@ -257,28 +261,47 @@ func (g *guard) finishFailedLoadAfterConfirmLocked(t *target, frame confirmFrame
 	if !g.heldFailedLoadLocked(t.id) {
 		return nil
 	}
-	if !ordinaryFailedUnreachable(g.o, frame.UnreachableURL) {
-		if frame.UnreachableURL != "" && g.o.Loaded(frame.UnreachableURL) {
-			g.setErrorProofLocked(t.id, errorProofProtected)
-			g.blankHeldFailedLoadTitleLocked(t.id)
-			return g.finishFailedLoadHeldLocked(t.id, true)
-		}
-		g.setErrorProofLocked(t.id, errorProofFailed)
-		return g.finishFailedLoadHeldLocked(t.id, true)
+	nt := g.navTargets[t.id]
+	if g.o.Loaded(frame.UnreachableURL) || (nt != nil && (g.o.Loaded(nt.errorURL) || len(nt.protectedHistory) != 0)) {
+		g.setErrorProofLocked(t.id, errorProofProtected)
+		g.blankHeldFailedLoadTitleLocked(t.id)
+		return g.finishFailedLoadHeldLocked(t.id, !g.sealedLocked(t.id))
+	}
+	return g.deliverOrdinaryFailedLoadLocked(t.id)
+}
+
+func (g *guard) deliverOrdinaryFailedLoadLocked(id string) [][]byte {
+	t := g.targets[id]
+	if t == nil {
+		return nil
 	}
 	g.setErrorProofLocked(t.id, errorProofOrdinary)
-	if title := g.errorTitles[t.id]; title != "" {
-		for _, h := range g.held {
-			if h == nil || h.target != t.id || h.params == nil {
-				continue
-			}
-			if obj, _ := h.params["targetInfo"].(map[string]any); obj != nil {
+	title := g.errorTitles[t.id]
+	for _, h := range g.held {
+		if h == nil || h.target != t.id || h.params == nil {
+			continue
+		}
+		if obj, _ := h.params["targetInfo"].(map[string]any); obj != nil {
+			obj["url"] = t.url
+			if title != "" {
 				obj["title"] = title
-				obj["url"] = t.url
 			}
 		}
 	}
 	return g.finishFailedLoadHeldLocked(t.id, false)
+}
+
+func (g *guard) expireFailedLoadLocked(h *heldSession) (page, send [][]byte) {
+	if check := h.failedCheck; check != nil && !check.done {
+		check.observeLate = true
+		check.settle(false)
+	}
+	g.setErrorProofLocked(h.target, errorProofOrdinary)
+	if obj, _ := h.params["targetInfo"].(map[string]any); obj != nil {
+		obj["title"] = g.errorTitles[h.target]
+	}
+	part := g.deliverHeldLocked(h)
+	return part.page, part.send
 }
 
 func (g *guard) blankHeldFailedLoadTitleLocked(targetID string) {

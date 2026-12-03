@@ -115,8 +115,27 @@ func checkURLDelta(t *testing.T, old *legacy.Origins, o *Origins, raw string, d 
 	before := [...]bool{old.URL(raw), old.Loaded(raw), legacy.Unparseable(raw), old.Target(raw, false, legacy.NoOpener), old.Target(raw, true, legacy.NoOpener), old.StorageKey(raw)}
 	after := [...]bool{o.URL(raw), o.Loaded(raw), Unparseable(raw), o.Target(raw, false, NoOpener), o.Target(raw, true, NoOpener), o.StorageKey(raw)}
 	if !listed {
-		if before != after {
-			t.Errorf("unlisted %q: %v -> %v", raw, before, after)
+		want := before
+		if Inheriting(raw) {
+			want[4] = want[3]
+		}
+		if before[2] {
+			read, err := o.classifier().URLReadOnly(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want[0] = read
+			k, err := o.classifier().StorageKey(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want[5] = k.Protected
+		}
+		if u, ok := strings.CutPrefix(raw, "wss:"); ok && old.URL("https:"+u) || strings.HasPrefix(raw, "ws:") && old.URL("http:"+strings.TrimPrefix(raw, "ws:")) {
+			want = [6]bool{true, true, false, true, true, true}
+		}
+		if want != after {
+			t.Errorf("unlisted %q: %v -> %v, want %v", raw, before, after, want)
 		}
 		return
 	}
@@ -159,16 +178,26 @@ func checkCorpus(t *testing.T, old *legacy.Origins, o *Origins) {
 func checkEngineVectors(t *testing.T, v *browsers.ProtectedVectors, old *legacy.Origins, o *Origins) {
 	t.Helper()
 	for _, r := range v.URLs {
-		if old.Loaded(r.URL) != r.Protected || o.Loaded(r.URL) != r.Protected || old.URL(r.URL) != o.URL(r.URL) {
+		if o.Loaded(r.URL) != r.Protected || r.ReadOnly != nil && *r.ReadOnly != o.URL(r.URL) || r.ReadOnly == nil && old.URL(r.URL) != o.URL(r.URL) {
 			t.Errorf("URL %+v", r)
 		}
 	}
 	openers := map[string]Opener{"": NoOpener, "unknown": OpenerUnknown, "protected": OpenerProtected, "unprotected": OpenerUnprotected}
-	for _, r := range v.Targets {
+	for _, r := range slices.Concat(v.Targets, v.Frames) {
 		op, known := openers[r.Opener]
 		ev := Evidence{r.DocumentURL, r.UnreachableURL, r.Navigating, r.ContextOrigin}
 		checkMemo(t, o, input{op: targetOp, raw: r.URL, typ: r.Type, previous: r.Previous, opener: op, ev: ev})
-		if !known || o.TargetWith(r.URL, r.Type, r.Previous, op, ev) != r.Protected || old.TargetWith(r.URL, r.Type, r.Previous, legacy.Opener(op), legacy.Evidence(ev)) != r.Protected {
+		f := engine.TargetFacts{URL: r.URL, Type: r.Type, Previous: r.Previous, Opener: r.Opener, DocumentURL: r.DocumentURL, ContextOrigin: r.ContextOrigin, SecurityOrigin: r.SecurityOrigin, Navigating: r.Navigating}
+		if r.UnreachableURL != "" {
+			f.UnreachableURL = &r.UnreachableURL
+		}
+		facts := f.WithOriginRead(r.OriginRead)
+		dc, err := o.classifier().TargetDocumentClass(facts)
+		fc, ferr := o.classifier().FrameDocumentClass(facts)
+		if err != nil || ferr != nil || dc.Protected != r.Protected || fc.Protected != r.Protected || r.Sealed != nil && (dc.Sealed != *r.Sealed || fc.Sealed != *r.Sealed) || r.Role != "" && string(dc.Role) != r.Role || r.Origin != nil && (dc.Origin == nil || *dc.Origin != *r.Origin) {
+			t.Errorf("document %+v: target=%+v (%v) frame=%+v (%v)", r, dc, err, fc, ferr)
+		}
+		if !known || r.OriginRead == "" && r.SecurityOrigin == "" && o.TargetWith(r.URL, r.Type, r.Previous, op, ev) != r.Protected {
 			t.Errorf("target %+v", r)
 		}
 	}
@@ -180,7 +209,7 @@ func checkEngineVectors(t *testing.T, v *browsers.ProtectedVectors, old *legacy.
 	}
 	for _, r := range v.StorageKeys {
 		checkMemo(t, o, input{op: storageOp, raw: r.Key})
-		if old.StorageKey(r.Key) != r.Protected || o.StorageKey(r.Key) != r.Protected {
+		if o.StorageKey(r.Key) != r.Protected {
 			t.Errorf("storage key %+v", r)
 		}
 	}

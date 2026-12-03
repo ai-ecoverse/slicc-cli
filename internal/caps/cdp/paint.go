@@ -1,12 +1,13 @@
 package cdp
 
 import (
-	"strings"
+	"encoding/json"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
 var framePaintMethods = map[string]bool{
+	"Page.printToPDF":                 true,
 	"Page.captureScreenshot":          true,
 	"Page.startScreencast":            true,
 	"HeadlessExperimental.beginFrame": true,
@@ -19,10 +20,29 @@ var framePaintMethods = map[string]bool{
 }
 
 func (g *guard) framesProtectedLocked(target string) bool {
-	if t := g.targets[target]; t != nil && !t.gone && t.childDocDOMBlocked {
+	return g.frameLockLocked(target, false)
+}
+
+func targetContentLocked(t *target, tree bool) bool {
+	return t != nil && !t.gone && (t.childDocDOMBlocked || !tree && iframeOriginRestricted(t))
+}
+
+func (g *guard) frameLockLocked(target string, tree bool) bool {
+	if g.leaseFrameReads {
+		tree = false
+		if g.hasBlockedChildLocked(target) {
+			return true
+		}
+	}
+	if targetContentLocked(g.targets[target], tree) {
 		return true
 	}
-	if g.iframeProtectedLocked(target) {
+	for frame := range g.frames[target] {
+		if raw := g.childFrames[frame]; g.targets[frame] == nil && g.o.Loaded(raw) && !g.o.ExtensionFrame(raw) && (!tree || !g.failedFrameURLs[frame]) {
+			return true
+		}
+	}
+	if g.localFrameProtectsPageLocked(target) || g.iframeProtectedLocked(target) {
 		return true
 	}
 	if g.unknownNonDefaultWorldProtectsLocked(target) {
@@ -36,7 +56,19 @@ func (g *guard) framesProtectedLocked(target string) bool {
 		return true
 	}
 	for _, context := range w.contexts {
+		if tree && context.defaultWorld && !context.markLatch && g.failedFrameURLs[context.protectedFrame] && !g.stickyFrameLocked(context.protectedFrame) {
+			continue
+		}
 		if context.protectedFrame != "" && !g.extensionFrameIDLocked(context.protectedFrame) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *guard) hasBlockedChildLocked(target string) bool {
+	for _, owner := range g.blockedChildren {
+		if owner == target {
 			return true
 		}
 	}
@@ -70,7 +102,7 @@ func (g *guard) frameContentEventsBlockedLocked(session string) bool {
 	if target == "" {
 		return false
 	}
-	if nt := g.navTargets[target]; nt != nil && nt.historyLocked {
+	if nt := g.navTargets[target]; nt != nil && g.historyLockActive(nt) && !g.blockedRecoveryEventsLocked(g.targets[target], nt) {
 		return true
 	}
 	if g.framesProtectedLocked(target) {
@@ -127,14 +159,8 @@ func (g *guard) frameContentEventDropped(m *message) bool {
 	if m == nil {
 		return false
 	}
-	if strings.HasPrefix(m.Method, "DOM.") {
-		target := g.worldTargetLocked(m.SessionID)
-		if nt := g.navTargets[target]; nt != nil && nt.historyLocked {
-			return true
-		}
-	}
 	if frameContentEventMethods[m.Method] {
-		return g.frameContentEventsBlockedLocked(m.SessionID)
+		return g.frameContentEventsBlockedLocked(m.SessionID) && !g.confirmedRecoveryEventLocked(m.SessionID, m.Method)
 	}
 	if frameContentChildDocMarkMethods[m.Method] {
 		return g.childDocMarkBlocksEventsLocked(m.SessionID)
@@ -245,6 +271,9 @@ func (g *guard) answerPaintGateLocked(k callKey, m *message, method, target stri
 	if paint && g.framesProtectedLocked(target) {
 		g.logf("cdp: dropped a rendering that finished after a protected frame appeared")
 		v.forward = refusal(*m.ID, m.SessionID, refusedTarget)
+		if stream {
+			v.send = append(v.send, g.dropProtectedPrintLocked(m)...)
+		}
 		g.dropDocIdentityCallLocked(k)
 		return v, true
 	}
@@ -277,15 +306,28 @@ func (g *guard) answerPaintGateLocked(k callKey, m *message, method, target stri
 	return v, false
 }
 
+func (g *guard) dropProtectedPrintLocked(m *message) [][]byte {
+	var res struct {
+		Stream string `json:"stream"`
+	}
+	if json.Unmarshal(m.Result, &res) != nil || res.Stream == "" {
+		return nil
+	}
+	delete(g.streams, res.Stream)
+	return g.closeStreamLocked(bodyCall{stream: true}, m)
+}
+
 func (g *guard) answerIdentityOrExtensionLocked(k callKey, m *message, method, target string, v browserVerdict) browserVerdict {
 	if v.forward == nil {
 		g.dropDocIdentityCallLocked(k)
 		return v
 	}
 	if send, page, held := g.holdDocIdentityReplyLocked(k, m, v.forward); held {
+		if h := g.docIdentityHolds[k]; h != nil {
+			h.method = method
+		}
 		if method != "" && protect.ExtensionShownMethod(method) && g.extensionFramesPresentLocked(target) {
 			if h := g.docIdentityHolds[k]; h != nil {
-				h.method = method
 				h.extensionAfter = true
 				h.extensionFrames = g.extensionFrameIDsLocked(target)
 				armed := g.armExtensionPaintLocked(m, v.forward, target, h.extensionFrames, true)
@@ -317,19 +359,24 @@ func (g *guard) answerIdentityOrExtensionLocked(k callKey, m *message, method, t
 func (g *guard) answerLocked(m *message, data []byte) browserVerdict {
 	k := callKey{m.SessionID, *m.ID}
 	kind := g.pending[k]
-	method := g.paintMethods[k]
+	method := g.frameReplyMethods[k]
 	paint := kind == kindPaint || framePaintMethods[method]
 	stream := kind == kindStreams
 	if kind == kindPaint {
 		g.pending[k] = kindPlain
 	}
 	v := g.responseLocked(m, data)
-	delete(g.paintMethods, k)
+	delete(g.frameReplyMethods, k)
 	if v.forward == nil || m.Error != nil {
 		g.dropDocIdentityCallLocked(k)
 		return v
 	}
 	target := g.worldTargetLocked(m.SessionID)
+	if frameLockedDOMMethod(method) && g.framesProtectedLocked(target) {
+		g.dropDocIdentityCallLocked(k)
+		v.forward = refusal(*m.ID, m.SessionID, refusedTarget)
+		return v
+	}
 	gated, done := g.answerPaintGateLocked(k, m, method, target, paint, stream, v)
 	if done {
 		return gated

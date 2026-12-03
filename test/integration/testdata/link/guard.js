@@ -1,6 +1,9 @@
 import { run } from '/vendor/slicc-browsers/guard-runner.mjs';
 import { CdpClient } from './cdp.js';
 import { SocketClient } from './observer.js';
+import { connectPuppeteer } from './guard-stock.js';
+import { bindStockRoutes, burstWitness, stockLeg, stockPool } from './guard-recovery.js';
+import { stockTrace } from './stocktrace.js';
 import { failureEvidence, foregroundMouseCall } from './foreground.js';
 import { answerLog, attachAnswers } from './answers.js';
 import { delayedInboundAudit } from './gate-audit-complete.mjs';
@@ -189,7 +192,7 @@ function frameLeakFailure(evidence) {
   return '';
 }
 
-function sessionBound(c, name, { inject, gate, frameLeak, unfocusClick } = {}) {
+function sessionBound(c, name, { inject, gate, frameLeak, unfocusClick, burst } = {}) {
   const calls = new Map();
   const events = [];
   const fake = new Set();
@@ -197,6 +200,7 @@ function sessionBound(c, name, { inject, gate, frameLeak, unfocusClick } = {}) {
   let probingAttach = false;
   const onEvent = (e) => {
     noteSession(name, e);
+    burst?.event(e);
     const info = e.params?.targetInfo;
     if (frameLeak && (e.method === 'Target.attachedToTarget' || e.method === 'Target.targetCreated' || e.method === 'Target.targetInfoChanged')) {
       if (name === 'unguarded') noteFrameTarget(frameLeak, info, { attached: e.method === 'Target.attachedToTarget' });
@@ -330,6 +334,7 @@ function sessionBound(c, name, { inject, gate, frameLeak, unfocusClick } = {}) {
     close: () => c.close(),
     waitEvent: (match, timeout) => c.waitEvent(match, timeout),
     send(method, params, sessionId) {
+      burst?.command(method, params, sessionId);
       if (fake.has(sessionId)) return new Promise(() => {});
       const before = c.sent.length;
       if (!sessionId) {
@@ -421,6 +426,7 @@ function specializeTabIframeLeak(vector, frameKey, targets) {
 function fixtureLog(base) {
   const entries = [];
   return {
+    connectPuppeteer: (args) => stockLeg(args, connectPuppeteer),
     async log() {
       const r = await fetch(`${base}/log?since=${entries.length}`);
       const { from, entries: more } = await r.json();
@@ -525,9 +531,12 @@ export function guardStart(getLink, opts) {
     const mouseDiagnostics = new Map();
     const frameLeakByRow = new Map();
     const answersByRow = new Map();
+    const bursts = new Map();
+    const stockTraces = new Map();
+    const pool = stockPool(browsers.length, opts.dedicatedStock);
     const running = run(set, {
       clientFactory: async ({ slot, vector, target, variant }) => {
-        const b = browsers[slot % browsers.length];
+        const b = browsers[pool.index(vector.id, slot)];
         const client = await retried(() => CdpClient.open(getLink(), b.id));
         client.transport = 'cli';
         client.callTimeout = callTimeout;
@@ -559,8 +568,10 @@ export function guardStart(getLink, opts) {
         const answers = vector.id.startsWith('C9.') ? null : (answersByRow.get(key) ?? answerLog());
         if (answers) answersByRow.set(key, answers);
         const legOf = () => state.running?.inFlight().find((row) => rowKey(row) === key)?.leg ?? 'none';
+        const burst = vector.id === 'C8.sealed-attach.burst' ? burstWitness(opts.targets.ordinary) : null;
+        if (burst) bursts.set(key, burst);
         const guarded = answered(
-          sessionBound(client, 'client', { inject: opts.inject, gate: b.gate, frameLeak }),
+          sessionBound(client, 'client', { inject: opts.inject, gate: b.gate, frameLeak, burst }),
           answers &&
             ((send, params) => {
               const leg = legOf();
@@ -570,17 +581,14 @@ export function guardStart(getLink, opts) {
         );
         guarded.inboundDelay = delayedInbound(b.gate, opts);
         if (frameLeak) frameLeakByRow.set(rowKey({ id: vector.id, target, variant }), frameLeak);
+        const reader = answered(sessionBound(unguarded, 'unguarded', { frameLeak, unfocusClick }),
+          answers && vector.control?.via === 'unguarded' && ((send) => legOf() === 'control' ? answers.record('control', 'Runtime.evaluate', send) : send()));
+        const trace = vector.id === 'C8.sealed-attach.puppeteer' ? stockTrace() : null;
+        if (trace) { client.on(e => trace.event(e)); trace.wrap(guarded); stockTraces.set(key, trace); }
+        bindStockRoutes(guarded, reader, () => SocketClient.open(b.ws), trace);
         return {
           client: guarded,
-          unguarded: answered(
-            sessionBound(unguarded, 'unguarded', { frameLeak, unfocusClick }),
-            answers &&
-              vector.control?.via === 'unguarded' &&
-              ((send) => {
-                const leg = legOf();
-                return leg === 'control' ? answers.record(leg, 'Runtime.evaluate', send) : send();
-              }),
-          ),
+          unguarded: reader,
           close: async () => {
             unguarded.close();
             await client.close().catch(() => {});
@@ -593,7 +601,7 @@ export function guardStart(getLink, opts) {
       targets: opts.targets,
       capabilities: opts.capabilities,
       variant: opts.variants,
-      parallel: opts.parallel,
+      parallel: pool.parallel,
       fixture: fixtureLog(opts.log),
       log: (row) => {
         const evidence = failureEvidence(row, mouseDiagnostics.get(rowKey(row)));
@@ -620,6 +628,12 @@ export function guardStart(getLink, opts) {
           }
           frameLeakByRow.delete(rowKey(row));
         }
+        const burst = bursts.get(rowKey(row));
+        if (burst && row.guarded !== 'pass') row.diagnostics = { ...row.diagnostics, recoveryWitness: burst.report() };
+        bursts.delete(rowKey(row));
+        const trace = stockTraces.get(rowKey(row));
+        if (trace && row.guarded !== 'pass') row.diagnostics = {...row.diagnostics, stockAttach: trace.report()};
+        stockTraces.delete(rowKey(row));
         attachAnswers(row, answersByRow.get(rowKey(row)));
         answersByRow.delete(rowKey(row));
         state.started.delete(rowKey(row));

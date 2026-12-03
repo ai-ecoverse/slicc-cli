@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func quarantinedTreeScript(protectedRoot bool, tree func(seven string) (frame, resource string)) func(seven, _ string) fakeScript {
+func quarantinedTreeScript(tree func(seven string) (frame, resource string)) func(seven, _ string) fakeScript {
 	return func(seven, _ string) fakeScript {
 		base := guardWaitScript("{}")
 		frame, resource := tree(seven)
@@ -16,7 +16,7 @@ func quarantinedTreeScript(protectedRoot bool, tree func(seven string) (frame, r
 			case "Page.getNavigationHistory":
 				return `{"currentIndex":1,"entries":[{"id":1,"url":"` + seven + `/protected?query-marker#fragment-marker","title":"title-marker"},{"id":2,"url":"about:blank","title":""}]}`, nil
 			case "Page.getFrameTree":
-				if protectedRoot && setup {
+				if setup {
 					setup = false
 					return base(method, params)
 				}
@@ -31,7 +31,7 @@ func quarantinedTreeScript(protectedRoot bool, tree func(seven string) (frame, r
 
 func TestCDPQuarantinedTreeRepliesRedactProtectedDocumentURLs(t *testing.T) {
 	var origin string
-	env, _ := setupFakeProtect(t, quarantinedTreeScript(false, func(seven string) (string, string) {
+	env, fake := setupFakeProtect(t, quarantinedTreeScript(func(seven string) (string, string) {
 		origin = seven
 		child := `{"frame":{"id":"C1","parentId":"T1","url":"` + seven + `/path-marker?query-marker","urlFragment":"#fragment-marker","securityOrigin":"` + seven + `","name":"name-marker","mimeType":"text/html"}}`
 		root := `"frame":{"id":"T1","url":"about:blank","securityOrigin":"://","name":"","mimeType":"text/html"}`
@@ -40,6 +40,7 @@ func TestCDPQuarantinedTreeRepliesRedactProtectedDocumentURLs(t *testing.T) {
 		resource := `{"frameTree":{` + root + `,"childFrames":[` + resourceChild + `],"resources":[]}}`
 		return frame, resource
 	}))
+	fake.gateCalls("Page.getFrameTree", "Page.getResourceTree", 1)
 	var result struct {
 		Frame struct {
 			cdpOutcome
@@ -50,9 +51,10 @@ func TestCDPQuarantinedTreeRepliesRedactProtectedDocumentURLs(t *testing.T) {
 			Result json.RawMessage `json:"result"`
 		} `json:"resource"`
 		Script cdpOutcome `json:"script"`
+		After  cdpOutcome `json:"after"`
 	}
 	env.evalJSON(t, "linkTest.protect.historyTrees('chrome-2')", &result)
-	if !result.Frame.OK || !result.Resource.OK || !result.Script.refused() {
+	if !result.Frame.OK || !result.Resource.OK || !result.Script.refused() || result.After.Error.Message != refusedText || result.After.OK {
 		t.Fatalf("quarantine controls on an ordinary document: %+v", result)
 	}
 	for _, raw := range []json.RawMessage{result.Frame.Result, result.Resource.Result} {
@@ -64,35 +66,21 @@ func TestCDPQuarantinedTreeRepliesRedactProtectedDocumentURLs(t *testing.T) {
 				Frame struct {
 					URL string `json:"url"`
 				} `json:"frame"`
-				ChildFrames []struct {
-					Frame struct {
-						URL      string `json:"url"`
-						Fragment string `json:"urlFragment"`
-						Name     string `json:"name"`
-					} `json:"frame"`
-					Resources []struct {
-						URL string `json:"url"`
-					} `json:"resources"`
-				} `json:"childFrames"`
+				ChildFrames []json.RawMessage `json:"childFrames"`
 			} `json:"frameTree"`
 		}
 		if json.Unmarshal(raw, &tree) != nil || tree.FrameTree.Frame.URL != "about:blank" || len(tree.FrameTree.ChildFrames) != 1 {
 			t.Fatalf("ordinary root or protected child missing: %s", raw)
 		}
-		child := tree.FrameTree.ChildFrames[0]
-		if child.Frame.URL != origin || child.Frame.Fragment != "" || child.Frame.Name != "" {
-			t.Fatalf("protected child frame not cut to its origin with fragment and name blanked: %s", raw)
-		}
-		for _, resource := range child.Resources {
-			if resource.URL != origin {
-				t.Fatalf("protected resource not origin-redacted: %s", raw)
-			}
+		want, _ := json.Marshal(map[string]any{"frame": map[string]string{"securityOrigin": origin}})
+		if string(tree.FrameTree.ChildFrames[0]) != string(want) {
+			t.Fatalf("want origin-only child %s; got %s", want, raw)
 		}
 	}
 }
 
 func TestCDPQuarantinedTreeRefusesProtectedMainFrame(t *testing.T) {
-	env, _ := setupFakeProtect(t, quarantinedTreeScript(true, func(seven string) (string, string) {
+	env, _ := setupFakeProtect(t, quarantinedTreeScript(func(seven string) (string, string) {
 		root := `"frame":{"id":"T1","url":"` + seven + `/path-marker?query-marker","urlFragment":"#fragment-marker","securityOrigin":"` + seven + `","name":"name-marker"}`
 		return `{"frameTree":{` + root + `}}`, `{"frameTree":{` + root + `,"resources":[{"url":"` + seven + `/script-marker.js","type":"Script"}]}}`
 	}))

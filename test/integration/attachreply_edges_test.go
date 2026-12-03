@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,13 +33,11 @@ func attachReplyOverlayRun(t *testing.T, mutant, run string, wantFail bool) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-overlay", overlay, "-run", run, "./internal/caps/cdp")
+	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-v", "-overlay", overlay, "-run", run, "./internal/caps/cdp")
 	command.Dir = root
 	output, err := command.CombinedOutput()
 	if wantFail {
-		if err == nil {
-			t.Fatalf("mutant %s must fail %s\n%s", mutant, run, output)
-		}
+		requireSingleRowFailure(t, ctx, strings.NewReplacer("^", "", "$", "").Replace(run), output, err)
 		return
 	}
 	if err != nil {

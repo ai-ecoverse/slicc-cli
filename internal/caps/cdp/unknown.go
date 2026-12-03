@@ -11,7 +11,7 @@ const (
 )
 
 func (g *guard) sessionKnownLocked(id string) bool {
-	return id == "" || id == g.relaySession || g.sessions[id] != nil || g.held[id] != nil || g.hidden[id] || g.refused[id] || g.browserSessions[id] || g.navSessions[id] != nil
+	return id == "" || id == g.relaySession || g.sessions[id] != nil || g.held[id] != nil || g.hidden[id] || g.refused[id] || g.browserSessions[id] || g.navSessions[id] != nil || g.sealedTabs[id] != nil
 }
 
 func (g *guard) sessionWait(sessionID string) <-chan struct{} {
@@ -56,13 +56,13 @@ func (g *guard) commandWait(c *command) <-chan struct{} {
 	if ch := g.heldIframeWaitLocked(c); ch != nil {
 		return ch
 	}
-	if exemptKeys[c.method]["targetId"] {
+	if t := g.targets[id]; heldIframeMethods[c.method] && t != nil && t.originProbe != nil {
+		return t.originProbe.ready
+	}
+	if exemptKeys[c.method]["targetId"] || g.sealedLocked(id) {
 		return nil
 	}
 	nt := g.navTargets[id]
-	if c.method == "Target.attachToTarget" && nt != nil && nt.blankAnnounced && !nt.done && !g.targetProtectedLocked(id) {
-		return nt.ready
-	}
 	if nt == nil || g.targetProtectedLocked(id) || nt.confirm == nil || nt.confirm.done {
 		return nil
 	}

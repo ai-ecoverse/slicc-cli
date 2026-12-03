@@ -3,6 +3,7 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,7 @@ func pendingAncestorIframeScript(seven, allowed, settle string) fakeScript {
 	armed, framed, committed, confirming := false, false, false, false
 	attaches := 0
 	pendingConfirm := false
+	protectedOwner := false
 	return func(method string, params json.RawMessage) (string, []string) {
 		var p struct {
 			Name     string `json:"name"`
@@ -73,6 +75,7 @@ func pendingAncestorIframeScript(seven, allowed, settle string) fakeScript {
 				}
 			case p.Name == "arm-page-confirm" && framed && !confirming:
 				confirming = true
+				protectedOwner = settle != "ordinary-confirm"
 				pendingConfirm = true
 				return "{}", []string{
 					event("S-page", "Page.frameNavigated", map[string]any{
@@ -89,6 +92,7 @@ func pendingAncestorIframeScript(seven, allowed, settle string) fakeScript {
 					event("", "Target.targetInfoChanged", map[string]any{"targetInfo": changed}),
 				}
 			case p.Name == "settle-owner-url" && framed:
+				protectedOwner = true
 				bodies["P-ordinary"] = map[string]any{"targetId": "P-ordinary", "type": "page", "url": protectedURL, "browserContextId": "C-ordinary"}
 				changed := bodies["P-ordinary"]
 				pendingConfirm = true
@@ -97,6 +101,7 @@ func pendingAncestorIframeScript(seven, allowed, settle string) fakeScript {
 					event("", "Target.targetInfoChanged", map[string]any{"targetInfo": changed}),
 				}
 			case p.Name == "settle-owner-nav" && framed:
+				protectedOwner = true
 				bodies["P-ordinary"] = map[string]any{"targetId": "P-ordinary", "type": "page", "url": protectedURL, "browserContextId": "C-ordinary"}
 				return "{}", []string{
 					event("S-page", "Page.frameNavigated", map[string]any{
@@ -108,7 +113,7 @@ func pendingAncestorIframeScript(seven, allowed, settle string) fakeScript {
 			return "{}", nil
 		case "Page.getFrameTree":
 			tree := confirmTree
-			if settle == "ordinary" || settle == "ordinary-confirm" {
+			if !protectedOwner {
 				tree = ordinaryTree
 			}
 			if pendingConfirm {
@@ -210,146 +215,59 @@ func TestCDPDeliversOrdinaryIframeAfterDelayedPageConfirm(t *testing.T) {
 	}
 }
 
-func assertHeldIframeHiddenAfterProtectedSettle(t *testing.T, env *protectEnv, fake *fakeCDPBrowser, settle string) {
+func assertIframeOwnAccessAfterParentSettle(t *testing.T, env *protectEnv, settle string) {
 	t.Helper()
-	var result struct {
-		Rows map[string]struct {
-			Info struct {
-				cdpOutcome
-				URL string `json:"url"`
-			} `json:"info"`
-			Attach cdpOutcome `json:"attach"`
-		} `json:"rows"`
-		List   []string `json:"list"`
-		Events []struct {
-			Method    string `json:"method"`
-			SessionID string `json:"sessionId"`
-			Child     string `json:"child"`
-			TargetID  string `json:"targetId"`
-			URL       string `json:"url"`
-			Waiting   *bool  `json:"waiting"`
-			Reason    string `json:"reason"`
-		} `json:"events"`
+	var r struct {
+		Infos  map[string]targetAccessAnswer
+		Fresh  map[string]targetAccessAnswer
+		List   []string
+		Parent cdpOutcome
 	}
-	env.evalJSONWithin(t, "linkTest.pendingAncestorIframes("+jsArgs(map[string]any{"browser": "chrome-2", "frames": []string{"F-plain"}, "settle": settle})+")", &result, 60*time.Second)
-	raw, _ := json.Marshal(result)
-	plain := result.Rows["F-plain"]
-	if plain.Info.OK || plain.Info.Error.Code != -32602 || plain.Info.Error.Message != "No target with given id found" {
-		t.Fatalf("Target.getTargetInfo after %s settle: %+v\n%s", settle, plain.Info, raw)
-	}
-	if plain.Attach.OK || plain.Attach.Error.Message != refusedText {
-		t.Fatalf("Target.attachToTarget after %s settle: %+v\n%s", settle, plain.Attach, raw)
-	}
-	for _, id := range result.List {
-		if id == "F-plain" {
-			t.Fatalf("protected iframe listed after %s settle: %s", settle, raw)
-		}
-	}
-	delivered := 0
-	for _, e := range result.Events {
-		if e.Method == "Target.attachedToTarget" && (e.Child == "S-F-plain" || e.Child == "S-F-plain-tab") {
-			delivered++
-		}
-		if e.TargetID == "F-plain" && e.Method != "Target.detachedFromTarget" && e.URL != "" {
-			t.Fatalf("held iframe reached the client under %s settle: %+v", settle, e)
-		}
-	}
-	if delivered != 0 {
-		t.Fatalf("held iframe was delivered under %s settle: delivered=%d %s", settle, delivered, raw)
-	}
-	assertChromeCutHeldIframeSessions(t, fake, settle)
-}
-
-func assertChromeCutHeldIframeSessions(t *testing.T, fake *fakeCDPBrowser, settle string) {
-	t.Helper()
-	sessions := []string{"S-F-plain", "S-F-plain-tab"}
-	got := fake.received()
-	lastCut := map[string]int{}
-	for i, line := range got {
-		var call struct {
-			Method    string `json:"method"`
-			SessionID string `json:"sessionId"`
-			Params    struct {
-				SessionID string `json:"sessionId"`
-				TargetID  string `json:"targetId"`
-			} `json:"params"`
-		}
-		_ = json.Unmarshal([]byte(line), &call)
-		if call.Method == "Target.closeTarget" && call.Params.TargetID == "F-plain" {
-			for _, sid := range sessions {
-				lastCut[sid] = i
-			}
-			continue
-		}
-		if call.Method != "Target.detachFromTarget" {
-			continue
-		}
-		for _, sid := range sessions {
-			if call.Params.SessionID == sid {
-				lastCut[sid] = i
-			}
-		}
-	}
-	for _, sid := range sessions {
-		if _, ok := lastCut[sid]; !ok {
-			t.Fatalf("Chrome never received Target.detachFromTarget (or closeTarget) for held session %s under %s settle; got=%v", sid, settle, got)
-		}
-	}
-	for i, line := range got {
-		var call struct {
-			Method    string `json:"method"`
-			SessionID string `json:"sessionId"`
-		}
-		_ = json.Unmarshal([]byte(line), &call)
-		if call.Method == "" || call.SessionID == "" {
-			continue
-		}
-		cut, ok := lastCut[call.SessionID]
-		if !ok || i <= cut {
-			continue
-		}
-		t.Fatalf("Chrome received %s on held session %s after cut under %s settle: %s", call.Method, call.SessionID, settle, line)
+	env.evalJSONWithin(t, "linkTest.pendingAncestorIframes("+jsArgs(map[string]any{"browser": "chrome-2", "frames": []string{"F-plain"}, "settle": settle})+")", &r, 60*time.Second)
+	requireOrdinaryTarget(t, "F-plain", slices.Contains(r.List, "F-plain"), r.Infos["F-plain"], r.Fresh["F-plain"])
+	if r.Parent.OK || r.Parent.Error.Message != refusedText {
+		t.Fatalf("%s: parent session not refused: %+v", settle, r.Parent)
 	}
 }
 
-func TestCDPProtectsHeldIframeWhenOwnerURLChangesToSeven(t *testing.T) {
-	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
+func TestCDPAdmitsOrdinaryIframeWhenOwnerURLChangesToSeven(t *testing.T) {
+	env, _ := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return pendingAncestorIframeScript(seven, allowed, "seven-url")
 	})
-	assertHeldIframeHiddenAfterProtectedSettle(t, env, fake, "seven-url")
+	assertIframeOwnAccessAfterParentSettle(t, env, "seven-url")
 }
 
-func TestCDPProtectsHeldIframeWhenOwnerURLChangesToVault(t *testing.T) {
-	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
+func TestCDPAdmitsOrdinaryIframeWhenOwnerURLChangesToVault(t *testing.T) {
+	env, _ := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return pendingAncestorIframeScript(seven, allowed, "vault-url")
 	})
-	assertHeldIframeHiddenAfterProtectedSettle(t, env, fake, "vault-url")
+	assertIframeOwnAccessAfterParentSettle(t, env, "vault-url")
 }
 
-func TestCDPProtectsHeldIframeWhenOwnerFrameNavigatesToSeven(t *testing.T) {
-	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
+func TestCDPAdmitsOrdinaryIframeWhenOwnerFrameNavigatesToSeven(t *testing.T) {
+	env, _ := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return pendingAncestorIframeScript(seven, allowed, "seven-nav")
 	})
-	assertHeldIframeHiddenAfterProtectedSettle(t, env, fake, "seven-nav")
+	assertIframeOwnAccessAfterParentSettle(t, env, "seven-nav")
 }
 
-func TestCDPProtectsHeldIframeWhenOwnerFrameNavigatesToVault(t *testing.T) {
-	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
+func TestCDPAdmitsOrdinaryIframeWhenOwnerFrameNavigatesToVault(t *testing.T) {
+	env, _ := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return pendingAncestorIframeScript(seven, allowed, "vault-nav")
 	})
-	assertHeldIframeHiddenAfterProtectedSettle(t, env, fake, "vault-nav")
+	assertIframeOwnAccessAfterParentSettle(t, env, "vault-nav")
 }
 
-func TestCDPProtectsHeldIframeWhenPendingPageConfirmsOnSeven(t *testing.T) {
-	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
+func TestCDPAdmitsOrdinaryIframeWhenPendingPageConfirmsOnSeven(t *testing.T) {
+	env, _ := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return pendingAncestorIframeScript(seven, allowed, "seven-confirm")
 	})
-	assertHeldIframeHiddenAfterProtectedSettle(t, env, fake, "seven-confirm")
+	assertIframeOwnAccessAfterParentSettle(t, env, "seven-confirm")
 }
 
-func TestCDPProtectsHeldIframeWhenPendingPageConfirmsOnVault(t *testing.T) {
-	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
+func TestCDPAdmitsOrdinaryIframeWhenPendingPageConfirmsOnVault(t *testing.T) {
+	env, _ := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return pendingAncestorIframeScript(seven, allowed, "vault-confirm")
 	})
-	assertHeldIframeHiddenAfterProtectedSettle(t, env, fake, "vault-confirm")
+	assertIframeOwnAccessAfterParentSettle(t, env, "vault-confirm")
 }

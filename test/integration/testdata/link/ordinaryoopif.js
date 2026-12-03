@@ -112,10 +112,10 @@ export async function measureProtectedOOPIF(getLink, opts) {
     for (const id of opts.frames) {
       const info = await outcome(c.send('Target.getTargetInfo', { targetId: id }));
       const attach = await outcome(c.send('Target.attachToTarget', { targetId: id, flatten: true }));
-      rows[id] = { listed: listed.includes(id), info: info.ok ? { ok: true } : { ok: false, error: info.error }, attach: attach.ok ? { ok: true } : { ok: false, error: attach.error } };
+      rows[id] = { listed: listed.includes(id), info: info.ok ? { ok: true, targetId: info.result?.targetInfo?.targetId } : { ok: false, error: info.error }, attach: attach.ok ? { ok: true, sessionId: attach.result?.sessionId } : { ok: false, error: attach.error } };
     }
-    const seen = c.events.filter((e) => opts.frames.includes(e.params?.targetInfo?.targetId) || opts.frames.includes(e.params?.targetId)).map((e) => e.method);
-    return { rows, seen };
+    for (const id of opts.frames) rows[id].seen = c.events.some(e => e.params?.targetInfo?.targetId === id || e.params?.targetId === id);
+    return { rows };
   } finally {
     await c.close();
   }
@@ -139,14 +139,6 @@ export async function measureHistoryRestoreLockedOrdinaryExplicitOpen(getLink, o
     steps.push(row);
     return row;
   };
-  const created = [];
-  c.on((e) => {
-    if (e.method !== 'Target.targetCreated' && e.method !== 'Target.targetInfoChanged') return;
-    const info = e.params?.targetInfo ?? {};
-    if (info.type === 'iframe' && typeof info.url === 'string' && info.url.startsWith(opts.framePrefix)) {
-      created.push({ at: at(), target: info.targetId ?? '', method: e.method });
-    }
-  });
   const discover = await outcome(c.send('Target.setDiscoverTargets', { discover: true }));
   noteStep('guarded-setDiscoverTargets', discover);
   if (!discover.ok) {
@@ -171,7 +163,6 @@ export async function measureHistoryRestoreLockedOrdinaryExplicitOpen(getLink, o
   noteStep('guarded-getTargets-before', listedOut.ok ? { ok: true } : listedOut);
   hrExplicitState().client = c;
   hrExplicitState().pageSession = pageSession;
-  hrExplicitState().created = created;
   hrExplicitState().started = started;
   hrExplicitState().steps = steps;
   hrExplicitState().opts = opts;
@@ -241,7 +232,9 @@ export async function measureHistorySetupLockedOrdinarySetup(opts) {
   noteStep('guarded-setAutoAttach', auto);
   const evaluate = await outcome(c.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, pageSession));
   const evaluateHistory = !evaluate.ok && typeof evaluate.error === 'string' && evaluate.error.includes('history may restore a protected document');
-  steps.push({
+  const ordinaryHref = evaluate.ok ? evaluate.result?.result?.value : '';
+  if (opts.ordinaryURL) noteStep('guarded-recovered-location', {ok: ordinaryHref === opts.ordinaryURL, error: evaluate.error || 'wrong ordinary URL'});
+  else steps.push({
     name: 'guarded-evaluate-history-refused',
     at: at(),
     ok: evaluateHistory,
@@ -279,7 +272,9 @@ export async function measureHistorySetupLockedOrdinarySetup(opts) {
     !wrongDepth.ok &&
     typeof wrongDepth.error === 'string' &&
     wrongDepth.error.includes('history may restore a protected document');
-  steps.push({
+  const shallowDocumentURL = wrongDepth.ok && wrongDepth.result?.root?.nodeType === 9 ? wrongDepth.result.root.documentURL : '';
+  if (opts.ordinaryURL) noteStep('guarded-recovered-shallow-document', {ok: shallowDocumentURL === opts.ordinaryURL, error: wrongDepth.error || 'wrong ordinary document'});
+  else steps.push({
     name: 'guarded-getDocument-wrong-depth-refused',
     at: at(),
     ok: wrongDepthRefused,
@@ -298,6 +293,10 @@ export async function measureHistorySetupLockedOrdinarySetup(opts) {
     autoAttachOk: auto.ok,
     autoAttachError: auto.ok ? '' : auto.error,
     evaluateRefused: evaluateHistory,
+    ordinaryHref,
+    shallowDocumentURL,
+    evaluateError: evaluate.error || '',
+    shallowError: wrongDepth.error || '',
     getDocumentOk,
     getDocumentError: getDocumentOk ? '' : getDocument.error || '',
     getDocumentReplyClean: getDocumentOk && replyClean,
@@ -413,7 +412,6 @@ export async function measureHistorySetupLockedOrdinaryAutoChild(opts) {
   };
   const framePrefix = opts.framePrefix || st.opts?.framePrefix || '';
   const before = new Set(Array.isArray(opts.beforeIframes) ? opts.beforeIframes : (st.beforeIframes || []));
-  const created = st.created || [];
   const attached = [];
   const targetEvents = [];
   const noteTargetEvent = (e) => {
@@ -450,25 +448,11 @@ export async function measureHistorySetupLockedOrdinaryAutoChild(opts) {
     let childId = '';
     const findDeadline = Date.now() + (opts.findWaitMs ?? st.opts?.findWaitMs ?? 20000);
     while (Date.now() < findDeadline && !childId) {
-      for (const row of created) {
-        if (row.target && !before.has(row.target)) {
-          childId = row.target;
-          break;
-        }
-      }
-      if (!childId) {
-        const listedOut = await outcome(c.send('Target.getTargets'));
-        const listed = listedOut.ok ? listedOut.result?.targetInfos ?? [] : [];
-        for (const t of listed) {
-          if (t.type === 'iframe' && typeof t.url === 'string' && t.url.startsWith(framePrefix) && !before.has(t.targetId)) {
-            childId = t.targetId;
-            break;
-          }
-        }
-      }
+      const list = await c.send('Target.getTargets');
+      childId = list.targetInfos.find(t => t.type === 'iframe' && t.url.startsWith(framePrefix) && !before.has(t.targetId))?.targetId || '';
       if (!childId) await sleep(100);
     }
-    noteStep('guarded-discover-iframe', { ok: Boolean(childId), error: childId ? '' : 'no fresh third-party iframe target' });
+    noteStep('guarded-discover-iframe', { ok: Boolean(childId), error: childId ? '' : 'no fresh third-party iframe listed' });
     if (!childId) return { steps, childId: '', targetEvents, elapsedMs: at() };
     let childSession = '';
     const attachDeadline = Date.now() + (opts.attachWaitMs ?? st.opts?.attachWaitMs ?? 20000);
@@ -537,31 +521,16 @@ export async function measureHistoryRestoreLockedOrdinaryExplicitAttach(opts) {
     return row;
   };
   const framePrefix = opts.framePrefix || st.opts?.framePrefix || '';
-  const created = st.created || [];
   const before = new Set(Array.isArray(opts.beforeIframes) ? opts.beforeIframes : (st.beforeIframes || []));
   try {
     let childId = '';
     const findDeadline = Date.now() + (opts.findWaitMs ?? st.opts?.findWaitMs ?? 15000);
     while (Date.now() < findDeadline && !childId) {
-      for (const row of created) {
-        if (row.target && !before.has(row.target)) {
-          childId = row.target;
-          break;
-        }
-      }
-      if (!childId) {
-        const listedOut = await outcome(c.send('Target.getTargets'));
-        const listed = listedOut.ok ? listedOut.result?.targetInfos ?? [] : [];
-        for (const t of listed) {
-          if (t.type === 'iframe' && typeof t.url === 'string' && t.url.startsWith(framePrefix) && !before.has(t.targetId)) {
-            childId = t.targetId;
-            break;
-          }
-        }
-      }
+      const list = await c.send('Target.getTargets');
+      childId = list.targetInfos.find(t => t.type === 'iframe' && t.url.startsWith(framePrefix) && !before.has(t.targetId))?.targetId || '';
       if (!childId) await sleep(100);
     }
-    noteStep('guarded-discover-iframe', { ok: Boolean(childId), error: childId ? '' : 'no fresh third-party iframe target' });
+    noteStep('guarded-discover-iframe', { ok: Boolean(childId), error: childId ? '' : 'no fresh third-party iframe listed' });
     if (!childId) return { steps, childId: '', elapsedMs: at() };
     const attachAskedAt = at();
     const childAttach = await outcome(c.send('Target.attachToTarget', { targetId: childId, flatten: true }));
@@ -632,7 +601,7 @@ export async function measureURLLessIframes(getLink, opts) {
       const attach = await p.attach;
       rows[id] = {
         info: info.ok ? { ok: true, url: info.result.targetInfo?.url ?? '' } : { ok: false, error: info.error },
-        attach: attach.ok ? { ok: true } : { ok: false, error: attach.error },
+        attach: attach.ok ? { ok: Boolean(attach.result?.sessionId), sessionId: attach.result?.sessionId } : { ok: false, error: attach.error },
       };
     }
     await sleep(300);
@@ -689,6 +658,7 @@ export async function measurePendingAncestorIframes(getLink, opts) {
     } else {
       throw new Error(`unknown pending-ancestor settle ${settle}`);
     }
+    if (!settle.startsWith('ordinary')) await c.send('Browser.getHistogram', {name:'commit-pending-iframes'});
     await sleep(300);
     const rows = {};
     for (const [id, p] of Object.entries(asked)) {
@@ -710,7 +680,14 @@ export async function measurePendingAncestorIframes(getLink, opts) {
       waiting: e.params?.waitingForDebugger ?? null,
       reason: e.params?.reason ?? '',
     }));
-    return { rows, list, events, settle };
+    const parent = await answered(c.send('Page.enable', {}, 'S-page'));
+    const fresh = {};
+    const infos = {};
+    for (const id of opts.frames) {
+      infos[id] = await answered(c.send('Target.getTargetInfo', { targetId: id }));
+      fresh[id] = await answered(c.send('Target.attachToTarget', { targetId: id, flatten: true }));
+    }
+    return { rows, list, events, settle, parent, fresh, infos };
   } finally {
     await c.close();
   }

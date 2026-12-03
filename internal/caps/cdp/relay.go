@@ -96,6 +96,7 @@ func (r *Registry) serveStream(s relayStream) {
 		return
 	}
 	rl := &relay{s: s, conn: conn, logf: r.logf, id: req.Browser, g: newGuard(r.origins(), r.logf), reader: reader, parked: map[parkKey][]parkedMessage{}}
+	_, rl.g.leaseFrameReads = s.(*localStream)
 	rl.g.setHostTarget(r.hostTargetID)
 	rl.g.tryReserveBytes = func(n int) *link.Reservation { return s.ReserveAllocation(n, false) }
 	rl.g.reserveBytes = func(n int) (*link.Reservation, bool) {
@@ -106,6 +107,10 @@ func (r *Registry) serveStream(s relayStream) {
 		return r, r != nil
 	}
 	rl.g.reserveHold = func(data []byte) (*link.Reservation, bool) { return rl.g.reserveBytes(cap(data)) }
+	rl.g.reserveCompletion = func(data []byte) (*link.Reservation, bool) {
+		r := s.ReserveAllocation(cap(data), false)
+		return r, r != nil
+	}
 	defer rl.g.releaseAllocations()
 	rl.g.scheduleInitial = rl.scheduleInitial
 	rl.g.flushAsync = func(send, page [][]byte) {
@@ -134,11 +139,19 @@ func (r *Registry) serveStream(s relayStream) {
 		return
 	}
 	defer r.untrack(e, rl)
-	if err := s.Accept(opened); err != nil {
+	if err := rl.acceptGuarded(opened); err != nil {
 		_ = conn.CloseNow()
 		return
 	}
 	rl.run()
+}
+
+func (rl *relay) acceptGuarded(opened Opened) error {
+	if err := rl.g.o.Ready(); err != nil {
+		_ = rl.s.Reset("ECONNREFUSED: cannot initialize CDP guard")
+		return err
+	}
+	return rl.s.Accept(opened)
 }
 
 type versionInfo struct {
@@ -481,6 +494,9 @@ func (rl *relay) writePage(data []byte) error {
 	rl.pageMu.Lock()
 	defer rl.pageMu.Unlock()
 	data = rl.g.scrub(data)
+	if data == nil {
+		return nil
+	}
 	reservation := rl.s.ReserveAllocation(len(data)+4, false)
 	if reservation == nil {
 		rl.kill("ENOBUFS: shared HTTP/CDP allocation limit")

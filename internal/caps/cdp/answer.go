@@ -58,7 +58,7 @@ func (g *guard) bodyAnswerLocked(k callKey, bc bodyCall, m *message, data []byte
 	if m.Error != nil {
 		return browserVerdict{forward: data}
 	}
-	if bc.req.request == "" || g.requestMarkedLocked(bc.req.session, bc.req.request) {
+	if bc.req.request == "" || g.sealedReceiptLocked(bc.req) || g.requestMarkedLocked(bc.req.session, bc.req.request) {
 		return g.refuseAnswerLocked(k, bc, m, refusedBody)
 	}
 	if g.seen[bc.req] >= bc.need {
@@ -78,6 +78,12 @@ func (g *guard) bodyAnswerLocked(k callKey, bc bodyCall, m *message, data []byte
 }
 
 func (g *guard) allowAnswerLocked(bc bodyCall, m *message, data []byte) browserVerdict {
+	if g.sessionRefusedLocked(m.SessionID) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.closeStreamLocked(bc, m)}
+	}
+	if t := g.sealedSessionLocked(m.SessionID); t != nil || g.sealedReceiptLocked(bc.req) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedOutlived)), send: g.closeStreamLocked(bc, m)}
+	}
 	if bc.stream {
 		if res, ok := decodeObject(m.Result); ok {
 			g.recordStreamsLocked(res)

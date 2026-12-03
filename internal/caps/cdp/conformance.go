@@ -25,7 +25,10 @@ func (g *guard) conformanceLocked(c *command) string {
 		return ""
 	}
 	nt := g.navTargets[s.target]
-	if nt == nil || !nt.historyLocked {
+	if !g.historyLockActive(nt) {
+		return ""
+	}
+	if stockHistorySubscription(c) || g.sealedSessionLocked(c.session) != nil && (sealedSetup(c) || c.method == "Page.handleJavaScriptDialog") {
 		return ""
 	}
 	if navigationControls[c.method] && (c.method != "Page.reload" || c.params["scriptToEvaluateOnLoad"] == nil) {
@@ -35,10 +38,20 @@ func (g *guard) conformanceLocked(c *command) string {
 	if continueOK[c.method] || (errorPageDomains[domain] && (verb == "enable" || verb == "disable")) {
 		return ""
 	}
-	if g.historySetupLocked(c, s, nt) {
+	if g.historySetupLocked(c, s, nt) && (!nt.window.waiting || c.method != "DOM.getDocument") || !nt.window.waiting && g.currentOrdinaryContextLocked(c, nt) {
 		return ""
 	}
 	return refusedHistory
+}
+
+func (g *guard) currentOrdinaryContextLocked(c *command, nt *navTarget) bool {
+	if c.method != "Runtime.evaluate" || nt.documentsOnly || nt.defaultUnique == "" || nt.defaultLoader == "" || nt.defaultLoader != nt.loaderID {
+		return false
+	}
+	if _, competing := c.params["contextId"]; competing {
+		return false
+	}
+	return c.str("uniqueContextId") == nt.defaultUnique && g.shownUniques[nt.defaultUnique] == nt.target && g.ordinaryOwnOrigin(nt.defaultOrigin) && g.verifiedOwnOrdinaryLocked(g.targets[nt.target])
 }
 
 var historySetupKeys = map[string]map[string]bool{
@@ -64,6 +77,23 @@ func (g *guard) noteSetupProtectedFromTargetLocked(nt *navTarget, t *target, v u
 	}
 	if v.unparseable || g.o.Loaded(t.url) {
 		g.noteSetupProtectedLocked(nt)
+	}
+}
+
+func (g *guard) confirmSetupCommitLocked(nt *navTarget, m *message, before int) {
+	if nt.commits == before || m.SessionID != nt.session || !nt.historyLocked || !nt.setupProtectedSeen || nt.errorURL != "" {
+		return
+	}
+	if g.ordinaryHistoryDocumentLocked(nt) {
+		return
+	}
+	if t := g.targets[nt.target]; t != nil && !t.protected && t.ordinaryDocument.target == nt && t.ordinaryDocument.commits == nt.commits {
+		fresh := nt.confirm == nil || nt.confirm.done
+		g.beginConfirmLocked(nt)
+		if fresh && nt.blockedSealed && nt.blockConfirmed && nt.blockedHistoryURL != "" && nt.loaderID != "" {
+			t.eventConfirm = nt.confirm
+			t.eventStamp = t.ordinaryDocument
+		}
 	}
 }
 
@@ -242,7 +272,7 @@ func (g *guard) noteHistorySetupProbeLocked(c *command) {
 			return
 		}
 		nt := g.navTargets[s.target]
-		if nt == nil || !nt.historyLocked || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {
+		if !g.historyLockActive(nt) || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {
 			return
 		}
 		if g.historySetupProbe == nil {
@@ -311,6 +341,10 @@ func (g *guard) rememberHistoryRefusals(nt *navTarget, m message) {
 		if nt.protectedHistory == nil {
 			nt.protectedHistory = map[string]string{}
 		}
+		if entry.URL != nt.blockedHistoryURL || entry.UserTypedURL != "" && entry.UserTypedURL != nt.blockedHistoryURL {
+			nt.blockedHistoryURL = ""
+			nt.blockedSealed = false
+		}
 		nt.protectedHistory[entry.ID.String()] = g.destinationReason(entry.URL, entry.UserTypedURL)
 		nt.historyLocked = true
 	}
@@ -350,8 +384,6 @@ func (g *guard) historyCurrentProtected(m message) bool {
 
 const maxInitialUnknowns = 3
 
-const maxOriginReads = 40
-
 func (g *guard) settleInitialProtectedLocked(nt *navTarget) {
 	nt.historyLocked = true
 	g.noteSetupProtectedLocked(nt)
@@ -367,70 +399,104 @@ func (g *guard) initialHistoryLocked(nt *navTarget, res message) [][]byte {
 	}
 	asked := nt.commits
 	return [][]byte{g.callbackLocked(g.relaySession, "Target.getTargetInfo", map[string]any{"targetId": nt.target}, func(info message) [][]byte {
-		var result struct {
-			TargetInfo targetInfo `json:"targetInfo"`
-		}
-		infoBad := info.Error != nil || json.Unmarshal(info.Result, &result) != nil || result.TargetInfo.TargetID != nt.target
-		url := ""
-		if !infoBad {
-			url = result.TargetInfo.URL
-		}
-		if infoBad || g.o.Loaded(url) {
-			g.settleInitialProtectedLocked(nt)
-			if t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !infoBad && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {
-				return g.markLocked(t)
-			}
-			return nil
-		}
-		if currentProtected {
-			nt.historyLocked = true
-			g.noteSetupProtectedLocked(nt)
-		}
-		unproven := g.originUnprovenLocked(nt)
-		if chromeErrorDocument(url) && (nt.historyLocked || state == historyClean) && !unproven {
-			if nt.historyLocked {
-				g.noteSetupProtectedLocked(nt)
-			}
-			nt.settle(false)
-			return nil
-		}
-		if !nt.historyLocked && state == historyClean && url != "" && !unproven {
-			nt.settle(false)
-			return nil
-		}
-		g.logf("cdp: confirming a target's initial frame while its setup evidence is incomplete")
-		issued := nt.commits
-		return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(frame message) [][]byte {
-			return g.initialFrameTreeLocked(nt, frame, state, issued)
-		})}
+		return g.initialTargetInfoLocked(nt, info, state, currentProtected, asked)
 	})}
 }
 
-func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist historyState, issued int) [][]byte {
-	if nt.done || g.navTargets[nt.target] != nt {
+func (g *guard) initialTargetInfoLocked(nt *navTarget, info message, state historyState, currentProtected bool, asked int) [][]byte {
+	var result struct {
+		TargetInfo targetInfo `json:"targetInfo"`
+	}
+	infoBad := info.Error != nil || json.Unmarshal(info.Result, &result) != nil || result.TargetInfo.TargetID != nt.target
+	url := ""
+	if !infoBad {
+		url = result.TargetInfo.URL
+	}
+	if infoBad && nt.blankAnnounced && !nt.historyLocked {
+		state = historyClean
+	} else if infoBad {
+		g.settleInitialProtectedLocked(nt)
+		return nil
+	} else if g.o.Loaded(url) {
+		if g.sealedLocked(nt.target) && g.targets[nt.target].sealedURL == url {
+			nt.settle(false)
+			return nil
+		}
+		g.settleInitialProtectedLocked(nt)
+		return g.markBlankProtectedLocked(nt, url, asked)
+	}
+	if currentProtected {
+		nt.historyLocked = true
+		g.noteSetupProtectedLocked(nt)
+	}
+	if nt.blankAnnounced && state == historyUnknown {
+		state = historyClean
+	}
+	if chromeErrorDocument(url) && (nt.historyLocked || state == historyClean) && !nt.blankAnnounced {
+		if nt.historyLocked {
+			g.noteSetupProtectedLocked(nt)
+		}
+		nt.settle(false)
 		return nil
 	}
-	if nt.blankAnnounced && nt.commits != issued {
-		return g.deferInitialLocked(nt)
+	if !nt.historyLocked && state == historyClean && url != "" && !nt.blankAnnounced {
+		nt.settle(false)
+		return nil
 	}
+	g.logf("cdp: confirming a target's initial frame while its setup evidence is incomplete")
+	issued := nt.commits
+	if nt.blankAnnounced && !nt.historyLocked {
+		nt.awaitingFrame, nt.observationAt = true, issued
+		nt.settle(false)
+	}
+	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(frame message) [][]byte {
+		return g.initialFrameTreeLocked(nt, frame, state, issued)
+	})}
+}
+
+func (g *guard) markBlankProtectedLocked(nt *navTarget, url string, asked int) [][]byte {
+	if t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {
+		return g.markLocked(t)
+	}
+	return nil
+}
+
+func (g *guard) acceptsInitialFrameLocked(nt *navTarget) bool {
+	return g.navTargets[nt.target] == nt && !nt.failed && (!nt.done || nt.awaitingFrame)
+}
+
+func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist historyState, issued int) [][]byte {
+	if !g.acceptsInitialFrameLocked(nt) || nt.awaitingFrame && nt.observationAt != issued {
+		return nil
+	}
+	nt.awaitingFrame = false
+	if nt.blankAnnounced && nt.commits != issued {
+		if nt.historyLocked {
+			return g.deferInitialLocked(nt)
+		}
+		nt.settle(false)
+		return g.observeBlankAfterCommitLocked(nt)
+	}
+	if f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && f.id == nt.target && chromeErrorDocument(f.url) {
+		g.noteErrorPageSnapshotLocked(nt, f.url, f.origin, f.unreachable)
+	}
+	g.snapshotHistoryBaselineLocked(nt, frame, issued)
 	chromeErrFresh := g.chromeErrorFrameMessage(frame) && (nt.historyLocked || hist == historyClean)
 	status := g.initialFrameStatus(frame, nt.target)
 	switch status {
 	case historyProtected:
 		g.settleInitialProtectedLocked(nt)
-		if f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {
+		if f, ok := parseInitialFrame(frame); ok && f.id == nt.target && nt.commits == issued && g.mainFrameLoaded(f.url, f.origin) {
+			g.rememberFrameOriginLocked(nt.target, nt.target, f.url, f.origin)
 			if t := g.targets[nt.target]; t != nil {
-				return g.markLocked(t)
+				return g.markExecutingFrameLocked(t)
 			}
 		}
 		return nil
 	case historyUnknown:
-		if !chromeErrFresh {
+		if !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {
 			return g.deferInitialLocked(nt)
 		}
-	}
-	if nt.blankAnnounced && status == historyClean {
-		nt.originProof = true
 	}
 	if nt.historyLocked {
 		if chromeErrFresh {
@@ -440,28 +506,73 @@ func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist histor
 		return nil
 	}
 	return [][]byte{g.callbackLocked(nt.session, "Page.getNavigationHistory", nil, func(fresh message) [][]byte {
-		g.rememberHistoryRefusals(nt, fresh)
-		switch g.historyStatus(fresh) {
-		case historyProtected:
-			nt.historyLocked = true
-		case historyUnknown:
-			if !nt.historyLocked {
-				return g.deferInitialLocked(nt)
+		return g.initialFreshHistoryLocked(nt, fresh, chromeErrFresh)
+	})}
+}
+
+func (g *guard) observeBlankAfterCommitLocked(nt *navTarget) [][]byte {
+	issued := nt.commits
+	nt.awaitingFrame, nt.observationAt = true, issued
+	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
+		if g.navTargets[nt.target] != nt || !nt.awaitingFrame || nt.observationAt != issued {
+			return nil
+		}
+		nt.awaitingFrame = false
+		f, ok := parseInitialFrame(m)
+		if !ok || f.id != nt.target || nt.commits != issued {
+			return nil
+		}
+		if chromeErrorDocument(f.url) && !g.o.Loaded(f.origin) {
+			g.noteErrorPageSnapshotLocked(nt, f.url, f.origin, f.unreachable)
+			return nil
+		}
+		if g.frameProtected(f.url, f.origin, f.unreachable) {
+			if t := g.targets[nt.target]; t != nil {
+				return g.markLocked(t)
 			}
 		}
-		if chromeErrFresh && nt.historyLocked {
-			g.noteSetupProtectedLocked(nt)
-		}
-		nt.settle(false)
 		return nil
 	})}
 }
 
+func (g *guard) initialFreshHistoryLocked(nt *navTarget, fresh message, chromeErrFresh bool) [][]byte {
+	g.rememberHistoryRefusals(nt, fresh)
+	switch g.historyStatus(fresh) {
+	case historyProtected:
+		nt.historyLocked = true
+	case historyUnknown:
+		if !nt.historyLocked {
+			if !nt.blankAnnounced {
+				return g.deferInitialLocked(nt)
+			}
+			return [][]byte{g.callbackLocked(nt.session, "Page.getNavigationHistory", nil, func(last message) [][]byte {
+				if g.navTargets[nt.target] == nt && !nt.failed {
+					g.rememberHistoryRefusals(nt, last)
+					if g.historyStatus(last) == historyProtected {
+						nt.historyLocked = true
+					}
+					if chromeErrFresh && nt.historyLocked {
+						g.noteSetupProtectedLocked(nt)
+					}
+					nt.settle(false)
+				}
+				return nil
+			})}
+		}
+	}
+	if chromeErrFresh && nt.historyLocked {
+		g.noteSetupProtectedLocked(nt)
+	}
+	nt.settle(false)
+	return nil
+}
+
 type initialFrame struct {
-	id          string
-	url         string
-	origin      string
-	unreachable string
+	hasURL, hasOrigin bool
+	id                string
+	url               string
+	origin            string
+	unreachable       string
 }
 
 func parseInitialFrame(m message) (initialFrame, bool) {
@@ -479,7 +590,7 @@ func parseInitialFrame(m message) (initialFrame, bool) {
 		return initialFrame{}, false
 	}
 	f := tree.FrameTree.Frame
-	out := initialFrame{id: f.ID, unreachable: f.UnreachableURL}
+	out := initialFrame{id: f.ID, unreachable: f.UnreachableURL, hasURL: f.URL != nil, hasOrigin: f.SecurityOrigin != nil}
 	if f.URL != nil {
 		out.url = *f.URL
 	}
@@ -532,13 +643,6 @@ func (g *guard) deferInitialLocked(nt *navTarget) [][]byte {
 		g.noteSetupProtectedLocked(nt)
 		nt.settle(false)
 		return nil
-	}
-	if nt.blankAnnounced && !nt.originProof {
-		nt.originReads++
-		if nt.originReads >= maxOriginReads {
-			nt.settle(false)
-			return nil
-		}
 	}
 	if g.scheduleInitial != nil {
 		g.scheduleInitial(nt)

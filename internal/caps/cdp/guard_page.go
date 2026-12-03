@@ -94,6 +94,9 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.resolveHeldWaitsLocked()
+	if r := g.sealedTabs[c.session]; r != nil {
+		return g.sealedTabCommandLocked(c, r)
+	}
 	if reply, done := g.parkedAnswerLocked(c); done {
 		return pageVerdict{reply: reply}
 	}
@@ -101,25 +104,17 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 		g.verifiesInput = true
 		return pageVerdict{reply: acknowledgement(c.id, c.session)}
 	}
-	if wait, send := g.isolatedWorldWaitLocked(c); wait != nil {
-		return pageVerdict{wait: wait, send: send}
-	}
 	if reply := g.answerHoldResumeLocked(c); reply != nil {
 		return pageVerdict{reply: reply}
 	}
 	if reason := g.checkLocked(c); reason != "" {
-		if reason == extensionShownPending {
-			return pageVerdict{extension: c}
-		}
-		if reason == closeProofPending {
-			return pageVerdict{closeProof: c}
-		}
-		if reason == missingSessionMessage {
-			g.logf("cdp: missing session on %s", c.method)
-			return pageVerdict{reply: missingSession(c.id, c.session)}
-		}
-		g.logf("cdp: refused %s: %s", c.method, reason)
-		return pageVerdict{reply: refusal(c.id, c.session, reason)}
+		return g.refusedCommandLocked(c, reason)
+	}
+	if v, wait := g.attachReadyLocked(c); wait {
+		return v
+	}
+	if reply := g.sealedMetadataLocked(c); reply != nil {
+		return pageVerdict{reply: reply}
 	}
 	if gate := g.framesGateLocked(c.session); gate != nil {
 		return pageVerdict{wait: gate}
@@ -145,7 +140,47 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	return g.admitLocked(c)
 }
 
+func (g *guard) refusedCommandLocked(c *command, reason string) pageVerdict {
+	if reason == refusedTarget {
+		if v, ok := g.readAttachSealLocked(c); ok {
+			return v
+		}
+	}
+	if reason == extensionShownPending {
+		return pageVerdict{extension: c}
+	}
+	if reason == closeProofPending {
+		return pageVerdict{closeProof: c}
+	}
+	if reason == missingSessionMessage {
+		g.logf("cdp: missing session on %s", c.method)
+		return pageVerdict{reply: missingSession(c.id, c.session)}
+	}
+	g.logf("cdp: refused %s: %s", c.method, reason)
+	return pageVerdict{reply: refusal(c.id, c.session, reason)}
+}
+
+func (g *guard) attachReadyLocked(c *command) (pageVerdict, bool) {
+	if c.method == "Target.attachToTarget" {
+		if nt := g.navTargets[c.str("targetId")]; nt != nil && nt.sealSetup {
+			if !nt.done {
+				return pageVerdict{wait: nt.ready}, true
+			}
+			if nt.failed {
+				return pageVerdict{reply: refusal(c.id, c.session, refusedTarget)}, true
+			}
+		}
+		if wait, send := g.popupOriginLocked(g.targets[c.str("targetId")]); wait != nil {
+			return pageVerdict{wait: wait, send: send}, true
+		}
+	}
+	return pageVerdict{}, false
+}
+
 func (g *guard) admitLocked(c *command) pageVerdict {
+	if reason := g.bindHistoryCommandLocked(c); reason != "" {
+		return pageVerdict{reply: refusal(c.id, c.session, reason)}
+	}
 	g.narrowBindingLocked(c)
 	g.stripIsolatedWorldLocked(c)
 	if c.method == "Page.removeScriptToEvaluateOnNewDocument" {
@@ -156,9 +191,10 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 	k := callKey{c.session, c.id}
 	kind := resultKind(c.method)
 	g.setPendingLocked(k, kind, c.method)
+	g.noteSealedAckLocked(k, c)
 	g.noteTreeCallLocked(k, c.method)
-	if kind == kindPaint || framePaintMethods[c.method] || kind == kindStreams && protect.ExtensionPresentMethod(c.method) {
-		g.paintMethods[k] = c.method
+	if frameLockedDOMMethod(c.method) || kind == kindPaint || framePaintMethods[c.method] || kind == kindStreams && protect.ExtensionPresentMethod(c.method) {
+		g.frameReplyMethods[k] = c.method
 	}
 	g.noteVersionCallLocked(k, c.method)
 	g.noteExtensionMarkCallLocked(k, c.method)
@@ -289,6 +325,8 @@ func resultKind(method string) callKind {
 	switch method {
 	case "Target.getTargets":
 		return kindTargets
+	case "Page.getNavigationHistory":
+		return kindHistory
 	case "Target.getTargetInfo":
 		return kindTargetInfo
 	case "Network.getCookies", "Network.getAllCookies", "Storage.getCookies", "Page.getCookies":
@@ -325,11 +363,11 @@ func (g *guard) sessionRefusedLocked(id string) bool {
 	if id == "" {
 		return false
 	}
-	if id == g.relaySession || g.hidden[id] || g.refused[id] || g.held[id] != nil || g.navSessions[id] != nil {
+	if id == g.relaySession || g.hidden[id] || g.refused[id] || g.held[id] != nil || g.navSessions[id] != nil || g.sealedTabs[id] != nil {
 		return true
 	}
 	if s, ok := g.sessions[id]; ok {
-		return s.refused || g.targetProtectedLocked(s.target) || g.iframeFollowRefusedLocked(id)
+		return s.refused || g.targetProtectedLocked(s.target) || iframeOriginRestricted(g.targets[s.target]) || g.awaitingWorkerWitnessLocked(g.targets[s.target])
 	}
 	return false
 }
@@ -383,7 +421,7 @@ func (g *guard) laterDocumentRuleLocked(c *command) string {
 	switch c.method {
 	case "Page.addScriptToEvaluateOnNewDocument":
 		source, _ := c.params["source"].(string)
-		if noCodeSource.MatchString(source) {
+		if noCodeSource.MatchString(source) || protect.SealedPreload(c.method, c.params) {
 			return ""
 		}
 	case "Page.removeScriptToEvaluateOnNewDocument":
@@ -468,7 +506,10 @@ func (g *guard) checkLocked(c *command) string {
 		return reason
 	}
 	if reason := g.errorPageCheckLocked(c); reason != "" {
-		return reason
+		return sealedRefusal(g.sessionTargetLocked(c.session), reason)
+	}
+	if g.sealedBodyLocked(c) {
+		return refusedBody
 	}
 	if reason := g.contentRuleLocked(c); reason != "" {
 		return reason
@@ -798,13 +839,7 @@ func (g *guard) idReasonLocked(k, s string, c *command) string {
 	if c.method == "Target.closeTarget" && k == "targetId" {
 		return g.closeTargetReasonLocked(s)
 	}
-	if reason := g.targetReasonLocked(s); reason != "" {
-		return reason
-	}
-	if c.method == "Target.attachToTarget" && k == "targetId" && g.originUnprovenLocked(g.navTargets[s]) {
-		return refusedGuard + ": " + refusedUnproven
-	}
-	return ""
+	return g.targetReasonLocked(s)
 }
 
 func (g *guard) requestRule(id string, c *command) string {

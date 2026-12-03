@@ -131,22 +131,22 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "initial-info-latch-removed",
-			from:    "\t\tif infoBad || g.o.Loaded(url) {\n\t\t\tg.settleInitialProtectedLocked(nt)\n\t\t\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !infoBad && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n\t\t\treturn nil\n\t\t}\n",
-			to:      "\t\tif infoBad || g.o.Loaded(url) {\n\t\t\tnt.historyLocked = true\n\t\t\tnt.settle(false)\n\t\t\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !infoBad && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n\t\t\treturn nil\n\t\t}\n",
+			from:    "\t\tg.settleInitialProtectedLocked(nt)\n\t\treturn g.markBlankProtectedLocked(nt, url, asked)",
+			to:      "\t\tnt.historyLocked = true\n\t\tnt.settle(false)\n\t\treturn g.markBlankProtectedLocked(nt, url, asked)",
 			run:     "^TestHistorySetupInitialLatchDirections$/^protected-current-info$",
 			failing: "TestHistorySetupInitialLatchDirections/protected-current-info",
 		},
 		{
 			name:    "initial-frame-latch-removed",
-			from:    "\tcase historyProtected:\n\t\tg.settleInitialProtectedLocked(nt)\n\t\tif f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {\n\t\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n\t\t}\n\t\treturn nil\n",
-			to:      "\tcase historyProtected:\n\t\tnt.historyLocked = true\n\t\tnt.settle(false)\n\t\tif f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {\n\t\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n\t\t}\n\t\treturn nil\n",
+			from:    "\tcase historyProtected:\n\t\tg.settleInitialProtectedLocked(nt)\n",
+			to:      "\tcase historyProtected:\n\t\tnt.historyLocked = true\n\t\tnt.settle(false)\n",
 			run:     "^TestHistorySetupInitialLatchDirections$/^protected-current-frame$",
 			failing: "TestHistorySetupInitialLatchDirections/protected-current-frame",
 		},
 		{
 			name:    "current-protected-latch-removed",
-			from:    "\t\tif currentProtected {\n\t\t\tnt.historyLocked = true\n\t\t\tg.noteSetupProtectedLocked(nt)\n\t\t}\n",
-			to:      "\t\tif currentProtected {\n\t\t\tnt.historyLocked = true\n\t\t}\n",
+			from:    "\tif currentProtected {\n\t\tnt.historyLocked = true\n\t\tg.noteSetupProtectedLocked(nt)\n",
+			to:      "\tif currentProtected {\n\t\tnt.historyLocked = true\n",
 			run:     "^TestHistorySetupInitialLatchDirections$/^protected-currentIndex-latches$",
 			failing: "TestHistorySetupInitialLatchDirections/protected-currentIndex-latches",
 		},
@@ -159,36 +159,36 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "clean-setup-settles-without-frame-read",
-			from:    "\t\tif !nt.historyLocked && state == historyClean && url != \"\" && !unproven {\n",
-			to:      "\t\tif !nt.historyLocked && state == historyClean && url != \"\" {\n",
+			from:    "\tif !nt.historyLocked && state == historyClean && url != \"\" && !nt.blankAnnounced {",
+			to:      "\tif !nt.historyLocked && state == historyClean && url != \"\" {",
 			run:     "^TestHistorySetupInitialLatchDirections$/^clean-about-blank-reads-frame$",
 			failing: "TestHistorySetupInitialLatchDirections/clean-about-blank-reads-frame",
 		},
 		{
 			name:    "chrome-error-info-locks-clean",
-			from:    "\t\tif chromeErrorDocument(url) && (nt.historyLocked || state == historyClean) && !unproven {\n\t\t\tif nt.historyLocked {\n\t\t\t\tg.noteSetupProtectedLocked(nt)\n\t\t\t}\n\t\t\tnt.settle(false)\n\t\t\treturn nil\n\t\t}\n",
-			to:      "\t\tif chromeErrorDocument(url) && (nt.historyLocked || state == historyClean) && !unproven {\n\t\t\tg.settleInitialProtectedLocked(nt)\n\t\t\treturn nil\n\t\t}\n",
+			from:    "\tif chromeErrorDocument(url) && (nt.historyLocked || state == historyClean) && !nt.blankAnnounced {\n\t\tif nt.historyLocked {\n\t\t\tg.noteSetupProtectedLocked(nt)\n\t\t}\n\t\tnt.settle(false)\n\t\treturn nil\n\t}\n",
+			to:      "\tif chromeErrorDocument(url) && (nt.historyLocked || state == historyClean) && !nt.blankAnnounced {\n\t\tg.settleInitialProtectedLocked(nt)\n\t\treturn nil\n\t}\n",
 			run:     "^TestHistorySetupInitialLatchDirections$/^clean-chrome-error-info-admits$",
 			failing: "TestHistorySetupInitialLatchDirections/clean-chrome-error-info-admits",
 		},
 		{
 			name:    "chrome-error-info-ignores-unknown-history",
-			from:    "\t\tif chromeErrorDocument(url) && (nt.historyLocked || state == historyClean) && !unproven {\n\t\t\tif nt.historyLocked {\n\t\t\t\tg.noteSetupProtectedLocked(nt)\n\t\t\t}\n\t\t\tnt.settle(false)\n\t\t\treturn nil\n\t\t}\n",
-			to:      "\t\tif chromeErrorDocument(url) && !unproven {\n\t\t\tif nt.historyLocked {\n\t\t\t\tg.noteSetupProtectedLocked(nt)\n\t\t\t}\n\t\t\tnt.settle(false)\n\t\t\treturn nil\n\t\t}\n",
+			from:    "\tif chromeErrorDocument(url) && (nt.historyLocked || state == historyClean) && !nt.blankAnnounced {\n",
+			to:      "\tif chromeErrorDocument(url) && !nt.blankAnnounced {\n",
 			run:     "^TestHistorySetupInitialLatchDirections$/^unknown-history-chrome-error-info-locks$",
 			failing: "TestHistorySetupInitialLatchDirections/unknown-history-chrome-error-info-locks",
 		},
 		{
 			name:    "chrome-error-defer-restored",
-			from:    "\t\tif chromeErrorDocument(url) && (nt.historyLocked || state == historyClean) && !unproven {\n\t\t\tif nt.historyLocked {\n\t\t\t\tg.noteSetupProtectedLocked(nt)\n\t\t\t}\n\t\t\tnt.settle(false)\n\t\t\treturn nil\n\t\t}\n",
+			from:    "\tif chromeErrorDocument(url) && (nt.historyLocked || state == historyClean) && !nt.blankAnnounced {\n\t\tif nt.historyLocked {\n\t\t\tg.noteSetupProtectedLocked(nt)\n\t\t}\n\t\tnt.settle(false)\n\t\treturn nil\n\t}\n",
 			to:      "",
 			run:     "^TestHistorySetupInitialLatchDirections$/^ordinary-error-page-before-attach-latches$",
 			failing: "TestHistorySetupInitialLatchDirections/ordinary-error-page-before-attach-latches",
 		},
 		{
 			name:    "chrome-error-frame-locks-clean",
-			from:    "\tcase historyUnknown:\n\t\tif !chromeErrFresh {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n\t}\n\tif nt.blankAnnounced && status == historyClean {\n\t\tnt.originProof = true\n\t}\n",
-			to:      "\tcase historyUnknown:\n\t\tif !chromeErrFresh {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n\t\tg.settleInitialProtectedLocked(nt)\n\t\treturn nil\n\t}\n\tif nt.blankAnnounced && status == historyClean {\n\t\tnt.originProof = true\n\t}\n",
+			from:    "\tcase historyUnknown:\n\t\tif !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n",
+			to:      "\tcase historyUnknown:\n\t\tif !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n\t\tif chromeErrFresh {\n\t\t\tg.settleInitialProtectedLocked(nt)\n\t\t\treturn nil\n\t\t}\n",
 			run:     "^TestHistorySetupInitialLatchDirections$/^clean-incomplete-chrome-error-frame-admits$",
 			failing: "TestHistorySetupInitialLatchDirections/clean-incomplete-chrome-error-frame-admits",
 		},
@@ -201,8 +201,8 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "chrome-error-frame-settles-without-fresh",
-			from:    "\tcase historyUnknown:\n\t\tif !chromeErrFresh {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n\t}\n\tif nt.blankAnnounced && status == historyClean {\n\t\tnt.originProof = true\n\t}\n",
-			to:      "\tcase historyUnknown:\n\t\tif !chromeErrFresh {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n\t\tif nt.historyLocked {\n\t\t\tg.noteSetupProtectedLocked(nt)\n\t\t}\n\t\tnt.settle(false)\n\t\treturn nil\n\t}\n\tif nt.blankAnnounced && status == historyClean {\n\t\tnt.originProof = true\n\t}\n",
+			from:    "\tcase historyUnknown:\n\t\tif !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n",
+			to:      "\tcase historyUnknown:\n\t\tif !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n\t\tif chromeErrFresh {\n\t\t\tnt.settle(false)\n\t\t\treturn nil\n\t\t}\n",
 			run:     "^TestHistorySetupInitialLatchDirections$/^clean-then-protected-chrome-error-frame-locks$",
 			failing: "TestHistorySetupInitialLatchDirections/clean-then-protected-chrome-error-frame-locks",
 		},
@@ -222,8 +222,8 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "defer-unknown-latch-restored",
-			from:    "\tcase historyUnknown:\n\t\tif !chromeErrFresh {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n\t}\n\tif nt.blankAnnounced && status == historyClean {\n\t\tnt.originProof = true\n\t}\n",
-			to:      "\tcase historyUnknown:\n\t\tif !chromeErrFresh {\n\t\t\tg.noteSetupProtectedLocked(nt)\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n\t}\n\tif nt.blankAnnounced && status == historyClean {\n\t\tnt.originProof = true\n\t}\n",
+			from:    "\tcase historyUnknown:\n\t\tif !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n",
+			to:      "\tcase historyUnknown:\n\t\tif !chromeErrFresh && (!nt.blankAnnounced || nt.historyLocked) {\n\t\t\tg.noteSetupProtectedLocked(nt)\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n",
 			run:     "^TestHistorySetupInitialLatchDirections$/^unknown-then-clean-retry-admits$",
 			failing: "TestHistorySetupInitialLatchDirections/unknown-then-clean-retry-admits",
 		},
@@ -250,8 +250,8 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "second-callback-protected-latches",
-			from:    "\t\tcase historyProtected:\n\t\t\tnt.historyLocked = true\n\t\tcase historyUnknown:\n\t\t\tif !nt.historyLocked {\n\t\t\t\treturn g.deferInitialLocked(nt)\n\t\t\t}\n",
-			to:      "\t\tcase historyProtected:\n\t\t\tnt.historyLocked = true\n\t\t\tg.noteSetupProtectedLocked(nt)\n\t\tcase historyUnknown:\n\t\t\tif !nt.historyLocked {\n\t\t\t\treturn g.deferInitialLocked(nt)\n\t\t\t}\n",
+			from:    "switch g.historyStatus(fresh) {\n\tcase historyProtected:\n\t\tnt.historyLocked = true\n",
+			to:      "switch g.historyStatus(fresh) {\n\tcase historyProtected:\n\t\tnt.historyLocked = true\n\t\tg.noteSetupProtectedLocked(nt)\n",
 			run:     "^TestHistorySetupInitialLatchDirections$/^historyProtected-second-callback-no-latch$",
 			failing: "TestHistorySetupInitialLatchDirections/historyProtected-second-callback-no-latch",
 		},
@@ -293,14 +293,14 @@ func hsMutations() []hsMutation {
 		{
 			name:    "inherited-empty-origin-clears",
 			from:    "\tif frame.URL == \"\" || protect.Unparseable(frame.URL) || frame.SecurityOrigin == \"\" {\n\t\tg.noteSetupProtectedLocked(nt)\n\t}\n",
-			to:      "\tif frame.URL == \"\" || protect.Unparseable(frame.URL) || (frame.SecurityOrigin == \"\" && !inheritedDocument(frame.URL, frame.UnreachableURL)) {\n\t\tg.noteSetupProtectedLocked(nt)\n\t}\n",
+			to:      "\tif frame.URL == \"\" || protect.Unparseable(frame.URL) || (frame.SecurityOrigin == \"\" && !(protect.Inheriting(frame.URL) && frame.UnreachableURL == \"\")) {\n\t\tg.noteSetupProtectedLocked(nt)\n\t}\n",
 			run:     "^TestHistorySetupInheritedEmptyOriginKeepsLatch$",
 			failing: "TestHistorySetupInheritedEmptyOriginKeepsLatch",
 		},
 		{
 			name:    "inherited-clear-site-removed",
-			from:    "\tif inheritedDocument(frame.URL, frame.UnreachableURL) {\n\t\tif g.o.Target(frame.URL, t.protected, g.openerState(t)) || !g.ordinaryFrameParentLocked(t, frame.ParentID) {\n\t\t\tcheck.reason = g.frameParentReasonLocked(t, frame.ParentID)\n\t\t\tcheck.settle(true)\n\t\t\treturn g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)\n\t\t}\n\t\tcheck.settle(false)\n\t\tg.stampHistoryHoldReadIdentityLocked(nt.target, frame)\n\t\tg.clearSetupProtectedLocked(nt, issuedSeq)\n\t\treturn g.releaseHistoryHoldsForConfirmLocked(nt.target, true, issuedSeq)\n\t}\n",
-			to:      "\tif inheritedDocument(frame.URL, frame.UnreachableURL) {\n\t\tif g.o.Target(frame.URL, t.protected, g.openerState(t)) || !g.ordinaryFrameParentLocked(t, frame.ParentID) {\n\t\t\tcheck.reason = g.frameParentReasonLocked(t, frame.ParentID)\n\t\t\tcheck.settle(true)\n\t\t\treturn g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)\n\t\t}\n\t\tcheck.settle(false)\n\t\tg.stampHistoryHoldReadIdentityLocked(nt.target, frame)\n\t\treturn g.releaseHistoryHoldsForConfirmLocked(nt.target, true, issuedSeq)\n\t}\n",
+			from:    "\t\tcheck.settle(false)\n\t\tg.stampHistoryHoldReadIdentityLocked(nt.target, frame)\n\t\tg.clearSetupProtectedLocked(nt, issuedSeq)\n\t\treturn g.releaseHistoryHoldsForConfirmLocked(nt.target, true, issuedSeq)",
+			to:      "\t\tcheck.settle(false)\n\t\tg.stampHistoryHoldReadIdentityLocked(nt.target, frame)\n\t\treturn g.releaseHistoryHoldsForConfirmLocked(nt.target, true, issuedSeq)",
 			file:    "internal/caps/cdp/targetguard.go",
 			run:     "^TestHistorySetupClearSites$/^inherited-branch$",
 			failing: "TestHistorySetupClearSites/inherited-branch",
@@ -388,8 +388,8 @@ func hsMutations() []hsMutation {
 			name:    "methods-widened-to-emulation",
 			from:    "\tkeys, ok := historySetupKeys[c.method]\n",
 			to:      "\tif strings.HasPrefix(c.method, \"Emulation.\") {\n\t\treturn true\n\t}\n\tkeys, ok := historySetupKeys[c.method]\n",
-			run:     "^TestHistorySetupParamsRefused$/^focus$",
-			failing: "TestHistorySetupParamsRefused/focus",
+			run:     "^TestHistorySetupParamsRefused$/^screen-infos$",
+			failing: "TestHistorySetupParamsRefused/screen-infos",
 		},
 		{
 			name:    "methods-widened-to-document-reads",
@@ -435,9 +435,9 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "history-locked-events-narrowed-to-list",
-			from:    "\tif strings.HasPrefix(m.Method, \"DOM.\") {\n",
-			to:      "\tif false && strings.HasPrefix(m.Method, \"DOM.\") {\n",
-			file:    "internal/caps/cdp/paint.go",
+			from:    "if protect.SealedContentEvent(m.Method) && g.recoveryEventLocked(m.SessionID, m.Method) {",
+			to:      "if m.Method==\"DOM.documentUpdated\" && g.recoveryEventLocked(m.SessionID, m.Method) {",
+			file:    "internal/caps/cdp/sealed.go",
 			run:     "^TestHistorySetupProbeEventsDropped$",
 			failing: "TestHistorySetupProbeEventsDropped",
 		},
@@ -474,15 +474,15 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "probe-latch-writer-skips-history-lock",
-			from:    "\t\tif nt == nil || !nt.historyLocked || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
+			from:    "\t\tif !g.historyLockActive(nt) || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
 			to:      "\t\tif nt == nil || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
 			run:     "^TestHistorySetupProbeLatchRequiresHistoryLock$",
 			failing: "TestHistorySetupProbeLatchRequiresHistoryLock",
 		},
 		{
 			name:    "probe-latch-writer-switch-forced-off",
-			from:    "\t\tif nt == nil || !nt.historyLocked || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
-			to:      "\t\tif nt == nil || !nt.historyLocked || true || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
+			from:    "\t\tif !g.historyLockActive(nt) || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
+			to:      "\t\tif !g.historyLockActive(nt) || true || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
 			run:     "^TestHistorySetupProbeAdmittedOnLockedTab$",
 			failing: "TestHistorySetupProbeAdmittedOnLockedTab",
 		},
@@ -615,6 +615,10 @@ func TestCDPHistorySetupMutations(t *testing.T) {
 			command := exec.CommandContext(ctx, "go", "test", "-count=1", "-v", "-overlay", overlay, "-run", m.run, "./internal/caps/cdp")
 			command.Dir = root
 			output, err := command.CombinedOutput()
+			if strings.Contains(m.failing, "/") && m.run == "^"+strings.ReplaceAll(m.failing, "/", "$/^")+"$" {
+				requireSingleRowFailure(t, ctx, m.failing, output, err)
+				return
+			}
 			if err == nil {
 				t.Fatalf("mutation %s must make %s red; got green\n%s", m.name, m.failing, output)
 			}

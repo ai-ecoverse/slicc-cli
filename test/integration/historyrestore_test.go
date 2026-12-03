@@ -3,9 +3,11 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -42,8 +44,9 @@ func hrOverlayRun(t *testing.T, mutant, run string, wantFail bool) {
 	command.Dir = root
 	output, err := command.CombinedOutput()
 	if wantFail {
-		if err == nil {
-			t.Fatalf("mutant %s must fail %s\n%s", mutant, run, output)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || ctx.Err() != nil || !strings.Contains(string(output), "--- FAIL: TestHistoryRestore") || strings.Contains(string(output), "panic:") {
+			t.Fatalf("mutant %s must fail %s with a completed row\n%s", mutant, run, output)
 		}
 		return
 	}
@@ -58,11 +61,11 @@ func TestCDPHistoryRestoreEdges(t *testing.T) {
 
 func TestCDPHistoryRestoreMutants(t *testing.T) {
 	for _, m := range []struct{ mutant, run string }{
-		{"mutation_confirm_at_nav.go", "^TestHistoryRestoreChildren$/^ordinary/iframe/guard-commit-first$"},
-		{"mutation_old_detach.go", "^TestHistoryRestoreChildren$/^ordinary/iframe/guard-commit-first$"},
-		{"mutation_hold_removed.go", "^TestHistoryRestoreChildren$/^ordinary/iframe/attach-first$"},
+		{"mutation_confirm_at_nav.go", "^TestHistoryRestoreFirstProtectedCutsEligibleChild$"},
+		{"mutation_old_detach.go", "^TestHistoryRestoreFirstProtectedCutsEligibleChild$"},
+		{"mutation_hold_removed.go", "^TestHistoryRestoreChildren$/^ordinary/other/attach-first$"},
 		{"mutation_workers_excluded.go", "^TestHistoryRestoreChildren$/^ordinary/third-worker/attach-first$"},
-		{"mutation_explicit_hold.go", "^TestHistoryRestoreExplicitAttach$/^before-restore-events$"},
+		{"mutation_explicit_hold.go", "^TestHistoryRestoreExplicitAttachConfirmFreshness$"},
 		{"mutation_identity.go", "^TestHistoryRestoreIdentityChangeHides$"},
 		{"mutation_identity.go", "^TestHistoryRestoreReadEmptyIdentityHides$"},
 		{"mutation_deadline_forwards.go", "^TestHistoryRestoreDeadlineHides$"},
@@ -71,14 +74,14 @@ func TestCDPHistoryRestoreMutants(t *testing.T) {
 		{"mutation_empty_snap.go", "^TestHistoryRestoreEmptySnapHides$"},
 		{"mutation_identity_from_attach.go", "^TestHistoryRestoreEmptyAttachSnapExplicitDelivers$"},
 		{"mutation_identity_stamp_once.go", "^TestHistoryRestoreSecondReadRestampsIdentity$"},
-		{"mutation_first_protected.go", "^TestHistoryRestoreFirstProtectedWithChildren$"},
+		{"mutation_first_protected.go", "^TestHistoryRestoreFirstProtectedCutsEligibleChild$"},
 		{"mutation_unresolved.go", "^TestHistoryRestoreUnresolvedOwnerLockedStream$"},
 		{"mutation_unresolved_to_locked.go", "^TestHistoryRestoreUnresolvedOwnerResolvesLocked$"},
 		{"mutation_unresolved_to_ordinary.go", "^TestHistoryRestoreUnresolvedOwnerResolvesOrdinary$"},
 		{"mutation_unresolved_await.go", "^TestHistoryRestoreUnresolvedOwnerAwaitDecide$"},
 		{"mutation_unresolved_deadline.go", "^TestHistoryRestoreUnresolvedOwnerDeadline$"},
 		{"mutation_pin_concern.go", "^TestHistoryRestoreUnresolvedOwner(ResolvesLocked|IndependentOfConcernPages)$"},
-		{"mutation_ordinary_bypass.go", "^TestHistoryRestoreUnresolvedOrdinaryEmptyURLHolds$"},
+		{"mutation_ordinary_bypass.go", "^TestHistoryRestoreUnresolvedOrdinaryEmptyURLHolds$/^worker$"},
 		{"mutation_detach_reply.go", "^TestHistoryRestoreExplicitDetachAnswersOnce$"},
 		{"mutation_accept_any_confirm.go", "^TestHistoryRestoreConfirmInFlightChildNeedsSecondRead$"},
 		{"mutation_reuse_done_confirm.go", "^TestHistoryRestoreUnresolvedStaleDoneConfirmNeedsNewRead$"},

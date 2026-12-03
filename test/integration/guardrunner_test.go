@@ -332,6 +332,9 @@ func guardPageServer(t *testing.T, pkg string, fixturePort int) *httptest.Server
 		r.Out.Host = r.In.Host
 	}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveStockPuppeteer(w, r) {
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/vendor/slicc-browsers/") {
 			if strings.HasSuffix(r.URL.Path, ".mjs") {
 				w.Header().Set("Content-Type", "text/javascript")
@@ -637,10 +640,21 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	chromes := make([]*chromeProc, n)
 	for i := range chromes {
 		chromes[i] = launchExtensionBrowser(t, ext, rules, "--remote-allow-origins="+srv.URL, secure, spki, "--ignore-certificate-errors")
+		if n >= 3 && i >= n-2 && run.only == "" && !run.errorPageVault {
+			chromes[i].openPage(t, "about:blank")
+		}
 	}
 	gates := make([]*guardGate, n)
 	for i, b := range chromes {
 		gates[i] = newGuardGate(t, b.endpoint, srv.URL)
+		if i == n-1 && (run.only == "C8.sealed-attach.puppeteer" || n >= 3 && run.only == "" && !run.errorPageVault) {
+			gates[i].stock = newStockGateTrace()
+		}
+		t.Cleanup(func() {
+			if t.Failed() && !b.answers() {
+				t.Logf("guard slot %d: browser unavailable: %s", i, chromeOutput(b.stderr))
+			}
+		})
 	}
 	args := []string{"--cdp", gates[0].srv.URL}
 	for _, g := range gates[1:] {
@@ -677,6 +691,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		"capabilities":   guardCapabilities(),
 		"variants":       []string{run.variant},
 		"parallel":       n,
+		"dedicatedStock": run.only == "" && !run.errorPageVault && n >= 3,
 		"log":            "http://127.0.0.1:" + strconv.Itoa(fix.log),
 		"sha":            sha,
 		"rowTimeoutMs":   run.rowTimeout.Milliseconds(),
@@ -723,6 +738,12 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		}
 		if sum == nil && time.Now().After(deadline) {
 			t.Fatalf("the guard run didn't finish in time; %d rows done", seen)
+		}
+	}
+	for i := range sum.Results {
+		r := &sum.Results[i]
+		if r.ID == "C8.sealed-attach.puppeteer" && r.Guarded == "fail" {
+			addStockGateTrace(t, r, gates[n-1].stock, env.a.stderr.String())
 		}
 	}
 	t.Logf("%d rows in %s with %d slots on %s", len(sum.Results), time.Since(begin).Round(time.Second), n, runtime.GOOS)

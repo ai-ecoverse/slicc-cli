@@ -2,16 +2,21 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 func protectedIframeShapesScript(seven, vault, allowed string, blindSevenFrame bool) fakeScript {
+	nextSession := iframeSessionReplies()
 	page := map[string]any{"targetId": "P-ordinary", "type": "page", "url": allowed + "/doc"}
 	sevenPage := map[string]any{"targetId": "P-seven", "type": "page", "url": seven + "/doc"}
 	vaultPage := map[string]any{"targetId": "P-vault", "type": "page", "url": vault + "/doc"}
 	shapes := []map[string]any{
+		{"targetId": "F-own-seven", "type": "iframe", "url": seven + "/own", "parentFrameId": "FRAME-plain"},
+		{"targetId": "F-own-vault", "type": "iframe", "url": vault + "/own", "parentFrameId": "FRAME-plain"},
 		{"targetId": "F-seven-ordinary", "type": "iframe", "url": allowed + "/embed", "parentFrameId": "FRAME-seven"},
 		{"targetId": "F-seven-srcdoc", "type": "iframe", "url": "about:srcdoc", "parentFrameId": "FRAME-seven"},
 		{"targetId": "F-seven-mid", "type": "iframe", "url": allowed + "/mid", "parentFrameId": "FRAME-seven"},
@@ -73,12 +78,12 @@ func protectedIframeShapesScript(seven, vault, allowed string, blindSevenFrame b
 			parentOf := map[string]string{
 				"F-seven-ordinary": "S-seven", "F-seven-srcdoc": "S-seven", "F-seven-mid": "S-seven", "F-seven-nest": "S-F-seven-mid",
 				"F-vault-ordinary": "S-vault", "F-vault-srcdoc": "S-vault", "F-vault-mid": "S-vault", "F-vault-nest": "S-F-vault-mid",
-				"F-plain": "S-page",
+				"F-plain": "S-page", "F-own-seven": "S-page", "F-own-vault": "S-page",
 			}
 			for _, info := range shapes {
 				id := info["targetId"].(string)
 				events = append(events, created(info), attach(parentOf[id], "S-"+id, info))
-				if id != "F-plain" {
+				if strings.HasPrefix(id, "F-own-") {
 					events = append(events,
 						`{"sessionId":"S-`+id+`","method":"Runtime.executionContextCreated","params":{"context":{"id":1,"origin":"https://ordinary.test","name":"","auxData":{"isDefault":true,"frameId":"`+id+`"}}}}`,
 						`{"sessionId":"S-`+id+`","method":"Runtime.consoleAPICalled","params":{"type":"log","args":[{"type":"string","value":"iframe-secret"}],"executionContextId":1}}`,
@@ -106,7 +111,7 @@ func protectedIframeShapesScript(seven, vault, allowed string, blindSevenFrame b
 				return string(raw), nil
 			}
 		case "Target.attachToTarget":
-			return `{"sessionId":"S-explicit"}`, nil
+			return nextSession(), nil
 		case "Runtime.evaluate":
 			return `{"result":{"type":"string","value":"evaluated"}}`, nil
 		case "Target.detachFromTarget", "Runtime.runIfWaitingForDebugger":
@@ -116,7 +121,42 @@ func protectedIframeShapesScript(seven, vault, allowed string, blindSevenFrame b
 	}
 }
 
-func assertProtectedIframeShapes(t *testing.T, env *protectEnv, fake *fakeCDPBrowser) {
+func iframeSessionReplies() func() string {
+	var n int
+	return func() string { n++; return fmt.Sprintf(`{"sessionId":"S-attach-%d"}`, n) }
+}
+
+type targetAccessAnswer struct {
+	cdpOutcome
+	Result struct {
+		SessionID  string `json:"sessionId"`
+		TargetInfo struct {
+			TargetID string `json:"targetId"`
+		} `json:"targetInfo"`
+	} `json:"result"`
+}
+
+func requireOrdinaryTarget(t *testing.T, id string, listed bool, info, attach targetAccessAnswer) {
+	t.Helper()
+	if !listed || !info.OK || info.Result.TargetInfo.TargetID != id || !attach.OK || attach.Result.SessionID == "" {
+		t.Fatalf("ordinary %s: listed=%v lookup=%+v attach=%+v", id, listed, info, attach)
+	}
+}
+
+type targetAccessSnapshot struct {
+	List   []string                      `json:"list"`
+	Infos  map[string]targetAccessAnswer `json:"infos"`
+	Attach map[string]targetAccessAnswer `json:"attach"`
+}
+
+func (s targetAccessSnapshot) requireOrdinary(t *testing.T, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		requireOrdinaryTarget(t, id, slices.Contains(s.List, id), s.Infos[id], s.Attach[id])
+	}
+}
+
+func assertProtectedIframeShapes(t *testing.T, env *protectEnv, fake *fakeCDPBrowser, blindSevenFrame bool) {
 	t.Helper()
 	var result struct {
 		Events []struct {
@@ -132,38 +172,47 @@ func assertProtectedIframeShapes(t *testing.T, env *protectEnv, fake *fakeCDPBro
 			Type     string `json:"type"`
 			URL      string `json:"url"`
 		} `json:"list"`
-		Infos  map[string]cdpOutcome `json:"infos"`
-		Attach map[string]cdpOutcome `json:"attach"`
-		Evals  map[string]cdpOutcome `json:"evals"`
+		Infos  map[string]targetAccessAnswer `json:"infos"`
+		Attach map[string]targetAccessAnswer `json:"attach"`
+		Evals  map[string]cdpOutcome         `json:"evals"`
 		Plain  struct {
 			Info   cdpOutcome `json:"info"`
 			Attach cdpOutcome `json:"attach"`
 		} `json:"plain"`
 	}
-	env.evalJSONWithin(t, "linkTest.protect.protectedIframeShapes('chrome-2')", &result, 20*time.Second)
-	hidden := []string{
-		"F-seven-ordinary", "F-seven-srcdoc", "F-seven-mid", "F-seven-nest",
-		"F-vault-ordinary", "F-vault-srcdoc", "F-vault-mid", "F-vault-nest",
+	sealed := []string{"F-vault-srcdoc", "F-vault-mid"}
+	ordinary := []string{"F-seven-ordinary", "F-seven-mid", "F-seven-nest", "F-vault-ordinary", "F-vault-nest"}
+	if blindSevenFrame {
+		ordinary = append(ordinary, "F-seven-srcdoc")
+	} else {
+		sealed = append(sealed, "F-seven-srcdoc")
 	}
+	env.evalJSONWithin(t, "linkTest.protect.protectedIframeShapes("+jsArgs("chrome-2", sealed)+")", &result, 20*time.Second)
+	hidden := slices.Concat([]string{"F-own-seven", "F-own-vault"}, sealed)
 	listed := map[string]bool{}
 	for _, item := range result.List {
 		listed[item.TargetID] = true
-		for _, id := range hidden {
-			if item.TargetID == id {
-				t.Errorf("getTargets listed protected iframe %s as %+v", id, item)
-			}
-		}
+	}
+	for _, id := range ordinary {
+		requireOrdinaryTarget(t, id, listed[id], result.Infos[id], result.Attach[id])
 	}
 	if !listed["F-plain"] {
-		t.Fatalf("ordinary iframe missing from listing: %+v", result.List)
+		t.Fatal("missing ordinary control")
 	}
 	for _, id := range hidden {
+		if listed[id] {
+			t.Errorf("own-protected %s listed", id)
+		}
 		info := result.Infos[id]
 		if info.OK || info.Error.Code != -32602 || info.Error.Message != "No target with given id found" {
 			t.Errorf("getTargetInfo on %s: %+v", id, info)
 		}
 		attach := result.Attach[id]
-		if attach.OK || attach.Error.Message != refusedText {
+		want := refusedText
+		if slices.Contains(sealed, id) {
+			want = "slicc: refused: this document is sealed because its origin or failed destination could not be verified; content and capture are unavailable"
+		}
+		if attach.OK || attach.Error.Code != -32000 || attach.Error.Message != want {
 			t.Errorf("attach to %s: %+v", id, attach)
 		}
 		eval := result.Evals[id]
@@ -198,21 +247,22 @@ func assertProtectedIframeShapes(t *testing.T, env *protectEnv, fake *fakeCDPBro
 	}
 }
 
-func TestCDPHidesIframesInsideProtectedDocuments(t *testing.T) {
+func TestCDPClassifiesEmbeddedIframesByOwnOrigin(t *testing.T) {
 	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return protectedIframeShapesScript(seven, "https://vault.sliccy.ai", allowed, false)
 	})
-	assertProtectedIframeShapes(t, env, fake)
+	assertProtectedIframeShapes(t, env, fake, false)
 }
 
-func TestCDPHidesIframesInsideProtectedDocumentsBlindSevenFrame(t *testing.T) {
+func TestCDPClassifiesEmbeddedIframesByOwnOriginBlindParent(t *testing.T) {
 	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return protectedIframeShapesScript(seven, "https://vault.sliccy.ai", allowed, true)
 	})
-	assertProtectedIframeShapes(t, env, fake)
+	assertProtectedIframeShapes(t, env, fake, true)
 }
 
 func lateIframeParentScript(seven, vault, allowed string) fakeScript {
+	nextSession := iframeSessionReplies()
 	page := map[string]any{"targetId": "P-ordinary", "type": "page", "url": allowed + "/doc"}
 	sevenPage := map[string]any{"targetId": "P-seven", "type": "page", "url": seven + "/doc"}
 	vaultPage := map[string]any{"targetId": "P-vault", "type": "page", "url": vault + "/doc"}
@@ -316,7 +366,7 @@ func lateIframeParentScript(seven, vault, allowed string) fakeScript {
 				return string(raw), nil
 			}
 		case "Target.attachToTarget":
-			return `{"sessionId":"S-explicit"}`, nil
+			return nextSession(), nil
 		case "Target.detachFromTarget", "Runtime.runIfWaitingForDebugger":
 			return "{}", nil
 		}
@@ -324,70 +374,19 @@ func lateIframeParentScript(seven, vault, allowed string) fakeScript {
 	}
 }
 
-func TestCDPRedecidesIframesWhenParentAncestryArrivesLate(t *testing.T) {
+func TestCDPOrdinaryIframesKeepAccessWhenAncestryArrives(t *testing.T) {
 	env, _ := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return lateIframeParentScript(seven, "https://vault.sliccy.ai", allowed)
 	})
-	var result struct {
-		Before struct {
-			List   []string              `json:"list"`
-			Infos  map[string]cdpOutcome `json:"infos"`
-			Attach map[string]cdpOutcome `json:"attach"`
-		} `json:"before"`
-		After struct {
-			List   []string              `json:"list"`
-			Infos  map[string]cdpOutcome `json:"infos"`
-			Attach map[string]cdpOutcome `json:"attach"`
-		} `json:"after"`
-	}
+	var result struct{ Before, After targetAccessSnapshot }
 	env.evalJSONWithin(t, "linkTest.protect.lateIframeParent('chrome-2')", &result, 20*time.Second)
-	listed := func(ids []string) map[string]bool {
-		out := map[string]bool{}
-		for _, id := range ids {
-			out[id] = true
-		}
-		return out
-	}
-	before := listed(result.Before.List)
-	after := listed(result.After.List)
-	hidden := []string{"F-seven-x", "F-seven-child", "F-vault-x", "F-vault-child"}
-	ancestryText := "slicc: refused: unresolved ancestry"
-	for _, id := range hidden {
-		if before[id] {
-			t.Errorf("before late parent, %s was listed", id)
-		}
-		if after[id] {
-			t.Errorf("after late protected parent, %s was listed", id)
-		}
-		info := result.After.Infos[id]
-		if info.OK || info.Error.Code != -32602 || info.Error.Message != "No target with given id found" {
-			t.Errorf("after late protected parent, getTargetInfo(%s): %+v", id, info)
-		}
-		attach := result.After.Attach[id]
-		if attach.OK || attach.Error.Message != refusedText {
-			t.Errorf("after late protected parent, attach(%s): %+v want %q", id, attach, refusedText)
-		}
-		if attach.Error.Message == ancestryText {
-			t.Errorf("after late protected parent, attach(%s) stayed on unresolved ancestry", id)
-		}
-	}
-	for _, id := range []string{"F-plain-x", "F-plain-child"} {
-		if before[id] {
-			t.Errorf("before late parent, ordinary %s was listed", id)
-		}
-		if !after[id] {
-			t.Errorf("after ordinary late parent, %s stayed hidden", id)
-		}
-		if !result.After.Infos[id].OK {
-			t.Errorf("after ordinary late parent, getTargetInfo(%s): %+v", id, result.After.Infos[id])
-		}
-		if !result.After.Attach[id].OK {
-			t.Errorf("after ordinary late parent, attach(%s): %+v", id, result.After.Attach[id])
-		}
+	for _, s := range []targetAccessSnapshot{result.Before, result.After} {
+		s.requireOrdinary(t, "F-seven-x", "F-seven-child", "F-vault-x", "F-vault-child", "F-plain-x", "F-plain-child")
 	}
 }
 
 func lateIframeWorkerCascadeScript(seven, vault, allowed string) fakeScript {
+	nextSession := iframeSessionReplies()
 	page := map[string]any{"targetId": "P-ordinary", "type": "page", "url": allowed + "/doc"}
 	sevenPage := map[string]any{"targetId": "P-seven", "type": "page", "url": seven + "/doc"}
 	vaultPage := map[string]any{"targetId": "P-vault", "type": "page", "url": vault + "/doc"}
@@ -506,7 +505,7 @@ func lateIframeWorkerCascadeScript(seven, vault, allowed string) fakeScript {
 				return string(raw), nil
 			}
 		case "Target.attachToTarget":
-			return `{"sessionId":"S-explicit"}`, nil
+			return nextSession(), nil
 		case "Target.detachFromTarget", "Runtime.runIfWaitingForDebugger":
 			return "{}", nil
 		}
@@ -514,60 +513,13 @@ func lateIframeWorkerCascadeScript(seven, vault, allowed string) fakeScript {
 	}
 }
 
-func TestCDPCascadesLateIframeProtectionIntoWorkers(t *testing.T) {
+func TestCDPWorkersOfOrdinaryIframesKeepAccessWhenAncestryArrives(t *testing.T) {
 	env, _ := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return lateIframeWorkerCascadeScript(seven, "https://vault.sliccy.ai", allowed)
 	})
-	var result struct {
-		Before struct {
-			List   []string              `json:"list"`
-			Infos  map[string]cdpOutcome `json:"infos"`
-			Attach map[string]cdpOutcome `json:"attach"`
-		} `json:"before"`
-		After struct {
-			List   []string              `json:"list"`
-			Infos  map[string]cdpOutcome `json:"infos"`
-			Attach map[string]cdpOutcome `json:"attach"`
-		} `json:"after"`
-	}
+	var result struct{ Before, After targetAccessSnapshot }
 	env.evalJSONWithin(t, "linkTest.protect.lateIframeWorkerCascade('chrome-2')", &result, 20*time.Second)
-	listed := func(ids []string) map[string]bool {
-		out := map[string]bool{}
-		for _, id := range ids {
-			out[id] = true
-		}
-		return out
-	}
-	before := listed(result.Before.List)
-	after := listed(result.After.List)
-	for _, id := range []string{"W-seven", "W-seven-2", "W-vault", "W-vault-2"} {
-		if !before[id] {
-			t.Errorf("before late parent, worker %s was not listed", id)
-		}
-		if !result.Before.Attach[id].OK {
-			t.Errorf("before late parent, attach(%s): %+v", id, result.Before.Attach[id])
-		}
-		if after[id] {
-			t.Errorf("after late protected parent, worker %s was listed", id)
-		}
-		attach := result.After.Attach[id]
-		if attach.OK || attach.Error.Message != refusedText {
-			t.Errorf("after late protected parent, attach(%s): %+v want %q", id, attach, refusedText)
-		}
-		info := result.After.Infos[id]
-		if info.OK || info.Error.Code != -32602 || info.Error.Message != "No target with given id found" {
-			t.Errorf("after late protected parent, getTargetInfo(%s): %+v", id, info)
-		}
-	}
-	for _, id := range []string{"W-plain", "W-plain-2"} {
-		if !before[id] || !after[id] {
-			t.Errorf("ordinary late-parent worker %s listing before=%v after=%v", id, before[id], after[id])
-		}
-		if !result.After.Attach[id].OK {
-			t.Errorf("ordinary late-parent worker attach(%s): %+v", id, result.After.Attach[id])
-		}
-		if !result.After.Infos[id].OK {
-			t.Errorf("ordinary late-parent worker getTargetInfo(%s): %+v", id, result.After.Infos[id])
-		}
+	for _, s := range []targetAccessSnapshot{result.Before, result.After} {
+		s.requireOrdinary(t, "W-seven", "W-seven-2", "W-vault", "W-vault-2", "W-plain", "W-plain-2")
 	}
 }

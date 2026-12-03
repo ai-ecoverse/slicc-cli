@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -71,6 +72,10 @@ type hsChromeSetupProbe struct {
 	AutoAttachOK          bool   `json:"autoAttachOk"`
 	AutoAttachError       string `json:"autoAttachError"`
 	EvaluateRefused       bool   `json:"evaluateRefused"`
+	OrdinaryHref          string `json:"ordinaryHref"`
+	ShallowDocumentURL    string `json:"shallowDocumentURL"`
+	EvaluateError         string `json:"evaluateError"`
+	ShallowError          string `json:"shallowError"`
 	GetDocumentOK         bool   `json:"getDocumentOk"`
 	GetDocumentError      string `json:"getDocumentError"`
 	GetDocumentReplyClean bool   `json:"getDocumentReplyClean"`
@@ -110,7 +115,7 @@ type hsChromeAutoChildProbe struct {
 	ElapsedMs int64 `json:"elapsedMs"`
 }
 
-func historySetupChromeLockedOrdinaryAuto(t *testing.T) (*hrChromeLockedOrdinaryResult, hsChromeSetupProbe, hsChromeAutoChildProbe) {
+func historySetupChromeLockedOrdinaryAuto(t *testing.T, stock bool) (*hrChromeLockedOrdinaryResult, hsChromeSetupProbe, hsChromeAutoChildProbe) {
 	t.Helper()
 	historyRestoreRequireChrome(t)
 	fixture := historyRestoreChromeFixture(t)
@@ -126,7 +131,8 @@ func historySetupChromeLockedOrdinaryAuto(t *testing.T) (*hrChromeLockedOrdinary
 		"--host-resolver-rules=MAP *.test 127.0.0.1",
 	)
 	step := historyRestoreChromeStep(t)
-	host, err := b.tryOpenPage(t, seven+"/seven-host")
+	orderURL := seven + "/seven-host?restore-order"
+	host, err := b.tryOpenPage(t, orderURL)
 	step("open-protected-host", err)
 	linkHost, err := b.tryOpenPage(t, seven+"/seven-host")
 	step("open-seven-link-host", err)
@@ -247,7 +253,7 @@ func historySetupChromeLockedOrdinaryAuto(t *testing.T) (*hrChromeLockedOrdinary
 			watchWG.Wait()
 			t.Fatalf("step=guarded-attach-host: refused even on ordinary before seven err=%q", open.HostAttachError)
 		}
-		step("navigate-seven-after-pre-attach", host.session.Call(ctx, "Page.navigate", map[string]any{"url": seven + "/seven-host"}, nil))
+		step("navigate-seven-after-pre-attach", host.session.Call(ctx, "Page.navigate", map[string]any{"url": orderURL}, nil))
 		time.Sleep(500 * time.Millisecond)
 		step("navigate-ordinary-after-seven", host.session.Call(ctx, "Page.navigate", map[string]any{"url": ordinary + "/ordinary"}, nil))
 	}
@@ -322,20 +328,15 @@ func historySetupChromeLockedOrdinaryAuto(t *testing.T) (*hrChromeLockedOrdinary
 		t.Fatalf("step=guarded-lock-engaged: want history-refused Runtime.evaluate; got ok=%t err=%q", lockOK, lockErr)
 	}
 	t.Logf("step=guarded-lock-engaged ok refused err=%q", lockErr)
-
-	protectedExpr := fmt.Sprintf(`(() => { const f = document.createElement('iframe'); f.src = %q; document.body.appendChild(f); return true; })()`, seven+"/seven-host")
-	var protectedInject struct {
-		Result struct {
-			Value bool `json:"value"`
-		} `json:"result"`
+	if stock {
+		t.Run("stock-puppeteer-history-lock", func(t *testing.T) {
+			var got struct{ Refused, Clean, Enabled bool }
+			env.p.evalWithin("linkTest.historyStock("+jsArgs(map[string]any{"browser": browser, "targetId": host.target})+")", &got, 35*time.Second)
+			if !got.Refused || !got.Clean || !got.Enabled {
+				t.Fatalf("stock attach on history-locked page: %+v", got)
+			}
+		})
 	}
-	if err := host.session.Call(ctx, "Runtime.evaluate", map[string]any{"expression": protectedExpr, "returnByValue": true}, &protectedInject); err != nil || !protectedInject.Result.Value {
-		close(stopWatch)
-		watchWG.Wait()
-		t.Fatalf("step=unguarded-inject-protected-iframe: err=%v value=%t", err, protectedInject.Result.Value)
-	}
-	t.Logf("step=unguarded-inject-protected-iframe ok")
-	time.Sleep(400 * time.Millisecond)
 
 	setupOpts := map[string]any{}
 	for k, v := range baseOpts {
@@ -351,6 +352,20 @@ func historySetupChromeLockedOrdinaryAuto(t *testing.T) (*hrChromeLockedOrdinary
 		t.Fatalf("step=guarded-setup-parse: %v raw=%s", err, setupRaw)
 	}
 	logSteps(setup.Steps)
+
+	protectedExpr := fmt.Sprintf(`(() => { const f = document.createElement('iframe'); f.src = %q; document.body.appendChild(f); return true; })()`, seven+"/seven-host")
+	var protectedInject struct {
+		Result struct {
+			Value bool `json:"value"`
+		} `json:"result"`
+	}
+	if err := host.session.Call(ctx, "Runtime.evaluate", map[string]any{"expression": protectedExpr, "returnByValue": true}, &protectedInject); err != nil || !protectedInject.Result.Value {
+		close(stopWatch)
+		watchWG.Wait()
+		t.Fatalf("step=unguarded-inject-protected-iframe: err=%v value=%t", err, protectedInject.Result.Value)
+	}
+	t.Logf("step=unguarded-inject-protected-iframe ok")
+	time.Sleep(400 * time.Millisecond)
 
 	expr := fmt.Sprintf(`(() => { const f = document.createElement('iframe'); f.src = %q; document.body.appendChild(f); return true; })()`, frameHost+"/inner")
 	var injectOut struct {
@@ -381,56 +396,23 @@ func historySetupChromeLockedOrdinaryAuto(t *testing.T) (*hrChromeLockedOrdinary
 		t.Logf("target-event +%dms %s sess=%s child=%s target=%s type=%s", ev.At, ev.Method, ev.SessionPrefix, ev.ChildSessionPrefix, ev.TargetPrefix, ev.Type)
 	}
 
-	neutral := historyRestoreNeutralGuardLines(guardLines(env.a))
-	stats := historyRestoreParseHoldStats(neutral)
-	ordered := cap.snapshot()
-	var holdAtMs, deliveredAtMs int64 = -1, -1
-	for _, ev := range ordered {
-		if ev.src != "guard" {
-			continue
-		}
-		if holdAtMs < 0 && strings.Contains(ev.method, "holding a child of a history-locked page") {
-			holdAtMs = ev.ms
-		}
-		if deliveredAtMs < 0 && strings.Contains(ev.method, "history hold delivered") {
-			deliveredAtMs = ev.ms
-		}
-	}
-	if holdAtMs >= 0 && deliveredAtMs >= holdAtMs {
-		stats.holdMs = deliveredAtMs - holdAtMs
-	}
-	t.Logf("neutral guard line count after auto-attach setup: %d", len(neutral))
-	for _, line := range neutral {
-		t.Logf("guard: %s", line)
-	}
-	for _, row := range stats.readsPerHold {
-		t.Logf("reads per held child: %s", row)
-	}
-	t.Logf("held=%d holdMs=%d deliveredAttachSeq=%d deliveredReadSeq=%d secondReads=%d deadlineHolds=%d", stats.held, stats.holdMs, stats.deliveredAttach, stats.deliveredRead, stats.secondReads, stats.deadlineHolds)
-	historyRestoreLogOrdered(t, ordered)
+	historyRestoreLogOrdered(t, cap.snapshot())
 
 	return &hrChromeLockedOrdinaryResult{
-		stats:         stats,
-		ordered:       ordered,
-		childID:       child.ChildID,
-		childEvalOK:   child.ChildEvaluate.OK,
-		childEvalVal:  child.ChildEvaluate.Value,
-		sevenEntry:    sevenEntry,
-		host:          host,
-		env:           env,
-		b:             b,
-		browser:       browser,
-		frameHost:     frameHost,
-		seven:         seven,
-		ordinary:      ordinary,
-		ctx:           ctx,
-		holdAtMs:      holdAtMs,
-		deliveredAtMs: deliveredAtMs,
+		sevenEntry: sevenEntry,
+		host:       host,
+		env:        env,
+		b:          b,
+		browser:    browser,
+		frameHost:  frameHost,
+		seven:      seven,
+		ordinary:   ordinary,
+		ctx:        ctx,
 	}, setup, child
 }
 
-func TestCDPHistorySetupChromeLockedOrdinaryAutoAttachHold(t *testing.T) {
-	r, setup, child := historySetupChromeLockedOrdinaryAuto(t)
+func TestCDPHistorySetupChromeOrdinaryIframeAutoAttach(t *testing.T) {
+	r, setup, child := historySetupChromeLockedOrdinaryAuto(t, true)
 	for _, s := range setup.Steps {
 		switch s.Name {
 		case "guarded-setBypassServiceWorker", "guarded-setAutoAttach", "guarded-evaluate-history-refused", "guarded-getDocument-admitted", "guarded-getDocument-reply-clean", "guarded-dom-disable", "guarded-getDocument-wrong-depth-refused":
@@ -478,21 +460,12 @@ func TestCDPHistorySetupChromeLockedOrdinaryAutoAttachHold(t *testing.T) {
 	if !child.AutoAttach.OK {
 		t.Fatalf("step=guarded-auto-attach-iframe: %s", child.AutoAttach.Error)
 	}
-	if r.stats.held < 1 {
-		t.Fatalf("step=held-child: held=%d want>=1 (auto-attach hold) — STOP: hidden/refused legitimate child", r.stats.held)
-	}
-	if r.stats.deliveredAttach == 0 {
-		t.Fatalf("step=history-hold-delivered: want delivered after confirm; held=%d deadlineHolds=%d — STOP: hidden/refused legitimate child", r.stats.held, r.stats.deadlineHolds)
-	}
-	if r.stats.deliveredAttach > r.stats.deliveredRead {
-		t.Fatalf("step=confirm-after-attach: attachSeq=%d readSeq=%d (want attachSeq<=readSeq)", r.stats.deliveredAttach, r.stats.deliveredRead)
-	}
+	requireNoIframeHistoryHold(t, r.env.a, child.ChildID, child.AutoAttach.SessionID)
 	if !child.ChildEvaluate.OK {
-		t.Fatalf("step=guarded-child-evaluate: %s", child.ChildEvaluate.Error)
+		t.Fatalf("ordinary iframe session unusable: %s", child.ChildEvaluate.Error)
 	}
-	t.Logf("step=held-child ok held=%d attachSeq=%d readSeq=%d holdMs=%d secondReads=%d deadlineHolds=%d childEvalLen=%d", r.stats.held, r.stats.deliveredAttach, r.stats.deliveredRead, r.stats.holdMs, r.stats.secondReads, r.stats.deadlineHolds, len(child.ChildEvaluate.Value))
 
-	t.Run("latch-refuses-after-blocked-protected-start", func(t *testing.T) {
+	t.Run("ordinary-setup-after-blocked-protected-start", func(t *testing.T) {
 		historySetupChromeLatchBlockedStart(t, r)
 	})
 	t.Run("bfcache-restore-refuses-setup", func(t *testing.T) {
@@ -502,9 +475,14 @@ func TestCDPHistorySetupChromeLockedOrdinaryAutoAttachHold(t *testing.T) {
 
 func historySetupChromeProbeSetup(t *testing.T, r *hrChromeLockedOrdinaryResult) hsChromeSetupProbe {
 	t.Helper()
+	return historySetupChromeProbeDocument(t, r, "")
+}
+
+func historySetupChromeProbeDocument(t *testing.T, r *hrChromeLockedOrdinaryResult, ordinaryURL string) hsChromeSetupProbe {
+	t.Helper()
 	var setupRaw rawJSON
 	r.env.p.evalWithin("linkTest.historySetupLockedOrdinarySetup("+jsArgs(map[string]any{
-		"browser": r.browser, "framePrefix": r.frameHost, "lockSettleMs": 200, "callTimeoutMs": 15000,
+		"browser": r.browser, "framePrefix": r.frameHost, "lockSettleMs": 200, "callTimeoutMs": 15000, "ordinaryURL": ordinaryURL,
 	})+")", &setupRaw, 30*time.Second)
 	var setup hsChromeSetupProbe
 	if err := json.Unmarshal(setupRaw, &setup); err != nil {
@@ -533,19 +511,13 @@ func historySetupChromeHrefClass(href, seven, ordinary string) string {
 	}
 }
 
-func historySetupChromeRequireHistoryText(t *testing.T, setup hsChromeSetupProbe) {
+func historySetupChromeRequireOrdinarySetup(t *testing.T, setup hsChromeSetupProbe, ordinary string) {
 	t.Helper()
-	if setup.BypassOK {
-		t.Fatalf("step=setBypassServiceWorker: want HISTORY refusal; got ok")
+	if !setup.BypassOK || !setup.AutoAttachOK {
+		t.Fatalf("ordinary setup after a blocked start: bypass=%q autoAttach=%q", setup.BypassError, setup.AutoAttachError)
 	}
-	if setup.AutoAttachOK {
-		t.Fatalf("step=setAutoAttach: want HISTORY refusal; got ok")
-	}
-	for _, errText := range []string{setup.BypassError, setup.AutoAttachError} {
-		if !strings.Contains(errText, "history may restore a protected document") {
-			t.Fatalf("step=setup-refused: want HISTORY text; got %q", errText)
-		}
-		t.Logf("step=setup-refusal-text err=%q", errText)
+	if setup.OrdinaryHref != ordinary || setup.ShallowDocumentURL != ordinary {
+		t.Fatalf("recovered ordinary loader: location and shallow document must both identify %s", ordinary)
 	}
 }
 
@@ -637,22 +609,24 @@ func historySetupChromeLatchBlockedStart(t *testing.T, r *hrChromeLockedOrdinary
 		time.Sleep(100 * time.Millisecond)
 	}
 	if !blocked {
-		t.Skipf("step=latch-blocked-start: skipped — Chrome committed the protected navigation; href=%q", hrefOut.Result.Value)
+		t.Fatalf("step=latch-blocked-start: Chrome committed instead of blocking the fixture navigation; href=%q", hrefOut.Result.Value)
 	}
 	t.Logf("step=unguarded-blocked-protected-start ok hrefClass=%s hrefLen=%d", historySetupChromeHrefClass(hrefOut.Result.Value, r.seven, r.ordinary), len(hrefOut.Result.Value))
 	historySetupChromeNavigateOrdinaryAfterBlocked(t, r)
-	setup := historySetupChromeProbeSetup(t, r)
-	historySetupChromeRequireHistoryText(t, setup)
-	t.Logf("step=latch-refuses-after-blocked-protected-start ok")
+	ordinary := r.ordinary + "/ordinary"
+	setup := historySetupChromeProbeDocument(t, r, ordinary)
+	historySetupChromeRequireOrdinarySetup(t, setup, ordinary)
 }
 
 func historySetupChromeRestoreRefusesSetup(t *testing.T, r *hrChromeLockedOrdinaryResult) {
 	t.Helper()
 	if r.sevenEntry == 0 {
-		t.Skip("step=bfcache-restore: skipped — no protected history entry id")
+		t.Fatal("step=bfcache-restore: missing protected history entry")
 	}
 	step := historyRestoreChromeStep(t)
 	t.Logf("step=restore-navigateToHistoryEntry entryId=%d", r.sevenEntry)
+	sub := historyOrderSubscribe(t, r)
+	defer sub.Close()
 	step("navigateToHistoryEntry", r.host.session.Call(r.ctx, "Page.navigateToHistoryEntry", map[string]any{"entryId": r.sevenEntry}, nil))
 	deadline := time.Now().Add(5 * time.Second)
 	var hrefOut struct {
@@ -668,10 +642,14 @@ func historySetupChromeRestoreRefusesSetup(t *testing.T, r *hrChromeLockedOrdina
 		time.Sleep(100 * time.Millisecond)
 	}
 	if !strings.HasPrefix(hrefOut.Result.Value, r.seven) {
-		t.Skipf("step=bfcache-restore: skipped — Chrome did not produce a protected commit/restore; href=%q", hrefOut.Result.Value)
+		t.Fatalf("step=bfcache-restore: Chrome did not produce the protected restore; href=%q", hrefOut.Result.Value)
 	}
 	t.Logf("step=unguarded-bfcache-restore-protected ok hrefLen=%d", len(hrefOut.Result.Value))
+	t.Run("protected-bfcache-start-before-content", func(t *testing.T) { historyCheckRestoreOrder(t, r, sub) })
 	setup := historySetupChromeProbeSetup(t, r)
+	if !strings.Contains(setup.EvaluateError, "slicc: refused") || !strings.Contains(setup.ShallowError, "slicc: refused") {
+		t.Fatalf("restored protected document: expected both evaluation and shallow DOM refusals, got %q / %q", setup.EvaluateError, setup.ShallowError)
+	}
 	if setup.BypassOK || setup.AutoAttachOK {
 		t.Fatalf("step=bfcache-restore-setup: want refused; bypassOK=%t autoOK=%t", setup.BypassOK, setup.AutoAttachOK)
 	}
@@ -690,7 +668,7 @@ func hrExplicitClientClose(env *linkEnv) string {
 	return strings.Trim(string(raw), `"`)
 }
 
-func TestCDPHistorySetupChromeLockedOrdinaryAutoAttachHoldMutant(t *testing.T) {
+func TestCDPHistorySetupChromeAutoAttachExemptionRemoved(t *testing.T) {
 	historyRestoreRequireChrome(t)
 	mutant := hsBuildExemptionRemovedBinary(t)
 	t.Setenv("SLICC_TEST_ATTACH_BINARY", mutant)
@@ -712,7 +690,7 @@ func TestCDPHistorySetupChromeLatchRemovedAdmitsAfterBlockedStart(t *testing.T) 
 	historyRestoreRequireChrome(t)
 	mutant := hsBuildLatchRemovedBinary(t)
 	t.Setenv("SLICC_TEST_ATTACH_BINARY", mutant)
-	r, setup, _ := historySetupChromeLockedOrdinaryAuto(t)
+	r, setup, _ := historySetupChromeLockedOrdinaryAuto(t, false)
 	if !setup.BypassOK || !setup.AutoAttachOK {
 		t.Fatalf("step=latch-mutant-baseline: want admitted setup on locked ordinary; bypassOK=%t autoOK=%t", setup.BypassOK, setup.AutoAttachOK)
 	}
@@ -740,7 +718,7 @@ func TestCDPHistorySetupChromeLatchRemovedAdmitsAfterBlockedStart(t *testing.T) 
 		time.Sleep(100 * time.Millisecond)
 	}
 	if !blocked {
-		t.Skipf("step=latch-mutant: skipped — Chrome committed the protected navigation; href=%q", hrefOut.Result.Value)
+		t.Fatalf("step=latch-mutant: Chrome committed instead of blocking the fixture navigation; href=%q", hrefOut.Result.Value)
 	}
 	t.Logf("step=latch-mutant-blocked hrefClass=%s hrefLen=%d", historySetupChromeHrefClass(hrefOut.Result.Value, r.seven, r.ordinary), len(hrefOut.Result.Value))
 	historySetupChromeNavigateOrdinaryAfterBlocked(t, r)
@@ -960,6 +938,11 @@ func TestCDPHistorySetupChromeProbeMarkers(t *testing.T) {
 		t.Fatalf("step=guarded-lock-engaged: not engaged")
 	}
 	t.Logf("step=guarded-lock-engaged ok")
+	var clean bool
+	env.p.evalWithin(`(async()=>{const {client,pageSession}=globalThis.__hrExplicit;const r=await client.send('DOM.getDocument',{depth:-1,pierce:true},pageSession);return Boolean(r.root?.nodeId)})()`, &clean, 20*time.Second)
+	if !clean {
+		t.Fatal("ordinary history probe did not return a root before child injection")
+	}
 
 	inject := fmt.Sprintf(`(() => {
   const blank = document.createElement('iframe');
@@ -984,6 +967,13 @@ func TestCDPHistorySetupChromeProbeMarkers(t *testing.T) {
 	t.Logf("step=unguarded-inject-frames ok srcdoc+about:blank+oopif-marked")
 	time.Sleep(800 * time.Millisecond)
 
+	var observed struct{ TargetInfos []struct{ Type, URL string } }
+	if err := b.client.Call(ctx, "", "Target.getTargets", nil, &observed); err != nil {
+		t.Fatal(err)
+	}
+	liveMarked := slices.ContainsFunc(observed.TargetInfos, func(info struct{ Type, URL string }) bool {
+		return info.Type == "iframe" && info.URL == seven+"/seven-marked"
+	})
 	var probeRaw rawJSON
 	env.p.evalWithin("linkTest.historySetupProbeMarkers("+jsArgs(map[string]any{
 		"browser": browser, "protectedPrefix": seven, "marker": marker, "callTimeoutMs": 30000,
@@ -1028,11 +1018,12 @@ func TestCDPHistorySetupChromeProbeMarkers(t *testing.T) {
 	if !probe.AutoAttachOK {
 		t.Fatalf("step=autoAttach: want Target.setAutoAttach ok")
 	}
-	if !probe.GetDocumentOK {
-		t.Fatalf("step=getDocument: want DOM.getDocument ok; err=%q targetTextRefusal=%t", probe.GetDocumentError, probe.TargetTextRefusal)
-	}
-	if !probe.ReplyClean {
-		t.Fatalf("step=replyClean: probe reply must not carry a protected document path")
+	if liveMarked || measureOK && framesProt {
+		if probe.GetDocumentOK || !probe.TargetTextRefusal || probe.TreeNodeCount != 0 {
+			t.Fatalf("live page lock did not refuse history probe: %+v", probe)
+		}
+	} else if !probe.GetDocumentOK || !probe.ReplyClean || probe.TreeNodeCount < 1 {
+		t.Fatalf("unlocked history probe did not return a clean document: %+v", probe)
 	}
 	if probe.PathLeak {
 		t.Fatalf("step=pathLeak: protected path must not leak in the probe reply")
@@ -1040,17 +1031,14 @@ func TestCDPHistorySetupChromeProbeMarkers(t *testing.T) {
 	if !probe.MarkerAbsent || probe.MarkerHits != 0 {
 		t.Fatalf("step=marker-absent: marker must be absent; hits=%d absent=%t", probe.MarkerHits, probe.MarkerAbsent)
 	}
-	if probe.TreeNodeCount < 1 {
-		t.Fatalf("step=treeNodeCount: want >= 1; got %d", probe.TreeNodeCount)
-	}
 	if !probe.DisableOK {
 		t.Fatalf("step=disable: want DOM.disable ok; err=%q", probe.DisableError)
 	}
-	t.Logf("ci-proof outcome branch=admit-clean measureLogged=%t framesProtected=%t iframeProtected=%t worlds=%d protectedFrames=%d navFrames=%d reason=%s getDocumentRefused=%t disableOk=%t disableError=%q",
+	t.Logf("ci-proof outcome measureLogged=%t framesProtected=%t iframeProtected=%t worlds=%d protectedFrames=%d navFrames=%d reason=%s getDocumentRefused=%t disableOk=%t disableError=%q",
 		measureOK, framesProt, iframeProt, worlds, protFrames, navFrames, reason, measureRefused, probe.DisableOK, probe.DisableError)
 	t.Logf("ci-proof rowsRun=%d rowsOK=%d replyClean=%t markerAbsent=%t markerHits=%d treeNodeCount=%d pathLeak=%t bypass=%t autoAttach=%t getDocument=%t getDocumentError=%q targetTextRefusal=%t disable=%t",
 		len(probe.Steps), rowsOK, probe.ReplyClean, probe.MarkerAbsent, probe.MarkerHits, probe.TreeNodeCount, probe.PathLeak, probe.BypassOK, probe.AutoAttachOK, probe.GetDocumentOK, probe.GetDocumentError, probe.TargetTextRefusal, probe.DisableOK)
-	t.Logf("ci-proof pin=admit-clean")
+	t.Logf("ci-proof liveMarkedTarget=%t", liveMarked)
 	t.Logf("step=bios-probe-markers ok")
 	_ = hrExplicitClientClose(env)
 }

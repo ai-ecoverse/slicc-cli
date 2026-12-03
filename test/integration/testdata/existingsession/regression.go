@@ -3,6 +3,7 @@ package cdp
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -187,8 +188,8 @@ func esWindowTaintThenOrdinaryPostRead(t *testing.T, g *guard, learn func(*esOut
 	if after == before {
 		t.Fatalf("learn must bump docIdentityTaint (before=%d after=%d)", before, after)
 	}
-	if esSessionCut(g) {
-		t.Fatalf("learn during the hold must not cut before identity settle (payloads=%v)", o.payloads)
+	if !esSessionCut(g) {
+		t.Fatalf("own protected document must revoke its session before the held reply settles (payloads=%v)", o.payloads)
 	}
 	esDrain(g, &o, g.fromBrowser(esTargetInfoAnswer(infoID, esOrdinaryB)), esOrdinaryB)
 	o.notePayloadsFor(esOrdinaryB)
@@ -921,8 +922,8 @@ func TestExistingSessionWindowTaintChromeErrorProtectedFailedURLDoesNotTaint(t *
 	if esSessionCut(g) {
 		t.Fatalf("chrome-error protected unreachable must not cut via identity taint")
 	}
-	if esHasRetriable(o) || strings.Contains(strings.Join(o.payloads, ""), "slicc: refused:") {
-		t.Fatalf("trigger held across a protected error-page commit must stay OK: payloads=%v", o.payloads)
+	if !slices.Contains(o.payloads, string(refusal(esReadID, esSession, refusedOutlived))) {
+		t.Fatalf("held evaluation crossed a sealed commit: %v", o.payloads)
 	}
 }
 
@@ -990,8 +991,8 @@ func TestExistingSessionOutlivedProtectedErrorPageCommitKeepsTrigger(t *testing.
 			trigRefused = true
 		}
 	}
-	if !trigSeen || trigRefused {
-		t.Fatalf("stock outlived fixture: trigger evaluate must stay OK after protected error-page commit: payloads=%v", o.payloads)
+	if !trigSeen || !trigRefused {
+		t.Fatalf("held trigger was not refused: %v", o.payloads)
 	}
 	esDrain(g, &o, g.fromBrowser(esContentReply(shot, int64(esReadID2), esOrdinary, true)), esOrdinary)
 	shotOK, shotOutlived := false, false
@@ -1051,7 +1052,10 @@ func esHoldThenSettleChromeError(t *testing.T, g *guard, o *esOutcome, cmd esCom
 		}
 	}
 	if infoID == 0 {
-		t.Fatal("expected identity post-read getTargetInfo while reply is held")
+		if eventBeforeReply && slices.Contains(o.payloads, string(refusal(id, esSession, refusedOutlived))) {
+			return
+		}
+		t.Fatal("expected identity post-read or immediate outlived refusal")
 	}
 	if !neverLearn && !eventBeforeReply {
 		esDrain(g, o, g.fromBrowser(esFrameNavigatedUnreachable("chrome-error://chromewebdata/", "L-ERR", failed)), failed)
@@ -1068,8 +1072,8 @@ func TestExistingSessionChromeErrorReplyBeforeEventDuringHoldDelivers(t *testing
 	if esSessionCut(g) {
 		t.Fatal("reply-before-event must not cut")
 	}
-	if esHasRetriable(o) || strings.Contains(strings.Join(o.payloads, ""), "slicc: refused:") {
-		t.Fatalf("reply-before-event with commit during hold must deliver: payloads=%v", o.payloads)
+	if !slices.Contains(o.payloads, string(refusal(esReadID, esSession, refusedOutlived))) {
+		t.Fatalf("held reply published across seal: %v", o.payloads)
 	}
 	if !strings.Contains(strings.Join(o.payloads, ""), fmt.Sprintf(`"id":%d`, esReadID)) {
 		t.Fatalf("expected delivered trigger reply: payloads=%v", o.payloads)
@@ -1085,8 +1089,8 @@ func TestExistingSessionChromeErrorReplyAfterEventRefusesRetriable(t *testing.T)
 	if esSessionCut(g) {
 		t.Fatal("reply-after-event must not cut")
 	}
-	if !esHasRetriable(o) {
-		t.Fatalf("reply-after-event must retriable-refuse: payloads=%v", o.payloads)
+	if !esHasRetriable(o) && !slices.Contains(o.payloads, string(refusal(esReadID, esSession, refusedOutlived))) {
+		t.Fatalf("reply after seal was not refused: %v", o.payloads)
 	}
 }
 
@@ -1295,7 +1299,10 @@ func TestExistingSessionChromeErrorThenLaterProtectedCommitCuts(t *testing.T) {
 		cmd := esCommand{label: "Runtime.evaluate", method: "Runtime.evaluate", params: map[string]any{"expression": "1"}}
 		infoID := esHoldCoveredGetInfoID(t, g, &o, int64(esReadID), cmd, esContentReply(cmd, int64(esReadID), esOrdinary, true))
 		esDrain(g, &o, g.fromBrowser(esFrameNavigatedUnreachable("chrome-error://chromewebdata/", "L-ERR", failed)), failed)
-		esDrain(g, &o, g.fromBrowser(esRelay("Target.targetInfoChanged", esOrdinaryB)), esOrdinaryB)
+		esFireTargetInfoChangedPlaceOnly(g, &o, esOrdinaryB)
+		if g.docIdentityLiveChromeErrorNavLocked(esTarget) {
+			t.Fatal("superseded error-page evidence remained live")
+		}
 		esDrain(g, &o, g.fromBrowser(esTargetInfoAnswer(infoID, failed)), failed)
 		if !esSessionCut(g) {
 			t.Fatal("chrome-error whose place seq is no longer latest must cut")
@@ -2856,7 +2863,7 @@ func TestExistingSessionExpiredDeferredPaintProbeUnderLockReturns(t *testing.T) 
 	_ = esAdmit(t, g)
 	id := int64(esReadID)
 	k := callKey{esSession, id}
-	finished := make(chan struct{})
+	finished := make(chan bool, 1)
 	g.mu.Lock()
 	if g.heldExtensionPaints == nil {
 		g.heldExtensionPaints = map[callKey]*heldExtensionPaint{}
@@ -2870,19 +2877,21 @@ func TestExistingSessionExpiredDeferredPaintProbeUnderLockReturns(t *testing.T) 
 		probeDeferred: true,
 		m:             message{ID: &id, SessionID: esSession},
 	}
-	go func() {
-		select {
-		case <-finished:
-		case <-time.After(2 * time.Second):
-			panic("#881: startDeferredExtensionPaintProbeLocked under g.mu deadlocked (called locking expireExtensionPaint)")
-		}
-	}()
-	_ = g.startDeferredExtensionPaintProbeLocked(k)
-	close(finished)
-	_, left := g.heldExtensionPaints[k]
 	g.mu.Unlock()
-	if left {
-		t.Fatal("#881: expired deferred paint must be cleared by the Locked expire helper")
+	go func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		_ = g.startDeferredExtensionPaintProbeLocked(k)
+		_, left := g.heldExtensionPaints[k]
+		finished <- left
+	}()
+	select {
+	case left := <-finished:
+		if left {
+			t.Fatal("#881: expired deferred paint must be cleared by the Locked expire helper")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("#881: expired paint did not finish under the guard lock")
 	}
 }
 

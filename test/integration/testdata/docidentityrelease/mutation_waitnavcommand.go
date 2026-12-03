@@ -658,6 +658,15 @@ func (g *guard) deliverDocIdentityDataLocked(h *docIdentityHold) [][]byte {
 	if h == nil {
 		return nil
 	}
+	if (framePaintMethods[h.method] || frameLockedDOMMethod(h.method)) && g.framesProtectedLocked(h.target) {
+		g.dropDeferredExtensionPaintLocked(callKey{h.session, h.id})
+		g.pendingPage = append(g.pendingPage, refusal(h.id, h.session, refusedTarget))
+		var m message
+		if h.method == "Page.printToPDF" && json.Unmarshal(h.data, &m) == nil {
+			return g.dropProtectedPrintLocked(&m)
+		}
+		return nil
+	}
 	if h.extensionAfter && protect.ExtensionShownMethod(h.method) && g.extensionFramesPresentLocked(h.target) {
 		return g.startDeferredExtensionPaintProbeLocked(callKey{h.session, h.id})
 	}

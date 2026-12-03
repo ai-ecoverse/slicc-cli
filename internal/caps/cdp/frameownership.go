@@ -15,6 +15,10 @@ func (g *guard) bindIframeDocumentLocked(t *target) {
 	}
 	if page := g.iframePageLocked(t); page != nil {
 		t.framePage, t.frameDocument = page, page.document
+		if w, ok := g.ownFrames[t.id]; ok && w.owner == nil {
+			w.owner, w.document = page, page.document
+			g.ownFrames[t.id] = w
+		}
 	}
 }
 
@@ -34,6 +38,10 @@ func (g *guard) iframeDocumentInactiveLocked(t *target) bool {
 func (g *guard) rootDocumentLocked(page *target, loader string) {
 	for _, t := range g.targets {
 		g.bindIframeDocumentLocked(t)
+	}
+	if page.document != loader {
+		g.invalidatePopupReadLocked(page)
+		g.forgetFrameEventOwnerLocked(page)
 	}
 	page.document = loader
 	page.documentRevision++

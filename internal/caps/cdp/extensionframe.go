@@ -751,6 +751,14 @@ func (g *guard) finishExtensionPaintLocked(k callKey, shown, ok bool) [][]byte {
 		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, protect.ShownReason()))
 		return nil
 	}
+	if g.sessionRefusedLocked(k.session) {
+		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, refusedTarget))
+		return nil
+	}
+	if g.framesProtectedLocked(g.worldTargetLocked(k.session)) {
+		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, refusedTarget))
+		return nil
+	}
 	g.pendingPage = append(g.pendingPage, h.data)
 	return nil
 }
@@ -822,7 +830,7 @@ func (g *guard) markExtensionCaptureDirtyLocked(session string) {
 	if g.extensionCaptureDirty == nil {
 		g.extensionCaptureDirty = map[callKey]bool{}
 	}
-	for k, method := range g.paintMethods {
+	for k, method := range g.frameReplyMethods {
 		if k.session == session && method == "Page.captureScreenshot" {
 			g.extensionCaptureDirty[k] = true
 		}

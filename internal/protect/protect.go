@@ -196,6 +196,8 @@ func (o *Origins) invalidExtras() bool {
 	return o.invalid
 }
 
+func (o *Origins) Ready() error { _, err := o.classifier().Info(); return err }
+
 func New(extra []string) (*Origins, error) {
 	o := &Origins{}
 	for _, e := range extra {
@@ -212,7 +214,14 @@ func New(extra []string) (*Origins, error) {
 		}
 	}
 	if len(o.extra) > 0 {
-		o.engine = engine.New(engineConfig(o.extra))
+		var err error
+		o.engine, err = engine.NewChecked(engineConfig(o.extra))
+		if err != nil {
+			return nil, fmt.Errorf("protect: invalid extra origins: %w", err)
+		}
+		if o.invalidExtras() {
+			return nil, fmt.Errorf("protect: engine did not recognize configured origin")
+		}
 		runtime.AddCleanup(o, func(e *engine.Engine) { _ = e.Close() }, o.engine)
 	}
 	return o, nil
@@ -541,7 +550,7 @@ type Evidence struct {
 }
 
 func ErrorPage(raw string, ev Evidence) bool {
-	return rules.ErrorPage.Target == "previous" && rules.ErrorPage.URL != "" && ev.DocumentURL == rules.ErrorPage.URL &&
+	return rules.ErrorPage.Target == "ownOrigin" && rules.ErrorPage.URL != "" && ev.DocumentURL == rules.ErrorPage.URL &&
 		ev.UnreachableURL == raw && !ev.Navigating && !Unparseable(raw)
 }
 

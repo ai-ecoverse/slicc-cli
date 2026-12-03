@@ -56,24 +56,25 @@ type rnMutation struct {
 
 func rnMutations() []rnMutation {
 	health := "\tnt := g.errorPageNavLocked(c.session)\n\treturn nt != nil && nt.done && !nt.failed\n"
-	errorPageRefusal := "\t\treturn \"\"\n\t}\n\treturn refusedErrorPage\n}\n"
-	errorPageAdmit := "\t\treturn \"\"\n\t}\n\treturn \"\"\n}\n"
+	errorPageRefusal := "if !protect.SealedCommandAllowed(c.method) && !protect.SealedPreload(c.method, c.params) ||"
+	errorPageAdmit := "if false ||"
 	return []rnMutation{
+		{name: "sealed-tree-loses-failed-origin", edits: []rnEdit{{"sealed.go", "redactURL(t.sealedURL)", "\"\""}}, run: "^TestRecoveryNavReadsKeepConfirmGate$/^frame-tree$/^fail$/^after-confirmError$", failing: "TestRecoveryNavReadsKeepConfirmGate/frame-tree/fail/after-confirmError"},
 		{
 			name:    "exemption-removed",
-			edits:   []rnEdit{{"guard_page.go", " && !g.errorPageRecoveryLocked(c) {", " {"}},
+			edits:   []rnEdit{{"navguard.go", "if g.sealedSessionLocked(c.session) != nil &&", "if g.sealedSessionLocked(c.session)!=nil && c.method==\"Page.navigate\" {return refusedErrorPage}; if g.sealedSessionLocked(c.session) != nil &&"}},
 			run:     "^TestRecoveryNavOrderMatrix$/^navigate-away$/^fail$/^after-confirmError$/^relay$",
 			failing: "TestRecoveryNavOrderMatrix/navigate-away/fail/after-confirmError/relay",
 		},
 		{
-			name:    "exemption-widened-to-error-page-methods",
-			edits:   []rnEdit{{"navguard.go", "\tif !errorPageRecovery[c.method] {\n", "\tif !errorPageMethods[c.method] {\n"}},
+			name:    "sealed-metadata-projection-removed",
+			edits:   []rnEdit{{"sealed.go", "if t == nil || c.method != \"Page.getFrameTree\" {", "if true || t == nil || c.method != \"Page.getFrameTree\" {"}},
 			run:     "^TestRecoveryNavReadsKeepConfirmGate$/^frame-tree$/^fail$/^after-confirmError$",
 			failing: "TestRecoveryNavReadsKeepConfirmGate/frame-tree/fail/after-confirmError",
 		},
 		{
-			name:    "exemption-widened-to-navigation-controls",
-			edits:   []rnEdit{{"navguard.go", "\tif !errorPageRecovery[c.method] {\n", "\tif !navigationControls[c.method] {\n"}},
+			name:    "sealed-history-refused",
+			edits:   []rnEdit{{"navguard.go", "if g.sealedSessionLocked(c.session) != nil &&", "if g.sealedSessionLocked(c.session)!=nil && c.method==\"Page.getNavigationHistory\" {return refusedErrorPage}; if g.sealedSessionLocked(c.session) != nil &&"}},
 			run:     "^TestRecoveryNavReadsKeepConfirmGate$/^navigation-history$/^settle$/^after-clientCommit$",
 			failing: "TestRecoveryNavReadsKeepConfirmGate/navigation-history/settle/after-clientCommit",
 		},
@@ -91,19 +92,19 @@ func rnMutations() []rnMutation {
 		},
 		{
 			name:    "error-page-methods-widened-to-navigation-controls",
-			edits:   []rnEdit{{"navguard.go", "\t\treturn refusedErrorPage\n\t}\n\tif errorPageMethods[c.method] || continueOK[c.method] {\n", "\t\treturn refusedErrorPage\n\t}\n\tif errorPageMethods[c.method] || navigationControls[c.method] || continueOK[c.method] {\n"}},
+			edits:   []rnEdit{{"navguard.go", errorPageRefusal, "if !navigationControls[c.method] && !protect.SealedCommandAllowed(c.method) ||"}},
 			run:     "^TestRecoveryNavContentStaysRefused$/^resource-tree$/^settle$/^after-confirm$",
 			failing: "TestRecoveryNavContentStaysRefused/resource-tree/settle/after-confirm",
 		},
 		{
 			name:    "lookup-drops-session-check",
-			edits:   []rnEdit{{"navguard.go", "\ts, ok := g.sessions[sessionID]\n\tif !ok {\n\t\treturn nil\n\t}\n\tnt, ok := g.navTargets[s.target]\n\tif !ok || nt.errorURL == \"\"", "\ts := g.sessions[sessionID]\n\tnt, ok := g.navTargets[s.target]\n\tif !ok || nt.errorURL == \"\""}},
+			edits:   []rnEdit{{"navguard.go", "func (g *guard) errorPageNavLocked(sessionID string) *navTarget {\n\ts, ok := g.sessions[sessionID]\n\tif !ok {\n\t\treturn nil\n\t}\n\tnt, ok := g.navTargets[s.target]", "func (g *guard) errorPageNavLocked(sessionID string) *navTarget {\n\ts, ok := g.sessions[sessionID]\n\tif !ok { return &navTarget{} }\n\tnt, ok := g.navTargets[s.target]"}},
 			run:     "^TestRecoveryNavUnknownLookup$/^unknown-session$/^navigate-away$",
 			failing: "TestRecoveryNavUnknownLookup/unknown-session/navigate-away",
 		},
 		{
 			name:    "lookup-drops-target-check",
-			edits:   []rnEdit{{"navguard.go", "\tif !ok || nt.errorURL == \"\" || !g.o.Loaded(nt.errorURL) {\n", "\tif nt.errorURL == \"\" || !g.o.Loaded(nt.errorURL) || !ok {\n"}},
+			edits:   []rnEdit{{"navguard.go", "if !ok || (!g.o.Loaded(nt.errorURL) && !g.blankProtectedRecoveryLocked(nt)) {", "if !ok { return &navTarget{} }; if !g.o.Loaded(nt.errorURL) && !g.blankProtectedRecoveryLocked(nt) {"}},
 			run:     "^TestRecoveryNavUnknownLookup$/^target-without-nav-guard$/^reload$",
 			failing: "TestRecoveryNavUnknownLookup/target-without-nav-guard/reload",
 		},

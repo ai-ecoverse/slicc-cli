@@ -27,306 +27,78 @@ type blankOriginMutation struct {
 }
 
 func blankOriginMutations() []blankOriginMutation {
-	const nav = "navguard.go"
-	const setup = "conformance.go"
-	const bound = "\t\tif nt.originReads >= maxOriginReads {\n"
 	return []blankOriginMutation{
 		{
-			name:   "SessionCommandCheck",
-			file:   nav,
-			anchor: "\t\tif g.originUnprovenLocked(nt) {\n\t\t\treturn refusedGuard + \": \" + refusedUnproven\n\t\t}\n",
-			named:  []string{"Command/unconfirmed", "SecondSession/auto-attach"},
-			incidental: []string{
-				"SetupOutcome/unreadable-frame",
-				"ClientCommit/client-first", "ClientCommit/confirm-frame", "CommitScope/child-frame",
-				"CommitScope/no-origin", "CommitScope/other-frame", "ErrorDocument/commit",
-				"ErrorDocument/context", "ErrorDocument/frame-protected-origin", "ErrorDocument/ordinary-proof",
-				"ErrorDocument/protected-unreachable", "ErrorRecovery/blank", "FrameEvidence/other-frame",
-				"ReadBound/blank-url", "SessionEvents/nested-attach-and-detach", "WaitingForDebugger/non-waiting-resume",
-				"WaitingForDebugger/resume",
-			},
-		},
-		{
-			name:        "FailedGuardClassification",
-			file:        nav,
-			anchor:      "return nt != nil && nt.blankAnnounced && !nt.originProof && !nt.failed",
-			replacement: "return nt != nil && nt.blankAnnounced && !nt.originProof",
-			named:       []string{"SetupOutcome/enable-error", "SetupOutcome/idle-bound"},
-		},
-		{
-			name:   "BrowserAttachCheck",
-			file:   "guard_page.go",
-			anchor: "\tif c.method == \"Target.attachToTarget\" && k == \"targetId\" && g.originUnprovenLocked(g.navTargets[s]) {\n\t\treturn refusedGuard + \": \" + refusedUnproven\n\t}\n",
-			named:  []string{"Attach/unconfirmed"},
-			incidental: []string{
-				"SetupOutcome/unreadable-frame",
-				"ErrorDocument/frame-read", "ReadBound/empty-url",
-			},
-		},
-		{
-			name:   "BrowserAttachWait",
-			file:   "unknown.go",
-			anchor: "\tif c.method == \"Target.attachToTarget\" && nt != nil && nt.blankAnnounced && !nt.done && !g.targetProtectedLocked(id) {\n\t\treturn nt.ready\n\t}\n",
-			named:  []string{"AttachWait/setup"},
-			incidental: []string{
-				"LeaseOrder/context-during-runtime-enable",
-			},
-		},
-		{
-			name: "SessionEventCheck", file: "guard_browser.go",
-			anchor:      "\tif v, handled := g.unprovenSessionEventLocked(&m, data); handled {\n\t\treturn v\n\t}\n",
-			named:       []string{"Events/unconfirmed", "ClientCommit/client-first"},
-			replacement: "",
-			incidental: []string{
-				"SecondSession/auto-attach", "SessionEvents/nested-attach-and-detach",
-			},
-		},
-		{
 			name: "SetupFrameRead", file: "conformance.go",
-			anchor:      "\t\tif !nt.historyLocked && state == historyClean && url != \"\" && !unproven {\n",
-			named:       []string{"Ordinary", "Frame/frame-tree", "FrameEvidence/target-info-url"},
-			replacement: "\t\tif !nt.historyLocked && state == historyClean && url != \"\" {\n",
-			incidental: []string{
-				"Attach/ordinary", "AttachWait/ordinary", "AttachWait/setup",
-				"ClientCommit/ordinary", "Command/ordinary", "Commit/ordinary",
-				"CommitScope/ordinary", "Context/ordinary", "Destroyed/ordinary",
-				"Destroyed/pending-frame", "Destroyed/protected-frame", "ErrorDocument/ordinary",
-				"Events/ordinary", "Frame/ordinary", "FrameEvidence/ordinary",
-				"FrameSequence/ordinary", "FrameSequence/ordinary-then-protected", "FrameSequence/protected-then-ordinary",
-				"InFlight/ordinary", "LeaseOrder/ordinary", "Opaque/empty-scheme",
-				"Opaque/null", "Opaque/ordinary", "ProtectedCommit/ordinary",
-				"ProtectedFrame/ordinary", "ProtectedFrame/protected-frame", "ProtectedTarget/ordinary",
-				"ProvenReadBudget/context-during-read", "ProvenReadBudget/ordinary", "ReadBound/blank-url",
-				"ReadBound/ordinary", "SecondSession/ordinary", "SessionEvents/ordinary",
-				"StickyProof/ordinary", "WaitingForDebugger/ordinary", "WaitingForDebugger/resume",
-			},
-		},
-		{
-			name:        "AnnouncementEvidence",
-			file:        nav,
-			anchor:      "\t\tnt.blankAnnounced = true\n",
-			replacement: "\t\tnt.blankAnnounced = true\n\t\tnt.originProof = true\n",
-			named:       []string{"Command/unconfirmed", "Attach/unconfirmed", "Events/unconfirmed"},
-			incidental: []string{
-				"SetupOutcome/unreadable-frame",
-				"Attach/ordinary", "AttachWait/ordinary", "AttachWait/setup",
-				"ClientCommit/client-first", "ClientCommit/confirm-frame", "ClientCommit/ordinary",
-				"Command/ordinary", "Commit/ordinary", "CommitScope/child-frame",
-				"CommitScope/no-origin", "CommitScope/ordinary", "CommitScope/other-frame",
-				"Context/ordinary", "Destroyed/ordinary", "Destroyed/pending-frame",
-				"Destroyed/protected-frame", "ErrorDocument/commit", "ErrorDocument/context",
-				"ErrorDocument/frame-protected-origin", "ErrorDocument/frame-read", "ErrorDocument/ordinary",
-				"ErrorDocument/ordinary-proof", "ErrorDocument/protected-unreachable", "ErrorRecovery/blank",
-				"Events/ordinary", "Frame/frame-tree", "Frame/ordinary",
-				"FrameEvidence/ordinary", "FrameEvidence/other-frame", "FrameEvidence/target-info-url",
-				"FrameSequence/ordinary", "FrameSequence/ordinary-then-protected", "FrameSequence/protected-then-ordinary",
-				"InFlight/ordinary", "InFlight/protected-document", "LeaseOrder/ordinary",
-				"Opaque/ordinary", "Ordinary", "ProtectedCommit/ordinary",
-				"ProtectedCommit/protected-origin", "ProtectedCommit/protected-url", "ProtectedFrame/ordinary",
-				"ProtectedFrame/protected-frame", "ProtectedTarget/ordinary", "ProvenReadBudget/context-during-read",
-				"ProvenReadBudget/ordinary", "ReadBound/blank-url", "ReadBound/empty-url",
-				"ReadBound/ordinary", "SecondSession/auto-attach", "SecondSession/ordinary",
-				"SessionEvents/nested-attach-and-detach", "SessionEvents/ordinary", "SessionEvents/received-message",
-				"StickyProof/ordinary", "WaitingForDebugger/non-waiting-resume", "WaitingForDebugger/ordinary",
-				"WaitingForDebugger/resume",
-			},
+			anchor:      "\tif !nt.historyLocked && state == historyClean && url != \"\" && !nt.blankAnnounced {\n",
+			named:       []string{"Frame/frame-tree", "FrameEvidence/target-info-url", "Ordinary"},
+			incidental:  []string{"Attach/ordinary", "AttachWait/ordinary", "AttachWait/setup", "ClientCommit/ordinary", "Command/ordinary", "Commit/ordinary", "CommitScope/ordinary", "Context/ordinary", "Destroyed/ordinary", "Destroyed/pending-frame", "Destroyed/protected-frame", "ErrorDocument/frame-protected-origin", "ErrorDocument/ordinary", "ErrorDocument/protected-unreachable", "Events/ordinary", "Frame/ordinary", "FrameEvidence/ordinary", "FrameSequence/ordinary", "FrameSequence/ordinary-then-protected", "FrameSequence/protected-then-ordinary", "InFlight/ordinary", "LeaseOrder/context-during-runtime-enable", "LeaseOrder/ordinary", "Opaque/ordinary", "ProtectedCommit/ordinary", "ProtectedFrame/ordinary", "ProtectedFrame/protected-frame", "ProtectedTarget/ordinary", "SecondSession/ordinary", "SessionEvents/ordinary", "StickyProof/ordinary", "WaitingForDebugger/ordinary"},
+			replacement: "\tif !nt.historyLocked && state == historyClean && url != \"\" {\n",
 		},
 		{
 			name: "FrameOriginClassification", file: "conformance.go",
 			anchor:      "\t\tout.origin = *f.SecurityOrigin\n",
 			replacement: "\t\tout.origin = \"://\"\n",
 			named:       []string{"ProtectedFrame/protected-frame"},
-			incidental: []string{
-				"FrameSequence/ordinary-then-protected",
-			},
+			incidental:  []string{"ErrorDocument/frame-protected-origin", "FrameSequence/ordinary-then-protected"},
 		},
 		{
-			name: "CommitOriginClassification", file: "navguard.go",
-			anchor:      "\tif g.o.Loaded(p.Frame.URL) || g.o.Loaded(p.Frame.SecurityOrigin) {\n\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\treturn g.markLocked(t)\n\t\t}\n\t\treturn nil\n\t}\n",
-			replacement: "\tif g.o.Loaded(p.Frame.URL) {\n\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\treturn g.markLocked(t)\n\t\t}\n\t\treturn nil\n\t}\n",
+			name: "CommitOriginClassification", file: "frameparents.go",
+			anchor:      "t.typ != \"iframe\" && g.mainFrameLoaded(f.URL, f.SecurityOrigin)",
+			replacement: "t.typ != \"iframe\" && g.mainFrameLoaded(f.URL, \"\")",
 			named:       []string{"ProtectedCommit/protected-origin"},
 		},
 		{
-			name: "ContextEvidence", file: "contextmark.go",
-			anchor:      "\tif created && nt.blankAnnounced && origin != \"\" && !chromeErrorDocument(origin) && !contextOriginProtected(g.o, origin) {\n\t\tnt.originProof = true\n\t}\n",
-			named:       []string{"Context/default-context"},
-			replacement: "",
-			incidental: []string{
-				"LeaseOrder/context-during-runtime-enable", "ProvenReadBudget/context-during-read", "StickyProof/context-destroyed",
-				"StickyProof/contexts-cleared", "WaitingForDebugger/resume",
-			},
-		},
-		{
-			name: "CommitEvidence", file: "navguard.go",
-			anchor:      "\tif p.Frame.URL != \"\" && p.Frame.SecurityOrigin != \"\" {\n\t\tnt.originProof = true\n\t}\n",
-			named:       []string{"Commit/blank-document", "Commit/ordinary-document"},
-			replacement: "",
-			incidental: []string{
-				"ClientCommit/client-first", "ClientCommit/confirm-frame", "CommitScope/child-frame",
-				"CommitScope/no-origin", "CommitScope/other-frame", "ProtectedFrame/target-info-with-new-commit",
-				"SessionEvents/received-message", "StickyProof/commit-without-origin",
-			},
-		},
-		{
-			name:        "BlankURLReadLimit",
-			file:        setup,
-			anchor:      bound,
-			replacement: "\t\tif g.targets[nt.target].url == \"\" && nt.originReads >= maxOriginReads {\n",
-			named:       []string{"ReadBound/blank-url"},
-			incidental: []string{
-				"SetupOutcome/unreadable-frame",
-				"Attach/unconfirmed", "ClientCommit/client-first", "ClientCommit/confirm-frame",
-				"Command/unconfirmed", "Commit/blank-document", "Commit/ordinary-document",
-				"CommitScope/child-frame", "CommitScope/no-origin", "CommitScope/other-frame",
-				"Context/default-context", "ErrorDocument/commit", "ErrorDocument/context",
-				"ErrorDocument/ordinary-proof", "ErrorRecovery/blank", "Events/unconfirmed",
-				"FrameEvidence/other-frame", "InFlight/protected-document", "ProtectedCommit/protected-origin",
-				"ProtectedCommit/protected-url", "SecondSession/auto-attach", "SessionEvents/nested-attach-and-detach",
-				"SessionEvents/received-message", "StickyProof/commit-without-origin", "StickyProof/context-destroyed",
-				"StickyProof/contexts-cleared", "WaitingForDebugger/non-waiting-resume", "WaitingForDebugger/resume",
-			},
-		},
-		{
-			name:        "EmptyURLReadLimit",
-			file:        setup,
-			anchor:      bound,
-			replacement: "\t\tif g.targets[nt.target].url != \"\" && nt.originReads >= maxOriginReads {\n",
-			named:       []string{"ReadBound/empty-url"},
-		},
-		{
-			name: "CommitProtection", file: "navguard.go",
-			anchor:      "\tif g.o.Loaded(p.Frame.URL) || g.o.Loaded(p.Frame.SecurityOrigin) {\n\t\tif t := g.targets[nt.target]; t != nil {\n\t\t\treturn g.markLocked(t)\n\t\t}\n\t\treturn nil\n\t}\n",
-			named:       []string{"ProtectedCommit/protected-url", "InFlight/protected-document"},
-			replacement: "\tif g.o.Loaded(p.Frame.URL) || g.o.Loaded(p.Frame.SecurityOrigin) {\n\t\treturn nil\n\t}\n",
-		},
-		{
-			name:        "ErrorCommitEvidence",
-			file:        "navguard.go",
-			anchor:      "\tif chromeErrorDocument(p.Frame.URL) {\n\t\treturn nil\n\t}\n",
-			replacement: "",
-			named:       []string{"ErrorDocument/commit"},
-			incidental: []string{
-				"ErrorDocument/ordinary-proof", "ErrorRecovery/blank",
-			},
-		},
-		{
-			name:        "ErrorFrameEvidence",
-			file:        "conformance.go",
-			anchor:      "\tif nt.blankAnnounced && status == historyClean {\n\t\tnt.originProof = true\n\t}\n",
-			replacement: "\tif nt.blankAnnounced && (status == historyClean || chromeErrFresh) {\n\t\tnt.originProof = true\n\t}\n",
-			named:       []string{"ErrorDocument/frame-read"},
-		},
-		{
-			name:        "LiveOriginEvidence",
-			file:        "navguard.go",
-			anchor:      "\tsend = append(send, g.contextMarkNavLocked(nt, m)...)\n",
-			replacement: "\tdefaultOrigin := nt.defaultOrigin\n\tsend = append(send, g.contextMarkNavLocked(nt, m)...)\n\tif nt.blankAnnounced && (defaultOrigin != \"\" && nt.defaultOrigin == \"\" || nt.commits != before) {\n\t\tnt.originProof = false\n\t}\n",
-			named:       []string{"StickyProof/context-destroyed", "StickyProof/contexts-cleared", "StickyProof/commit-without-origin"},
-		},
-		{
-			name:        "SettledResume",
-			file:        "navguard.go",
-			anchor:      "\treturn g.held[s.id] == nil && g.originUnprovenLocked(g.navTargets[s.target])\n",
-			replacement: "\tnt := g.navTargets[s.target]\n\treturn g.held[s.id] == nil && g.originUnprovenLocked(nt) && (!s.waiting || !nt.done)\n",
-			named:       []string{"WaitingForDebugger/resume"},
-			incidental: []string{
-				"InFlight/protected-document",
-			},
-		},
-		{
-			name:        "ReceivedMessageCheck",
-			file:        "guard_browser.go",
-			anchor:      "if g.sessionRefusedLocked(p.SessionID) || g.sessionOriginUnprovenLocked(p.SessionID) {",
-			replacement: "if g.sessionRefusedLocked(p.SessionID) {",
-			named:       []string{"SessionEvents/received-message"},
+			name: "CommitProtection", file: "frameparents.go",
+			anchor:      "t.typ != \"iframe\" && g.mainFrameLoaded(f.URL, f.SecurityOrigin)",
+			named:       []string{"InFlight/protected-document", "ProtectedCommit/protected-url"},
+			incidental:  []string{"ProtectedCommit/protected-origin"},
+			replacement: "false",
 		},
 		{
 			name:        "FrameReplyLiveness",
 			file:        "conformance.go",
-			anchor:      "\tif nt.done || g.navTargets[nt.target] != nt {\n\t\treturn nil\n\t}\n",
+			anchor:      "\tif !g.acceptsInitialFrameLocked(nt) || nt.awaitingFrame && nt.observationAt != issued {\n\t\treturn nil\n\t}\n",
 			replacement: "",
 			named:       []string{"Destroyed/pending-frame", "Destroyed/protected-frame"},
 		},
 		{
-			name:        "ReadLimitBoundary",
-			file:        "conformance.go",
-			anchor:      "\t\tif nt.originReads >= maxOriginReads {\n",
-			replacement: "\t\tif nt.originReads > maxOriginReads {\n",
-			named:       []string{"ReadBound/blank-url", "ReadBound/empty-url"},
-		},
-		{
-			name:        "ProvenReadAccounting",
-			file:        "conformance.go",
-			anchor:      "\tif nt.blankAnnounced && !nt.originProof {\n",
-			replacement: "\tif nt.blankAnnounced {\n",
-			named:       []string{"ProvenReadBudget/context-during-read"},
-		},
-		{
-			name:        "CommitSession",
-			file:        "navguard.go",
-			anchor:      " || nt.session == \"\" || m.SessionID != nt.session",
-			replacement: "",
-			named:       []string{"ClientCommit/client-first", "ClientCommit/confirm-frame"},
-		},
-		{
-			name:        "OrdinaryErrorProof",
-			file:        "errorproof.go",
-			anchor:      "\tif nt := g.navTargets[id]; st == errorProofOrdinary && nt != nil && nt.blankAnnounced {\n\t\tnt.originProof = true\n\t}\n",
-			replacement: "",
-			named:       []string{"ErrorDocument/ordinary-proof"},
-		},
-		{
 			name:        "FrameReadCommitSequence",
 			file:        "conformance.go",
-			anchor:      "\tif nt.blankAnnounced && nt.commits != issued {\n\t\treturn g.deferInitialLocked(nt)\n\t}\n",
+			anchor:      "\tif nt.blankAnnounced && nt.commits != issued {\n\t\tif nt.historyLocked {\n\t\t\treturn g.deferInitialLocked(nt)\n\t\t}\n\t\tnt.settle(false)\n\t\treturn g.observeBlankAfterCommitLocked(nt)\n\t}\n",
 			replacement: "",
 			named:       []string{"FrameSequence/ordinary-then-protected", "FrameSequence/protected-then-ordinary"},
 		},
 		{
 			name:        "ErrorFrameMark",
 			file:        "conformance.go",
-			anchor:      "if f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && !chromeErrorDocument(f.url) && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {",
-			replacement: "if f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && (g.o.Loaded(f.url) || g.o.Loaded(f.origin)) {",
+			anchor:      "nt.commits == issued && g.mainFrameLoaded(f.url, f.origin)",
+			replacement: "nt.commits == issued && !chromeErrorDocument(f.url) && g.mainFrameLoaded(f.url, f.origin)",
 			named:       []string{"ErrorDocument/frame-protected-origin"},
 		},
 		{
 			name:        "TargetInfoMark",
 			file:        "conformance.go",
-			anchor:      "\t\t\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !infoBad && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n",
-			replacement: "\t\t\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !infoBad && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {\n\t\t\t\treturn nil\n\t\t\t}\n",
+			anchor:      "\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {\n\t\treturn g.markLocked(t)\n\t}\n",
+			replacement: "\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {\n\t\treturn nil\n\t}\n",
 			named:       []string{"ProtectedFrame/target-info-url"},
-		},
-		{
-			name:        "UnprovenResume",
-			file:        "navguard.go",
-			anchor:      "\treturn g.held[s.id] == nil && g.originUnprovenLocked(g.navTargets[s.target])\n",
-			replacement: "\treturn false\n",
-			named:       []string{"WaitingForDebugger/non-waiting-resume"},
-			incidental: []string{
-				"InFlight/protected-document", "ProtectedCommit/protected-origin", "ProtectedCommit/protected-url",
-				"WaitingForDebugger/resume",
-			},
 		},
 		{
 			name:        "TargetInfoCommitCount",
 			file:        "conformance.go",
-			anchor:      "\t\t\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !infoBad && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n",
-			replacement: "\t\t\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !infoBad && !chromeErrorDocument(url) && nt.commits >= asked && g.navTargets[nt.target] == nt {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n",
+			anchor:      "\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {\n\t\treturn g.markLocked(t)\n\t}\n",
+			replacement: "\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !chromeErrorDocument(url) && nt.commits >= asked && g.navTargets[nt.target] == nt {\n\t\treturn g.markLocked(t)\n\t}\n",
 			named:       []string{"ProtectedFrame/target-info-with-new-commit"},
 		},
 		{
 			name:        "TargetInfoRegistration",
 			file:        "conformance.go",
-			anchor:      "\t\t\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !infoBad && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n",
-			replacement: "\t\t\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !infoBad && !chromeErrorDocument(url) && nt.commits == asked {\n\t\t\t\treturn g.markLocked(t)\n\t\t\t}\n",
+			anchor:      "\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !chromeErrorDocument(url) && nt.commits == asked && g.navTargets[nt.target] == nt {\n\t\treturn g.markLocked(t)\n\t}\n",
+			replacement: "\tif t := g.targets[nt.target]; t != nil && nt.blankAnnounced && !chromeErrorDocument(url) && nt.commits == asked {\n\t\treturn g.markLocked(t)\n\t}\n",
 			named:       []string{"ProtectedFrame/target-info-for-destroyed-target"},
 		},
 		{
-			name:        "RecoveryPageEnable",
-			file:        "navguard.go",
-			anchor:      "var errorPageRecovery = map[string]bool{\"Page.navigate\": true, \"Page.reload\": true, \"Page.navigateToHistoryEntry\": true, \"Page.close\": true}\n",
-			replacement: "var errorPageRecovery = map[string]bool{\"Page.navigate\": true, \"Page.reload\": true, \"Page.navigateToHistoryEntry\": true, \"Page.close\": true, \"Page.enable\": true}\n",
-			named:       []string{"ErrorRecovery/blank"},
+			name: "SealedPageEnableRefused", file: "navguard.go", anchor: "if g.sealedSessionLocked(c.session) != nil &&", replacement: "if g.sealedSessionLocked(c.session)!=nil && c.method==\"Page.enable\" {return refusedErrorPage}; if g.sealedSessionLocked(c.session) != nil &&", named: []string{"ErrorRecovery/blank", "ErrorRecovery/ordinary"},
 		},
 	}
 }
@@ -396,6 +168,9 @@ func blankOriginRows(output string) map[string]string {
 	parents := map[string]bool{}
 	for _, match := range blankOriginResult.FindAllStringSubmatch(output, -1) {
 		name := match[2]
+		if results[name] != "" {
+			return nil
+		}
 		results[name] = match[1]
 		if cut := strings.LastIndexByte(name, '/'); cut >= 0 {
 			parents[name[:cut]] = true
@@ -452,7 +227,7 @@ func TestCDPBlankOriginRowsAndMutants(t *testing.T) {
 	overlay := blankOriginOverlay(t, root, scratch, blankOriginMutation{}, "")
 	output, code := blankOriginChild(t, root, cache, overlay)
 	baseline := blankOriginRows(output)
-	if code != 0 || len(baseline) != 80 {
+	if code != 0 || len(baseline) != 74 {
 		t.Fatalf("guard rows: exit %d\n%s", code, output)
 	}
 	for row, status := range baseline {
@@ -464,7 +239,7 @@ func TestCDPBlankOriginRowsAndMutants(t *testing.T) {
 		t.Run(mutation.name, func(t *testing.T) {
 			overlay := blankOriginOverlay(t, root, scratch, mutation, sources[i])
 			output, code := blankOriginChild(t, root, cache, overlay)
-			if code != 1 {
+			if code != 1 || strings.Contains(output, "panic:") {
 				t.Errorf("guard rows: exit %d, want 1", code)
 			}
 			blankOriginCheck(t, mutation, baseline, blankOriginRows(output))

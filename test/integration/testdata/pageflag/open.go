@@ -177,9 +177,24 @@ func pageFlagChild(t *testing.T, args ...string) pageFlagChildResult {
 	return pageFlagSpawn(t, pageFlagSpawnOptions{}, args...)
 }
 
+type pageFlagStderr struct {
+	buffer      bytes.Buffer
+	first, last int
+	ready       chan struct{}
+}
+
+func (w *pageFlagStderr) Write(p []byte) (int, error) {
+	n, err := w.buffer.Write(p)
+	if w.ready != nil && pageFlagListening(w.buffer.String(), w.first, w.last) {
+		close(w.ready)
+		w.ready = nil
+	}
+	return n, err
+}
+
 type pageFlagSpawnOptions struct {
-	pickBefore bool
-	killAfter  time.Duration
+	pickBefore     bool
+	untilListening bool
 }
 
 func pageFlagSpawn(t *testing.T, opts pageFlagSpawnOptions, args ...string) pageFlagChildResult {
@@ -227,7 +242,12 @@ func pageFlagSpawn(t *testing.T, opts pageFlagSpawnOptions, args ...string) page
 		openCommandEnv+"="+filepath.Join(home, "no-browser"),
 		"SLICC_DEBUG=",
 	)
-	var stderr bytes.Buffer
+	stderr := pageFlagStderr{first: first, last: last}
+	var listening <-chan struct{}
+	if opts.untilListening {
+		stderr.ready = make(chan struct{})
+		listening = stderr.ready
+	}
 	cmd.Stderr = &stderr
 	releasePorts()
 	if err := cmd.Start(); err != nil {
@@ -237,11 +257,10 @@ func pageFlagSpawn(t *testing.T, opts pageFlagSpawnOptions, args ...string) page
 	go func() { exited <- cmd.Wait() }()
 	r := pageFlagChildResult{pid: cmd.Process.Pid, first: first, last: last}
 	limit := 2 * time.Minute
-	deadline := time.After(limit)
-	var kill <-chan time.Time
-	if opts.killAfter > 0 {
-		kill = time.After(opts.killAfter)
+	if opts.untilListening {
+		limit = 30 * time.Second
 	}
+	deadline := time.After(limit)
 	var werr error
 	timedOut := false
 wait:
@@ -249,7 +268,7 @@ wait:
 		select {
 		case werr = <-exited:
 			break wait
-		case <-kill:
+		case <-listening:
 			r.ended = "SIGTERM"
 			if cmd.Process.Signal(syscall.SIGTERM) != nil {
 				r.ended = "kill"
@@ -273,7 +292,7 @@ wait:
 		}
 	}
 	r.code = cmd.ProcessState.ExitCode()
-	r.stderr = stderr.String()
+	r.stderr = stderr.buffer.String()
 	if timedOut {
 		t.Fatalf("slicc %q still running after %s:\n%s", args, limit, r.stderr)
 	}
@@ -312,7 +331,7 @@ func TestPageFlagRefusalHappensBeforeListen(t *testing.T) {
 	}
 	t.Run("SevenListens", func(t *testing.T) {
 		args := []string{"open", "--page", "https://seven.sliccy.ai/", "--no-kernel", "--no-jerk"}
-		r := pageFlagSpawn(t, pageFlagSpawnOptions{killAfter: 3 * time.Second}, args...)
+		r := pageFlagSpawn(t, pageFlagSpawnOptions{untilListening: true}, args...)
 		pageFlagRanUntilEnded(t, r, args)
 		identity := slices.ContainsFunc(r.home, func(f string) bool { return strings.HasSuffix(f, "/slicc/loopback-identity.json") })
 		if !identity || !pageFlagOwnControlFiles(r) {
@@ -482,7 +501,7 @@ func TestOriginFlagStillAcceptsCommands(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			if c.open {
-				pageFlagRanUntilEnded(t, pageFlagSpawn(t, pageFlagSpawnOptions{killAfter: 3 * time.Second}, c.args...), c.args)
+				pageFlagRanUntilEnded(t, pageFlagSpawn(t, pageFlagSpawnOptions{untilListening: true}, c.args...), c.args)
 				return
 			}
 			r := originFlagChild(t, c.args...)

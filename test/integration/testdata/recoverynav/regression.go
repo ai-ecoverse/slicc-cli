@@ -3,6 +3,7 @@ package cdp
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -319,7 +320,17 @@ func rnClassify(v pageVerdict) string {
 func (c *rnChrome) verdict(cmd *command) string {
 	v := c.g.fromCommand(cmd, cmd.id, true)
 	c.outbound(v.send)
-	return rnClassify(v)
+	outcome := rnClassify(v)
+	if cmd.method == "Page.getFrameTree" && outcome == "reply" {
+		c.t.Helper()
+		var reply map[string]any
+		frame := map[string]any{"id": rnTarget, "url": rnChromeError, "unreachableUrl": "https://seven.sliccy.ai"}
+		want := map[string]any{"id": float64(cmd.id), "sessionId": cmd.session, "result": map[string]any{"frameTree": map[string]any{"frame": frame}}}
+		if json.Unmarshal(v.reply, &reply) != nil || !reflect.DeepEqual(reply, want) {
+			c.t.Fatalf("sealed recovery metadata must contain only the root and the failed origin: %s", v.reply)
+		}
+	}
+	return outcome
 }
 
 func (c *rnChrome) confirmOpenOrFailed() bool {
@@ -341,6 +352,7 @@ type rnIssue struct {
 	parked    bool
 	gated     bool
 	confirmAt bool
+	sealedAt  bool
 }
 
 func (c *rnChrome) run(script []string, at int, mode string, method string, params map[string]any) rnIssue {
@@ -350,6 +362,8 @@ func (c *rnChrome) run(script []string, at int, mode string, method string, para
 	issue := func() {
 		cmd := c.command(method, params)
 		res.confirmAt = c.confirmOpenOrFailed()
+		nt := c.g.navTargets[rnTarget]
+		res.sealedAt = nt != nil && nt.documentURL == rnChromeError && nt.errorURL == rnProtected && nt.navGen == nt.errorNavGen
 		if mode == "relay" {
 			if w := c.g.commandWait(cmd); w != nil {
 				parked, wait, res.parked = cmd, w, true
@@ -514,7 +528,7 @@ var rnReads = []struct {
 	{"frame-tree", "Page.getFrameTree", nil, "admit"},
 	{"navigation-history", "Page.getNavigationHistory", nil, "admit"},
 	{"runtime-enable", "Runtime.enable", nil, "admit"},
-	{"lifecycle", "Page.setLifecycleEventsEnabled", map[string]any{"enabled": true}, "refused: " + refusedHistory},
+	{"lifecycle", "Page.setLifecycleEventsEnabled", map[string]any{"enabled": true}, "admit"},
 	{"stop-loading", "Page.stopLoading", nil, "admit"},
 	{"reset-history", "Page.resetNavigationHistory", nil, "admit"},
 	{"bring-to-front", "Page.bringToFront", nil, "admit"},
@@ -530,8 +544,12 @@ func TestRecoveryNavReadsKeepConfirmGate(t *testing.T) {
 					c := rnSettledErrorPage(t, rnProtected)
 					res := c.run(sc.script, at, "direct", cmd.method, cmd.params)
 					want := cmd.settled
-					if res.confirmAt {
+					if res.sealedAt && cmd.method == "Page.resetNavigationHistory" {
+						want = "refused: " + refusedErrorPage
+					} else if res.confirmAt && !res.sealedAt {
 						want = "refused: " + refusedGuard
+					} else if res.sealedAt && cmd.method == "Page.getFrameTree" {
+						want = "reply"
 					}
 					if res.outcome != want {
 						t.Errorf("%s on a protected error page (confirm-open-or-failed=%t): want %q, got %q", cmd.method, res.confirmAt, want, res.outcome)
@@ -700,10 +718,16 @@ func TestRecoveryNavOrdinaryTwin(t *testing.T) {
 				want   string
 			}{
 				{"confirm-open", rnSettle, 5, "refused: " + refusedGuard},
-				{"confirm-failed", rnFail, 8, "refused: " + refusedGuard},
+				{"confirm-unreadable", rnFail, 8, ""},
 			} {
 				cc := rnSettledErrorPage(t, rnOrdinaryErr)
 				res := cc.run(st.script, st.at, "direct", cmd.method, cmd.params)
+				if st.want == "" {
+					if res.confirmAt || !rnAdmitted(res.outcome) {
+						t.Errorf("%s on an ordinary error page whose confirm read was unreadable: want admitted, got %q (confirm-open-or-failed=%t)", cmd.method, res.outcome, res.confirmAt)
+					}
+					continue
+				}
 				if !res.confirmAt || res.outcome != st.want {
 					t.Errorf("%s on an ordinary error page with the confirm %s: want %q, got %q (confirm-open-or-failed=%t)", cmd.method, st.name, st.want, res.outcome, res.confirmAt)
 				}
@@ -725,12 +749,15 @@ func TestRecoveryNavOrdinaryTwin(t *testing.T) {
 				if fail {
 					c.answerHeld(true)
 				}
-				if !c.confirmOpenOrFailed() {
-					t.Fatalf("ordinary page: no confirm open (fail=%t)", fail)
+				if c.confirmOpenOrFailed() == fail {
+					t.Fatalf("ordinary page: confirm open=%t after an unreadable read=%t", !fail, fail)
 				}
 				got := c.verdict(c.command(cmd.method, cmd.params))
-				if got != "refused: "+refusedGuard {
-					t.Errorf("%s on an ordinary page with an unsettled confirm (fail=%t) must keep its refusal: %s", cmd.method, fail, got)
+				if fail && !rnAdmitted(got) {
+					t.Errorf("%s on a blank page whose confirm read was unreadable is ordinary: %s", cmd.method, got)
+				}
+				if !fail && got != "refused: "+refusedGuard {
+					t.Errorf("%s on an ordinary page with an open confirm must keep its refusal: %s", cmd.method, got)
 				}
 			}
 		})
@@ -766,6 +793,24 @@ func TestRecoveryNavSameValue(t *testing.T) {
 	}
 }
 
+func (c *rnChrome) recoverLocation() string {
+	p := map[string]any{"context": map[string]any{"id": 7, "uniqueId": "RN-ORDINARY", "origin": c.origin, "auxData": map[string]any{"frameId": rnTarget, "type": "default", "isDefault": true}}}
+	for _, s := range []string{rnNav, rnClient} {
+		c.feed(rnEvent(s, "Runtime.executionContextCreated", p))
+	}
+	cmd := c.command("Runtime.evaluate", map[string]any{"expression": "location.href"})
+	v := c.g.fromCommand(cmd, cmd.id, true)
+	c.outbound(v.send)
+	if v.forward != nil {
+		var raw struct{ Params map[string]any }
+		_ = json.Unmarshal(v.forward, &raw)
+		if raw.Params["uniqueContextId"] != "RN-ORDINARY" {
+			c.t.Fatal("recovered read not bound to the current ordinary document")
+		}
+	}
+	return rnClassify(v)
+}
+
 func TestRecoveryNavRecoversAfterNavigate(t *testing.T) {
 	for _, st := range []struct {
 		name   string
@@ -799,8 +844,8 @@ func TestRecoveryNavRecoversAfterNavigate(t *testing.T) {
 			if got := c.verdict(c.command("Page.resetNavigationHistory", nil)); got != "admit" {
 				t.Errorf("reset after recovery: %s", got)
 			}
-			if got := c.verdict(c.command("Runtime.evaluate", map[string]any{"expression": "location.href"})); got != "refused: "+refusedHistory {
-				t.Errorf("evaluate after recovery keeps the history lock: %s", got)
+			if got := c.recoverLocation(); got != "admit" {
+				c.t.Errorf("evaluate after ordinary recovery: %s", got)
 			}
 			for _, p := range c.client {
 				if out := string(c.g.scrub([]byte(p))); strings.Contains(out, "q=secret") {
@@ -833,10 +878,10 @@ func TestRecoveryNavLiveFixtureShape(t *testing.T) {
 				c.answerHeld(false)
 			}
 			reset := c.verdict(c.command("Page.resetNavigationHistory", nil))
-			afterReset := c.verdict(c.command("Runtime.evaluate", map[string]any{"expression": "location.href"}))
+			afterReset := c.recoverLocation()
 			tuple := fmt.Sprintf("Frame=%s Evaluate=%s DOM=%s Screenshot=%s Reload=%s Navigate=%s Reset=%s AfterReset=%s", frame, evaluate, dom, screenshot, reload, res.outcome, reset, afterReset)
 			refused := func(s string) bool { return strings.HasPrefix(s, "refused: ") }
-			if frame != "admit" || reload != "admit" || reset != "admit" || !refused(evaluate) || !refused(dom) || !refused(screenshot) || !refused(afterReset) {
+			if frame != "reply" || reload != "admit" || reset != "admit" || !refused(evaluate) || !refused(dom) || !refused(screenshot) || afterReset != "admit" {
 				t.Fatalf("fixture shape changed: %s", tuple)
 			}
 			if !rnAdmitted(res.outcome) {

@@ -53,13 +53,13 @@ func TestCDPDefaultContextOriginEdges(t *testing.T) {
 
 func TestCDPDefaultContextOriginMutants(t *testing.T) {
 	for _, m := range []struct{ mutant, run, row string }{
-		{"mutation_ruleoff.go", "^TestDefaultContextOrigin$/^lookalike$/^blank$", "TestDefaultContextOrigin/lookalike/blank"},
+		{"mutation_ruleoff.go", "^TestDefaultContextOrigin$/^protected-origin$", "TestDefaultContextOrigin/protected-origin"},
 		{"mutation_nondefault.go", "^TestDefaultContextOrigin$/^non-default$", "TestDefaultContextOrigin/non-default"},
 		{"mutation_anyframe.go", "^TestDefaultContextOrigin$/^empty-frame$", "TestDefaultContextOrigin/empty-frame"},
 		{"mutation_opaque.go", "^TestDefaultContextOrigin$/^opaque$", "TestDefaultContextOrigin/opaque"},
 		{"mutation_ordinary.go", "^TestDefaultContextOrigin$/^ordinary$", "TestDefaultContextOrigin/ordinary"},
 		{"mutation_missing.go", "^TestDefaultContextOrigin$/^missing$", "TestDefaultContextOrigin/missing"},
-		{"mutation_inheritingonly.go", "^TestDefaultContextOrigin$/^lookalike$/^ordinary-document$", "TestDefaultContextOrigin/lookalike/ordinary-document"},
+		{"mutation_inheritingonly.go", "^TestDefaultContextOrigin$/^protected-ordinary-document$", "TestDefaultContextOrigin/protected-ordinary-document"},
 		{"mutation_inheritingorigin.go", "^TestDefaultContextOrigin$/^lookalike$/^newtab$", "TestDefaultContextOrigin/lookalike/newtab"},
 		{"mutation_kitesurf.go", "^TestDefaultContextOrigin$/^kitesurf$/^opaque$", "TestDefaultContextOrigin/kitesurf/opaque"},
 	} {

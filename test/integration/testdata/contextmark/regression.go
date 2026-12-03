@@ -154,6 +154,9 @@ func TestDefaultContextMarkHolds(t *testing.T) {
 		{"late-ordinary-context-after-protected", func(g *guard) {
 			markCommit(g, "NAVP", "P", "", "L1P", "https://seven.sliccy.ai/os/")
 			markContext(g, "NAVP", "P", markSeven, "u1", true)
+			if mark := g.targets["P"].contextMark; mark == nil || mark.committed {
+				t.Fatal("positive default origin did not reset the pending context release")
+			}
 			markContext(g, "NAVP", "P", markOrdinary, "u2", true)
 			markInfo(g, "P", "https://example.test/other", "t1")
 		}, true},
@@ -209,7 +212,7 @@ func TestDefaultContextMarkHolds(t *testing.T) {
 			markContext(g, "NAVP", "P", "about:blank", "u1", true)
 			markContext(g, "NAVP", "P", markOrdinary, "u2", true)
 			markInfo(g, "P", "https://example.test/other", "t1")
-		}, true},
+		}, false},
 		{"commit-then-opaque-context", func(g *guard) {
 			markCommit(g, "NAVP", "P", "", "L1P", "https://example.test/other")
 			markContext(g, "NAVP", "P", "://", "u1", true)
@@ -314,9 +317,10 @@ func TestDefaultContextMarkInheritedBlank(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		opener string
+		kept   bool
 	}{
-		{"protected-opener", "O"},
-		{"unknown-opener", "GONE"},
+		{"protected-opener", "O", false},
+		{"unknown-opener", "GONE", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := markGuard(t)
@@ -325,8 +329,8 @@ func TestDefaultContextMarkInheritedBlank(t *testing.T) {
 				g.fromBrowser(encode(map[string]any{"method": "Target.targetCreated", "params": map[string]any{"targetInfo": o}}))
 			}
 			markPage(t, g, "P", "about:blank", c.opener)
-			if !markProtected(g, "P") {
-				t.Fatal("setup: a blank popup of a protected or unknown opener is not protected")
+			if markProtected(g, "P") != c.kept {
+				t.Fatalf("setup: a blank popup has no own protected origin: protected=%v", markProtected(g, "P"))
 			}
 			markContext(g, "SP", "P", markSeven, "mark-P", true)
 			markInfo(g, "P", "about:blank", "t1")
@@ -334,7 +338,7 @@ func TestDefaultContextMarkInheritedBlank(t *testing.T) {
 			markCommit(g, "NAVP", "P", "", "L1P", "about:blank")
 			markContext(g, "NAVP", "P", markOrdinary, "u1", true)
 			markInfo(g, "P", "about:blank", "t2")
-			markExpect(t, g, "P", true)
+			markExpect(t, g, "P", false)
 		})
 	}
 }
@@ -477,7 +481,7 @@ func TestDefaultContextMarkURLLagHeldByHistory(t *testing.T) {
 	info := map[string]any{"targetId": "P", "type": "page", "url": "https://example.test/slow", "title": "t2", "attached": true}
 	g.fromBrowser(encode(map[string]any{"method": "Target.attachedToTarget", "params": map[string]any{"sessionId": "X", "waitingForDebugger": false, "targetInfo": info}}))
 	pv := g.fromCommand(&command{id: 901, method: "Runtime.evaluate", session: "X", params: map[string]any{"expression": "1"}}, 901, true)
-	if marked || pv.forward != nil || !strings.Contains(string(pv.reply), "history may restore a protected document") {
+	if marked || !g.navTargets["P"].historyLocked || !g.targets["P"].executingProtected || pv.forward != nil || string(pv.reply) != string(refusal(901, "X", refusedTarget)) {
 		t.Fatalf("URL lag: context mark %v, evaluate forwarded=%v reply=%s", marked, pv.forward != nil, pv.reply)
 	}
 }
@@ -589,7 +593,7 @@ func TestDefaultContextMarkLookalike(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			g := markGuard(t)
 			markPage(t, g, "P", markURL, "")
-			markByContext(t, g, "P", "about:blank")
+			markByContext(t, g, "P", markSeven)
 			c.steps(g)
 			markExpect(t, g, "P", c.want)
 		})

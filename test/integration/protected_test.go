@@ -1,11 +1,11 @@
 package integration
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
 	sliccbrowsers "github.com/ai-ecoverse/slicc-browsers"
+	"github.com/ai-ecoverse/slicc-browsers/engine"
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
@@ -21,14 +21,6 @@ func TestProtectedVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var typed struct {
-		Targets []struct {
-			Type string `json:"type"`
-		} `json:"targets"`
-	}
-	if err := json.Unmarshal(sliccbrowsers.ProtectedJSON(), &typed); err != nil || len(typed.Targets) != len(v.Targets) {
-		t.Fatalf("protected.json targets: %v", err)
-	}
 	o, err := protect.New(v.Origins)
 	if err != nil {
 		t.Fatal(err)
@@ -37,16 +29,29 @@ func TestProtectedVectors(t *testing.T) {
 		if got := o.Loaded(c.URL); got != c.Protected {
 			t.Errorf("Loaded(%q) = %v, want %v", c.URL, got, c.Protected)
 		}
+		if c.ReadOnly != nil && o.URL(c.URL) != *c.ReadOnly {
+			t.Errorf("read-only URL(%q): want %v", c.URL, *c.ReadOnly)
+		}
+		if c.Unparseable && !protect.Unparseable(c.URL) {
+			t.Errorf("expected rejected URL: %q", c.URL)
+		}
 	}
-	for i, c := range v.Targets {
+	for _, c := range v.Targets {
 		op, ok := openers[c.Opener]
 		if !ok {
 			t.Fatalf("target vector %+v: unknown opener", c)
 		}
-		typ := typed.Targets[i].Type
 		ev := protect.Evidence{DocumentURL: c.DocumentURL, UnreachableURL: c.UnreachableURL, Navigating: c.Navigating, ContextOrigin: c.ContextOrigin}
-		if got := o.TargetWith(c.URL, typ, c.Previous, op, ev); got != c.Protected {
-			t.Errorf("Target(%+v, type %q) = %v", c, typ, got)
+		f := engine.TargetFacts{URL: c.URL, Type: c.Type, Previous: c.Previous, Opener: c.Opener, Navigating: c.Navigating, DocumentURL: c.DocumentURL, SecurityOrigin: c.SecurityOrigin, ContextOrigin: c.ContextOrigin}
+		if c.UnreachableURL != "" {
+			f.UnreachableURL = &c.UnreachableURL
+		}
+		dc, err := o.DocumentClass(f.WithOriginRead(c.OriginRead))
+		if err != nil || dc.Protected != c.Protected || c.Sealed != nil && dc.Sealed != *c.Sealed {
+			t.Errorf("DocumentClass(%+v) = %+v, %v", c, dc, err)
+		}
+		if got := o.TargetWith(c.URL, c.Type, c.Previous, op, ev); c.OriginRead == "" && c.SecurityOrigin == "" && got != c.Protected {
+			t.Errorf("Target(%+v) = %v, want %v", c, got, c.Protected)
 		}
 	}
 	for _, c := range v.CookieDomains {

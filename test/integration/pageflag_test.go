@@ -63,6 +63,7 @@ var pageFlagManifest = []string{
 	pageFlagRefuse + "SevenOtherPort",
 	pageFlagRefuse + "SevenTrailingDot",
 	pageFlagRefuse + "UnparseableZoneHost",
+	pageFlagRefuse + "UnparseableOffZone",
 	pageFlagRefuse + "VaultAlsoOrigin",
 	pageFlagRefuse + "VaultPort99999",
 	pageFlagRefuse + "SevenInvalidACE",
@@ -346,7 +347,7 @@ func pageFlagMutants() []pageFlagMutant {
 	nonHTTPZoneListen := originListen("CdpVaultWSS")
 	return []pageFlagMutant{
 		{"PageGuard", "ProtectedCheckRemoved", pageFlagSource, pageFlagCheck, "\tif false {\n", slices.Concat(
-			refusals("Vault", "VaultPreview", "VaultMain", "SevenHTTP", "SevenOtherPort", "SevenTrailingDot", "UnparseableZoneHost", "VaultAlsoOrigin", "VaultPort99999", "SevenInvalidACE", "SevenJoinerACE"),
+			refusals("Vault", "VaultPreview", "VaultMain", "SevenHTTP", "SevenOtherPort", "SevenTrailingDot", "UnparseableZoneHost", "UnparseableOffZone", "VaultAlsoOrigin", "VaultPort99999", "SevenInvalidACE", "SevenJoinerACE"),
 			[]string{pageFlagFlow + "Refused", pageFlagListen + "Open", pageFlagListen + "Pair", pageFlagListen + "DefaultBrowser", pageFlagListen + "DefaultMode"},
 			pageNamesOrigin,
 		), nil},
@@ -358,13 +359,13 @@ func pageFlagMutants() []pageFlagMutant {
 			sevenPageOpen,
 		), nil},
 		{"PageGuard", "ExactHostMatchOnly", pageFlagSource, pageFlagCheck, "\tif u.Host == \"lease-pilot.sliccy.ai\" {\n", slices.Concat(
-			refusals("Vault", "VaultPreview", "VaultMain", "SevenHTTP", "SevenOtherPort", "SevenTrailingDot", "UnparseableZoneHost", "VaultAlsoOrigin", "VaultPort99999", "SevenInvalidACE", "SevenJoinerACE"),
+			refusals("Vault", "VaultPreview", "VaultMain", "SevenHTTP", "SevenOtherPort", "SevenTrailingDot", "UnparseableZoneHost", "UnparseableOffZone", "VaultAlsoOrigin", "VaultPort99999", "SevenInvalidACE", "SevenJoinerACE"),
 			[]string{pageFlagAccept + "PilotExact", pageFlagAccept + "PilotHTTP", pageFlagAccept + "UserinfoPilot"},
 			[]string{pageFlagFlow + "Refused", pageFlagListen + "Open", pageFlagListen + "Pair", pageFlagListen + "DefaultBrowser", pageFlagListen + "DefaultMode"},
 			pageNamesOrigin,
 		), nil},
 		{"PageGuard", "ExemptionCountsOrigins", pageFlagSource, pageFlagCheck, "\tif (!browser.IsSevenOrigin(o, extra) || !protect.Parses(o)) && protect.MustNew(nil).Loaded(o) {\n", refusals("VaultAlsoOrigin"), nil},
-		{"PageGuard", "LoadedNarrowedToURL", pageFlagSource, pageFlagCheck, "\tif (!browser.IsSevenOrigin(o, nil) || !protect.Parses(o)) && protect.MustNew(nil).URL(o) {\n", refusals("UnparseableZoneHost", "VaultPort99999", "SevenInvalidACE", "SevenJoinerACE"), nil},
+		{"PageGuard", "LoadedNarrowedToURL", pageFlagSource, pageFlagCheck, "\tif (!browser.IsSevenOrigin(o, nil) || !protect.Parses(o)) && protect.MustNew(nil).URL(o) {\n", refusals("UnparseableOffZone"), nil},
 		{"CommandOrder", "ParseDefaultCheckRemoved", pageFlagDefault, pageFlagParse, "", slices.Concat(
 			[]string{pageFlagListen + "DefaultMode"},
 			originListen("DefaultVault"),
@@ -375,14 +376,13 @@ func pageFlagMutants() []pageFlagMutant {
 		{"Schemes", "SchemeLimitRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n}\n", slices.Concat(
 			[]string{originFlagAccept + "ChromeExtension", originFlagAccept + "PlacementMarker", originFlagAccept + "OwnerAdmission", originFlagAccept + "BiosLiveCheck", originFlagAccept + "EvaluateResultUnmarked", originFlagAccept + "FileLocalhost", originFlagAccept + "Devtools", originFlagAccept + "DevtoolsOpaqueHost", "TestOriginFlagAdmitsAccepted"},
 			cmdOK("AttachChromeExtension", "OpenChromeExtension", "AgentFile", "AgentDevtools"),
-			originRefusals("VaultWSS", "OpaquePercentDot", "OpaqueInvalidByte"),
+			originRefusals("OpaquePercentDot", "OpaqueInvalidByte"),
 			[]string{originFlagAccept + "OpaqueFullwidthOffZone"},
-			nonHTTPZoneListen,
 		), nil},
 		{"Schemes", "OtherSchemeHostCheckRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\treturn false\n\t}\n}\n", slices.Concat(nonHTTPZone, nonHTTPZoneListen), nil},
 		{"Schemes", "SchemeFromProtect", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tswitch protect.Scheme(n) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\treturn h != \"\" && p.URL(\"https://\"+h)\n\t}\n}\n", originRefusals("UnparseableZone", "VaultPort99999", "FileZonePort", "WSPort99999", "WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "EmptyHostWS", "SevenInvalidACE", "SevenJoinerACE", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone"), nil},
 		{"Schemes", "AuthorityHostSkipped", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\treturn h != \"\" && p.URL(\"https://\"+h)\n\t}\n}\n", originRefusals("FileZonePort", "WSPort99999", "WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "EmptyHostWS", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone"), nil},
-		{"ZoneHost", "ZoneHostCheckRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\tif h == \"\" {\n\t\t\th = authorityHost(u)\n\t\t}\n\t\tif h == \"\" {\n\t\t\treturn true\n\t\t}\n\t\treturn p.URL(\"https://\" + h)\n\t}\n}\n", originRefusals("WSSUnparseableZone", "WSSUnparseableZoneSep", "FileUnparseableZone", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone"), nil},
+		{"ZoneHost", "ZoneHostCheckRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\tif h == \"\" {\n\t\t\th = authorityHost(u)\n\t\t}\n\t\tif h == \"\" {\n\t\t\treturn true\n\t\t}\n\t\treturn p.URL(\"https://\" + h)\n\t}\n}\n", originRefusals("WSSUnparseableZoneSep", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone"), nil},
 		{"ZoneHost", "ZoneHostMappingRemoved", zoneHostSource, zoneHostMap, "\th := strings.ToLower(percentDecoded(strings.TrimSpace(host)))\n", originRefusals("WSSUnparseableZoneSep", "OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "WSSFullwidthZone", "WSSFullwidthUpperTLD", "WSSSoftHyphen", "ExtFullwidthZone"), nil},
 		{"ZoneHost", "ZoneHostPercentDecodeRemoved", zoneHostSource, zoneHostMap, "\th, _ := zoneMapping.ToASCII(strings.TrimSpace(host))\n", originRefusals("OpaqueIdeographicDot", "OpaquePercentDot", "OpaqueInvalidByte", "ExtFullwidthZone"), nil},
 		{"SevenGate", "PageParseGateRemoved", pageFlagSource, pageFlagCheck, "\tif !browser.IsSevenOrigin(o, nil) && protect.MustNew(nil).Loaded(o) {\n", refusals("SevenInvalidACE", "SevenJoinerACE"), nil},

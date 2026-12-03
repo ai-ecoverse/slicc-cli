@@ -74,47 +74,150 @@ func (g *guard) iframeProtectedLocked(id string) bool {
 	return false
 }
 
-func (g *guard) frameEventLocked(m *message) [][]byte {
-	if m.Method != "Page.frameAttached" && m.Method != "Page.frameDetached" && m.Method != "Page.frameNavigated" {
+func (g *guard) rememberFrameLocked(owner, frame string) {
+	if w, ok := g.ownFrames[frame]; ok && w.owner == nil && owner != frame {
+		g.bindOwnFrameLocked(owner, frame, false)
+	}
+	if g.frames[owner] == nil {
+		g.frames[owner] = map[string]bool{}
+	}
+	if len(g.frames[owner]) < g.maxWorlds {
+		g.frames[owner][frame] = true
+	}
+}
+
+func (g *guard) noteObservedFrameLocked(m *message, owner string, f confirmFrame) [][]byte {
+	if f.ID == "" {
 		return nil
 	}
-	id := g.worldTargetLocked(m.SessionID)
-	if nt := g.navSessions[m.SessionID]; nt != nil {
-		id = nt.target
+	if f.ID == owner {
+		t := g.targets[owner]
+		iframe := t != nil && t.typ == "iframe"
+		clientCommit := g.navSessions[m.SessionID] == nil && m.Method == "Page.frameNavigated"
+		if !iframe && !clientCommit {
+			return nil
+		}
 	}
+	return g.observeOwnFrameLocked(owner, f.ID, f.URL, f.SecurityOrigin, f.UnreachableURL)
+}
+
+func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFrame) [][]byte {
+	t := g.targets[owner]
+	if t == nil || t.gone || f.ID != owner || f.ParentID != "" && t.typ != "iframe" {
+		return g.noteObservedFrameLocked(m, owner, f)
+	}
+	var send [][]byte
+	if t.typ == "iframe" && g.sensitiveInheritedIframeLocked(t) && (m.Method == "Page.documentOpened" || f.LoaderID != "" && t.document != f.LoaderID) {
+		t.document = f.LoaderID
+		t.documentRevision++
+		g.finishIframeOriginLocked(t, false)
+		t.originUnreadable = true
+	}
+	send = append(send, g.noteObservedFrameLocked(m, owner, f)...)
+	send = append(send, g.probeInheritedFrameLocked(t)...)
+	g.observeSealedLocked(t, g.navTargets[t.id], f)
+	t.noteSealEpoch(m.Method, f, g.navSessions[m.SessionID] != nil)
+	if m.Method == "Page.documentOpened" {
+		t.eventConfirm = nil
+		g.invalidatePopupReadLocked(t)
+		g.replacedRootLocked(t, f)
+	} else if t.typ == "page" {
+		g.commitRootDocumentLocked(t, f.LoaderID)
+	}
+	delete(g.frames, owner)
+	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
+	if t.typ != "iframe" && g.mainFrameLoaded(f.URL, f.SecurityOrigin) {
+		if nt := g.navTargets[t.id]; nt != nil {
+			nt.blockedHistoryURL = ""
+			nt.blockedSealed = false
+		}
+		return append(send, g.markExecutingFrameLocked(t)...)
+	}
+	if t.executingProtected && f.LoaderID != "" && !chromeErrorDocument(f.URL) && g.ordinaryOwnOrigin(f.SecurityOrigin) {
+		t.executingProtected = false
+		t.protected = g.decide(t, false)
+	}
+	if m.Method == "Page.documentOpened" {
+		if nt := g.navTargets[t.id]; nt != nil && !nt.failed {
+			g.recordCommittedOriginLocked(nt, m)
+		}
+	}
+	return send
+}
+
+func (g *guard) replacedRootLocked(t *target, f confirmFrame) {
+	g.rootDocumentLocked(t, f.LoaderID)
+	t.childDocDOMBlocked = false
+	delete(g.childDocMeasureLogged, t.id)
+	g.clearChildDocWorldLatchesLocked(t.id)
+	g.bumpDocIdentityTaintLocked(t.id)
+	if s := g.shown[t.id]; s != nil {
+		for id := range s.contexts {
+			g.unshowLocked(t.id, id)
+		}
+	}
+	nt := g.navTargets[t.id]
+	if nt == nil {
+		return
+	}
+	nt.revision++
+	nt.commits++
+	nt.documentURL, nt.loaderID, nt.securityOrigin = f.URL, f.LoaderID, f.SecurityOrigin
+	forgetDefaultOrigin(nt)
+	if !chromeErrorDocument(f.URL) || f.UnreachableURL != "" {
+		nt.errorURL = f.UnreachableURL
+	}
+	g.noteErrorPageSnapshotLocked(nt, f.URL, f.SecurityOrigin, f.UnreachableURL)
+}
+
+func (g *guard) frameObservationOwnerLocked(session string) string {
+	if nt := g.navSessions[session]; nt != nil {
+		if nt == g.navTargets[nt.target] && nt.session == session && !nt.failed {
+			return nt.target
+		}
+		return ""
+	}
+	if g.gone[session] || g.sessionRefusedLocked(session) {
+		return ""
+	}
+	return g.worldTargetLocked(session)
+}
+
+func (g *guard) frameEventLocked(m *message) [][]byte {
+	g.historyWindowEventLocked(m)
+	if m.Method != "Page.frameAttached" && m.Method != "Page.frameDetached" && m.Method != "Page.frameNavigated" && m.Method != "Page.documentOpened" {
+		return nil
+	}
+	id := g.frameObservationOwnerLocked(m.SessionID)
 	if id == "" {
 		return nil
 	}
 	var p struct {
-		FrameID       string `json:"frameId"`
-		ParentFrameID string `json:"parentFrameId"`
-		Reason        string `json:"reason"`
-		Frame         struct {
-			ID       string `json:"id"`
-			ParentID string `json:"parentId"`
-			LoaderID string `json:"loaderId"`
-		} `json:"frame"`
+		FrameID       string       `json:"frameId"`
+		ParentFrameID string       `json:"parentFrameId"`
+		Reason        string       `json:"reason"`
+		Frame         confirmFrame `json:"frame"`
 	}
 	if json.Unmarshal(m.Params, &p) != nil {
 		return nil
 	}
 	var send [][]byte
 	switch m.Method {
+	case "Page.documentOpened":
+		send = g.documentFrameEventLocked(m, id, p.Frame)
+		if g.leaseFrameReads && p.Frame.ID != "" && !chromeErrorDocument(p.Frame.URL) {
+			g.clearBlockedChildrenLocked(p.Frame.ID)
+		}
 	case "Page.frameAttached":
 		if p.FrameID == "" {
 			return nil
 		}
-		if g.frames[id] == nil {
-			g.frames[id] = map[string]bool{}
-		}
-		if len(g.frames[id]) < g.maxWorlds {
-			g.frames[id][p.FrameID] = true
-		}
+		g.rememberFrameLocked(id, p.FrameID)
 		parent := p.ParentFrameID
 		if parent == "" {
 			parent = id
 		}
-		part, _ := g.noteFrameParentLocked(p.FrameID, parent)
+		part := g.noteFrameParentLocked(p.FrameID, parent)
 		send = append(send, part...)
 		if t := g.targets[p.FrameID]; t != nil {
 			t.frameOwner = nil
@@ -124,22 +227,26 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		delete(g.frames[id], p.FrameID)
 		g.forgetExtensionFrameURLLocked(id, p.FrameID)
 		if p.Reason == "remove" {
+			g.noteFrameRemovalLocked(p.FrameID)
+			if t := g.targets[p.FrameID]; t != nil {
+				g.finishIframeOriginLocked(t, false)
+			}
+			delete(g.ownFrames, p.FrameID)
 			g.forgetChildFrameLocked(p.FrameID)
 			g.forgetFrameParentLocked(p.FrameID)
 			g.clearBlockedChildrenLocked(p.FrameID)
 		}
 	case "Page.frameNavigated":
-		g.clearBlockedChildrenLocked(p.Frame.ID)
-		g.forgetAncestryDisputedLocked(p.Frame.ID)
-		if p.Frame.ParentID != "" {
-			part, _ := g.noteFrameParentLocked(p.Frame.ID, p.Frame.ParentID)
-			send = append(send, part...)
+		send = g.documentFrameEventLocked(m, id, p.Frame)
+		if !g.leaseFrameReads || !chromeErrorDocument(p.Frame.URL) {
+			g.clearBlockedChildrenLocked(p.Frame.ID)
 		}
-		if p.Frame.ID == id && p.Frame.ParentID == "" {
-			if page := g.targets[id]; page != nil && page.typ == "page" {
-				g.commitRootDocumentLocked(page, p.Frame.LoaderID)
-			}
-			delete(g.frames, id)
+		if p.Frame.ID != "" && p.Frame.ID != id && p.Frame.ParentID != "" {
+			g.rememberFrameLocked(id, p.Frame.ID)
+		}
+		if p.Frame.ParentID != "" {
+			part := g.noteFrameParentLocked(p.Frame.ID, p.Frame.ParentID)
+			send = append(send, part...)
 		}
 	}
 	g.queueContextSettleLocked()

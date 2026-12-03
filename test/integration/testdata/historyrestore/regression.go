@@ -537,23 +537,23 @@ type hrRaceRow struct {
 }
 
 var hrRaceRows = []hrRaceRow{
-	{"ordinary/iframe/attach-first", false, "NEW", "https://third.test/embed", []string{"newAttach", "confirm", "navCommit", "clientCommit", "info", "oldGone"}, "newAttach: delivered=false OLD=refused/ev-dropped NEW=held | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=refused/ev-dropped NEW=refused/ev-dropped | clientCommit: OLD=refused/ev-dropped NEW=refused/ev-dropped | info: OLD=refused/ev-dropped NEW=refused/ev-dropped | oldGone: client=0 OLD=refused/ev-dropped NEW=refused/ev-dropped | detach OLD=true NEW=true"},
-	{"ordinary/iframe/guard-commit-first", false, "NEW", "https://third.test/embed", []string{"navCommit", "newAttach", "confirm", "clientCommit", "info", "oldGone"}, "navCommit: OLD=refused/ev-dropped | newAttach: delivered=false OLD=refused/ev-dropped NEW=hidden | confirm: OLD=refused/ev-dropped NEW=hidden | clientCommit: OLD=refused/ev-dropped NEW=hidden | info: OLD=refused/ev-dropped NEW=hidden | oldGone: client=0 OLD=refused/ev-dropped NEW=hidden | detach OLD=true NEW=true"},
-	{"ordinary/iframe/guard-commit-first-no-client-commit", false, "NEW", "https://third.test/embed", []string{"navCommit", "newAttach", "info", "confirm", "oldGone"}, "navCommit: OLD=refused/ev-dropped | newAttach: delivered=false OLD=refused/ev-dropped NEW=hidden | info: OLD=refused/ev-dropped NEW=hidden | confirm: OLD=refused/ev-dropped NEW=hidden | oldGone: client=0 OLD=refused/ev-dropped NEW=hidden | detach OLD=true NEW=true"},
-	{"ordinary/iframe/info-first", false, "NEW", "https://third.test/embed", []string{"info", "newAttach", "navCommit", "clientCommit", "confirm", "oldGone"}, "info: OLD=refused/ev-dropped | newAttach: delivered=false OLD=refused/ev-dropped NEW=held | navCommit: OLD=refused/ev-dropped NEW=hidden | clientCommit: OLD=refused/ev-dropped NEW=hidden | confirm: OLD=refused/ev-dropped NEW=hidden | oldGone: client=0 OLD=refused/ev-dropped NEW=hidden | detach OLD=true NEW=true"},
-	{"ordinary/iframe/attach-after-protect", false, "NEW", "https://third.test/embed", []string{"navCommit", "clientCommit", "info", "confirm", "newAttach", "oldGone"}, "navCommit: OLD=refused/ev-dropped | clientCommit: OLD=refused/ev-dropped | info: OLD=refused/ev-dropped | confirm: OLD=refused/ev-dropped | newAttach: delivered=false OLD=refused/ev-dropped NEW=hidden | oldGone: client=0 OLD=refused/ev-dropped NEW=hidden | detach OLD=true NEW=true"},
-	{"ordinary/vault-iframe/attach-first", false, "NEW", "https://vault.sliccy.ai/frame", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=hidden | confirm: OLD=fwd/ev-delivered NEW=hidden | navCommit: OLD=refused/ev-dropped NEW=hidden | oldGone: client=0 OLD=refused/ev-dropped NEW=hidden | detach OLD=true NEW=true"},
-	{"ordinary/same-origin-child/attach-first", false, "NEW", "https://seven.sliccy.ai/embed", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=hidden | confirm: OLD=fwd/ev-delivered NEW=hidden | navCommit: OLD=refused/ev-dropped NEW=hidden | oldGone: client=0 OLD=refused/ev-dropped NEW=hidden | detach OLD=true NEW=true"},
-	{"ordinary/blob-worker/attach-first", false, "NEW-W", "blob:https://seven.sliccy.ai/0b1c", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=hidden | confirm: OLD=fwd/ev-delivered NEW=hidden | navCommit: OLD=refused/ev-dropped NEW=hidden | oldGone: client=0 OLD=refused/ev-dropped NEW=hidden | detach OLD=true NEW=true"},
-	{"ordinary/seven-worker/attach-first", false, "NEW-W", "https://seven.sliccy.ai/worker.js", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=hidden | confirm: OLD=fwd/ev-delivered NEW=hidden | navCommit: OLD=refused/ev-dropped NEW=hidden | oldGone: client=0 OLD=refused/ev-dropped NEW=hidden | detach OLD=true NEW=true"},
-	{"ordinary/data-worker/attach-first", false, "NEW-W", "data:text/javascript,1", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=hidden | confirm: OLD=fwd/ev-delivered NEW=hidden | navCommit: OLD=refused/ev-dropped NEW=hidden | oldGone: client=0 OLD=refused/ev-dropped NEW=hidden | detach OLD=true NEW=true"},
-	{"ordinary/third-worker/attach-first", false, "NEW-W", "https://third.test/w.js", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=refused/ev-dropped NEW=held | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=refused/ev-dropped NEW=refused/ev-dropped | oldGone: client=0 OLD=refused/ev-dropped NEW=refused/ev-dropped | detach OLD=true NEW=true"},
-	{"ordinary/shared-worker/attach-first", false, "NEW-SW", "https://third.test/shared.js", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=refused/ev-dropped NEW=held | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=refused/ev-dropped NEW=refused/ev-dropped | oldGone: client=0 OLD=refused/ev-dropped NEW=refused/ev-dropped | detach OLD=true NEW=true"},
-	{"ordinary/service-worker/attach-first", false, "NEW-SVC", "https://third.test/sw.js", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=refused/ev-dropped NEW=held | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=refused/ev-dropped NEW=refused/ev-dropped | oldGone: client=0 OLD=refused/ev-dropped NEW=refused/ev-dropped | detach OLD=true NEW=true"},
-	{"ordinary/webview/attach-first", false, "NEW-WV", "https://third.test/view", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=refused/ev-dropped NEW=held | confirm: OLD=fwd/ev-delivered NEW=answer: slicc: refused: the target's history may restore a protected document | navCommit: OLD=refused/ev-dropped NEW=refused/ev-dropped | oldGone: client=0 OLD=refused/ev-dropped NEW=refused/ev-dropped | detach OLD=true NEW=true"},
-	{"ordinary/other/attach-first", false, "NEW-OT", "https://third.test/other", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=refused/ev-dropped NEW=held | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=refused/ev-dropped NEW=refused/ev-dropped | oldGone: client=0 OLD=refused/ev-dropped NEW=refused/ev-dropped | detach OLD=true NEW=true"},
-	{"blank/iframe/attach-first", true, "NEW", "https://third.test/embed", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=refused/ev-dropped NEW=held | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=refused/ev-dropped NEW=refused/ev-dropped | oldGone: client=0 OLD=refused/ev-dropped NEW=refused/ev-dropped | detach OLD=true NEW=true"},
-	{"blank/iframe/guard-commit-first", true, "NEW", "https://third.test/embed", []string{"navCommit", "newAttach", "confirm", "oldGone"}, "navCommit: OLD=refused/ev-dropped | newAttach: delivered=false OLD=refused/ev-dropped NEW=hidden | confirm: OLD=refused/ev-dropped NEW=hidden | oldGone: client=0 OLD=refused/ev-dropped NEW=hidden | detach OLD=true NEW=true"},
+	{"ordinary/iframe/attach-first", false, "NEW", "https://third.test/embed", []string{"newAttach", "confirm", "navCommit", "clientCommit", "info", "oldGone"}, "newAttach: delivered=true OLD=fwd/ev-delivered NEW=fwd/ev-delivered | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | clientCommit: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | info: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=fwd/ev-delivered | detach OLD=false NEW=false"},
+	{"ordinary/iframe/guard-commit-first", false, "NEW", "https://third.test/embed", []string{"navCommit", "newAttach", "confirm", "clientCommit", "info", "oldGone"}, "navCommit: OLD=fwd/ev-delivered | newAttach: delivered=false OLD=fwd/ev-delivered NEW=fwd/ev-delivered | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | clientCommit: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | info: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=fwd/ev-delivered | detach OLD=false NEW=false"},
+	{"ordinary/iframe/guard-commit-first-no-client-commit", false, "NEW", "https://third.test/embed", []string{"navCommit", "newAttach", "info", "confirm", "oldGone"}, "navCommit: OLD=fwd/ev-delivered | newAttach: delivered=false OLD=fwd/ev-delivered NEW=fwd/ev-delivered | info: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=fwd/ev-delivered | detach OLD=false NEW=false"},
+	{"ordinary/iframe/info-first", false, "NEW", "https://third.test/embed", []string{"info", "newAttach", "navCommit", "clientCommit", "confirm", "oldGone"}, "info: OLD=fwd/ev-delivered | newAttach: delivered=true OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | clientCommit: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=fwd/ev-delivered | detach OLD=false NEW=false"},
+	{"ordinary/iframe/attach-after-protect", false, "NEW", "https://third.test/embed", []string{"navCommit", "clientCommit", "info", "confirm", "newAttach", "oldGone"}, "navCommit: OLD=fwd/ev-delivered | clientCommit: OLD=fwd/ev-delivered | info: OLD=fwd/ev-delivered | confirm: OLD=fwd/ev-delivered | newAttach: delivered=false OLD=fwd/ev-delivered NEW=fwd/ev-delivered | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=fwd/ev-delivered | detach OLD=false NEW=false"},
+	{"ordinary/vault-iframe/attach-first", false, "NEW", "https://vault.sliccy.ai/frame", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=hidden | confirm: OLD=fwd/ev-delivered NEW=hidden | navCommit: OLD=fwd/ev-delivered NEW=hidden | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=hidden | detach OLD=false NEW=true"},
+	{"ordinary/same-origin-child/attach-first", false, "NEW", "https://seven.sliccy.ai/embed", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=hidden | confirm: OLD=fwd/ev-delivered NEW=hidden | navCommit: OLD=fwd/ev-delivered NEW=hidden | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=hidden | detach OLD=false NEW=true"},
+	{"ordinary/blob-worker/attach-first", false, "NEW-W", "blob:https://seven.sliccy.ai/0b1c", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=hidden | confirm: OLD=fwd/ev-delivered NEW=hidden | navCommit: OLD=fwd/ev-delivered NEW=hidden | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=hidden | detach OLD=false NEW=true"},
+	{"ordinary/seven-worker/attach-first", false, "NEW-W", "https://seven.sliccy.ai/worker.js", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=hidden | confirm: OLD=fwd/ev-delivered NEW=hidden | navCommit: OLD=fwd/ev-delivered NEW=hidden | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=hidden | detach OLD=false NEW=true"},
+	{"ordinary/data-worker/attach-first", false, "NEW-W", "data:text/javascript,1", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=hidden | confirm: OLD=fwd/ev-delivered NEW=hidden | navCommit: OLD=fwd/ev-delivered NEW=hidden | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=hidden | detach OLD=false NEW=true"},
+	{"ordinary/third-worker/attach-first", false, "NEW-W", "https://third.test/w.js", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=held | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=fwd/ev-delivered NEW=refused/ev-dropped | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=refused/ev-dropped | detach OLD=false NEW=true"},
+	{"ordinary/shared-worker/attach-first", false, "NEW-SW", "https://third.test/shared.js", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=held | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=fwd/ev-delivered NEW=refused/ev-dropped | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=refused/ev-dropped | detach OLD=false NEW=true"},
+	{"ordinary/service-worker/attach-first", false, "NEW-SVC", "https://third.test/sw.js", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=held | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=fwd/ev-delivered NEW=refused/ev-dropped | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=refused/ev-dropped | detach OLD=false NEW=true"},
+	{"ordinary/webview/attach-first", false, "NEW-WV", "https://third.test/view", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=held | confirm: OLD=fwd/ev-delivered NEW=answer: slicc: refused: the target's history may restore a protected document | navCommit: OLD=fwd/ev-delivered NEW=refused/ev-dropped | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=refused/ev-dropped | detach OLD=false NEW=true"},
+	{"ordinary/other/attach-first", false, "NEW-OT", "https://third.test/other", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=false OLD=fwd/ev-delivered NEW=held | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=fwd/ev-delivered NEW=refused/ev-dropped | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=refused/ev-dropped | detach OLD=false NEW=true"},
+	{"blank/iframe/attach-first", true, "NEW", "https://third.test/embed", []string{"newAttach", "confirm", "navCommit", "oldGone"}, "newAttach: delivered=true OLD=fwd/ev-delivered NEW=fwd/ev-delivered | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | navCommit: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=fwd/ev-delivered | detach OLD=false NEW=false"},
+	{"blank/iframe/guard-commit-first", true, "NEW", "https://third.test/embed", []string{"navCommit", "newAttach", "confirm", "oldGone"}, "navCommit: OLD=fwd/ev-delivered | newAttach: delivered=false OLD=fwd/ev-delivered NEW=fwd/ev-delivered | confirm: OLD=fwd/ev-delivered NEW=fwd/ev-delivered | oldGone: client=0 OLD=answer: slicc: refused: slicc can't keep seven's origin out of this target NEW=fwd/ev-delivered | detach OLD=false NEW=false"},
 }
 
 func TestHistoryRestoreChildren(t *testing.T) {
@@ -573,8 +573,8 @@ func TestHistoryRestoreExplicitAttach(t *testing.T) {
 		commit bool
 		want   string
 	}{
-		{"before-restore-events", false, "reply=held state=held"},
-		{"after-guard-commit", true, "cmd=refused state=none"},
+		{"before-restore-events", false, "reply=forward state=fwd/ev-delivered"},
+		{"after-guard-commit", true, "reply=forward state=fwd/ev-delivered"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := hrLockedTab(t)
@@ -614,7 +614,7 @@ func TestHistoryRestoreExplicitAttach(t *testing.T) {
 
 func TestHistoryRestoreOrdinaryTwin(t *testing.T) {
 	c := hrCleanTab(t)
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.client = nil
 	c.logs = nil
 	c.extras = 0
@@ -636,7 +636,7 @@ func TestHistoryRestoreOrdinaryTwin(t *testing.T) {
 func TestHistoryRestoreLockedNeverRestores(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.client = nil
 	c.extras = 0
 	raw := string(hrEvent(hrClient, "Target.attachedToTarget", map[string]any{"sessionId": "S-K", "waitingForDebugger": false, "targetInfo": c.kids["K"]}))
@@ -667,10 +667,25 @@ func TestHistoryRestoreLockedNeverRestores(t *testing.T) {
 	}
 }
 
+func TestHistoryRestoreFirstProtectedCutsEligibleChild(t *testing.T) {
+	c := hrCleanTab(t)
+	c.kidAnnounced("OLD", "other", "https://other.test/child", true)
+	c.kidAttached("OLD")
+	if !c.attachedForwarded("OLD") {
+		t.Fatal("ordinary control not admitted")
+	}
+	c.hold = true
+	c.guardOut = nil
+	c.guardRestore(hrSeven)
+	if !c.detachSent("OLD") || c.kidState("OLD") != "refused/ev-dropped" {
+		t.Fatalf("eligible child outlived first protected commit: %s", c.kidState("OLD"))
+	}
+}
+
 func TestHistoryRestoreIdentityChangeHides(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.client = nil
 	c.kidAttached("K")
 	if c.kidState("K") != "held" {
@@ -702,7 +717,7 @@ func TestHistoryRestoreDeadlineHides(t *testing.T) {
 	t.Setenv(HoldTimeoutEnv, "50ms")
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.client = nil
 	c.kidAttached("K")
 	if c.g.held["S-K"] == nil {
@@ -722,7 +737,7 @@ func TestHistoryRestoreDeadlineHides(t *testing.T) {
 func TestHistoryRestoreExactlyOnce(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.client = nil
 	c.kidAttached("K")
 	c.kidAttached("K")
@@ -741,7 +756,7 @@ func TestHistoryRestoreExactlyOnce(t *testing.T) {
 func TestHistoryRestoreExplicitExactlyOnce(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = false
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	pv := c.g.fromCommand(&command{id: 901, method: "Target.attachToTarget", params: map[string]any{"targetId": "K", "flatten": true}}, 901, true)
 	c.outbound(pv.send)
 	c.feed(hrEvent("", "Target.attachedToTarget", map[string]any{"sessionId": "S-K", "waitingForDebugger": false, "targetInfo": c.kids["K"]}))
@@ -763,7 +778,7 @@ func TestHistoryRestoreExplicitExactlyOnce(t *testing.T) {
 func TestHistoryRestoreChildDetachesWhileHeld(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.kidAttached("K")
 	c.feed(hrEvent(hrClient, "Target.detachedFromTarget", map[string]any{"sessionId": "S-K", "targetId": "K"}))
 	c.client = nil
@@ -779,7 +794,7 @@ func TestHistoryRestoreEmptySnapHides(t *testing.T) {
 	if nt := c.nt(); nt != nil {
 		nt.loaderID = ""
 	}
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.client = nil
 	c.kidAttached("K")
 	if h := c.g.held["S-K"]; h == nil || h.historySnap.loaderID != "" {
@@ -798,7 +813,7 @@ func TestHistoryRestoreEmptyAttachSnapExplicitDelivers(t *testing.T) {
 	if nt := c.nt(); nt != nil {
 		nt.loaderID = ""
 	}
-	c.kidAnnounced("NEW", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/embed", true)
 	pv := c.g.fromCommand(&command{id: 910, method: "Target.attachToTarget", params: map[string]any{"targetId": "NEW", "flatten": true}}, 910, true)
 	c.outbound(pv.send)
 	c.feed(hrEvent("", "Target.attachedToTarget", map[string]any{"sessionId": "S-NEW", "waitingForDebugger": false, "targetInfo": c.kids["NEW"]}))
@@ -832,7 +847,7 @@ func TestHistoryRestoreReadEmptyIdentityHides(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := hrLockedTab(t)
 			c.hold = true
-			c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+			c.kidAnnounced("K", "other", "https://third.test/embed", true)
 			c.kidAttached("K")
 			h := c.g.held["S-K"]
 			if h == nil {
@@ -854,7 +869,7 @@ func TestHistoryRestoreReadEmptyIdentityHides(t *testing.T) {
 func TestHistoryRestoreConfirmProtectedParentHides(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.kidAttached("K")
 	c.url, c.origin, c.loader = hrSeven, "https://seven.sliccy.ai", "L-prot"
 	c.answerHeld(false)
@@ -869,7 +884,7 @@ func TestHistoryRestoreConfirmProtectedParentHides(t *testing.T) {
 func TestHistoryRestoreConfirmWrongFrameHides(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.kidAttached("K")
 	if len(c.held) == 0 {
 		t.Fatal("no pending confirm")
@@ -909,11 +924,11 @@ func TestHistoryRestoreFirstProtectedWithChildren(t *testing.T) {
 	c.guardOut = nil
 	c.client = nil
 	c.guardRestore(hrSeven)
-	if c.kidState("OLD") != "refused/ev-dropped" && c.kidState("OLD") != "hidden" {
-		t.Fatalf("first protected commit left OLD usable: %s logs=%q", c.kidState("OLD"), c.logs)
+	if got := c.kidState("OLD"); got != "fwd/ev-delivered" {
+		t.Fatalf("an ordinary iframe is judged by its own origin, so a protected commit of its page leaves it usable: %s logs=%q", got, c.logs)
 	}
-	if !c.detachSent("OLD") && !c.g.hidden["S-OLD"] && !c.g.refused["S-OLD"] {
-		t.Fatalf("first protected commit did not detach OLD; detach=%v refused=%v", c.detachSent("OLD"), c.g.refused["S-OLD"])
+	if c.detachSent("OLD") || c.g.hidden["S-OLD"] || c.g.refused["S-OLD"] {
+		t.Fatalf("a protected commit of the page detached its ordinary iframe; detach=%v refused=%v", c.detachSent("OLD"), c.g.refused["S-OLD"])
 	}
 }
 
@@ -1080,7 +1095,7 @@ func TestHistoryRestoreUndecidedOnlyStreamByteIdentical(t *testing.T) {
 
 func TestHistoryRestoreUndecidedOnlyInheritedIframeNoHistoryHold(t *testing.T) {
 	c := hrUndecidedOnlyStream(t)
-	c.orphanAnnounce("CHILD", "iframe", "https://third.test/embed")
+	c.orphanAnnounce("CHILD", "other", "https://third.test/embed")
 	c.client = nil
 	c.logs = nil
 	c.orphanAttach("CHILD")
@@ -1125,7 +1140,7 @@ func TestHistoryRestoreUndecidedOnlyUnresolvedWorkerTimeoutPath(t *testing.T) {
 
 func TestHistoryRestoreOwnOwnerUndecidedNoLockedStreamNoHistoryHold(t *testing.T) {
 	c := hrUndecidedOnlyStream(t)
-	info := c.kidInfo("T2", "iframe", "https://ordinary.test/fixture")
+	info := c.kidInfo("T2", "other", "https://ordinary.test/fixture")
 	info["parentFrameId"] = "PAGE-U"
 	info["parentId"] = "PAGE-U"
 	c.kids["T2"] = info
@@ -1173,7 +1188,7 @@ func TestHistoryRestoreOwnOwnerUndecidedThenHistoryLockedWindow(t *testing.T) {
 	if c.streamConcern() {
 		t.Fatalf("undecided ordinary owner must not be stream concern yet")
 	}
-	info := map[string]any{"targetId": "T2", "type": "iframe", "url": "https://ordinary.test/fixture", "title": "", "browserContextId": "CTX", "attached": true, "parentFrameId": hrTarget, "parentId": hrTarget}
+	info := map[string]any{"targetId": "T2", "type": "other", "url": "https://ordinary.test/fixture", "title": "", "browserContextId": "CTX", "attached": true, "parentFrameId": hrTarget, "parentId": hrTarget}
 	c.kids["T2"] = info
 	c.feed(hrEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
 	c.client = nil
@@ -1286,7 +1301,7 @@ func TestHistoryRestoreInFlightChildCommandsAtProtectCommit(t *testing.T) {
 	nt.done = false
 	nt.historyLocked = false
 	nt.confirm = nil
-	info := map[string]any{"targetId": "T2", "type": "iframe", "url": "https://ordinary.test/fixture", "title": "", "browserContextId": "CTX", "attached": true, "parentFrameId": hrTarget, "parentId": hrTarget}
+	info := map[string]any{"targetId": "T2", "type": "other", "url": "https://ordinary.test/fixture", "title": "", "browserContextId": "CTX", "attached": true, "parentFrameId": hrTarget, "parentId": hrTarget}
 	c.kids["T2"] = info
 	c.feed(hrEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
 	c.client = nil
@@ -1390,7 +1405,7 @@ func TestHistoryRestoreNewChildAtPendingProtectCommit(t *testing.T) {
 				nt.historyLocked = false
 				c.g.mu.Unlock()
 			}
-			info := map[string]any{"targetId": "NEW", "type": "iframe", "url": "https://frame.other.test/inner", "title": "", "browserContextId": "CTX", "attached": true, "parentFrameId": hrTarget, "parentId": hrTarget}
+			info := map[string]any{"targetId": "NEW", "type": "other", "url": "https://frame.other.test/inner", "title": "", "browserContextId": "CTX", "attached": true, "parentFrameId": hrTarget, "parentId": hrTarget}
 			c.kids["NEW"] = info
 			c.feed(hrEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
 			c.client = nil
@@ -1482,7 +1497,7 @@ func TestProbeInheritedParentOwnOwnerUndecidedBranch(t *testing.T) {
 	if nt == nil || nt.done || nt.historyLocked {
 		t.Fatalf("T1 must be undecided unlocked: %+v", nt)
 	}
-	info := map[string]any{"targetId": "T2", "type": "iframe", "url": "https://ordinary.test/fixture", "title": "", "browserContextId": "CTX", "attached": true, "parentFrameId": "T1", "parentId": "T1"}
+	info := map[string]any{"targetId": "T2", "type": "other", "url": "https://ordinary.test/fixture", "title": "", "browserContextId": "CTX", "attached": true, "parentFrameId": "T1", "parentId": "T1"}
 	c.kids["T2"] = info
 	c.feed(hrEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
 	c.client = nil
@@ -1514,7 +1529,7 @@ func TestProbeInheritedParentEmptyURLThenBlank(t *testing.T) {
 	c.attach()
 	c.seedDocIdentity()
 	c.plantPage("T1", "NAV-T1", false, false)
-	info := map[string]any{"targetId": "T2", "type": "iframe", "url": "", "title": "", "browserContextId": "CTX", "attached": true, "parentFrameId": "T1", "parentId": "T1"}
+	info := map[string]any{"targetId": "T2", "type": "other", "url": "", "title": "", "browserContextId": "CTX", "attached": true, "parentFrameId": "T1", "parentId": "T1"}
 	c.kids["T2"] = info
 	c.feed(hrEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
 	c.client = nil
@@ -1793,21 +1808,16 @@ func TestHistoryRestoreUnresolvedOrdinaryProtectedOwnerHides(t *testing.T) {
 	c.feed(hrEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
 	c.client = nil
 	c.feed(hrEvent("", "Target.attachedToTarget", map[string]any{"sessionId": "S-ORPHAN", "waitingForDebugger": false, "targetInfo": info}))
-	if c.g.held["S-ORPHAN"] == nil || !c.g.held["S-ORPHAN"].historyUnresolved {
-		t.Fatalf("want unresolved hold: %+v", c.g.held["S-ORPHAN"])
-	}
-	info["parentFrameId"] = "PAGE-B"
-	info["parentId"] = "PAGE-B"
-	info["openerId"] = "PAGE-B"
+	info["parentFrameId"], info["parentId"], info["openerId"] = "PAGE-B", "PAGE-B", "PAGE-B"
 	c.feed(hrEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
-	if c.attachedForwarded("ORPHAN") {
-		t.Fatalf("delivered under protected non-history-locked owner: %q", c.client)
+	if c.g.held["S-ORPHAN"] != nil {
+		t.Fatalf("an ordinary iframe was held for its owner: %+v", c.g.held["S-ORPHAN"])
 	}
-	if c.g.held["S-ORPHAN"] != nil && c.g.held["S-ORPHAN"].historyUnresolved {
-		t.Fatalf("still unresolved after ordinary resolve: %+v", c.g.held["S-ORPHAN"])
+	if !c.attachedForwarded("ORPHAN") {
+		t.Fatalf("an ordinary iframe under a protected owner was not delivered: %q", c.client)
 	}
-	if !c.g.hidden["S-ORPHAN"] && !c.g.refused["S-ORPHAN"] && c.kidState("ORPHAN") != "hidden" {
-		t.Fatalf("want hidden under protected owner: state=%s", c.kidState("ORPHAN"))
+	if c.g.hidden["S-ORPHAN"] || c.g.refused["S-ORPHAN"] {
+		t.Fatalf("an ordinary iframe under a protected owner was hidden: state=%s", c.kidState("ORPHAN"))
 	}
 }
 
@@ -1828,24 +1838,34 @@ func TestHistoryRestoreUnresolvedOrdinaryProtectedURLChildHides(t *testing.T) {
 }
 
 func TestHistoryRestoreUnresolvedOrdinaryEmptyURLHolds(t *testing.T) {
-	c := hrUnresolvedTwoPages(t, false, true, false, true, true)
-	c.g.navTargets["PAGE-B"].historyLocked = false
-	c.hold = true
-	info := map[string]any{"targetId": "ORPHAN", "type": "iframe", "url": "", "title": "", "browserContextId": "OTHER", "attached": true}
-	c.kids["ORPHAN"] = info
-	c.feed(hrEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
-	c.client = nil
-	c.feed(hrEvent("", "Target.attachedToTarget", map[string]any{"sessionId": "S-ORPHAN", "waitingForDebugger": false, "targetInfo": info}))
-	info["parentFrameId"] = "PAGE-B"
-	info["parentId"] = "PAGE-B"
-	info["openerId"] = "PAGE-B"
-	c.feed(hrEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
-	h := c.g.held["S-ORPHAN"]
-	if h == nil || h.historyUnresolved || h.historyParent != "" {
-		t.Fatalf("want empty-URL hold after ordinary resolve: %+v", h)
-	}
-	if c.attachedForwarded("ORPHAN") {
-		t.Fatalf("empty-URL child delivered: %q", c.client)
+	for _, typ := range []string{"iframe", "worker"} {
+		t.Run(typ, func(t *testing.T) {
+			c := hrUnresolvedTwoPages(t, false, true, false, true, true)
+			c.g.navTargets["PAGE-B"].historyLocked = false
+			c.hold = true
+			info := map[string]any{"targetId": "ORPHAN", "type": typ, "url": "", "title": "", "browserContextId": "OTHER", "attached": true}
+			c.kids["ORPHAN"] = info
+			c.feed(hrEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
+			c.client = nil
+			c.feed(hrEvent("", "Target.attachedToTarget", map[string]any{"sessionId": "S-ORPHAN", "waitingForDebugger": false, "targetInfo": info}))
+			if typ == "worker" {
+				if c.g.held["S-ORPHAN"] == nil || !c.g.held["S-ORPHAN"].historyUnresolved {
+					t.Fatal("worker did not enter the unresolved history hold")
+				}
+				info["openerFrameId"] = "UNKNOWN-CREATOR"
+			}
+			info["parentFrameId"] = "PAGE-B"
+			info["parentId"] = "PAGE-B"
+			info["openerId"] = "PAGE-B"
+			c.feed(hrEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
+			h := c.g.held["S-ORPHAN"]
+			if h == nil || h.historyUnresolved || h.historyParent != "" {
+				t.Fatalf("want empty-URL hold after ordinary resolve: %+v", h)
+			}
+			if c.attachedForwarded("ORPHAN") {
+				t.Fatalf("empty-URL child delivered: %q", c.client)
+			}
+		})
 	}
 }
 
@@ -1951,7 +1971,7 @@ func TestHistoryRestoreUnresolvedStaleDoneConfirmNeedsNewRead(t *testing.T) {
 func TestHistoryRestoreConfirmInFlightChildNeedsSecondRead(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("OLD", "iframe", "https://third.test/old", true)
+	c.kidAnnounced("OLD", "other", "https://third.test/old", true)
 	c.client = nil
 	c.kidAttached("OLD")
 	if len(c.held) == 0 {
@@ -1962,7 +1982,7 @@ func TestHistoryRestoreConfirmInFlightChildNeedsSecondRead(t *testing.T) {
 		t.Fatal("confirm read was not issued")
 	}
 	c.client = nil
-	c.kidAnnounced("NEW", "iframe", "https://third.test/new", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/new", true)
 	c.kidAttached("NEW")
 	hNew := c.g.held["S-NEW"]
 	if hNew == nil || hNew.historyConfirmMinSeq <= firstIssued {
@@ -2005,11 +2025,11 @@ func TestHistoryRestoreSecondReadRestampsIdentity(t *testing.T) {
 	if nt := c.nt(); nt != nil {
 		nt.loaderID = "L-A"
 	}
-	c.kidAnnounced("OLD", "iframe", "https://third.test/old", true)
+	c.kidAnnounced("OLD", "other", "https://third.test/old", true)
 	c.client = nil
 	c.kidAttached("OLD")
 	firstIssued := c.g.confirmSeq
-	c.kidAnnounced("NEW", "iframe", "https://third.test/new", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/new", true)
 	c.kidAttached("NEW")
 	hNew := c.g.held["S-NEW"]
 	if hNew == nil || hNew.historyConfirmMinSeq <= firstIssued {
@@ -2041,9 +2061,9 @@ func TestHistoryRestoreSecondReadRestampsIdentity(t *testing.T) {
 func TestHistoryRestoreConfirmInFlightSecondReadProtectedHides(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("OLD", "iframe", "https://third.test/old", true)
+	c.kidAnnounced("OLD", "other", "https://third.test/old", true)
 	c.kidAttached("OLD")
-	c.kidAnnounced("NEW", "iframe", "https://third.test/new", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/new", true)
 	c.kidAttached("NEW")
 	c.client = nil
 	c.answerHeldOne(false)
@@ -2068,9 +2088,9 @@ func TestHistoryRestoreConfirmSharedThenLateHold(t *testing.T) {
 	nt := c.nt()
 	sess := nt.session
 	nt.session = ""
-	c.kidAnnounced("A", "iframe", "https://third.test/a", true)
+	c.kidAnnounced("A", "other", "https://third.test/a", true)
 	c.kidAttached("A")
-	c.kidAnnounced("B", "iframe", "https://third.test/b", true)
+	c.kidAnnounced("B", "other", "https://third.test/b", true)
 	c.kidAttached("B")
 	if c.g.held["S-A"] == nil || c.g.held["S-B"] == nil {
 		t.Fatal("A and B must be held before the shared read is issued")
@@ -2100,7 +2120,7 @@ func TestHistoryRestoreConfirmSharedThenLateHold(t *testing.T) {
 	}
 	c.client = nil
 	c.logs = nil
-	c.kidAnnounced("C", "iframe", "https://third.test/c", true)
+	c.kidAnnounced("C", "other", "https://third.test/c", true)
 	c.kidAttached("C")
 	if c.g.held["S-C"] == nil {
 		t.Fatal("late hold C must wait for its own read")
@@ -2124,13 +2144,13 @@ func TestHistoryRestoreConfirmSharedThenLateHold(t *testing.T) {
 func TestHistoryRestoreExplicitAttachConfirmFreshness(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("NEW", "iframe", "https://third.test/new", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/new", true)
 	pv := c.g.fromCommand(&command{id: 930, method: "Target.attachToTarget", params: map[string]any{"targetId": "NEW", "flatten": true}}, 930, true)
 	if pv.reply != nil {
 		t.Fatalf("explicit attach refused before confirm: %s", pv.reply)
 	}
 	c.outbound(pv.send)
-	c.kidAnnounced("OLD", "iframe", "https://third.test/old", true)
+	c.kidAnnounced("OLD", "other", "https://third.test/old", true)
 	c.kidAttached("OLD")
 	firstIssued := c.g.confirmSeq
 	if firstIssued == 0 {
@@ -2169,7 +2189,7 @@ func TestHistoryRestoreExplicitAttachConfirmFreshness(t *testing.T) {
 func TestHistoryRestoreStaleForwardHides(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("NEW", "iframe", "https://third.test/new", true)
+	c.kidAnnounced("NEW", "other", "https://third.test/new", true)
 	pv := c.g.fromCommand(&command{id: 931, method: "Target.attachToTarget", params: map[string]any{"targetId": "NEW", "flatten": true}}, 931, true)
 	if pv.reply != nil {
 		t.Fatalf("explicit attach refused: %s", pv.reply)
@@ -2225,13 +2245,13 @@ func TestHistoryRestoreStaleForwardHides(t *testing.T) {
 func TestHistoryRestoreMinZeroHoldNoReissue(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("OLD", "iframe", "https://third.test/old", true)
+	c.kidAnnounced("OLD", "other", "https://third.test/old", true)
 	c.kidAttached("OLD")
 	readsBefore := c.g.confirmSeq
 	if readsBefore == 0 {
 		t.Fatal("expected a confirm read issued before the min-0 hold")
 	}
-	c.kidAnnounced("ZERO", "iframe", "https://third.test/zero", true)
+	c.kidAnnounced("ZERO", "other", "https://third.test/zero", true)
 	c.kidAttached("ZERO")
 	h := c.g.held["S-ZERO"]
 	if h == nil {
@@ -2271,7 +2291,7 @@ func TestHistoryRestoreMinZeroHoldNoReissue(t *testing.T) {
 func TestHistoryRestoreAllHoldKindsStamped(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("EX", "iframe", "https://third.test/ex", true)
+	c.kidAnnounced("EX", "other", "https://third.test/ex", true)
 	pv := c.g.fromCommand(&command{id: 932, method: "Target.attachToTarget", params: map[string]any{"targetId": "EX", "flatten": true}}, 932, true)
 	if pv.reply != nil {
 		t.Fatalf("explicit attach refused: %s", pv.reply)
@@ -2282,7 +2302,7 @@ func TestHistoryRestoreAllHoldKindsStamped(t *testing.T) {
 	if h := c.g.held["S-EX"]; h == nil || !h.hasReply || h.historyAttachMinSeq == 0 || h.historyConfirmMinSeq == 0 {
 		t.Fatalf("explicit-attach reply hold must be stamped: %+v", c.g.held["S-EX"])
 	}
-	c.kidAnnounced("IFR", "iframe", "https://third.test/ifr", true)
+	c.kidAnnounced("IFR", "other", "https://third.test/ifr", true)
 	c.kidAttached("IFR")
 	if h := c.g.held["S-IFR"]; h == nil || h.historyAttachMinSeq == 0 || h.historyConfirmMinSeq == 0 {
 		t.Fatalf("auto-attach iframe must be stamped: %+v", c.g.held["S-IFR"])
@@ -2327,7 +2347,7 @@ func TestHistoryRestoreOrdinaryPopupNotHistoryHeld(t *testing.T) {
 func TestHistoryRestoreExplicitDetachAnswersOnce(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	pv := c.g.fromCommand(&command{id: 902, method: "Target.attachToTarget", params: map[string]any{"targetId": "K", "flatten": true}}, 902, true)
 	c.outbound(pv.send)
 	c.feed(hrEvent("", "Target.attachedToTarget", map[string]any{"sessionId": "S-K", "waitingForDebugger": false, "targetInfo": c.kids["K"]}))
@@ -2362,7 +2382,7 @@ func TestHistoryRestoreExplicitDetachAnswersOnce(t *testing.T) {
 func TestHistoryRestoreParentSessionLost(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = true
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.kidAttached("K")
 	c.feed(hrEvent("RELAY", "Target.detachedFromTarget", map[string]any{"sessionId": hrNav, "targetId": hrTarget}))
 	c.client = nil
@@ -2376,7 +2396,7 @@ func TestHistoryRestoreProtectedDifferentTwin(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = false
 	c.g.targets[hrTarget].protected = true
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.client = nil
 	c.kidAttached("K")
 	if c.attachedForwarded("K") {
@@ -2388,7 +2408,7 @@ func TestHistoryRestoreSameValue(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		c := hrLockedTab(t)
 		c.hold = false
-		c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+		c.kidAnnounced("K", "other", "https://third.test/embed", true)
 		c.client = nil
 		c.kidAttached("K")
 		c.answerHeld(false)
@@ -2401,7 +2421,7 @@ func TestHistoryRestoreSameValue(t *testing.T) {
 func TestHistoryRestoreHoldCountLog(t *testing.T) {
 	c := hrLockedTab(t)
 	c.hold = false
-	c.kidAnnounced("K", "iframe", "https://third.test/embed", true)
+	c.kidAnnounced("K", "other", "https://third.test/embed", true)
 	c.kidAttached("K")
 	found := false
 	for _, line := range c.logs {
@@ -2529,10 +2549,10 @@ func TestHistoryRestoreGuardedProtectedOOPIFListing(t *testing.T) {
 	attachedAfter := c.attachedForwarded("OOPIF")
 	listed2, url2, title2, parentID2, parentFrameID2, typ2, _, _, _, attachV2 := c.clientListOOPIF("OOPIF")
 	t.Logf("phase=restored-to-protected created=%t changed=%t attachedFwd=%t listed=%t type=%q url=%q title=%q parentId=%q parentFrameId=%q attach=%s", createdAfter, changedAfter, attachedAfter, listed2, typ2, url2, title2, parentID2, parentFrameID2, attachV2)
-	if listed2 && (url2 != "" || title2 != "") {
-		t.Fatalf("guarded client listed content-bearing OOPIF after restore to protected: listed=%t url=%q title=%q", listed2, url2, title2)
+	if !listed2 || url2 != "https://frame.other.test/inner" {
+		t.Fatalf("an ordinary OOPIF is judged by its own origin and stays listed after its page restores to protected: listed=%t url=%q title=%q", listed2, url2, title2)
 	}
-	if attachV2 == "session" {
-		t.Fatalf("guarded client got attachable OOPIF session after restore to protected: %s", attachV2)
+	if attachV2 != "session" {
+		t.Fatalf("an ordinary OOPIF stays attachable after its page restores to protected: %s", attachV2)
 	}
 }

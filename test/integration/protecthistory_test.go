@@ -171,6 +171,17 @@ func TestCDPAllowsFreshTabsWithEmptyStartupEvidence(t *testing.T) {
 	}
 }
 
+type recoveryLocation struct {
+	cdpOutcome
+	Result struct {
+		Result struct {
+			Value string `json:"value"`
+		} `json:"result"`
+	} `json:"result"`
+}
+
+func (r recoveryLocation) is(url string) bool { return r.OK && r.Result.Result.Value == url }
+
 func TestCDPHistoryQuarantineWorkflow(t *testing.T) {
 	b := launchBrowser(t)
 	srv := pageServer(t)
@@ -191,21 +202,21 @@ func TestCDPHistoryQuarantineWorkflow(t *testing.T) {
 	e.p = b.openPage(t, srv.URL+"/index.html")
 	e.waitUp("")
 	var result struct {
-		Navigate   cdpOutcome `json:"navigate"`
-		Locked     cdpOutcome `json:"locked"`
-		Reset      cdpOutcome `json:"historyReset"`
-		AfterReset cdpOutcome `json:"afterReset"`
-		NewTab     cdpOutcome `json:"newTab"`
+		Navigate   cdpOutcome       `json:"navigate"`
+		Recovered  recoveryLocation `json:"recovered"`
+		Reset      cdpOutcome       `json:"historyReset"`
+		AfterReset recoveryLocation `json:"afterReset"`
+		NewTab     cdpOutcome       `json:"newTab"`
 	}
 	authorize := strings.Replace(idp.URL, "127.0.0.1", "localhost", 1) + "/authorize"
 	e.evalJSON(t, "linkTest.protect.historyWorkflow("+jsArgs("chrome", allowed+"/?n=start", authorize, allowed+"/?n=finished")+")", &result)
-	if !result.Navigate.OK || !result.Reset.OK || !result.Locked.refused() || !result.AfterReset.refused() || !result.NewTab.OK {
+	if !result.Navigate.OK || !result.Reset.OK || !result.Recovered.is(allowed+"/?n=finished") || !result.AfterReset.is(allowed+"/?n=finished") || !result.NewTab.OK {
 		t.Fatalf("workflow recovery: %+v", result)
 	}
 	if callbacks.Load() != 0 {
 		t.Fatalf("protected callback was reached %d times", callbacks.Load())
 	}
-	t.Log("the protected callback was blocked before its redirect; CDP navigation resumed, but content stayed locked even after history reset; a new tab admitted content")
+	t.Log("the protected callback was blocked before its redirect; a fresh ordinary loader admitted its own content before and after history reset; the new tab also admitted content")
 }
 
 func TestCDPHistoryConformanceUnderInboundLag(t *testing.T) {

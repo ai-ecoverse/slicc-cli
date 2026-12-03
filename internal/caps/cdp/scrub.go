@@ -50,6 +50,10 @@ func (g *guard) scrub(data []byte) []byte {
 	if !ok {
 		return data
 	}
+	sealed, drop := g.scrubSealedEvent(m)
+	if drop {
+		return nil
+	}
 	childDocs, refuse := g.scrubChildDocuments(m)
 	if refuse {
 		if refused := childDocRefuseMessage(m, nil, ""); refused != nil {
@@ -69,7 +73,7 @@ func (g *guard) scrub(data []byte) []byte {
 	}
 	marked := g.markExtensionFramePlacement(m)
 	routed := g.markSliccRoute(m)
-	if !carriers && !stripped && !worlds && !assets && !failed && !frames && !value && !childDocs && !marked && !routed {
+	if !sealed && !carriers && !stripped && !worlds && !assets && !failed && !frames && !value && !childDocs && !marked && !routed {
 		return data
 	}
 	return encode(m)
@@ -398,6 +402,15 @@ func (g *guard) blankFragments(t map[string]any) bool {
 	return changed
 }
 
+func (g *guard) cutField(k string, val any, headers bool) (string, bool) {
+	if s, ok := val.(string); ok && headers && (strings.EqualFold(k, "refresh") || strings.EqualFold(k, "link")) {
+		if r, cut := g.cutEmbeddedKind(s, "headers"); cut {
+			return r, true
+		}
+	}
+	return g.cut(val)
+}
+
 func (g *guard) scrubMap(t map[string]any, headers bool, changed *bool) []scrubItem {
 	var more []scrubItem
 	if g.blankFragments(t) {
@@ -417,7 +430,7 @@ func (g *guard) scrubMap(t map[string]any, headers bool, changed *bool) []scrubI
 			continue
 		}
 		if headers || urlKey(k) {
-			if r, ok := g.cut(val); ok {
+			if r, ok := g.cutField(k, val, headers); ok {
 				t[k], *changed = r, true
 				continue
 			}

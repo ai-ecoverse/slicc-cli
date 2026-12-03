@@ -133,8 +133,8 @@ func frameLatchMutations() []frameLatchMutation {
 			all: []string{"TestFrameLatchMarkClearsOnTopLevelCommit", "TestFrameLatchMarkKeepsOlderOwner"},
 			edits: []frameLatchEdit{{
 				file: "frameparents.go",
-				from: "\t\t\t\tg.commitRootDocumentLocked(page, p.Frame.LoaderID)\n",
-				to:   "\t\t\t\tg.rootDocumentLocked(page, p.Frame.LoaderID)\n",
+				from: "\t\tg.commitRootDocumentLocked(t, f.LoaderID)\n",
+				to:   "\t\tg.rootDocumentLocked(t, f.LoaderID)\n",
 			}},
 		},
 		{

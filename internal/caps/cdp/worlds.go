@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
@@ -54,268 +53,16 @@ type execContext struct {
 	} `json:"auxData"`
 }
 
-type heldContextKey struct {
-	target string
-	id     int64
-}
-
-type heldContext struct {
-	target  string
-	session string
-	context execContext
-	data    []byte
-	at      time.Time
-}
-
-type frameWorldWait struct {
-	frame   string
-	page    string
-	ch      chan struct{}
-	at      time.Time
-	expired bool
-}
-
-type worldEpoch struct {
-	timer   *time.Timer
-	until   time.Time
-	expired bool
-}
-
-const maxHeldContexts = 256
-
-func (g *guard) isolatedWorldReadyLocked(frame, page string) (ready, refuse bool) {
-	if frame == "" || page == "" || frame == page {
-		return true, false
-	}
-	if g.frameUnderProtectedLocked(frame) {
-		return true, true
-	}
-	if g.ancestryDisputedFull || g.ancestryDisputedOverflow[page] || g.ancestryDisputed[frame] {
-		return true, true
-	}
-	if g.frameContextAncestrySettledLocked(frame, page) {
-		return true, false
-	}
-	if w := g.frameWorldWaits[frame]; w != nil && w.expired {
-		return true, true
-	}
-	if e := g.worldEpochs[page]; e != nil && e.expired && time.Now().Before(e.until) {
-		return true, true
-	}
-	return false, false
-}
-
-func (g *guard) isolatedWorldWaitLocked(c *command) (<-chan struct{}, [][]byte) {
-	if c == nil || c.method != "Page.createIsolatedWorld" {
-		return nil, nil
-	}
-	t := g.sessionTargetLocked(c.session)
-	frame := c.str("frameId")
-	if t == nil || frame == "" || frame == t.id {
-		return nil, nil
-	}
-	ready, _ := g.isolatedWorldReadyLocked(frame, t.id)
-	if ready {
-		return nil, nil
-	}
-	w := g.frameWorldWaits[frame]
-	if w != nil {
-		if w.expired {
-			return nil, nil
-		}
-		return w.ch, nil
-	}
-	send := g.worldEpochLocked(t.id, c.session)
-	w = &frameWorldWait{frame: frame, page: t.id, ch: make(chan struct{}), at: time.Now()}
-	g.frameWorldWaits[frame] = w
-	g.logf("cdp: holding Page.createIsolatedWorld until frame ancestry settles frame=%s", frame)
-	return w.ch, send
-}
-
-func (g *guard) worldEpochLocked(page, session string) [][]byte {
-	now := time.Now()
-	for id, e := range g.worldEpochs {
-		if e.expired && !now.Before(e.until) {
-			delete(g.worldEpochs, id)
-		}
-	}
-	if e := g.worldEpochs[page]; e != nil {
-		return nil
-	}
-	hold := holdTimeout()
-	e := &worldEpoch{}
-	g.worldEpochs[page] = e
-	e.timer = time.AfterFunc(hold, func() {
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		if g.worldEpochs[page] != e || e.expired {
-			return
-		}
-		e.expired = true
-		e.until = time.Now().Add(hold)
-		g.logf("cdp: frame ancestry did not settle in time; refusing isolated worlds for unclassified frames page=%s", page)
-		for _, w := range g.frameWorldWaits {
-			if w != nil && w.page == page && !w.expired {
-				w.expired = true
-				g.closeFrameWorldWaitLocked(w)
-			}
-		}
-	})
-	return [][]byte{g.callbackLocked(session, "Page.getFrameTree", nil, func(m message) [][]byte {
-		if m.Error == nil {
-			g.noteFrameTreeResultLocked(page, m.Result)
-		}
-		return nil
-	})}
-}
-
-func (g *guard) settleWorldEpochLocked(page string) {
-	e := g.worldEpochs[page]
-	if e == nil || e.expired {
-		return
-	}
-	for _, w := range g.frameWorldWaits {
-		if w != nil && w.page == page {
-			return
-		}
-	}
-	e.timer.Stop()
-	delete(g.worldEpochs, page)
-}
-
-func (g *guard) closeFrameWorldWaitLocked(w *frameWorldWait) {
-	if w == nil {
-		return
-	}
-	select {
-	case <-w.ch:
-	default:
-		close(w.ch)
-	}
-}
-
-func (g *guard) resolveFrameWorldWaitsLocked() {
-	pages := map[string]bool{}
-	for frame, w := range g.frameWorldWaits {
-		if w == nil {
-			delete(g.frameWorldWaits, frame)
-			continue
-		}
-		ready, _ := g.isolatedWorldReadyLocked(frame, w.page)
-		if !ready && !w.expired {
-			continue
-		}
-		delete(g.frameWorldWaits, frame)
-		g.closeFrameWorldWaitLocked(w)
-		pages[w.page] = true
-	}
-	for page := range pages {
-		g.settleWorldEpochLocked(page)
-	}
-}
-
 func (g *guard) createIsolatedWorldRule(c *command) string {
 	t := g.sessionTargetLocked(c.session)
 	frame := c.str("frameId")
 	if t == nil || frame == "" || frame == t.id {
 		return ""
 	}
-	ready, refuse := g.isolatedWorldReadyLocked(frame, t.id)
-	if !ready {
-		return ""
-	}
-	if refuse {
+	if g.frameUnderProtectedLocked(frame) {
 		return refusedUnexposed
 	}
 	return ""
-}
-
-func (g *guard) frameContextAncestrySettledLocked(frame, page string) bool {
-	if frame == "" || frame == page {
-		return true
-	}
-	if g.ancestryDisputedFull || g.ancestryDisputedOverflow[page] || g.ancestryDisputed[frame] {
-		return false
-	}
-	seen := map[string]bool{}
-	id := frame
-	for depth := 0; id != "" && depth < maxFrameAncestors; depth++ {
-		if seen[id] || id == page {
-			return id == page
-		}
-		seen[id] = true
-		settled, cont := g.frameContextStepSettledLocked(id)
-		if settled || !cont {
-			return settled
-		}
-		parent := g.frameParentOfLocked(id)
-		if parent == "" {
-			return false
-		}
-		id = parent
-	}
-	return false
-}
-
-func (g *guard) frameContextStepSettledLocked(id string) (settled, cont bool) {
-	if t := g.targets[id]; t != nil && !t.gone {
-		if t.typ == "page" || t.typ == "tab" || t.protected {
-			return true, false
-		}
-		if t.typ == "iframe" && (g.iframeAncestryUnknownLocked(t) || g.targetHeldLocked(t.id) || g.targetUnconfirmedLocked(t.id)) {
-			return false, false
-		}
-		if !g.creatorClassifiedLocked(id) && protect.Inheriting(t.url) {
-			return false, false
-		}
-		return false, true
-	}
-	if g.ancestryDisputed[id] {
-		return false, false
-	}
-	ok, known := g.localFrameClassifiedLocked(id)
-	if !known || !ok {
-		return false, false
-	}
-	if g.creatorProtectedLocked(id) {
-		return true, false
-	}
-	return false, true
-}
-
-func (g *guard) holdContextLocked(target, session string, c execContext, data []byte) {
-	if target == "" || c.ID == 0 || c.AuxData.FrameID == "" || c.AuxData.FrameID == target {
-		return
-	}
-	key := heldContextKey{target: target, id: c.ID}
-	if prev := g.heldContexts[key]; prev != nil {
-		prev.session = session
-		prev.context = c
-		prev.data = data
-		return
-	}
-	if len(g.heldContexts) >= maxHeldContexts {
-		g.logf("cdp: too many execution contexts wait for frame ancestry; refusing one")
-		g.hideContextLocked(target, session, c)
-		return
-	}
-	g.heldContexts[key] = &heldContext{target: target, session: session, context: c, data: data, at: time.Now()}
-}
-
-func (g *guard) contextHeldLocked(target string, id int64) bool {
-	return g.heldContexts[heldContextKey{target: target, id: id}] != nil
-}
-
-func (g *guard) forgetHeldContextLocked(target string, id int64) {
-	delete(g.heldContexts, heldContextKey{target: target, id: id})
-}
-
-func (g *guard) forgetHeldContextsLocked(target, session string) {
-	for key, h := range g.heldContexts {
-		if key.target == target && (session == "" || h.session == session) {
-			delete(g.heldContexts, key)
-		}
-	}
 }
 
 func (g *guard) queueContextSettleLocked() {
@@ -335,28 +82,7 @@ func (g *guard) takeContextSettleSendLocked() [][]byte {
 }
 
 func (g *guard) settleHeldContextsLocked() [][]byte {
-	deadline := holdTimeout()
-	now := time.Now()
-	var page [][]byte
-	for key, h := range g.heldContexts {
-		expired := now.Sub(h.at) >= deadline
-		if !expired && !g.frameContextAncestrySettledLocked(h.context.AuxData.FrameID, h.target) {
-			continue
-		}
-		delete(g.heldContexts, key)
-		if expired || g.frameUnderProtectedLocked(h.context.AuxData.FrameID) {
-			g.hideContextLocked(h.target, h.session, h.context)
-			continue
-		}
-		if g.worldContextLocked(h.target, h.session, h.context) {
-			continue
-		}
-		if h.data != nil {
-			page = append(page, h.data)
-		}
-	}
-	page = append(page, g.hideShownUnderProtectedLocked()...)
-	g.resolveFrameWorldWaitsLocked()
+	page := g.hideShownUnderProtectedLocked()
 	var soft []string
 	for target := range g.softLatched {
 		soft = append(soft, target)
@@ -457,7 +183,6 @@ func (g *guard) walkFrameTreeLocked(node *frameTreeNode, root, parent string, de
 	id := node.Frame.ID
 	pid := node.Frame.ParentID
 	if parent != "" && pid != "" && pid != parent {
-		g.markAncestryDisputedLocked(id, root)
 		return
 	}
 	if pid == "" {
@@ -465,19 +190,15 @@ func (g *guard) walkFrameTreeLocked(node *frameTreeNode, root, parent string, de
 	}
 	if pid != "" {
 		if known := g.frameParentOfLocked(id); known != "" && known != pid {
-			g.markAncestryDisputedLocked(id, root)
 			return
 		}
-		send, _ := g.noteFrameParentLocked(id, pid)
+		if id != root {
+			g.rememberFrameLocked(root, id)
+		}
+		send := g.noteFrameParentLocked(id, pid)
 		g.contextSettleSend = append(g.contextSettleSend, send...)
 	}
-	raw := node.Frame.URL
-	if node.Frame.UnreachableURL != "" {
-		raw = node.Frame.UnreachableURL
-	} else if protect.Inheriting(raw) {
-		raw = node.Frame.SecurityOrigin
-	}
-	g.contextSettleSend = append(g.contextSettleSend, g.noteChildFrameLocked(id, raw)...)
+	g.contextSettleSend = append(g.contextSettleSend, g.observeOwnFrameLocked(root, id, node.Frame.URL, node.Frame.SecurityOrigin, node.Frame.UnreachableURL)...)
 	for _, child := range node.ChildFrames {
 		g.walkFrameTreeLocked(child, root, id, depth+1, budget)
 	}
@@ -618,11 +339,6 @@ func (g *guard) frameDefaultSeenLocked(frame string) bool {
 			}
 		}
 	}
-	for _, h := range g.heldContexts {
-		if h != nil && h.context.AuxData.IsDefault && h.context.AuxData.FrameID == frame {
-			return true
-		}
-	}
 	return false
 }
 
@@ -633,13 +349,14 @@ func (g *guard) frameWorldEvidenceLocked(frame string) bool {
 	if g.frameDefaultSeenLocked(frame) {
 		return true
 	}
-	if raw := g.childFrames[frame]; raw != "" && !protect.Inheriting(raw) {
+	if raw := g.childFrames[frame]; raw != "" {
 		return true
 	}
-	if t := g.targets[frame]; t != nil && !t.gone && t.url != "" && !protect.Inheriting(t.url) {
+	if _, ok := g.frameParents[frame]; ok {
 		return true
 	}
-	return false
+	t := g.targets[frame]
+	return t != nil && !t.gone
 }
 
 func (g *guard) unknownNonDefaultWorldProtectsLocked(target string) bool {
@@ -654,18 +371,6 @@ func (g *guard) unknownNonDefaultWorldProtectsLocked(target string) bool {
 			if !g.frameWorldEvidenceLocked(wc.frame) {
 				return true
 			}
-		}
-	}
-	for _, h := range g.heldContexts {
-		if h == nil || h.target != target || h.context.AuxData.IsDefault {
-			continue
-		}
-		frame := h.context.AuxData.FrameID
-		if frame == "" || frame == target {
-			continue
-		}
-		if !g.frameWorldEvidenceLocked(frame) {
-			return true
 		}
 	}
 	return false
@@ -736,7 +441,7 @@ func (g *guard) worldContextLocked(target, session string, c execContext) bool {
 		g.hideContextLocked(target, session, c)
 		return true
 	}
-	if g.frameUnderProtectedLocked(c.AuxData.FrameID) {
+	if g.frameUnderProtectedLocked(c.AuxData.FrameID) || g.probingFrameOriginLocked(c.AuxData.FrameID) {
 		g.hideContextLocked(target, session, c)
 		return true
 	}
@@ -755,27 +460,18 @@ func (g *guard) frameUnderProtectedLocked(frame string) bool {
 	if frame == "" {
 		return false
 	}
-	seen := map[string]bool{}
-	id := frame
-	for depth := 0; id != "" && depth < maxFrameAncestors; depth++ {
-		if seen[id] {
-			return false
-		}
-		seen[id] = true
-		if g.creatorProtectedLocked(id) {
-			return true
-		}
-		if t := g.targets[id]; t != nil && !t.gone && t.protected {
-			return true
-		}
-		id = g.frameParentOfLocked(id)
+	if iframeOriginRestricted(g.targets[frame]) {
+		return true
 	}
-	return false
+	if g.creatorProtectedLocked(frame) {
+		return true
+	}
+	t := g.targets[frame]
+	return t != nil && !t.gone && t.protected
 }
 
 func (g *guard) contextGoneLocked(target, session string, id int64, unique string) bool {
 	g.shownGoneLocked(target, id, unique)
-	g.forgetHeldContextLocked(target, id)
 	if t, ok := g.worldUniques[unique]; ok && unique != "" {
 		target = t
 	}
@@ -800,7 +496,6 @@ func (g *guard) contextGoneLocked(target, session string, id int64, unique strin
 }
 
 func (g *guard) contextsClearedLocked(target, session string) {
-	g.forgetHeldContextsLocked(target, session)
 	if s := g.shown[target]; s != nil {
 		for id, sc := range s.contexts {
 			if sc.seen[session] {
@@ -867,11 +562,17 @@ func (g *guard) extensionFrameContentLocked(c *command, target string) string {
 	return ""
 }
 
+func frameLockedDOMMethod(method string) bool {
+	domain, verb, _ := strings.Cut(method, ".")
+	return (domain == "DOM" || domain == "DOMSnapshot" || domain == "Accessibility") && verb != "enable" && verb != "disable"
+}
+
 func (g *guard) frameContentCheckLocked(c *command, target string) string {
 	if reason := g.extensionFrameContentLocked(c, target); reason != "" {
 		return reason
 	}
-	if !g.framesProtectedLocked(target) {
+	tree := c.method == "Page.getFrameTree" || c.method == "Page.getResourceTree"
+	if !g.frameLockLocked(target, tree) {
 		return ""
 	}
 	if w := g.worlds[target]; w != nil {
@@ -882,17 +583,20 @@ func (g *guard) frameContentCheckLocked(c *command, target string) string {
 		}
 	}
 	if frame := c.str("frameId"); frame != "" {
+		if g.stickyFrameLocked(frame) || g.probingFrameOriginLocked(frame) {
+			return refusedTarget
+		}
 		if t := g.targets[frame]; t != nil && !t.gone && t.typ == "iframe" && (t.protected || g.targetLoadedLocked(t)) && !g.extensionFrameTargetLocked(t) {
 			return refusedTarget
 		}
 	}
 	domain, verb, _ := strings.Cut(c.method, ".")
-	if (domain == "DOM" || domain == "DOMSnapshot" || domain == "Accessibility" || domain == "Input") && verb != "enable" && verb != "disable" {
+	if frameLockedDOMMethod(c.method) || domain == "Input" && verb != "enable" && verb != "disable" {
 		return refusedTarget
 	}
 	switch c.method {
 	case "Page.getFrameTree", "Page.getResourceTree", "Page.getResourceContent", "Page.captureSnapshot", "Page.printToPDF":
-		return refusedTarget
+		return sealedRefusal(g.targets[target], refusedTarget)
 	}
 	if framePaintMethods[c.method] {
 		return refusedTarget
@@ -989,8 +693,6 @@ func (g *guard) numericContextLocked(target string, params map[string]any) strin
 		case err != nil:
 		case g.contextHiddenLocked(target, id):
 			return refusedWorld
-		case g.contextHeldLocked(target, id):
-			return refusedUnexposed
 		case g.shown[target] == nil || g.shown[target].contexts[id] == nil:
 			return refusedUnexposed
 		}
@@ -1074,8 +776,11 @@ func (g *guard) navWorldLocked(nt *navTarget, m *message) [][]byte {
 			return g.cutCastsLocked(nt.target)
 		}
 		var send [][]byte
-		if p.Context.AuxData.IsDefault && p.Context.AuxData.FrameID != nt.target {
-			send = g.noteChildFrameLocked(p.Context.AuxData.FrameID, p.Context.Origin)
+		if p.Context.AuxData.IsDefault && p.Context.AuxData.FrameID == nt.target && nt.iframe {
+			g.bindOwnFrameLocked(nt.target, nt.target, contextOriginProtected(g.o, p.Context.Origin) && !g.o.ExtensionFrame(p.Context.Origin))
+		}
+		if p.Context.AuxData.IsDefault && (p.Context.AuxData.FrameID != nt.target || nt.iframe && iframeOriginRestricted(g.targets[nt.target])) {
+			send = g.observeFrameDefaultLocked(nt.target, p.Context)
 			g.queueContextSettleLocked()
 		}
 		g.worldContextLocked(nt.target, m.SessionID, p.Context)

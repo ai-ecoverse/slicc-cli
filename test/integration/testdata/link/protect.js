@@ -161,12 +161,13 @@ export function protectTest(getLink, describe) {
         const events = c.events.slice(start).filter((e) => JSON.stringify(e).includes(to)).map((e) => e.method);
         return { targetId, events, tree: tree.ok ? JSON.stringify(tree.result).includes(to) : null };
       }),
-    unconfirmedPage: (browser, method, params, url) =>
+    unconfirmedPage: (browser, method, params, url, protectedOrigin) =>
       run(browser, async (c) => {
         const { targetId } = await c.send('Target.createTarget', { url });
         const attached = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'UNCONFIRMED');
         await c.send('Browser.getBrowserCommandLine');
         const { params: { sessionId } } = await attached;
+        if (protectedOrigin) await c.send('Browser.getHistogram', { name: 'observe-current-origin' });
         const [command, attach] = await Promise.all([
           outcome(c.send(method, params, sessionId)),
           outcome(c.send('Target.attachToTarget', { targetId, flatten: true })),
@@ -891,10 +892,12 @@ export function protectTest(getLink, describe) {
       run(browser, async (c) => {
         if (!targetId) ({ targetId } = await c.send('Target.createTarget', { url: 'about:blank' }));
         const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
-        const frame = await outcome(c.send('Page.getFrameTree', {}, sessionId));
-        const resource = await outcome(c.send('Page.getResourceTree', {}, sessionId));
+        const pendingFrame = outcome(c.send('Page.getFrameTree', {}, sessionId));
+        const pendingResource = outcome(c.send('Page.getResourceTree', {}, sessionId));
+        const [frame, resource] = await Promise.all([pendingFrame, pendingResource]);
+        const after = await outcome(c.send('Page.getResourceTree', {}, sessionId));
         const script = await outcome(c.send('Runtime.evaluate', { expression: 'true' }, sessionId));
-        return { frame, resource, script };
+        return { frame, resource, script, after };
       }),
     historyTreesLatch: (browser, targetId) =>
       run(browser, async (c) => {
@@ -924,14 +927,14 @@ export function protectTest(getLink, describe) {
         const committed = await loaded;
         const committedAt = c.events.indexOf(committed);
         await c.waitEvent((e) => e.method === 'Page.loadEventFired' && e.sessionId === sessionId && c.events.indexOf(e) > committedAt, 10000);
-        const locked = await outcome(c.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId));
+        const recovered = await outcome(c.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId));
         const reset = await outcome(c.send('Page.resetNavigationHistory', {}, sessionId));
         const afterReset = await outcome(c.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId));
         const fresh = await c.attachTo(finish);
         const newTab = await outcome(c.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, fresh.sessionId));
         await c.send('Target.closeTarget', { targetId });
         await c.send('Target.closeTarget', { targetId: fresh.targetId });
-        return { navigate, locked, historyReset: reset, afterReset, newTab };
+        return { navigate, recovered, historyReset: reset, afterReset, newTab };
       }),
     historyConformance: (browser, targetId) =>
       run(browser, async (c) => {
@@ -1051,9 +1054,11 @@ export function protectTest(getLink, describe) {
         const detached = await leave(c, sessionId, away);
         const after = await outcome(c.send('Runtime.evaluate', { expression: 'location.href' }, sessionId));
         const href = await observerHref(targetId);
+        const fresh = await outcome(c.send('Target.attachToTarget', { targetId, flatten: true }));
+        const content = fresh.ok ? await outcome(c.send('Runtime.evaluate', { expression: '1' }, fresh.result.sessionId)) : null;
         const close = await outcome(c.send('Target.closeTarget', { targetId }));
         const gone = await waitGone(c, targetId, close);
-        return { targetId, detached, after, href, close, gone };
+        return { targetId, detached, after, href, fresh, content, close, gone };
       }),
     closeTarget: (browser, targetId) =>
       run(browser, async (c) => {
@@ -1131,6 +1136,7 @@ export function protectTest(getLink, describe) {
           'Target.getTargets': await outcome(c.send('Target.getTargets')),
         };
         answers['Page.addScriptToEvaluateOnNewDocument'] = await ask('Page.addScriptToEvaluateOnNewDocument', { source: 'console.log(document.documentElement.outerHTML, JSON.stringify(globalThis.loadTimeData?.data_ ?? null))' });
+        const domStart = c.events.length;
         answers['DOM.enable'] = await ask('DOM.enable');
         answers['javascript:'] = await ask('Page.navigate', { url: 'javascript:console.log(document.documentElement.outerHTML)' });
         answers['Page.reload with a script'] = await ask('Page.reload', { scriptToEvaluateOnLoad: 'console.log(document.documentElement.outerHTML, JSON.stringify(globalThis.loadTimeData?.data_ ?? null))' });
@@ -1140,6 +1146,7 @@ export function protectTest(getLink, describe) {
         await sleep(800);
         answers.evaluateReloaded = await ask('Runtime.evaluate', { expression: 'document.documentElement.outerHTML', returnByValue: true });
         const detached = c.events.some((e) => e.method === 'Target.detachedFromTarget' && e.params.sessionId === sessionId);
+        const domQuiet = !c.events.slice(domStart).some((e) => e.sessionId === sessionId && e.method.startsWith('DOM.'));
         const landing = landsBlanked(c, sessionId);
         const blank = await ask('Page.navigate', { url: blanked });
         const landed = await landing;
@@ -1148,7 +1155,7 @@ export function protectTest(getLink, describe) {
         answers.evaluateAfter = await ask('Runtime.evaluate', { expression: 'location.href', returnByValue: true });
         const close = await outcome(c.send('Target.closeTarget', { targetId }));
         await sleep(300);
-        return { unreachable: params.frame.unreachableUrl, detached, answers, blank, landed, listed, close, framesBefore, framesOnError, shotsBefore, shotsAfter, shotMessages: [...new Set(shots.map((x) => x.message))], seen: JSON.stringify([answers, c.events.filter((e) => e.method !== 'Page.screencastFrame')]) };
+        return { unreachable: params.frame.unreachableUrl, detached, answers, blank, landed, listed, close, domQuiet, framesBefore, framesOnError, shotsBefore, shotsAfter, shotMessages: [...new Set(shots.map((x) => x.message))], seen: JSON.stringify([answers, c.events.filter((e) => e.method !== 'Page.screencastFrame')]) };
       }),
     navPopup: (browser, base, tag, opener, popup, away, direct) =>
       run(browser, async (c) => {
@@ -1325,7 +1332,7 @@ export function protectTest(getLink, describe) {
         await c.send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] }, sessionId);
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: 'iframe' }, { exclude: true }] }, sessionId);
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, second.sessionId);
-        const done = c.waitEvent((e) => e.method === 'Runtime.consoleAPICalled' && e.params.args?.[0]?.value === 'settled-child', 2000).then(() => true, () => false);
+        const done = c.waitEvent((e) => e.method === 'Page.lifecycleEvent' && e.params.name === 'settled-child', 2000).then(() => true, () => false);
         await c.send('Browser.getBrowserCommandLine');
         return { completed: await done, events: c.events.map((e) => JSON.stringify(e)) };
       }),
@@ -1453,9 +1460,21 @@ export function protectTest(getLink, describe) {
           sevenAttach: await outcome(c.send('Target.attachToTarget', { targetId: 'W-data-seven', flatten: true })),
         };
       }),
-    protectedIframeShapes: (browser) =>
+    historyEligibleChild: (browser) => run(browser, async (c) => {
+      await c.send('Target.getTargets');
+      const { sessionId } = await c.send('Target.attachToTarget', { targetId: 'HR-P', flatten: true });
+      const parent = await outcome(c.send('Runtime.evaluate', { expression: '1' }, sessionId));
+      await c.send('Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false, filter: [{ type: 'other', exclude: false }, { exclude: true }] });
+      await c.send('Browser.getHistogram', { name: 'hr-auto' });
+      const event = await c.waitEvent((e) => e.method === 'Target.attachedToTarget' && !e.sessionId && e.params.targetInfo?.targetId === 'HR-A');
+      const explicit = await outcome(c.send('Target.attachToTarget', { targetId: 'HR-E', flatten: true }));
+      return { parent, auto: event.params.sessionId, explicit };
+    }),
+    protectedIframeShapes: (browser, sealed) =>
       run(browser, async (c) => {
-        const hidden = [
+        const hidden = ['F-own-seven', 'F-own-vault'];
+        const frames = [
+          ...hidden,
           'F-seven-ordinary',
           'F-seven-srcdoc',
           'F-seven-mid',
@@ -1481,10 +1500,10 @@ export function protectTest(getLink, describe) {
         const infos = {};
         const attach = {};
         const evals = {};
-        for (const id of hidden) {
+        for (const id of frames) {
           infos[id] = await outcome(c.send('Target.getTargetInfo', { targetId: id }));
           attach[id] = await outcome(c.send('Target.attachToTarget', { targetId: id, flatten: true }));
-          evals[id] = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true }, `S-${id}`));
+          if (hidden.includes(id) || sealed.includes(id)) evals[id] = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true }, `S-${id}`));
         }
         return {
           events: snapshot(c.events.slice(mark)),
@@ -2914,7 +2933,7 @@ export function protectTest(getLink, describe) {
         if (srcdocAttach.ok) {
           childEnable = await outcome(c.send('Page.enable', {}, srcdocAttach.result.sessionId));
         }
-        const contextEval = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true, contextId: 3 }, pageSession));
+        const contextEval = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true, contextId: 2 }, pageSession));
         const events = c.events.slice(mark);
         return {
           list: (await c.send('Target.getTargets')).targetInfos.map((t) => t.targetId),
@@ -2923,6 +2942,7 @@ export function protectTest(getLink, describe) {
           childEnable,
           contextSeen: events.some((e) => e.method === 'Runtime.executionContextCreated' && e.params?.context?.auxData?.frameId === 'FRAME-GC'),
           contextEval,
+          frameTree: tree,
           frameTreeHit: treeText.includes('FRAME-GC') || treeText.includes('F-srcdoc') || treeText.includes('FRAME-MID'),
           childAttach: events.some((e) => e.method === 'Target.attachedToTarget' && e.params?.targetInfo?.targetId === 'F-srcdoc'),
           targetEvents: events.some((e) => e.params?.targetInfo?.targetId === 'F-srcdoc' || e.params?.targetId === 'F-srcdoc'),
@@ -2991,6 +3011,7 @@ export function protectTest(getLink, describe) {
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
         await c.send('Browser.getHistogram', { name: 'arm-world-park' });
         await sleep(300);
+        await c.send('Page.getFrameTree', {}, 'S-top');
         const start = Date.now();
         const order = [];
         const timed = (name, sent) =>

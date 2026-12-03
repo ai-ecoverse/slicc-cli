@@ -6,6 +6,8 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
 )
 
+func (g *guard) bumpDocIdentityTaintLocked(string) {}
+
 type docIdentity struct {
 	frameID  string
 	loaderID string

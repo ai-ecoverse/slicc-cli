@@ -77,7 +77,11 @@ func (e *unparsedEnv) testDestinations(t *testing.T) {
 		if nav := r.Navigate[u]; !nav.refused() || nav.Error.Message != want || nav.Href != "about:blank" {
 			t.Errorf("Page.navigate %q: %+v", u, nav)
 		}
-		if c := r.Create[u]; c.Error.Message != refusedParseText {
+		createReason := refusedParseText
+		if u == e.hole || u == e.zwj || u == e.xna {
+			createReason = refusedText
+		}
+		if c := r.Create[u]; !c.refused() || c.Error.Message != createReason {
 			t.Errorf("Target.createTarget %q: %+v", u, c)
 		}
 	}
@@ -217,8 +221,11 @@ func (e *unparsedEnv) testPopupTo(t *testing.T, u, marker string) {
 		Opener string                `json:"opener"`
 		Popups []protectTarget       `json:"popups"`
 		Attach map[string]cdpOutcome `json:"attach"`
-		Cookie map[string]cdpOutcome `json:"cookies"`
-		Leaked []string              `json:"leaked"`
+		Cookie map[string]struct {
+			cdpOutcome
+			Result json.RawMessage `json:"result"`
+		} `json:"cookies"`
+		Leaked []string `json:"leaked"`
 	}
 	e.evalJSON(t, "linkTest.protect.unparsedPopup("+jsArgs("chrome", e.allowed+"/doc?n=opener", u, []string{marker, sliccyCookie, "cdp nav"})+")", &r)
 	defer e.b.closeTarget(r.Opener)
@@ -250,7 +257,12 @@ func (e *unparsedEnv) testPopupTo(t *testing.T, u, marker string) {
 	if o.Error.Message != refusedText {
 		t.Errorf("Target.attachToTarget on the popup: %s", a["Target.attachToTarget"])
 	}
-	if len(r.Cookie) != 0 || len(r.Leaked) != 0 || strings.Contains(string(a["info"]), marker) {
+	for sid, call := range r.Cookie {
+		if !call.refused() || call.Result != nil {
+			t.Errorf("cookie call on popup session %s: want refusal without data", sid)
+		}
+	}
+	if len(r.Leaked) != 0 || strings.Contains(string(a["info"]), marker) {
 		t.Errorf("the page reached the popup: cookies %+v, saw %v, info %s", r.Cookie, r.Leaked, a["info"])
 	}
 }
@@ -313,17 +325,22 @@ func (e *unparsedEnv) testErrorPageForHole(t *testing.T) {
 		TargetID string     `json:"targetId"`
 		Detached bool       `json:"detached"`
 		After    cdpOutcome `json:"after"`
-		Href     string     `json:"href"`
-		Close    cdpOutcome `json:"close"`
-		Gone     bool       `json:"gone"`
+		Fresh    cdpOutcome `json:"fresh"`
+		Content  struct {
+			cdpOutcome
+			Result json.RawMessage `json:"result"`
+		} `json:"content"`
+		Href  string     `json:"href"`
+		Close cdpOutcome `json:"close"`
+		Gone  bool       `json:"gone"`
 	}
 	e.evalJSONWithObserver(t, "linkTest.protect.leaveFor("+jsArgs("chrome", e.allowed+"/?n=hole-error", e.hole)+")", &r)
 	defer e.b.closeTarget(r.TargetID)
 	if !strings.HasPrefix(r.Href, "chrome-error://") {
 		t.Fatalf("the tab is at %q, not on Chrome's error page for %q", r.Href, e.hole)
 	}
-	if !r.Detached || !r.After.refused() {
-		t.Fatalf("an error page for %q left the tab drivable: %+v", e.hole, r)
+	if r.Detached || !r.After.refused() || !r.Fresh.OK || !r.Content.refused() || r.Content.Result != nil {
+		t.Fatalf("expected a sealed error document without permanent detach for %q: %+v", e.hole, r)
 	}
 	if !r.Close.OK || !r.Gone {
 		t.Fatalf("closing the locked error page for %q: %+v", e.hole, r)
@@ -391,7 +408,14 @@ func (e *unparsedEnv) testOtherDestinations(t *testing.T) {
 	e.evalJSON(t, "linkTest.protect.parseRefusals("+jsArgs("chrome", e.allowed, e.hole, history, "exa%20mple")+")", &r)
 	for _, k := range []string{"setCookie", "getCookies", "pageGetCookies", "deleteCookies", "setCookies", "storageSetCookies", "continueRequest", "loadNetworkResource", "pwaInstall", "pwaLaunch", "history"} {
 		var o cdpOutcome
-		if err := json.Unmarshal(r[k], &o); err != nil || o.Error.Message != refusedParseText {
+		want := refusedText
+		switch k {
+		case "getCookies", "pageGetCookies":
+			want = refusedParseText
+		case "setCookie", "deleteCookies", "setCookies", "storageSetCookies":
+			want = "slicc: refused: cookies on seven's origin"
+		}
+		if err := json.Unmarshal(r[k], &o); err != nil || !o.refused() || o.Error.Message != want {
 			t.Errorf("%s with %q: %s", k, e.hole, r[k])
 		}
 	}

@@ -163,7 +163,7 @@ func childDocMutations() []childDocMutation {
 		{name: "events-skip", switches: "mutation_events_skip.go", run: "^TestChildDocSetChildNodesEvent$", failing: "TestChildDocSetChildNodesEvent"},
 		{name: "child-inserted-skip", switches: "mutation_child_inserted_skip.go", run: "^TestChildDocChildNodeInsertedEvent$", failing: "TestChildDocChildNodeInsertedEvent"},
 		{
-			name: "classify-loaded-only", run: "^TestChildDocStripEmptyURL$", failing: "TestChildDocStripEmptyURL",
+			name: "classify-loaded-only", run: "^TestChildDocBothFieldsProtected$/^protected-baseURL$", failing: "TestChildDocBothFieldsProtected/protected-baseURL",
 			edits: []childDocEdit{{
 				file: "childdoc.go",
 				from: "func childDocOrdinary(o *protect.Origins, documentURL, baseURL string, documentPresent, basePresent, parentOrdinary bool) bool {\n\treturn childDocOrdinaryBoth(o, documentURL, baseURL, documentPresent, basePresent, parentOrdinary)\n}",

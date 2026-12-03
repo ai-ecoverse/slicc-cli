@@ -11,6 +11,9 @@ import (
 )
 
 func (g *guard) beginConfirmLocked(nt *navTarget) {
+	if t := g.targets[nt.target]; t != nil {
+		t.eventConfirm = nil
+	}
 	if nt.confirm == nil || nt.confirm.done {
 		nt.confirming = false
 		nt.confirm = &navTarget{ready: make(chan struct{}), start: time.Now(), failedLoadGen: g.errorProofGenOfLocked(nt.target)}
@@ -30,6 +33,7 @@ func (g *guard) confirmTargetLocked(nt *navTarget) [][]byte {
 	g.confirmSeq++
 	issued := g.confirmSeq
 	check.issuedSeq = issued
+	check.observationAt = nt.commits
 	revision := nt.revision
 	g.noteHistoryHoldConfirmIssuedLocked(nt.target, issued)
 	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
@@ -46,11 +50,14 @@ func (g *guard) confirmedTargetLocked(nt, check *navTarget, revision int, issued
 	}
 	nt.confirming = false
 	if check.done {
-		return nil
+		return g.observeExpiredConfirmLocked(nt, check, revision, m)
 	}
 	if revision != nt.revision {
 		if time.Since(check.start) >= holdTimeout() {
 			g.logf("cdp: confirm retries hit the hold bound target=%s", nt.target)
+			if t := g.targets[nt.target]; g.confirmUnclassifiedLocked(nt, t) {
+				return g.passUnclassifiedConfirmLocked(nt, check, t, issuedSeq)
+			}
 			check.settle(true)
 			return nil
 		}
@@ -63,6 +70,9 @@ func (g *guard) confirmedTargetLocked(nt, check *navTarget, revision int, issued
 	}
 	var frame confirmFrame
 	if m.Error != nil || json.Unmarshal(m.Result, &result) != nil || json.Unmarshal(result.FrameTree.Frame, &frame) != nil || frame.ID != nt.target || (frame.ParentID != "" && !nt.iframe) {
+		if t := g.targets[nt.target]; g.confirmUnclassifiedLocked(nt, t) {
+			return g.passUnclassifiedConfirmLocked(nt, check, t, issuedSeq)
+		}
 		check.settle(true)
 		hide := g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)
 		if check.failedLoadGen != g.errorProofGenOfLocked(nt.target) {
@@ -80,18 +90,48 @@ func (g *guard) confirmedTargetLocked(nt, check *navTarget, revision int, issued
 		check.settle(true)
 		return g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)
 	}
-	if nt.iframe {
-		if send, blocked := g.confirmIframeParentLocked(t, frame.ParentID); blocked {
-			check.reason = g.frameParentReasonLocked(t, frame.ParentID)
-			check.settle(true)
-			return append(send, g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)...)
-		}
+	var send [][]byte
+	if nt.iframe && frame.ParentID != "" {
+		send = g.noteFrameParentLocked(t.id, frame.ParentID)
 	}
-	send := g.confirmFrameDocumentLocked(nt, check, t, frame, result.FrameTree.Frame, issuedSeq)
+	send = append(send, g.confirmFrameDocumentLocked(nt, check, t, frame, result.FrameTree.Frame, issuedSeq)...)
 	if check.failedLoadGen != g.errorProofGenOfLocked(nt.target) {
 		return send
 	}
 	return append(send, g.finishFailedLoadAfterConfirmLocked(t, frame)...)
+}
+
+func (g *guard) observeExpiredConfirmLocked(nt, check *navTarget, revision int, m message) [][]byte {
+	if !check.observeLate || nt.revision != revision || check.failedLoadGen != g.errorProofGenOfLocked(nt.target) || m.Error != nil {
+		return nil
+	}
+	var reply struct {
+		Tree struct {
+			Frame confirmFrame `json:"frame"`
+		} `json:"frameTree"`
+	}
+	if json.Unmarshal(m.Result, &reply) != nil {
+		return nil
+	}
+	frame := reply.Tree.Frame
+	t := g.targets[nt.target]
+	if t == nil || t.gone || frame.ID != nt.target || frame.ParentID != "" || frame.URL == "" {
+		return nil
+	}
+	knownDestination := frame.UnreachableURL != "" && !protect.Inheriting(frame.UnreachableURL)
+	if !chromeErrorDocument(frame.URL) && !protect.Inheriting(frame.URL) || knownDestination || g.ordinaryOwnOrigin(frame.SecurityOrigin) {
+		check.observeLate = false
+	}
+	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
+	g.observeSealedLocked(t, nt, frame)
+	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {
+		g.rememberFrameOriginLocked(t.id, t.id, frame.URL, frame.SecurityOrigin)
+		return g.markExecutingFrameLocked(t)
+	}
+	if g.o.Loaded(frame.UnreachableURL) {
+		g.setErrorProofLocked(t.id, errorProofProtected)
+	}
+	return nil
 }
 
 type confirmFrame struct {
@@ -109,15 +149,28 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 	if frame.LoaderID != "" {
 		nt.loaderID = frame.LoaderID
 	}
+	g.recordConfirmedOriginLocked(t, nt, frame, raw)
+	g.observeSealedLocked(t, nt, frame)
+	t.noteTabWitness(frame)
 	g.contextMarkBaselineLocked(t, frame.ID, frame.LoaderID)
 	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
 	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {
+		g.rememberFrameOriginLocked(t.id, t.id, frame.URL, frame.SecurityOrigin)
 		check.settle(false)
-		send := g.markLocked(t)
+		send := g.markExecutingFrameLocked(t)
 		return append(send, g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)...)
 	}
-	if inheritedDocument(frame.URL, frame.UnreachableURL) {
-		if g.o.Target(frame.URL, t.protected, g.openerState(t)) || !g.ordinaryFrameParentLocked(t, frame.ParentID) {
+	ev := protect.Evidence{DocumentURL: frame.URL, UnreachableURL: frame.UnreachableURL}
+	errorPage := protect.ErrorPage(frame.UnreachableURL, ev) && !protect.Inheriting(frame.UnreachableURL)
+	if g.hasSealedFrameLocked(t.id) {
+		errorPage = true
+	}
+	if frame.UnreachableURL != "" && g.o.Loaded(frame.UnreachableURL) && !errorPage {
+		check.settle(true)
+		return g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)
+	}
+	if !errorPage && protect.Inheriting(frame.URL) {
+		if !g.verifiedOwnOrdinaryLocked(t) && (g.o.Target(frame.URL, t.protected, g.openerState(t)) || g.inheritedParentProtectedLocked(t, frame.ParentID)) {
 			check.reason = g.frameParentReasonLocked(t, frame.ParentID)
 			check.settle(true)
 			return g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)
@@ -127,18 +180,9 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 		g.clearSetupProtectedLocked(nt, issuedSeq)
 		return g.releaseHistoryHoldsForConfirmLocked(nt.target, true, issuedSeq)
 	}
-	if frame.SecurityOrigin == "" {
-		check.settle(true)
-		return g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)
-	}
-	ev := protect.Evidence{DocumentURL: frame.URL, UnreachableURL: frame.UnreachableURL}
-	if protect.ErrorPage(frame.UnreachableURL, ev) && !protect.Inheriting(frame.UnreachableURL) {
+	if errorPage {
 		check.settle(false)
 		return g.navEventLocked(nt, &message{Method: "Page.frameNavigated", Params: encode(map[string]any{"frame": raw})})
-	}
-	if frame.URL == "" || protect.Inheriting(frame.URL) || protect.Unparseable(frame.URL) || frame.UnreachableURL != "" {
-		check.settle(true)
-		return g.releaseHistoryHoldsForConfirmLocked(nt.target, false, issuedSeq)
 	}
 	check.settle(false)
 	g.stampHistoryHoldReadIdentityLocked(nt.target, frame)
@@ -146,50 +190,31 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 	return g.releaseHistoryHoldsForConfirmLocked(nt.target, true, issuedSeq)
 }
 
-func (g *guard) confirmIframeParentLocked(t *target, parentID string) ([][]byte, bool) {
-	if t == nil || t.typ != "iframe" {
-		return nil, false
+func (g *guard) confirmUnclassifiedLocked(nt *navTarget, t *target) bool {
+	if nt == nil || t == nil || t.gone || t.protected || nt.historyLocked || g.o.Loaded(nt.errorURL) || g.o.Loaded(t.url) || g.o.Loaded(nt.documentURL) || g.o.Loaded(nt.navigationURL) || contextOriginProtected(g.o, nt.defaultOrigin) || g.errorProofOfLocked(t.id) == errorProofProtected {
+		return false
 	}
-	if parentID == "" {
-		return nil, false
+	if chromeErrorDocument(nt.documentURL) && g.o.Loaded(nt.securityOrigin) {
+		return false
 	}
-	send, _ := g.noteFrameParentLocked(t.id, parentID)
-	if t.parentFrame == "" {
-		t.parentFrame = parentID
+	if g.unclassifiedTargetLocked(t) || t.opaqueDocument.current(nt) {
+		return true
 	}
-	unknown := g.iframeAncestryUnknownLocked(t) || g.iframeAncestorUnknownLocked(t)
-	navPending := g.iframeAncestorNavPendingLocked(t) || g.targetHeldLocked(parentID) || g.targetUnconfirmedLocked(parentID)
-	protected := g.iframeFromProtectedAncestorLocked(t) || unknown
-	if !protected && !navPending {
-		parent := g.targets[parentID]
-		switch {
-		case parent == nil:
-			protected = true
-		case parent.protected || g.decide(parent, parent.protected):
-			protected = true
-		case parent.typ == "iframe" && g.iframeAncestryUnknownLocked(parent):
-			protected = true
-		case g.creatorProtectedLocked(parentID):
-			protected = true
-		}
-	}
-	if navPending && !protected {
-		g.logf("cdp: iframe confirm blocked on pending ancestor target=%s parent=%s %s", t.id, parentID, g.ancestorProtectStateLocked(parentID))
-		return send, true
-	}
-	if !protected {
-		return send, false
-	}
-	prev := t.protected
-	t.protected = true
-	if !prev {
-		send = append(send, g.protectLocked(t)...)
-	}
-	return send, true
+	return nt.documentURL != "" && (protect.Inheriting(nt.documentURL) || chromeErrorDocument(nt.documentURL))
 }
 
-func inheritedDocument(url, unreachable string) bool {
-	return url != "" && protect.Inheriting(url) && unreachable == ""
+func (g *guard) unclassifiedTargetLocked(t *target) bool {
+	return t != nil && !t.gone && !t.protected && (protect.Inheriting(t.url) || chromeErrorDocument(t.url))
+}
+
+func (g *guard) passUnclassifiedConfirmLocked(nt, check *navTarget, t *target, issuedSeq int64) [][]byte {
+	g.logf("cdp: treating an unclassified document as ordinary target=%s", nt.target)
+	check.settle(false)
+	send := g.releaseHistoryHoldsForConfirmLocked(nt.target, true, issuedSeq)
+	if check.failedLoadGen != g.errorProofGenOfLocked(nt.target) || nt.iframe || !chromeErrorDocument(t.url) || !g.heldFailedLoadLocked(t.id) {
+		return send
+	}
+	return append(send, g.deliverOrdinaryFailedLoadLocked(t.id)...)
 }
 
 func inheritedParentID(t *target, parentID string) string {
@@ -226,33 +251,23 @@ func (g *guard) frameParentReasonLocked(t *target, parentID string) string {
 	return ""
 }
 
-func (g *guard) ordinaryOpenerFrameLocked(owner, frame string) bool {
-	if g.framesProtectedLocked(owner) {
+func (g *guard) inheritedParentProtectedLocked(t *target, parentID string) bool {
+	id := inheritedParentID(t, parentID)
+	if id == "" || t.typ == "iframe" {
 		return false
 	}
-	if shown := g.shown[owner]; shown != nil && !shown.full {
-		for _, context := range shown.contexts {
-			if context.defaultWorld && context.frame == frame {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (g *guard) ordinaryFrameParentLocked(t *target, parentID string) bool {
-	if inheritedParentID(t, parentID) == "" {
-		return t.typ != "iframe"
+	if g.stickyFrameLocked(id) || g.targets[id] == nil && g.o.Loaded(g.childFrames[id]) {
+		return true
 	}
 	parent := g.inheritedParentLocked(t, parentID)
-	if parent == nil || parent.gone || parent.protected || g.decide(parent, parent.protected) || g.targetUnconfirmedLocked(parent.id) {
+	if parent == nil {
 		return false
 	}
-	if id := inheritedParentID(t, parentID); g.targets[id] == nil && !g.ordinaryOpenerFrameLocked(parent.id, id) {
-		return false
+	if parent.protected || !parent.gone && g.decide(parent, parent.protected) {
+		return true
 	}
 	nt := g.navTargets[parent.id]
-	return nt != nil && nt.done && !nt.failed && !nt.historyLocked
+	return g.historyLockActive(nt)
 }
 
 func (g *guard) confirmReasonLocked(nt *navTarget) string {
@@ -263,13 +278,13 @@ func (g *guard) confirmReasonLocked(nt *navTarget) string {
 }
 
 func (g *guard) targetReasonLocked(id string) string {
-	if t := g.targets[id]; t != nil && t.typ == "iframe" && !g.extensionFrameTargetLocked(t) && !t.protected && (g.iframeAncestryUnknownLocked(t) || g.iframeAncestorPendingLocked(t) || g.iframeConcealedLocked(id)) {
-		return refusedAncestry
+	if t := g.targets[id]; t != nil && !t.gone && !t.protected && t.originUnreadable {
+		return refusedSealed
 	}
 	if g.targetProtectedLocked(id) || g.workerConcealedLocked(id) || g.iframeConcealedLocked(id) {
 		return refusedTarget
 	}
-	if g.targetUnconfirmedLocked(id) {
+	if !g.sealedLocked(id) && g.targetUnconfirmedLocked(id) {
 		return g.confirmReasonLocked(g.navTargets[id])
 	}
 	return ""
@@ -296,6 +311,9 @@ func (g *guard) closeTargetReasonLocked(id string) string {
 	}
 	switch t.typ {
 	case "page", "tab":
+		if popupSealed(t) {
+			return ""
+		}
 		if g.targetProtectedLocked(id) && !g.streamClosableLocked(id) {
 			why := "not-touched-or-opened"
 			if g.openedIneligible[id] {

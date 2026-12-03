@@ -96,9 +96,6 @@ func childDocOrdinaryBoth(o *protect.Origins, documentURL, baseURL string, docum
 			continue
 		}
 		anyPresent = true
-		if f.u == "" {
-			return false
-		}
 		if protect.Inheriting(f.u) {
 			continue
 		}
@@ -130,6 +127,7 @@ func (g *guard) setPendingLocked(k callKey, kind callKind, method string) {
 
 func (g *guard) clearPendingLocked(k callKey) callKind {
 	kind := g.pending[k]
+	delete(g.sealedAcks, k)
 	delete(g.pending, k)
 	delete(g.pendingMethods, k)
 	return kind

@@ -13,9 +13,8 @@ var frameCarrierKept = map[string]bool{
 }
 
 type carrierScope struct {
-	session  string
-	target   string
-	evidence bool
+	session string
+	target  string
 }
 
 func (g *guard) scrubFrameCarriers(m map[string]any) bool {
@@ -44,8 +43,7 @@ func (g *guard) scrubFrameCarriers(m map[string]any) bool {
 func (g *guard) carrierResultLocked(res map[string]any, sc *carrierScope) bool {
 	changed := false
 	if tree, ok := res["frameTree"].(map[string]any); ok {
-		sc.evidence = g.carrierTreeEvidenceLocked(tree, 0)
-		if g.carrierTreeLocked(tree, "", g.targetProtectedLocked(sc.target), false, true, sc, 0) {
+		if g.carrierTreeLocked(tree, true, sc) {
 			changed = true
 		}
 	}
@@ -103,10 +101,7 @@ func (g *guard) carrierEventFrameLocked(p map[string]any, sc *carrierScope) bool
 	if parent != "" && !frameCarrierChildEventsEnabled() {
 		return false
 	}
-	if g.carrierEventFrameProtectedLocked(f, sc) {
-		return blankFrameCarriers(f)
-	}
-	return parent != "" && g.carrierEventAncestorLocked(parent, sc) && blankCarrierName(f)
+	return g.carrierEventFrameProtectedLocked(f, sc) && blankFrameCarriers(f)
 }
 
 func (g *guard) carrierWindowOpen(p map[string]any) bool {
@@ -148,13 +143,8 @@ func (g *guard) carrierLoaded(raw string) bool {
 }
 
 func (g *guard) carrierOwnProtected(f map[string]any) bool {
-	u, _ := f["url"].(string)
-	unreachable, _ := f["unreachableUrl"].(string)
-	if g.carrierLoaded(u) || g.carrierLoaded(unreachable) {
-		return true
-	}
-	origin, _ := f["securityOrigin"].(string)
-	return frameCarrierOriginEnabled() && g.carrierLoaded(origin)
+	failed, _ := f["unreachableUrl"].(string)
+	return g.carrierExecutesProtectedLocked(f) || g.carrierLoaded(failed)
 }
 
 func carrierOpaqueOrigin(origin string) bool {
@@ -172,197 +162,78 @@ func (g *guard) carrierErrorFrameLocked(f map[string]any, sc *carrierScope) bool
 	if !chromeErrorDocument(u) {
 		return false
 	}
-	if unreachable, _ := f["unreachableUrl"].(string); unreachable == "" {
-		return true
-	}
 	id, _ := f["id"].(string)
 	return id != "" && id == sc.target && g.errorPageSessionLocked(sc.session)
 }
 
-func (g *guard) carrierTreeEvidenceLocked(node map[string]any, depth int) bool {
-	if depth >= maxFrameAncestors && !frameCarrierDepthFailClosed() {
-		return false
-	}
-	if f, ok := node["frame"].(map[string]any); ok && g.carrierOwnProtected(f) {
-		return true
-	}
-	kids, _ := node["childFrames"].([]any)
-	for _, k := range kids {
-		if child, ok := k.(map[string]any); ok && g.carrierTreeEvidenceLocked(child, depth+1) {
-			return true
-		}
-	}
-	return false
-}
-
-func (g *guard) carrierTreeLocked(node map[string]any, parent string, parentProtected, ancestor, root bool, sc *carrierScope, depth int) bool {
-	if depth >= maxFrameAncestors && !frameCarrierDepthFailClosed() {
-		return false
-	}
-	f, _ := node["frame"].(map[string]any)
-	protected := parentProtected
+func (g *guard) carrierTreeLocked(node map[string]any, root bool, sc *carrierScope) bool {
 	changed := false
-	if f != nil {
-		id, _ := f["id"].(string)
-		declared, _ := f["parentId"].(string)
-		unknown := !root && declared != "" && declared != parent
-		if unknown {
-			ancestor = sc.evidence || g.carrierPageEvidenceLocked(sc.target)
-		}
-		switch {
-		case g.carrierOwnProtected(f), g.carrierErrorFrameLocked(f, sc):
-			protected = true
-		case carrierInherits(f):
-			if unknown {
-				protected = ancestor
-			}
-		default:
-			protected = false
+	if f, _ := node["frame"].(map[string]any); f != nil {
+		protected := g.carrierOwnProtected(f) || g.carrierErrorFrameLocked(f, sc) || root && carrierInherits(f) && g.targetProtectedLocked(sc.target)
+		if protected && !root {
+			g.replaceProtectedFrameLocked(node, f)
+			return true
 		}
 		if protected && blankFrameCarriers(f) {
 			changed = true
 		}
-		if !protected && ancestor && frameCarrierAncestorNameEnabled() && blankCarrierName(f) {
-			changed = true
-		}
-		parent = id
 	}
 	kids, _ := node["childFrames"].([]any)
 	for _, k := range kids {
-		if child, ok := k.(map[string]any); ok && g.carrierTreeLocked(child, parent, protected, ancestor || protected, false, sc, depth+1) {
+		if child, ok := k.(map[string]any); ok && g.carrierTreeLocked(child, false, sc) {
 			changed = true
 		}
 	}
 	return changed
 }
 
+func (g *guard) carrierExecutesProtectedLocked(f map[string]any) bool {
+	id, _ := f["id"].(string)
+	u, _ := f["url"].(string)
+	origin, _ := f["securityOrigin"].(string)
+	if t := g.targets[id]; iframeOriginRestricted(t) || g.stickyFrameLocked(id) || t != nil && !t.gone && g.protectedIframeIDLocked(id) {
+		return true
+	}
+	return g.carrierLoaded(u) || frameCarrierOriginEnabled() && g.carrierLoaded(origin)
+}
+
+func (g *guard) replaceProtectedFrameLocked(node, f map[string]any) {
+	clear(node)
+	frame := map[string]any{}
+	url, _ := f["url"].(string)
+	failed, _ := f["unreachableUrl"].(string)
+	security, _ := f["securityOrigin"].(string)
+	if url == "chrome-error://chromewebdata/" && failed != "" && g.o.SealedErrorDocument(url, failed, security) {
+		frame["url"] = url
+		if bare := redactURL(failed); strings.HasPrefix(bare, "https://") || strings.HasPrefix(bare, "http://") {
+			frame["unreachableUrl"] = bare
+		}
+	} else if origin := g.placeholderOriginLocked(f); origin != "" {
+		frame["securityOrigin"] = origin
+	}
+	node["frame"] = frame
+}
+
+func (g *guard) placeholderOriginLocked(f map[string]any) string {
+	id, _ := f["id"].(string)
+	origin, _ := f["securityOrigin"].(string)
+	u, _ := f["url"].(string)
+	for _, raw := range []string{origin, u, g.ownFrames[id].origin} {
+		if g.carrierLoaded(raw) {
+			if bare := redactURL(raw); strings.HasPrefix(bare, "https://") || strings.HasPrefix(bare, "http://") {
+				return bare
+			}
+		}
+	}
+	return ""
+}
+
 func (g *guard) carrierEventFrameProtectedLocked(f map[string]any, sc *carrierScope) bool {
 	if g.carrierOwnProtected(f) || g.carrierErrorFrameLocked(f, sc) {
 		return true
 	}
-	if !carrierInherits(f) {
-		return false
-	}
 	parent, _ := f["parentId"].(string)
-	if parent == "" {
-		return g.targetProtectedLocked(sc.target)
-	}
-	protected, known := g.carrierParentLocked(parent, sc.target)
-	if known {
-		return protected
-	}
-	return g.carrierPageEvidenceLocked(sc.target)
-}
-
-func (g *guard) carrierParentLocked(parent, target string) (protected, known bool) {
-	if g.carrierAncestorProtectedLocked(parent, target) {
-		return true, true
-	}
-	_, child := g.childFrames[parent]
-	_, tracked := g.targets[parent]
-	return false, child || tracked || parent == target || g.frameParentOfLocked(parent) != ""
-}
-
-func (g *guard) carrierAncestorProtectedLocked(frame, target string) bool {
-	seen := map[string]bool{}
-	id := frame
-	for depth := 0; id != "" && depth < maxFrameAncestors && !seen[id]; depth++ {
-		seen[id] = true
-		if g.carrierLoaded(g.childFrames[id]) {
-			return true
-		}
-		if t := g.targets[id]; t != nil && !t.gone && t.protected && !g.extensionFrameTargetLocked(t) {
-			return true
-		}
-		id = g.frameParentOfLocked(id)
-	}
-	if id == "" || !frameCarrierDepthFailClosed() {
-		return false
-	}
-	return g.carrierPageEvidenceLocked(target)
-}
-
-func (g *guard) carrierEventAncestorLocked(parent string, sc *carrierScope) bool {
-	if !frameCarrierAncestorNameEnabled() {
-		return false
-	}
-	protected, known := g.carrierParentLocked(parent, sc.target)
-	if known {
-		return protected
-	}
-	return g.carrierPageEvidenceLocked(sc.target)
-}
-
-func (g *guard) carrierPageEvidenceLocked(target string) bool {
-	if target == "" {
-		return false
-	}
-	if g.targetProtectedLocked(target) || g.framesProtectedLocked(target) {
-		return true
-	}
-	memo := map[string]carrierChain{}
-	for id, raw := range g.childFrames {
-		if !g.carrierLoaded(raw) {
-			continue
-		}
-		if v := g.carrierChainLocked(id, target, memo); v != carrierChainElsewhere {
-			return true
-		}
-	}
-	return false
-}
-
-type carrierChain int8
-
-const (
-	carrierChainElsewhere carrierChain = iota
-	carrierChainHere
-	carrierChainUnresolved
-)
-
-func (g *guard) carrierChainLocked(id, target string, memo map[string]carrierChain) carrierChain {
-	var path []string
-	seen := map[string]bool{}
-	verdict := carrierChainElsewhere
-	for at := id; ; {
-		if v, ok := memo[at]; ok {
-			verdict = v
-			break
-		}
-		if at == target {
-			verdict = carrierChainHere
-			break
-		}
-		if seen[at] || len(path) >= maxFrameAncestors && !frameCarrierDepthFailClosed() {
-			if frameCarrierDepthFailClosed() {
-				verdict = carrierChainUnresolved
-			}
-			break
-		}
-		if len(path) >= maxFrameAncestors && !frameCarrierEvidenceScoped() {
-			verdict = carrierChainUnresolved
-			break
-		}
-		seen[at] = true
-		path = append(path, at)
-		next := g.frameParentOfLocked(at)
-		if next == "" {
-			break
-		}
-		at = next
-	}
-	for _, p := range path {
-		memo[p] = verdict
-	}
-	return verdict
-}
-
-func blankCarrierName(f map[string]any) bool {
-	if s, ok := f["name"].(string); ok && s != "" {
-		f["name"] = ""
-		return true
-	}
-	return false
+	return parent == "" && carrierInherits(f) && g.targetProtectedLocked(sc.target)
 }
 
 func blankFrameCarriers(f map[string]any) bool {
@@ -395,6 +266,9 @@ func (g *guard) carrierTargetInfoLocked(info map[string]any) bool {
 	u, _ := info["url"].(string)
 	id, _ := info["targetId"].(string)
 	typ, _ := info["type"].(string)
+	if typ == "iframe" && iframeOriginRestricted(g.targets[id]) {
+		return blankCarrierFields(info, "")
+	}
 	protected := g.o.Loaded(u)
 	if typ == "iframe" || !frameCarrierTargetTypeSplit() {
 		protected = g.carrierLoaded(u)
@@ -427,35 +301,17 @@ func blankCarrierFields(obj map[string]any, keep string) bool {
 }
 
 func (g *guard) mainFrameLoaded(url, origin string) bool {
-	return !chromeErrorDocument(url) && (g.o.Loaded(url) || g.o.Loaded(origin))
+	return g.o.Loaded(origin) || !chromeErrorDocument(url) && g.o.Loaded(url)
 }
 
-func (g *guard) treeMainProtectedLocked(t *target, raw json.RawMessage) bool {
+func (g *guard) treeRootVerdictLocked(t *target, raw json.RawMessage) (protected, failed bool) {
 	var result struct {
 		FrameTree *frameTreeNode `json:"frameTree"`
 	}
 	if t == nil || json.Unmarshal(raw, &result) != nil || result.FrameTree == nil || result.FrameTree.Frame.ID != t.id {
-		return false
+		return false, false
 	}
-	return g.mainFrameLoaded(result.FrameTree.Frame.URL, result.FrameTree.Frame.SecurityOrigin)
-}
-
-func (g *guard) documentOpenedEvent(m *message, data []byte) browserVerdict {
-	var p struct {
-		Frame struct {
-			ID             string `json:"id"`
-			ParentID       string `json:"parentId"`
-			URL            string `json:"url"`
-			SecurityOrigin string `json:"securityOrigin"`
-		} `json:"frame"`
-	}
-	_ = json.Unmarshal(m.Params, &p)
-	t := g.sessionTargetLocked(m.SessionID)
-	if t == nil || p.Frame.ID == "" || p.Frame.ID != t.id || (p.Frame.ParentID != "" && t.typ != "iframe") {
-		return browserVerdict{forward: data}
-	}
-	if g.mainFrameLoaded(p.Frame.URL, p.Frame.SecurityOrigin) {
-		return browserVerdict{send: g.markLocked(t)}
-	}
-	return browserVerdict{forward: data}
+	f := result.FrameTree.Frame
+	g.rememberFrameOriginLocked(t.id, t.id, f.URL, f.SecurityOrigin)
+	return g.mainFrameLoaded(f.URL, f.SecurityOrigin), f.UnreachableURL != "" || chromeErrorDocument(f.URL)
 }

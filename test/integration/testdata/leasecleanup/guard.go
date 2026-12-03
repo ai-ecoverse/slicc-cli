@@ -125,12 +125,14 @@ func (l *cleanupPipeListener) dial(ctx context.Context, _, _ string) (net.Conn, 
 }
 
 type cleanupGuardBrowser struct {
-	live      atomic.Bool
-	ctx       context.Context
-	ws        chan *websocket.Conn
-	command   chan cleanupWire
-	forwarded chan cleanupWire
-	errors    chan error
+	live          atomic.Bool
+	failedChild   atomic.Bool
+	snapshotWorld atomic.Bool
+	ctx           context.Context
+	ws            chan *websocket.Conn
+	command       chan cleanupWire
+	forwarded     chan cleanupWire
+	errors        chan error
 }
 
 func (f *cleanupGuardBrowser) serve(w http.ResponseWriter, r *http.Request) {
@@ -209,12 +211,28 @@ func (f *cleanupGuardBrowser) respond(ws *websocket.Conn) {
 			case "Page.getNavigationHistory":
 				result = map[string]any{"currentIndex": 0, "entries": []any{map[string]any{"id": 1, "url": loc}}}
 			case "Page.getFrameTree":
-				result = map[string]any{"frameTree": map[string]any{"frame": cleanupGuardFrame(loc)}}
+				tree := map[string]any{"frame": cleanupGuardFrame(loc)}
+				if f.failedChild.Load() {
+					tree["childFrames"] = []any{map[string]any{"frame": map[string]any{"id": "LOCAL", "parentId": "T1", "loaderId": "L-child", "url": cleanupError, "securityOrigin": "://", "unreachableUrl": "https://vault.sliccy.ai/destination"}}}
+				}
+				result = map[string]any{"frameTree": tree}
 			case "Page.navigate":
 				loc = cleanupAllowed
 				result = map[string]any{"frameId": "T1", "loaderId": "L1"}
+			case "Page.createIsolatedWorld":
+				if f.snapshotWorld.Load() {
+					var p struct{ WorldName string }
+					_ = json.Unmarshal(m.Params, &p)
+					if cleanupWSWrite(f.ctx, ws, map[string]any{"sessionId": m.Session, "method": "Runtime.executionContextCreated", "params": map[string]any{"context": map[string]any{"id": 7, "uniqueId": "LEASE-WORLD", "name": p.WorldName, "origin": "https://billing.example", "auxData": map[string]any{"type": "isolated", "frameId": "T1", "isDefault": false}}}}) != nil {
+						return
+					}
+					result = map[string]any{"executionContextId": 7}
+				}
 			case "Runtime.evaluate":
 				result = map[string]any{"result": map[string]any{"value": "https://billing.example"}}
+				if f.snapshotWorld.Load() {
+					result = map[string]any{"result": map[string]any{"type": "object", "value": map[string]any{"ok": true, "text": "ordinary parent"}}}
+				}
 			case "Target.detachFromTarget", "Target.closeTarget":
 				if m.Method == "Target.closeTarget" {
 					f.live.Store(false)
@@ -292,6 +310,14 @@ func cleanupEvent(t *testing.T, ctx context.Context, ws *websocket.Conn, method,
 	}
 }
 
+func cleanupGuardBarrier(t *testing.T, ctx context.Context, c *cdp.Client) {
+	t.Helper()
+	var version struct{ Product string }
+	if err := c.Call(ctx, "", "Browser.getVersion", nil, &version); err != nil || version.Product != "Chrome/999" {
+		t.Fatalf("fake browser barrier: product=%q err=%v", version.Product, err)
+	}
+}
+
 func cleanupProtectedCommit(t *testing.T, f cleanupFixture, browser *cleanupGuardBrowser, ws *websocket.Conn, dest string) {
 	t.Helper()
 	if f.a.tab.target != "T1" || f.a.tab.session != "S1" {
@@ -323,6 +349,41 @@ func cleanupProtectedCommit(t *testing.T, f cleanupFixture, browser *cleanupGuar
 }
 
 func TestLeaseCleanupRealGuard(t *testing.T) {
+	t.Run("R25LateProtectedChildTree", func(t *testing.T) {
+		f, b, tr, ws := newCleanupGuard(t, false)
+		ctx := b.ctx
+		b.snapshotWorld.Store(true)
+		if r := f.action(t, "snapshot", ""); r.err != nil || !strings.Contains(string(r.payload), "ordinary parent") {
+			t.Fatalf("ordinary snapshot control: %v %s", r.err, r.payload)
+		}
+		if _, err := f.b.bs.frame(ctx, f.a.tab); err != nil {
+			t.Fatalf("ordinary root was refused: %v", err)
+		}
+		cleanupPhase(t)
+		cleanupEvent(t, ctx, ws, "Fetch.requestPaused", "N1", map[string]any{"requestId": "BLOCKED-DOC", "frameId": "LOCAL", "resourceType": "Document", "request": map[string]any{"url": "https://vault.sliccy.ai/destination"}})
+		cleanupGuardBarrier(t, ctx, f.b.bs.c)
+		var treeBefore json.RawMessage
+		err := f.b.bs.c.Call(ctx, "S1", "Page.getFrameTree", nil, &treeBefore)
+		if err == nil || !strings.Contains(err.Error(), "target is on seven's origin") || len(treeBefore) != 0 {
+			t.Fatalf("blocked child request did not lock holder before the frame tree changed: %v %q", err, treeBefore)
+		}
+		cleanupEvent(t, ctx, ws, "Page.frameDetached", "N1", map[string]any{"frameId": "LOCAL", "reason": "remove"})
+		cleanupGuardBarrier(t, ctx, f.b.bs.c)
+		if _, err := f.b.bs.frame(ctx, f.a.tab); err != nil {
+			t.Fatalf("removed child still blocks parent: %v", err)
+		}
+		b.failedChild.Store(true)
+		cleanupRefusal(t, f.action(t, "snapshot", ""), denied)
+		var tree json.RawMessage
+		err = f.b.bs.c.Call(ctx, "S1", "Page.getFrameTree", nil, &tree)
+		if err == nil || !strings.Contains(err.Error(), "target is on seven's origin") || len(tree) != 0 {
+			t.Fatalf("late child did not lock the lease tree: %q %v", tree, err)
+		}
+		f.b.bs.cleanup.Wait()
+		if !b.live.Load() || len(tr.closes()) != 0 {
+			t.Fatal("child denial closed the lease parent")
+		}
+	})
 	for _, row := range []struct {
 		name, url string
 		kept      bool

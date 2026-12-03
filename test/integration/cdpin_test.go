@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -372,7 +373,7 @@ func TestCDPEndpointDiscovery(t *testing.T) {
 }
 
 func TestCDPRefusedNewLeavesTargetListUnchanged(t *testing.T) {
-	s := newCDPSeven(t)
+	s := newCDPSevenDriving(t, true)
 	c := s.start(t, nil)
 	listIDs := func(t *testing.T) []string {
 		t.Helper()
@@ -400,8 +401,8 @@ func TestCDPRefusedNewLeavesTargetListUnchanged(t *testing.T) {
 		}
 	}
 	st := s.state()
-	if !contains(st.Methods, "Target.closeTarget") {
-		t.Fatalf("a refused /json/new never closed the created target: %v", st.Methods)
+	if contains(st.Methods, "Target.createTarget") || contains(st.Methods, "Target.closeTarget") {
+		t.Fatalf("a locally refused /json/new changed browser targets: %v", st.Methods)
 	}
 }
 
@@ -953,6 +954,9 @@ func TestCDPRefusesToServeWithoutItsControlSocket(t *testing.T) {
 func earlyConnection(t *testing.T, addr string) net.Conn {
 	t.Helper()
 	c, err := net.Dial("tcp4", addr)
+	if errors.Is(err, syscall.ECONNRESET) {
+		return nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -963,6 +967,10 @@ func earlyConnection(t *testing.T, addr string) net.Conn {
 
 func closedWithoutAByte(t *testing.T, c net.Conn, what string) {
 	t.Helper()
+	if c == nil {
+		t.Logf("%s reset during dial", what)
+		return
+	}
 	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
 	n, err := c.Read(make([]byte, 64))
 	if n > 0 || err == nil {
@@ -975,17 +983,34 @@ func closedWithoutAByte(t *testing.T, c net.Conn, what string) {
 }
 
 func TestCDPClosesConnectionsFromBeforeItIsReady(t *testing.T) {
-	srv, err := cdpin.Listen(cdpin.Config{Port: 0})
+	dropped := make(chan struct{}, 2)
+	srv, err := cdpin.Listen(cdpin.Config{Port: 0, Logf: func(format string, _ ...any) {
+		if format == "cdp: closed a connection from before the endpoint was ready" {
+			select {
+			case dropped <- struct{}{}:
+			default:
+			}
+		}
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Close()
 	addr := "127.0.0.1:" + strconv.Itoa(srv.Port())
+	waitDrop := func(phase string) {
+		t.Helper()
+		select {
+		case <-dropped:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no pre-ready rejection observed for %s", phase)
+		}
+	}
 	beforeServe := earlyConnection(t, addr)
-	time.Sleep(300 * time.Millisecond)
+	waitDrop("before Serve")
 	ready := time.Now().Add(1500 * time.Millisecond)
 	srv.Serve(ready)
 	beforeReady := earlyConnection(t, addr)
+	waitDrop("before ready")
 	closedWithoutAByte(t, beforeServe, "a connection made before Serve")
 	closedWithoutAByte(t, beforeReady, "a connection made before the ready time")
 	time.Sleep(time.Until(ready) + 100*time.Millisecond)
