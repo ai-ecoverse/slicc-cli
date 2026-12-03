@@ -85,7 +85,12 @@ func (g *guard) confirmSetupCommitLocked(nt *navTarget, m *message, before int) 
 		return
 	}
 	if t := g.targets[nt.target]; t != nil && !t.protected && t.ordinaryDocument.target == nt && t.ordinaryDocument.commits == nt.commits {
+		fresh := nt.confirm == nil || nt.confirm.done
 		g.beginConfirmLocked(nt)
+		if fresh && nt.blockedSealed && nt.blockConfirmed && nt.blockedHistoryURL != "" && nt.loaderID != "" {
+			t.eventConfirm = nt.confirm
+			t.eventStamp = t.ordinaryDocument
+		}
 	}
 }
 

@@ -100,7 +100,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		}
 		return g.answerLocked(&m, data)
 	}
-	if v, handled := g.originReaderEventLocked(&m); handled {
+	if v, handled := g.privateEventLocked(&m, data); handled {
 		return v
 	}
 	if v, handled := g.subscriptionEventLocked(&m, data); handled {
@@ -123,7 +123,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	if g.sessionRefusedLocked(m.SessionID) {
 		return g.refusedSessionEventLocked(&m, data)
 	}
-	if !errorPageEvent(m.Method) && (g.errorPageSessionLocked(m.SessionID) || g.sessionUnconfirmedLocked(m.SessionID)) {
+	if g.unverifiedEventLocked(&m) {
 		switch m.Method {
 		case "Debugger.scriptParsed", "Debugger.scriptFailedToParse":
 			g.scriptEvent(&m, data)
@@ -137,6 +137,17 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		return g.finishChildDocEventLocked(&m, data, childOut, childDrop, childSt)
 	}
 	return g.pageBrowserEventLocked(&m, data)
+}
+
+func (g *guard) privateEventLocked(m *message, data []byte) (browserVerdict, bool) {
+	if v, ok := g.sealedTabEventLocked(m, data); ok {
+		return v, true
+	}
+	return g.originReaderEventLocked(m)
+}
+
+func (g *guard) unverifiedEventLocked(m *message) bool {
+	return !errorPageEvent(m.Method) && (g.errorPageSessionLocked(m.SessionID) || g.sessionUnconfirmedLocked(m.SessionID) && !g.confirmedRecoveryEventLocked(m.SessionID, m.Method))
 }
 
 func (g *guard) refusedSessionEventLocked(m *message, data []byte) browserVerdict {
@@ -371,6 +382,9 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	k := callKey{m.SessionID, *m.ID}
 	if v, handled := g.relayAnswerLocked(k, m); handled {
 		return v
+	}
+	if r := g.sealedTabs[m.SessionID]; r != nil {
+		return g.sealedTabReplyLocked(r, m)
 	}
 	meta, ok := g.takeResponseMetaLocked(m)
 	if !ok {
@@ -865,6 +879,9 @@ func (g *guard) attachedHideOrHoldDecisionLocked(m *message, pSession string, wa
 		}
 	}
 	if g.attachedShouldHideLocked(info, m.SessionID) {
+		if probe, ok := g.trySealedTabLocked(m, pSession, info, waiting); ok {
+			return browserVerdict{send: append(send, probe)}, true
+		}
 		h := &heldSession{id: pSession, parent: m.SessionID, target: info.TargetID, typ: info.Type, waiting: waiting, at: time.Now()}
 		send = append(send, g.hideLocked(h)...)
 		var page [][]byte
@@ -1004,6 +1021,10 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 		SessionID string `json:"sessionId"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
+	if r := g.sealedTabs[p.SessionID]; r != nil && !r.live {
+		g.forgetSessionLocked(p.SessionID)
+		return browserVerdict{}
+	}
 	if p.SessionID != "" && p.SessionID == g.relaySession {
 		g.lost = true
 		return browserVerdict{lost: true}
@@ -1099,7 +1120,8 @@ func (g *guard) frameNavigatedEvent(m *message, data []byte) browserVerdict {
 	}
 	send := append(cut, settleSend...)
 	send = append(send, g.failedLoadFrameNavigatedLocked(t, m, p.Type, p.Frame.URL, p.Frame.UnreachableURL)...)
-	if s := g.sessions[m.SessionID]; s != nil {
+	if s := g.sessions[m.SessionID]; s != nil && s.eventLoader != p.Frame.LoaderID {
+		s.eventUnique = ""
 		s.eventLoader = p.Frame.LoaderID
 	}
 	return browserVerdict{forward: data, send: send, page: settle}

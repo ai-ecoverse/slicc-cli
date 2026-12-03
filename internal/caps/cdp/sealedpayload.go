@@ -152,7 +152,7 @@ func (g *guard) scrubSealedEvent(m map[string]any) (changed, drop bool) {
 	p, _ := m["params"].(map[string]any)
 	g.mu.Lock()
 	sealed := g.errorPageSessionLocked(sid) || iframeOriginRestricted(g.sessionTargetLocked(sid))
-	locked := content && g.lockedContentEventsLocked(sid)
+	locked := content && g.recoveryEventLocked(sid, method)
 	rid, _ := p["requestId"].(string)
 	iid, _ := p["interceptionId"].(string)
 	retained := network && (g.sealedReceiptLocked(requestKey{sid, rid}) || g.sealedReceiptLocked(requestKey{sid, iid}))

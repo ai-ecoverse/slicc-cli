@@ -33,10 +33,18 @@ export async function connectPuppeteer({ client, targetId }) {
   let cursor = client.events.length;
   let closed = false;
   let browser;
+  let stage = 'connect', discovered = false, attached = false;
   const errors = [];
   const note = (event) => errors.push(event.reason);
   const flush = () => {
-    while (!closed && transport.onmessage && cursor < client.events.length) transport.onmessage(JSON.stringify(client.events[cursor++]));
+    while (!closed && transport.onmessage && cursor < client.events.length) {
+      const event = client.events[cursor++];
+      if (event.params?.targetInfo?.targetId === targetId) {
+        discovered ||= event.method === 'Target.targetCreated';
+        attached ||= event.method === 'Target.attachedToTarget';
+      }
+      transport.onmessage(JSON.stringify(event));
+    }
   };
   const transport = {
     send(raw) {
@@ -65,12 +73,14 @@ export async function connectPuppeteer({ client, targetId }) {
   };
   try {
     browser = await puppeteer.connect({ transport, targetFilter: (target) => target.type() === 'tab' || target._targetId === targetId });
+    stage = 'target';
     const target = await browser.waitForTarget((t) => t._targetId === targetId, { timeout: 15000 });
+    stage = 'page';
     const page = await target.page();
     if (!page) throw new Error('stock Puppeteer returned no page');
     return { page, close, clean: async () => { await new Promise((resolve) => setTimeout(resolve, 0)); return errors.length === 0; } };
   } catch (error) {
     await close();
-    throw error;
+    throw new Error(`stock ${stage} (discovered=${discovered}, attached=${attached}): ${error.message}`, {cause: error});
   }
 }

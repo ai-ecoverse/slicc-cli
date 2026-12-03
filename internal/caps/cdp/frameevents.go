@@ -177,6 +177,7 @@ func (g *guard) publishFrameEventLocked(m *message, id string, before frameEvent
 	g.releaseFrameAttachesLocked(id, frameRemoved(m), v)
 	g.settleRootCompletionsLocked(m, id, v)
 	g.settleRecoverySignalsLocked(m, v)
+	g.settleSealedTabsLocked(v)
 }
 
 func frameRemoved(m *message) bool {

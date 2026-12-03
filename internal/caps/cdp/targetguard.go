@@ -11,6 +11,9 @@ import (
 )
 
 func (g *guard) beginConfirmLocked(nt *navTarget) {
+	if t := g.targets[nt.target]; t != nil {
+		t.eventConfirm = nil
+	}
 	if nt.confirm == nil || nt.confirm.done {
 		nt.confirming = false
 		nt.confirm = &navTarget{ready: make(chan struct{}), start: time.Now(), failedLoadGen: g.errorProofGenOfLocked(nt.target)}

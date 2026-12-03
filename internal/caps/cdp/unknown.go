@@ -11,7 +11,7 @@ const (
 )
 
 func (g *guard) sessionKnownLocked(id string) bool {
-	return id == "" || id == g.relaySession || g.sessions[id] != nil || g.held[id] != nil || g.hidden[id] || g.refused[id] || g.browserSessions[id] || g.navSessions[id] != nil
+	return id == "" || id == g.relaySession || g.sessions[id] != nil || g.held[id] != nil || g.hidden[id] || g.refused[id] || g.browserSessions[id] || g.navSessions[id] != nil || g.sealedTabs[id] != nil
 }
 
 func (g *guard) sessionWait(sessionID string) <-chan struct{} {

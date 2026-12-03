@@ -160,7 +160,7 @@ func (g *guard) frameContentEventDropped(m *message) bool {
 		return false
 	}
 	if frameContentEventMethods[m.Method] {
-		return g.frameContentEventsBlockedLocked(m.SessionID)
+		return g.frameContentEventsBlockedLocked(m.SessionID) && !g.confirmedRecoveryEventLocked(m.SessionID, m.Method)
 	}
 	if frameContentChildDocMarkMethods[m.Method] {
 		return g.childDocMarkBlocksEventsLocked(m.SessionID)
