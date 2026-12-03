@@ -753,7 +753,7 @@
     "TestScreenGrantFrameStopAndNoContentAudit": 0.5,
     "TestScreenInitialStateWaitsForNodeHello": 0.6,
     "TestScreenLargeFrameCreditsAndStopBeforeBlockedWriter": 1.3,
-    "TestScreenLateFrameRowsAndMutants": 121.1,
+    "TestScreenLateFrameRowsAndMutants": 157.4,
     "TestScreenMissingNativeRevokeAckExpiresDespiteHeartbeats": 2.3,
     "TestScreenOldStopDoesNotRevokeNewLocalGrant": 0.6,
     "TestScreenPendingGrantStopWaitsForNativeInvalidation": 0,
