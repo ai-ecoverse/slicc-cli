@@ -1875,12 +1875,22 @@ export function protectTest(getLink, describe) {
         await sleep(500);
         return { out, events: c.events.map((e) => ({ method: e.method, text: JSON.stringify(e.params ?? {}) })) };
       }),
-    callsOnPage: (browser, calls) =>
+    callsOnPage: (browser, calls, paused = []) =>
       run(browser, async (c) => {
         const { targetId } = await c.send('Target.createTarget', { url: 'about:blank' });
         const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
         const out = [];
-        for (const [method, params, where] of calls) out.push({ method, ...(await outcome(c.send(method, params, where === 'page' ? sessionId : undefined))) });
+        for (const [method, params, where] of calls) {
+          const session = where === 'page' ? sessionId : undefined;
+          if (paused.includes(params?.requestId)) {
+            const seen = await outcome(c.waitEvent((e) => e.method === 'Fetch.requestPaused' && e.sessionId === session && e.params?.requestId === params.requestId, 10000));
+            if (!seen.ok) {
+              out.push({ method, ok: false, error: { message: `the page never saw Fetch.requestPaused ${params.requestId}` } });
+              continue;
+            }
+          }
+          out.push({ method, ...(await outcome(c.send(method, params, session))) });
+        }
         return { out };
       }),
     drivePage: (browser, url) =>

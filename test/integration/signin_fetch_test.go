@@ -48,18 +48,34 @@ func sfScript(rows []sfRow) func(seven, allowed string) fakeScript {
 	}
 }
 
+func sfOutcomes(t *testing.T, env *protectEnv, rows []sfRow) ([]callOutcome, string) {
+	t.Helper()
+	calls := [][]any{{"Network.enable", map[string]any{}, "page"}}
+	paused := []string{}
+	for _, r := range rows {
+		calls = append(calls, []any{r.method, r.params, "page"})
+		paused = append(paused, r.id)
+	}
+	var res struct {
+		Out []callOutcome `json:"out"`
+	}
+	env.evalJSON(t, "linkTest.protect.callsOnPage("+jsArgs("chrome-2", calls, paused)+")", &res)
+	raw, _ := json.Marshal(res)
+	b := string(raw)
+	if len(res.Out) != len(calls) {
+		t.Fatalf("calls: %s", b)
+	}
+	if !res.Out[0].OK {
+		t.Fatalf("Network.enable refused: %s", b)
+	}
+	return res.Out[1:], b
+}
+
 func sfRun(t *testing.T, rows []sfRow) ([]callOutcome, string, []string, *protectEnv) {
 	t.Helper()
 	env, fake := setupFakeProtect(t, sfScript(rows))
-	calls := [][]any{{"Network.enable", map[string]any{}, "page"}}
-	for _, r := range rows {
-		calls = append(calls, []any{r.method, r.params, "page"})
-	}
-	out, b := outcomesOf(t, env, calls)
-	if !out[0].OK {
-		t.Fatalf("Network.enable refused: %s", b)
-	}
-	return out[1:], b, fake.received(), env
+	out, b := sfOutcomes(t, env, rows)
+	return out, b, fake.received(), env
 }
 
 type sfSent struct {
@@ -181,15 +197,8 @@ func TestCDPFetchSetCookieOnSignInPausesIsForwarded(t *testing.T) {
 		}
 		return sfScript(rows)(seven, allowed)
 	})
-	calls := [][]any{{"Network.enable", map[string]any{}, "page"}}
-	for _, r := range rows {
-		calls = append(calls, []any{r.method, r.params, "page"})
-	}
-	out, b := outcomesOf(t, env, calls)
-	if !out[0].OK {
-		t.Fatalf("Network.enable refused: %s", b)
-	}
-	sfWantForwarded(t, rows, out[1:], b, fake.received())
+	out, b := sfOutcomes(t, env, rows)
+	sfWantForwarded(t, rows, out, b, fake.received())
 	credentialLogClean(t, env)
 }
 
