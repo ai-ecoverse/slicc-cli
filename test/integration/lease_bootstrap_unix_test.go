@@ -393,6 +393,7 @@ func gone(t *testing.T) {
 }
 
 func TestSignedLeaseFirstPairReview(t *testing.T) {
+	t.Run("ControlSocketOwnership", controlSocketOwnership)
 	t.Run("ApproveMatchingHolder", func(t *testing.T) {
 		fx := newColdFixture(t, true)
 		p := fx.review(t, strings.ToUpper(fx.hub.srv.URL)+"/")
@@ -927,6 +928,10 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = ln.Close() })
+		foreign, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
 		st := ctl.NewHolder("follow", "fake").Snapshot()
 		st.PID, st.Device, st.State, st.Offers = child, rows[0].Status.Device, ctl.StateConnected, []string{lease.Cap}
 		st.Ops = append(st.Ops, ctl.OpStop, ctl.OpLeaseList, ctl.OpLeaseApprove, ctl.OpLeaseDeny, ctl.OpLeaseRevoke)
@@ -980,6 +985,13 @@ func TestSignedLeaseFirstPairReview(t *testing.T) {
 				t.Fatal("review left its own broker running")
 			}
 		}
+		if now, err := os.Lstat(path); err != nil || !os.SameFile(foreign, now) {
+			t.Fatalf("the broker's shutdown removed the foreign socket: %v", err)
+		}
+		if _, err := os.Lstat(path + ".lock"); err != nil {
+			t.Fatalf("the broker's shutdown removed the lock beside the foreign socket: %v", err)
+		}
+		foreignStillAnswers(t, path, child)
 		fx.secretsHidden(t, p)
 	})
 	for _, tc := range []struct{ name, typed, join, want string }{
