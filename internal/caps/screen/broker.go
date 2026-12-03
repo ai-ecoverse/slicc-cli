@@ -546,6 +546,15 @@ func (b *Broker) clearStream(s *link.Stream) {
 	}
 	b.mu.Unlock()
 }
+func (b *Broker) takeStream(s *link.Stream, generation *grantGeneration) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if generation != b.generation.Load() || b.active != s {
+		return false
+	}
+	b.active = nil
+	return true
+}
 func (b *Broker) handleStop(s *link.Stream) {
 	var o Stop
 	if e := Strict(s.OpenPayload(), &o, HeaderBytes); e != nil {
@@ -642,9 +651,10 @@ func (b *Broker) frame(f Frame, jpeg, header []byte, started time.Time) error {
 	conn := &frameConn{Conn: s.Conn(), s: s, b: b, generation: generation, started: started, deadline: time.Now().Add(2 * time.Second)}
 	if e := b.writeFrame(conn, f, jpeg, 2*time.Second); e != nil {
 		switch {
-		case errors.Is(e, ErrAccess) && conn.begun && generation == b.generation.Load():
-			_ = s.Reset("ETIMEDOUT")
-			b.clearStream(s)
+		case errors.Is(e, ErrAccess) && conn.begun:
+			if b.takeStream(s, generation) {
+				_ = s.Reset("ETIMEDOUT")
+			}
 		case errors.Is(e, errHeld), errors.Is(e, ErrAccess):
 		case errors.Is(e, os.ErrDeadlineExceeded):
 			b.revokeGrant("stalled", "ETIMEDOUT", generation.binding)

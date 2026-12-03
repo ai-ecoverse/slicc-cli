@@ -1636,6 +1636,7 @@ type lateFrameLapse struct {
 	after   int
 	commits int
 	lapse   func()
+	refused func()
 }
 
 func (l *lateFrameLapse) TryWriteCommit(p []byte, commit func() error) (bool, error) {
@@ -1646,18 +1647,23 @@ func (l *lateFrameLapse) TryWriteCommit(p []byte, commit func() error) (bool, er
 			l.lapse()
 		}
 	}
+	if e != nil && l.refused != nil {
+		l.refused()
+		l.refused = nil
+	}
 	return ok, e
 }
 
 type lateFrameLapsed struct {
-	c      *Client
-	a      *lateFrameApp
-	l      lateFrameLink
-	s      *link.Stream
-	b      Binding
-	lapsed atomic.Bool
-	hook   atomic.Pointer[func(*frameConn)]
-	sink   atomic.Pointer[lateFrameLapse]
+	c       *Client
+	a       *lateFrameApp
+	l       lateFrameLink
+	s       *link.Stream
+	b       Binding
+	lapsed  atomic.Bool
+	hook    atomic.Pointer[func(*frameConn)]
+	sink    atomic.Pointer[lateFrameLapse]
+	refused func()
 }
 
 func lateFrameLapseSetup(t *testing.T) *lateFrameLapsed {
@@ -1685,7 +1691,7 @@ func (h *lateFrameLapsed) second(t *testing.T, after int, lapse func()) {
 			lapse()
 			return
 		}
-		sink := &lateFrameLapse{frameSink: conn.s, after: after, lapse: lapse}
+		sink := &lateFrameLapse{frameSink: conn.s, after: after, lapse: lapse, refused: h.refused}
 		h.sink.Store(sink)
 		conn.s = sink
 	}
@@ -1764,5 +1770,45 @@ func TestScreenLateFrameLapseRecoveredWritesNoTail(t *testing.T) {
 	got, e := lateFrameReceive(t, s, 3*time.Second)
 	if e != nil || got.Seq != "4" {
 		t.Fatalf("fresh subscriber after the recovered lapse: %v %q, want frame 4", e, got.Seq)
+	}
+}
+
+func TestScreenLateFrameLapseDetachesBeforeReset(t *testing.T) {
+	h := lateFrameLapseSetup(t)
+	native, _ := lateFrameActive(h.c)
+	detached := make(chan bool, 1)
+	h.refused = func() {
+		release := native.LateFrameHold()
+		go func() {
+			defer release()
+			until := time.Now().Add(500 * time.Millisecond)
+			for {
+				s, g := lateFrameActive(h.c)
+				if s == nil && g.enabled() {
+					detached <- true
+					return
+				}
+				if time.Now().After(until) {
+					detached <- false
+					return
+				}
+				<-time.After(time.Millisecond)
+			}
+		}()
+	}
+	h.second(t, 1, func() { h.lapsed.Store(true) })
+	if !<-detached {
+		t.Fatal("the writer reset the lapsed stream before detaching it from the broker")
+	}
+	if n, code := lateFrameTail(t, h.s); n > 4 || code != "ETIMEDOUT" {
+		t.Fatalf("subscriber received %d bytes of the lapsed record and RESET %s, want at most its 4-byte prefix and ETIMEDOUT", n, code)
+	}
+	h.lapsed.Store(false)
+	s := lateFrameSubscribe(t, h.c, h.l, h.b)
+	<-time.After(150 * time.Millisecond)
+	lateFrameSend(t, h.a, h.b, 3)
+	got, e := lateFrameReceive(t, s, 3*time.Second)
+	if e != nil || got.Seq != "3" {
+		t.Fatalf("reopened subscriber after the lapse: %v %q, want frame 3", e, got.Seq)
 	}
 }
