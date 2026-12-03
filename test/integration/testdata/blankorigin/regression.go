@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -1162,7 +1163,7 @@ func TestBlankOriginErrorRecovery(t *testing.T) {
 		{"Page.addScriptToEvaluateOnNewDocument", "", map[string]any{"source": "0"}},
 		{"Page.setLifecycleEventsEnabled", "", map[string]any{"enabled": true}},
 	}
-	allowed := []string{"Page.navigate (ordinary)", "Page.reload", "Page.navigateToHistoryEntry", "Page.close", "Page.getNavigationHistory", "Page.enable", "Runtime.enable", "DOM.enable", "Network.enable", "Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.setAutoAttach", "Target.detachFromTarget", "Runtime.runIfWaitingForDebugger", "Page.setLifecycleEventsEnabled"}
+	allowed := []string{"Page.navigate (ordinary)", "Page.reload", "Page.navigateToHistoryEntry", "Page.close", "Page.getNavigationHistory", "Page.getFrameTree", "Page.getResourceTree", "Page.enable", "Runtime.enable", "DOM.enable", "Network.enable", "Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.setAutoAttach", "Target.detachFromTarget", "Runtime.runIfWaitingForDebugger", "Page.setLifecycleEventsEnabled"}
 	rows := []struct {
 		name      string
 		blank     bool
@@ -1221,6 +1222,9 @@ func TestBlankOriginErrorRecovery(t *testing.T) {
 				if probe.method == "Page.getNavigationHistory" && v.forward != nil {
 					c.requireRecoveryHistoryScrub(id, failedURL)
 				}
+				if (probe.method == "Page.getFrameTree" || probe.method == "Page.getResourceTree") && v.forward != nil {
+					c.requireRecoveryTreeProjection(id, probe.method, failedURL)
+				}
 			}
 			if got := observed[row.name]; !slices.Equal(got, row.forwarded) {
 				t.Errorf("forwarded commands: got %v, want %v", got, row.forwarded)
@@ -1231,6 +1235,25 @@ func TestBlankOriginErrorRecovery(t *testing.T) {
 		if !slices.Contains(observed["ordinary"], label) {
 			t.Errorf("blank recovery forwarded %s outside the ordinary set", label)
 		}
+	}
+}
+
+func (c *boChrome) requireRecoveryTreeProjection(id int64, method, failedURL string) {
+	c.t.Helper()
+	frame := map[string]any{"id": boTarget, "loaderId": "L1", "url": boErrorDocument, "securityOrigin": "://", "unreachableUrl": failedURL, "mimeType": "text/html"}
+	projected := map[string]any{"id": boTarget, "loaderId": "L1", "url": boSevenOrigin, "securityOrigin": "", "unreachableUrl": boSevenOrigin}
+	tree, want := map[string]any{"frame": frame}, map[string]any{"frame": projected}
+	if method == "Page.getResourceTree" {
+		tree["resources"] = []any{map[string]any{"url": failedURL, "type": "Document", "mimeType": "text/html"}}
+		want["resources"] = []any{}
+	}
+	got := c.feed(boReply(id, boClient, map[string]any{"frameTree": tree}))
+	if len(got) != 1 {
+		c.t.Fatalf("%s reply: want one result, got %q", method, got)
+	}
+	var answer, expected any
+	if json.Unmarshal([]byte(got[0]), &answer) != nil || json.Unmarshal(boReply(id, boClient, map[string]any{"frameTree": want}), &expected) != nil || !reflect.DeepEqual(answer, expected) {
+		c.t.Fatalf("%s projection: got %s, want the origin-only root", method, got[0])
 	}
 }
 

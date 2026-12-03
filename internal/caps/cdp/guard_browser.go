@@ -335,6 +335,7 @@ type responseMeta struct {
 	versionCall bool
 	markMethod  string
 	treeCall    bool
+	sealedTree  *sealedTreeCall
 	attached    string
 	bc          bodyCall
 	body        bool
@@ -363,6 +364,10 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	delete(g.pendingMethods, k)
 	meta.treeCall = g.treeCalls[k]
 	delete(g.treeCalls, k)
+	if call, ok := g.sealedTrees[k]; ok {
+		meta.sealedTree = &call
+		delete(g.sealedTrees, k)
+	}
 	g.clientRequestAnsweredLocked(k, m.Error != nil)
 	g.continuedLocked(k, m.Error != nil)
 	meta.attached = g.attachCalls[k]
@@ -379,6 +384,9 @@ func (g *guard) staleResponseLocked(m *message, meta responseMeta) (browserVerdi
 	}
 	if g.sessionRefusedLocked(m.SessionID) {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.closeStreamLocked(meta.bc, m)}, true
+	}
+	if meta.sealedTree != nil {
+		return g.sealedTreeReplyLocked(m, *meta.sealedTree), true
 	}
 	if meta.treeCall && g.sealedSessionLocked(m.SessionID) != nil {
 		reason := refusedOutlived

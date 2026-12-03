@@ -641,6 +641,9 @@ func (g *guard) errorPageCheckLocked(c *command) string {
 	if !g.errorPageSessionLocked(c.session) {
 		return ""
 	}
+	if protect.SealedTreeRead(c.method) && g.sealedSessionLocked(c.session) != nil {
+		return ""
+	}
 	if g.sealedSessionLocked(c.session) != nil && c.method != "Page.getFrameTree" {
 		if !protect.SealedCommandAllowed(c.method) && !protect.SealedPreload(c.method, c.params) || c.method == "Page.reload" && c.params["scriptToEvaluateOnLoad"] != nil {
 			return refusedErrorPage

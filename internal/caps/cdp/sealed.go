@@ -160,18 +160,68 @@ func (g *guard) withholdContentEventLocked(m *message, data []byte) browserVerdi
 
 func (g *guard) sealedMetadataLocked(c *command) []byte {
 	t := g.sealedSessionLocked(c.session)
-	if t == nil || c.method != "Page.getFrameTree" {
+	if t == nil || !protect.SealedTreeRead(c.method) {
 		return nil
 	}
-	if g.leaseFrameReads || g.frameLockLocked(t.id, true) {
+	if g.leaseFrameReads || g.frameLockLocked(t.id, true) || len(c.params) != 0 {
 		return refusal(c.id, c.session, sealedRefusal(t, refusedTarget))
 	}
-	frame := map[string]any{"id": t.id}
-	if popupSealed(t) {
-		frame["url"] = "about:blank"
-	} else {
-		frame["url"] = "chrome-error://chromewebdata/"
-		frame["unreachableUrl"] = redactURL(t.sealedURL)
+	if doc := g.sealedTreeDocLocked(c.session); doc.target != t {
+		return refusal(c.id, c.session, sealedRefusal(t, refusedTarget))
 	}
-	return encode(map[string]any{"id": c.id, "sessionId": c.session, "result": map[string]any{"frameTree": map[string]any{"frame": frame}}})
+	return nil
+}
+
+type sealedTreeDoc struct {
+	target   *target
+	nav      *navTarget
+	loader   string
+	document string
+	failed   string
+	commits  int
+	navGen   int
+	revision uint64
+	popup    popupVerdict
+}
+
+type sealedTreeCall struct {
+	method string
+	doc    sealedTreeDoc
+}
+
+func (g *guard) sealedTreeDocLocked(sid string) sealedTreeDoc {
+	t := g.sealedSessionLocked(sid)
+	if g.lost || t == nil || t.gone || g.gone[sid] || g.sessionRefusedLocked(sid) {
+		return sealedTreeDoc{}
+	}
+	nt := g.navTargets[t.id]
+	if nt == nil || nt.loaderID == "" {
+		return sealedTreeDoc{}
+	}
+	return sealedTreeDoc{t, nt, nt.loaderID, nt.documentURL, t.sealedURL, nt.commits, nt.navGen, t.documentRevision, t.popupVerdict}
+}
+
+func (g *guard) noteSealedTreeLocked(k callKey, c *command) {
+	if !protect.SealedTreeRead(c.method) || g.sealedSessionLocked(c.session) == nil {
+		return
+	}
+	g.sealedTrees[k] = sealedTreeCall{c.method, g.sealedTreeDocLocked(c.session)}
+}
+
+func (g *guard) sealedTreeReplyLocked(m *message, call sealedTreeCall) browserVerdict {
+	doc := call.doc
+	t := doc.target
+	refuse := browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedOutlived))}
+	if t == nil || m.Error != nil || len(m.Result) == 0 || g.sealedSessionLocked(m.SessionID) != t || g.sealedTreeDocLocked(m.SessionID) != doc || g.leaseFrameReads || g.frameLockLocked(t.id, true) {
+		return refuse
+	}
+	url, read := "chrome-error://chromewebdata/", ""
+	if doc.failed == "" {
+		url, read = "about:blank", "failed"
+	}
+	result, ok := g.o.SealedTree(call.method, t.id, doc.loader, url, doc.failed, read, m.Result)
+	if !ok {
+		return refuse
+	}
+	return browserVerdict{forward: encode(message{ID: m.ID, SessionID: m.SessionID, Result: result})}
 }

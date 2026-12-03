@@ -59,7 +59,36 @@ func rnMutations() []rnMutation {
 	errorPageRefusal := "if !protect.SealedCommandAllowed(c.method) && !protect.SealedPreload(c.method, c.params) ||"
 	errorPageAdmit := "if false ||"
 	return []rnMutation{
-		{name: "sealed-tree-loses-failed-origin", edits: []rnEdit{{"sealed.go", "redactURL(t.sealedURL)", "\"\""}}, run: "^TestRecoveryNavReadsKeepConfirmGate$/^frame-tree$/^fail$/^after-confirmError$", failing: "TestRecoveryNavReadsKeepConfirmGate/frame-tree/fail/after-confirmError"},
+		{
+			name:    "sealed-tree-reply-forwarded-unprojected",
+			edits:   []rnEdit{{"sealed.go", "result, ok := g.o.SealedTree(call.method, t.id, doc.loader, url, doc.failed, read, m.Result)", "result, ok := m.Result, url+read != \"\""}},
+			run:     "^TestRecoveryNavSealedTree$/^projected$/^Page.getResourceTree$/^nil-params$",
+			failing: "TestRecoveryNavSealedTree/projected/Page.getResourceTree/nil-params",
+		},
+		{
+			name:    "sealed-tree-reply-path-bypassed",
+			edits:   []rnEdit{{"guard_browser.go", "if meta.sealedTree != nil {", "if false {"}},
+			run:     "^TestRecoveryNavSealedTree$/^projected$/^Page.getFrameTree$/^nil-params$",
+			failing: "TestRecoveryNavSealedTree/projected/Page.getFrameTree/nil-params",
+		},
+		{
+			name:    "sealed-tree-loader-change-unchecked",
+			edits:   []rnEdit{{"sealed.go", " || g.sealedTreeDocLocked(m.SessionID) != doc", ""}},
+			run:     "^TestRecoveryNavSealedTree$/^loader-change$/^old$/^Page.getFrameTree$",
+			failing: "TestRecoveryNavSealedTree/loader-change/old/Page.getFrameTree",
+		},
+		{
+			name:    "sealed-tree-params-admitted",
+			edits:   []rnEdit{{"sealed.go", " || len(c.params) != 0", ""}},
+			run:     "^TestRecoveryNavSealedTree$/^params-refused$/^Page.getFrameTree$",
+			failing: "TestRecoveryNavSealedTree/params-refused/Page.getFrameTree",
+		},
+		{
+			name:    "sealed-tree-on-unsealed-root",
+			edits:   []rnEdit{{"navguard.go", "if protect.SealedTreeRead(c.method) && g.sealedSessionLocked(c.session) != nil {", "if protect.SealedTreeRead(c.method) {"}},
+			run:     "^TestRecoveryNavSealedTree$/^unsealed$/^Page.getResourceTree$",
+			failing: "TestRecoveryNavSealedTree/unsealed/Page.getResourceTree",
+		},
 		{
 			name:    "exemption-removed",
 			edits:   []rnEdit{{"navguard.go", "if g.sealedSessionLocked(c.session) != nil &&", "if g.sealedSessionLocked(c.session)!=nil && c.method==\"Page.navigate\" {return refusedErrorPage}; if g.sealedSessionLocked(c.session) != nil &&"}},
@@ -67,10 +96,10 @@ func rnMutations() []rnMutation {
 			failing: "TestRecoveryNavOrderMatrix/navigate-away/fail/after-confirmError/relay",
 		},
 		{
-			name:    "sealed-metadata-projection-removed",
-			edits:   []rnEdit{{"sealed.go", "if t == nil || c.method != \"Page.getFrameTree\" {", "if true || t == nil || c.method != \"Page.getFrameTree\" {"}},
-			run:     "^TestRecoveryNavReadsKeepConfirmGate$/^frame-tree$/^fail$/^after-confirmError$",
-			failing: "TestRecoveryNavReadsKeepConfirmGate/frame-tree/fail/after-confirmError",
+			name:    "sealed-metadata-checks-removed",
+			edits:   []rnEdit{{"sealed.go", "if t == nil || !protect.SealedTreeRead(c.method) {", "if true {"}},
+			run:     "^TestRecoveryNavSealedTree$/^params-refused$/^Page.getResourceTree$",
+			failing: "TestRecoveryNavSealedTree/params-refused/Page.getResourceTree",
 		},
 		{
 			name:    "sealed-history-refused",
@@ -93,8 +122,8 @@ func rnMutations() []rnMutation {
 		{
 			name:    "error-page-methods-widened-to-navigation-controls",
 			edits:   []rnEdit{{"navguard.go", errorPageRefusal, "if !navigationControls[c.method] && !protect.SealedCommandAllowed(c.method) ||"}},
-			run:     "^TestRecoveryNavContentStaysRefused$/^resource-tree$/^settle$/^after-confirm$",
-			failing: "TestRecoveryNavContentStaysRefused/resource-tree/settle/after-confirm",
+			run:     "^TestRecoveryNavReadsKeepConfirmGate$/^reset-history$/^settle$/^after-confirm$",
+			failing: "TestRecoveryNavReadsKeepConfirmGate/reset-history/settle/after-confirm",
 		},
 		{
 			name:    "lookup-drops-session-check",

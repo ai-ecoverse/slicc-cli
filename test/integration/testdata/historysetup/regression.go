@@ -2586,3 +2586,51 @@ func TestHistorySetupStaleConfirmDoesNotClearLatch(t *testing.T) {
 	}
 	c.requireRefused(hsSetup[0], hsTextHistory)
 }
+
+func hsLockedTree(c *hsChrome, method string, id int64) []byte {
+	frame := map[string]any{"id": hsTarget, "loaderId": c.loader, "url": hsOrdinary, "securityOrigin": "https://ordinary.test", "mimeType": "text/html"}
+	child := map[string]any{"frame": map[string]any{"id": "HS-CHILD", "parentId": hsTarget, "loaderId": "LC", "url": hsSeven + "embed?q=secret", "securityOrigin": "https://seven.sliccy.ai", "mimeType": "text/html", "name": "seven"}}
+	tree := map[string]any{"frame": frame, "childFrames": []any{child}}
+	if method == "Page.getResourceTree" {
+		tree["resources"] = []any{
+			map[string]any{"url": hsSeven + "app.js?q=secret", "type": "Script", "mimeType": "text/javascript"},
+			map[string]any{"url": "https://ordinary.test/app.js", "type": "Script", "mimeType": "text/javascript"},
+		}
+		child["resources"] = []any{map[string]any{"url": hsSeven + "embed?q=secret", "type": "Document", "mimeType": "text/html"}}
+	}
+	return hsReply(id, hsClient, map[string]any{"frameTree": tree})
+}
+
+func hsLockedTreeRead(t *testing.T, method string) []string {
+	c := hsLockedTab(t)
+	raw, out, _ := c.call(hsCall{"tree", method, nil})
+	if out != "forward "+raw {
+		t.Fatalf("%s on the history-locked ordinary tab: %s", method, out)
+	}
+	id, _, _, _ := hsOutbound([]byte(raw))
+	if _, ok := c.g.sealedTrees[callKey{hsClient, id}]; ok {
+		t.Fatalf("%s on the history-locked ordinary tab took the sealed projection path", method)
+	}
+	c.client = nil
+	c.feed(hsLockedTree(c, method, id))
+	got := make([]string, len(c.client))
+	for i, p := range c.client {
+		got[i] = string(c.g.scrub([]byte(p)))
+	}
+	return got
+}
+
+func TestHistorySetupLockedTreeReads(t *testing.T) {
+	frame := `"frame":{"id":"HS-PAGE","loaderId":"L0","mimeType":"text/html","securityOrigin":"https://ordinary.test","url":"https://ordinary.test/page"}`
+	child := `"childFrames":[{"frame":{"securityOrigin":"https://seven.sliccy.ai"}}]`
+	for method, want := range map[string]string{
+		"Page.getFrameTree":    `{"id":101,"result":{"frameTree":{` + child + `,` + frame + `}},"sessionId":"HS-CLIENT"}`,
+		"Page.getResourceTree": `{"id":101,"result":{"frameTree":{` + child + `,` + frame + `,"resources":[{"mimeType":"text/javascript","type":"Script","url":"https://seven.sliccy.ai"},{"mimeType":"text/javascript","type":"Script","url":"https://ordinary.test/app.js"}]}},"sessionId":"HS-CLIENT"}`,
+	} {
+		t.Run(method, func(t *testing.T) {
+			if got := hsLockedTreeRead(t, method); len(got) != 1 || got[0] != want {
+				t.Fatalf("the locked tree reply changed:\n got  %q\n want %s", got, want)
+			}
+		})
+	}
+}

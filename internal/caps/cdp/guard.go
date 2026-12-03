@@ -245,6 +245,7 @@ type guard struct {
 	contextSettlePage     [][]byte
 	contextSettleSend     [][]byte
 	treeCalls             map[callKey]bool
+	sealedTrees           map[callKey]sealedTreeCall
 	pendingMethods        map[callKey]string
 	childDocMeasureLogged map[string]map[string]bool
 	childFrames           map[string]string
@@ -407,6 +408,7 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		held:                  map[string]*heldSession{},
 		holdResumed:           map[string]bool{},
 		treeCalls:             map[callKey]bool{},
+		sealedTrees:           map[callKey]sealedTreeCall{},
 		pendingMethods:        map[callKey]string{},
 		childDocMeasureLogged: map[string]map[string]bool{},
 		childFrames:           map[string]string{},
