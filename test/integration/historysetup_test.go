@@ -388,8 +388,8 @@ func hsMutations() []hsMutation {
 			name:    "methods-widened-to-emulation",
 			from:    "\tkeys, ok := historySetupKeys[c.method]\n",
 			to:      "\tif strings.HasPrefix(c.method, \"Emulation.\") {\n\t\treturn true\n\t}\n\tkeys, ok := historySetupKeys[c.method]\n",
-			run:     "^TestHistorySetupParamsRefused$/^focus$",
-			failing: "TestHistorySetupParamsRefused/focus",
+			run:     "^TestHistorySetupParamsRefused$/^screen-infos$",
+			failing: "TestHistorySetupParamsRefused/screen-infos",
 		},
 		{
 			name:    "methods-widened-to-document-reads",

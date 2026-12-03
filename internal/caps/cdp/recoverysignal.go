@@ -143,6 +143,8 @@ func (g *guard) retainRecoverySignalLocked(s *session, t *target, method, unique
 }
 
 func (g *guard) expireRecoverySignal(h *recoverySignal) {
+	g.deliveryMu.Lock()
+	defer g.deliveryMu.Unlock()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if i := slices.Index(g.recoverySignals, h); i >= 0 {

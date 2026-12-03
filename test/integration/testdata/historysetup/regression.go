@@ -850,6 +850,7 @@ var hsParamsRefused = []hsCall{
 
 var hsMethodsRefused = []hsCall{
 	{"focus", "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}},
+	{"screen-infos", "Emulation.getScreenInfos", nil},
 	{"set-discover", "Target.setDiscoverTargets", map[string]any{"discover": true}},
 	{"attach-related", "Target.autoAttachRelated", map[string]any{"targetId": hsTarget, "waitForDebuggerOnStart": false}},
 	{"emulated-media", "Emulation.setEmulatedMedia", map[string]any{"media": "print"}},
@@ -877,7 +878,7 @@ var hsMethodsRefused = []hsCall{
 func (c *hsChrome) checkLockedCommand(k hsCall) {
 	c.t.Helper()
 	switch k.method {
-	case "DOM.enable", "Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Page.setLifecycleEventsEnabled":
+	case "DOM.enable", "Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setFocusEmulationEnabled", "Emulation.setEmulatedMedia", "Page.setLifecycleEventsEnabled":
 		c.requireForwarded(k)
 		c.client = nil
 		c.feed(hsEvent(hsClient, "DOM.documentUpdated", map[string]any{}))

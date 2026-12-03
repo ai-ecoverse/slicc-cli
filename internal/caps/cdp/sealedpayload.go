@@ -24,8 +24,11 @@ func (g *guard) blockedRecoveryEventsLocked(t *target, nt *navTarget) bool {
 }
 
 func stockHistorySubscription(c *command) bool {
+	if strings.HasSuffix(c.method, ".enable") || admittedEmulation[c.method] {
+		return protect.SealedCommandAllowed(c.method)
+	}
 	switch c.method {
-	case "Page.enable", "Runtime.enable", "Network.enable", "Log.enable", "DOM.enable", "CSS.enable", "Audits.enable", "Performance.enable", "Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Page.setLifecycleEventsEnabled", "Runtime.runIfWaitingForDebugger":
+	case "Page.setLifecycleEventsEnabled", "Runtime.runIfWaitingForDebugger":
 		return true
 	case "Target.setAutoAttach":
 		filter, _ := c.params["filter"].([]any)
