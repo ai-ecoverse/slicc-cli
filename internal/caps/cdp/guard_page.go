@@ -84,7 +84,7 @@ func parseCommand(data []byte) (*command, int64, bool) {
 	return c, n, true
 }
 
-func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
+func (g *guard) fromCommand(c *command, id int64, ok bool) (out pageVerdict) {
 	if !ok {
 		if id < 0 {
 			return pageVerdict{}
@@ -93,6 +93,7 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	defer func() { g.traceCommandLocked(c, &out) }()
 	defer g.resolveHeldWaitsLocked()
 	if reply, done := g.parkedAnswerLocked(c); done {
 		return pageVerdict{reply: reply}

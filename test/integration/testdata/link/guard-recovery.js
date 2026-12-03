@@ -34,6 +34,6 @@ export function burstWitness(ordinary) {
       if (method === 'Audits.issueAdded' && !(params?.issue?.code === 'ContentSecurityPolicyIssue' && JSON.stringify(params.issue.details ?? {}).includes(marker))) return;
       seen.add(method);
     },
-    report: () => ({ navigated: Boolean(session), missing: witnesses.filter((m) => !seen.has(m)) }),
+    report: () => ({ navigated: Boolean(session), observedSession: /^[0-9a-f]{32}$/i.test(session ?? '') ? session : '-', missing: witnesses.filter((m) => !seen.has(m)) }),
   };
 }

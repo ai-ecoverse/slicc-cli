@@ -61,7 +61,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.docIdentitySeq++
-	defer func() { verdict.releases = g.takeReleasesLocked() }()
+	defer g.traceAndRelease(&m, &verdict)()
 	defer func() { verdict.page = append(verdict.page, g.takeAnsweredHeldLocked()...) }()
 	defer g.resolveUnknownLocked()
 	subject := g.frameEventSubjectLocked(&m)

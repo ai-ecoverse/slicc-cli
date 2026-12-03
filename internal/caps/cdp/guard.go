@@ -201,6 +201,8 @@ type guard struct {
 	retiredCalls          map[callKey]time.Time
 	nextID                int64
 	marked                map[string]map[string]bool
+	traceNumber           uint64
+	traceWanted           string
 	attachSealReads       int
 	recoverySignals       []*recoverySignal
 	sealedRequests        map[requestKey]bool

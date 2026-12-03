@@ -31,6 +31,9 @@ function loadPuppeteer() {
 export async function connectPuppeteer({ client, targetId }) {
   const puppeteer = await loadPuppeteer();
   let cursor = client.events.length;
+  const start = cursor, steps = [];
+  const token = (id) => /^[0-9a-f]{32}$/i.test(id ?? '') ? id : '-';
+  const mark = (value) => { if (steps.length < 160) steps.push(value); };
   let closed = false;
   let browser;
   const errors = [];
@@ -41,7 +44,9 @@ export async function connectPuppeteer({ client, targetId }) {
   const transport = {
     send(raw) {
       const { id, sessionId, method, params } = JSON.parse(raw);
+      if (method.startsWith('Target.') || method === 'Runtime.runIfWaitingForDebugger') mark('send:'+method+':'+token(sessionId));
       const reply = (packet) => {
+        if (method.startsWith('Target.')) mark('reply:'+method+':'+token(sessionId)+':'+(packet.error?'error':'ok'));
         flush();
         if (!closed) transport.onmessage?.(JSON.stringify({ id, sessionId, ...packet }));
       };
@@ -70,7 +75,9 @@ export async function connectPuppeteer({ client, targetId }) {
     if (!page) throw new Error('stock Puppeteer returned no page');
     return { page, close, clean: async () => { await new Promise((resolve) => setTimeout(resolve, 0)); return errors.length === 0; } };
   } catch (error) {
+    const visible = client.events.slice(start).filter((e) => ['Target.targetCreated','Target.targetInfoChanged','Target.attachedToTarget','Target.detachedFromTarget'].includes(e.method)).slice(-160).map((e) => [e.method,token(e.sessionId),token(e.params?.sessionId),token(e.params?.targetInfo?.targetId),e.params?.targetInfo?.type ?? '-',Boolean(e.params?.targetInfo?.url)].join(':'));
+    const known = (browser?.targets() ?? []).map((t) => [t.type(),token(t._targetId)].join(':')).slice(-48);
     await close();
-    throw error;
+    throw new Error(error.message+'; FIXTURE-STOCK '+JSON.stringify({requested:token(targetId),steps,visible,known}));
   }
 }
