@@ -1,12 +1,6 @@
 name: Windows
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/windows.yml
-      - internal/browser/**
-      - test/integration/sixlock_windows_test.go
-      - test/integration/testdata/lockholder/**
   push:
     branches: [main]
 
