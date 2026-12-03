@@ -435,8 +435,8 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "history-locked-events-narrowed-to-list",
-			from:    "if protect.SealedContentEvent(m.Method) && g.lockedContentEventsLocked(m.SessionID) {",
-			to:      "if m.Method==\"DOM.documentUpdated\" && g.lockedContentEventsLocked(m.SessionID) {",
+			from:    "if protect.SealedContentEvent(m.Method) && g.recoveryEventLocked(m.SessionID, m.Method) {",
+			to:      "if m.Method==\"DOM.documentUpdated\" && g.recoveryEventLocked(m.SessionID, m.Method) {",
 			file:    "internal/caps/cdp/sealed.go",
 			run:     "^TestHistorySetupProbeEventsDropped$",
 			failing: "TestHistorySetupProbeEventsDropped",

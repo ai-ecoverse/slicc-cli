@@ -89,6 +89,8 @@ type target struct {
 	executingProtected bool
 	sealedURL          string
 	sealCandidate      bool
+	eventConfirm       *navTarget
+	eventStamp         documentStamp
 	attachSeal         *attachSealRead
 	popupVerdict       popupVerdict
 	popupRead          *popupRead
@@ -153,6 +155,7 @@ type session struct {
 	emptyAtAnnounce bool
 	cookieLossFull  bool
 	eventLoader     string
+	eventUnique     string
 	at              time.Time
 }
 
@@ -201,6 +204,7 @@ type guard struct {
 	retiredCalls          map[callKey]time.Time
 	nextID                int64
 	marked                map[string]map[string]bool
+	sealedTabs            map[string]*sealedTab
 	attachSealReads       int
 	recoverySignals       []*recoverySignal
 	sealedRequests        map[requestKey]bool
@@ -1126,6 +1130,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		t = &target{id: info.TargetID}
 		g.targets[info.TargetID] = t
 	}
+	g.invalidateSealedTabLocked(t, info)
 	if nt := g.navTargets[t.id]; nt != nil && (t.url != info.URL || t.typ != info.Type) {
 		nt.revision++
 	}
@@ -1393,6 +1398,8 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 }
 
 func (g *guard) forgetSessionLocked(id string) {
+	g.failTabRepliesLocked(g.sealedTabs[id])
+	g.forgetSealedTabLocked(g.sealedTabs[id])
 	g.finishRootCompletionLocked(id, false)
 	if t := g.sessionTargetLocked(id); t != nil && t.workerWitness != nil && t.workerWitness.session == id {
 		g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(t)...)
@@ -1529,6 +1536,9 @@ func (g *guard) releaseAllocations() {
 		h.reservation.Release()
 	}
 	g.recoverySignals = nil
+	for _, r := range g.sealedTabs {
+		g.forgetSealedTabLocked(r)
+	}
 	for s := range g.frameCompletions {
 		g.finishRootCompletionLocked(s, false)
 	}

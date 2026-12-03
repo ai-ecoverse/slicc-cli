@@ -94,6 +94,9 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.resolveHeldWaitsLocked()
+	if r := g.sealedTabs[c.session]; r != nil {
+		return g.sealedTabCommandLocked(c, r)
+	}
 	if reply, done := g.parkedAnswerLocked(c); done {
 		return pageVerdict{reply: reply}
 	}
@@ -357,7 +360,7 @@ func (g *guard) sessionRefusedLocked(id string) bool {
 	if id == "" {
 		return false
 	}
-	if id == g.relaySession || g.hidden[id] || g.refused[id] || g.held[id] != nil || g.navSessions[id] != nil {
+	if id == g.relaySession || g.hidden[id] || g.refused[id] || g.held[id] != nil || g.navSessions[id] != nil || g.sealedTabs[id] != nil {
 		return true
 	}
 	if s, ok := g.sessions[id]; ok {

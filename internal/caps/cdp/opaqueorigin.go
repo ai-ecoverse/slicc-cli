@@ -15,7 +15,11 @@ type documentStamp struct {
 }
 
 func (d documentStamp) current(nt *navTarget) bool {
-	return nt != nil && d.target == nt && d.loader != "" && d.loader == nt.loaderID && d.url == nt.documentURL && d.commits == nt.commits && d.navGen == nt.navGen && nt.navigationURL == "" && !nt.unsure && len(nt.loading) == 0
+	return d.committed(nt) && !nt.unsure && len(nt.loading) == 0
+}
+
+func (d documentStamp) committed(nt *navTarget) bool {
+	return nt != nil && d.target == nt && d.loader != "" && d.loader == nt.loaderID && d.url == nt.documentURL && d.commits == nt.commits && d.navGen == nt.navGen && nt.navigationURL == ""
 }
 
 type ownOriginReport struct {

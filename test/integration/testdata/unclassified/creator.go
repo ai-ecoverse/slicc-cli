@@ -661,6 +661,218 @@ func TestCreatorHostedAttach(t *testing.T) {
 	}
 }
 
+func TestCreatorSealedTabTransport(t *testing.T) {
+	for _, mode := range []string{"matched", "other-page", "unknown-context", "enable-error", "stop-error", "timeout", "executing", "revoked", "pending-page", "unreadable-page", "tab-changed", "prerender", "pressure"} {
+		t.Run(mode, func(t *testing.T) {
+			c := ucNew(t)
+			g := c.g
+			c.page(ucOrdinary)
+			failed := ucSeven + "failed-document"
+			root := ucFrame(ucPage, "", ucErrorDoc, "://", "")
+			root["unreachableUrl"] = failed
+			c.frames[ucPage] = root
+			c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": root}))
+			c.target(ucPage, "page", failed, nil)
+			if !g.sealedLocked(ucPage) {
+				t.Fatal("missing independently sealed page")
+			}
+			if mode == "executing" {
+				c.frames[ucPage] = ucFrame(ucPage, "", failed, ucSevenOrig, "")
+				c.frames[ucPage]["loaderId"] = "PROTECTED"
+				c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": c.frames[ucPage]}))
+			}
+			const tab, sid = "TAB", "TAB-SESSION"
+			info := c.target(tab, "tab", failed, nil)
+			if mode == "pending-page" || mode == "unreadable-page" {
+				nt := g.navTargets[ucPage]
+				c.holdFrame[ucPage] = true
+				g.beginConfirmLocked(nt)
+				c.outbound(g.confirmTargetLocked(nt))
+			} else if mode == "pressure" {
+				g.tryReserveBytes = func(int) *link.Reservation { return nil }
+			}
+			a := func(parent, child string, ti map[string]any) browserVerdict {
+				return g.fromBrowser(ucEvent(parent, "Target.attachedToTarget", map[string]any{"sessionId": child, "targetInfo": ti, "waitingForDebugger": false}))
+			}
+			v := a("", sid, info)
+			if v.forward != nil || len(v.page) != 0 || len(v.send) != 1 {
+				t.Fatalf("unverified wrapper published or no private decision: %+v", v)
+			}
+			id, method, session, _ := ucFields(v.send[0])
+			if mode == "executing" || mode == "pressure" {
+				if method != "Target.detachFromTarget" || g.sealedTabs[sid] != nil {
+					t.Fatal("executing protected page must not get a tab transport")
+				}
+				return
+			}
+			if session != sid || method != "Target.setAutoAttach" || g.sealedTabs[sid] == nil {
+				t.Fatal("missing scoped probe")
+			}
+			c.refused(sid, "Runtime.evaluate", refusedTarget)
+			if mode == "timeout" {
+				g.expireSealedTab(g.sealedTabs[sid])
+				if g.sealedTabs[sid] != nil {
+					t.Fatal("timeout retained tab")
+				}
+				return
+			}
+			if mode == "enable-error" {
+				c.feed(ucError(id, sid))
+				if g.sealedTabs[sid] != nil {
+					t.Fatal("failed enable retained tab")
+				}
+				return
+			}
+			if mode != "matched" {
+				c.feed(ucReply(id, sid, map[string]any{}))
+			}
+			pageInfo := map[string]any{"targetId": ucPage, "type": "page", "browserContextId": "CTX", "url": failed}
+			if mode == "other-page" {
+				pageInfo["targetId"] = "DIFFERENT"
+			}
+			if mode == "unknown-context" {
+				delete(pageInfo, "browserContextId")
+			} else if mode == "prerender" {
+				pageInfo["subtype"] = "prerender"
+			}
+			v = a(sid, "PRIVATE-CHILD", pageInfo)
+			if v.forward != nil || len(v.page) != 0 {
+				t.Fatal("private child published")
+			}
+			if mode == "other-page" || mode == "unknown-context" || mode == "prerender" {
+				if g.sealedTabs[sid] != nil {
+					t.Fatal("URL or tab context alone granted route")
+				}
+				return
+			}
+			if mode == "matched" {
+				if len(v.send) != 0 {
+					t.Fatal("probe finished before Chrome accepted it")
+				}
+				v = g.fromBrowser(ucReply(id, sid, map[string]any{}))
+			}
+			if len(v.send) != 1 {
+				t.Fatal("missing private stop")
+			}
+			id, method, session, params := ucFields(v.send[0])
+			if session != sid || method != "Target.setAutoAttach" || params["autoAttach"] != false {
+				t.Fatalf("wrong stop: %s", v.send[0])
+			}
+			if mode == "stop-error" {
+				c.feed(ucError(id, sid))
+				if g.sealedTabs[sid] != nil {
+					t.Fatal("failed stop retained tab")
+				}
+				return
+			}
+			if mode == "tab-changed" {
+				c.target(tab, "tab", ucOrdinary, nil)
+				c.target(tab, "tab", failed, nil)
+				c.feed(ucReply(id, sid, map[string]any{}))
+				if g.sealedTabs[sid] != nil {
+					t.Fatal("reappearing tab hint revived old proof")
+				}
+				return
+			}
+			if hidden := c.feed(ucEvent(sid, "Target.detachedFromTarget", map[string]any{"sessionId": "PRIVATE-CHILD", "targetId": ucPage})); len(hidden) != 0 {
+				t.Fatalf("private detach published: %v", hidden)
+			}
+			tabEvent := c.feed(ucReply(id, sid, map[string]any{}))
+			if mode == "pending-page" || mode == "unreadable-page" {
+				if len(tabEvent) != 0 {
+					t.Fatal("tab published with pending page read")
+				}
+				c.frameErr[ucPage] = mode == "unreadable-page"
+				tabEvent = c.releaseFrame(ucPage, root)
+				if mode == "unreadable-page" {
+					if len(tabEvent) != 0 || g.sealedTabs[sid] != nil {
+						t.Fatal("unreadable sealed page published a tab")
+					}
+					return
+				}
+			}
+			if len(tabEvent) != 1 || !strings.Contains(tabEvent[0], sid) || strings.Contains(tabEvent[0], "failed-document") || strings.Contains(tabEvent[0], "PRIVATE-CHILD") {
+				t.Fatalf("not a redacted tab-only attach: %v", tabEvent)
+			}
+			if mode == "revoked" {
+				c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": ucFrame(ucPage, "", failed, ucSevenOrig, "")}))
+				c.refused(sid, "Runtime.runIfWaitingForDebugger", refusedTarget)
+				v = a(sid, "NEW", pageInfo)
+				if v.forward != nil || len(v.page) != 0 {
+					t.Fatal("stale tab proof published page")
+				}
+				return
+			}
+			v = a(sid, "UNREQUESTED", pageInfo)
+			if v.forward != nil || len(v.page) != 0 || g.sessions["UNREQUESTED"] != nil {
+				t.Fatal("published before client requested auto-attach")
+			}
+			c.refused(sid, "Browser.getVersion", refusedTarget)
+			c.refused(sid, "Page.getFrameTree", refusedTarget)
+			c.refused(sid, "Runtime.evaluate", refusedTarget)
+			c.refused(sid, "Target.setAutoAttach", refusedTarget)
+			cmd := c.command(sid, "Target.setAutoAttach", map[string]any{"autoAttach": true, "flatten": true, "waitForDebuggerOnStart": true, "filter": []any{map[string]any{}}})
+			if v := g.fromCommand(cmd, cmd.id, true); v.forward == nil || v.reply != nil {
+				t.Fatal("stock setup not forwarded")
+			}
+			reply := c.feed(ucReply(cmd.id, sid, map[string]any{}))
+			if len(reply) != 1 || !strings.Contains(reply[0], `"result":{}`) {
+				t.Fatal("no Chrome ACK")
+			}
+			cmd = c.command(sid, "Runtime.runIfWaitingForDebugger", nil)
+			if g.fromCommand(cmd, cmd.id, true).forward == nil {
+				t.Fatal("stock resume not forwarded")
+			}
+			reply = c.feed(ucReply(cmd.id, sid, map[string]any{"unexpected": "forbidden"}))
+			if len(reply) != 1 || !strings.Contains(reply[0], "refused") || strings.Contains(reply[0], "forbidden") {
+				t.Fatal("unexpected Chrome payload published")
+			}
+			if len(c.consoleEvent(sid)) != 0 {
+				t.Fatal("tab content event published")
+			}
+			v = a(sid, "STOCK", pageInfo)
+			pub := c.take(v)
+			if len(pub) != 1 || !recoverySaw(pub, sid, "Target.attachedToTarget") || strings.Contains(pub[0], "failed-document") {
+				t.Fatalf("missing real redacted stock page: %v", pub)
+			}
+			if g.sessions["STOCK"] == nil || g.sessions["STOCK"].parent != sid {
+				t.Fatal("real sealed page attachment not delivered on its tab")
+			}
+			c.refused("STOCK", "Runtime.evaluate", refusedErrorPage)
+			c.forwarded("STOCK", "DOM.enable", nil)
+			other := map[string]any{"targetId": "OTHER-PAGE", "url": failed, "type": "page", "browserContextId": "CTX"}
+			v = a(sid, "OTHER-SESSION", other)
+			if v.forward != nil || len(v.page) != 0 || g.sessions["OTHER-SESSION"] != nil {
+				t.Fatal("tab transported an unrelated page")
+			}
+			id, _ = c.send(sid, "Runtime.runIfWaitingForDebugger", nil)
+			ordinary := ucOrdinary + "/stock"
+			c.forwarded("STOCK", "Page.navigate", map[string]any{"url": ordinary})
+			restored := ucFrame(ucPage, "", ordinary, ucOrigin, "")
+			restored["loaderId"] = "RECOVERY"
+			c.frames[ucPage] = restored
+			c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": restored}))
+			c.target(ucPage, "page", ordinary, nil)
+			if g.sealedLocked(ucPage) {
+				t.Fatal("ordinary page still sealed after stock recovery")
+			}
+			c.refused("STOCK", "Runtime.evaluate", refusedHistory)
+			c.refused("STOCK", "Runtime.callFunctionOn", refusedHistory)
+			gone := c.feed(ucEvent("", "Target.detachedFromTarget", map[string]any{"sessionId": sid}))
+			if g.sealedTabs[sid] != nil || !recoverySaw(gone, "", "Target.detachedFromTarget") {
+				t.Fatalf("missing carrier teardown: %v", gone)
+			}
+			seen := false
+			for _, raw := range gone {
+				seen = seen || raw == string(refusal(id, sid, refusedTarget))
+			}
+			if !seen {
+				t.Fatalf("unanswered carrier operation: %v", gone)
+			}
+		})
+	}
+}
+
 func TestCreatorRecoveredBurst(t *testing.T) {
 	for _, mode := range []string{"with-history", "failed-block", "ordinary-before-block", "real-commit"} {
 		t.Run(mode, func(t *testing.T) {
@@ -801,6 +1013,145 @@ func TestCreatorRecoveryDiscovery(t *testing.T) {
 				}
 			}
 			c.refused(sid, "Runtime.evaluate", refusedHistory)
+		})
+	}
+}
+
+func TestCreatorSubscriptionOrders(t *testing.T) {
+	for _, order := range []string{"private-first", "client-first", "late-discovery", "late-stop", "pending-confirm", "pending-hint", "failed-read"} {
+		t.Run(order, func(t *testing.T) {
+			c := ucNew(t)
+			nav := ucNav(ucPage)
+			const client = "RECOVERED"
+			start, failed, ordinary := "data:text/html,ordinary", ucSeven+"blocked", ucOrdinary+"/recover"
+			c.frames[ucPage] = ucFrame(ucPage, "", start, "://", "")
+			c.page(start)
+			emit := func(s, m string, p map[string]any) { c.feed(ucEvent(s, m, p)) }
+			frame := func(s string, f map[string]any) { emit(s, "Page.frameNavigated", map[string]any{"frame": f}) }
+			begin := func(url, loader string) {
+				emit(nav, "Page.frameStartedNavigating", map[string]any{"frameId": ucPage, "url": url, "loaderId": loader, "navigationType": "differentDocument"})
+			}
+			stop := func() { emit(nav, "Page.frameStoppedLoading", map[string]any{"frameId": ucPage}) }
+			begin(failed, "FAIL")
+			emit(nav, "Fetch.requestPaused", map[string]any{"requestId": "DENIED", "frameId": ucPage, "resourceType": "Document", "request": map[string]any{"url": failed}})
+			root := ucFrame(ucPage, "", ucErrorDoc, "://", "")
+			root["loaderId"], root["unreachableUrl"] = "FAIL", failed
+			c.frames[ucPage] = root
+			frame(nav, root)
+			c.target(ucPage, "page", failed, nil)
+			stop()
+			c.attach(client, ucPage, "")
+			for _, domain := range []string{"Page", "Network", "Runtime", "DOM", "CSS", "Log", "Audits"} {
+				c.forwarded(client, domain+".enable", nil)
+			}
+			context := func(origin, uid string) map[string]any {
+				return map[string]any{"context": map[string]any{"id": 99, "uniqueId": uid, "origin": origin, "auxData": map[string]any{"frameId": ucPage, "type": "default", "isDefault": true}}}
+			}
+			content := func(url, origin, tag string) {
+				emit(client, "Runtime.executionContextCreated", context(origin, tag))
+				emit(client, "DOM.documentUpdated", map[string]any{})
+				emit(client, "CSS.styleSheetAdded", map[string]any{"header": map[string]any{"frameId": ucPage, "styleSheetId": tag, "sourceURL": url}})
+				emit(client, "Log.entryAdded", map[string]any{"entry": map[string]any{"source": "security", "text": tag, "url": url}})
+				emit(client, "Audits.issueAdded", map[string]any{"issue": map[string]any{"code": "ContentSecurityPolicyIssue", "details": map[string]any{"contentSecurityPolicyIssueDetails": map[string]any{"blockedURL": "https://" + tag + ".invalid", "sourceCodeLocation": map[string]any{"url": url}, "frameAncestor": map[string]any{"frameId": ucPage}}}}})
+			}
+			methods := []string{"Runtime.executionContextCreated", "DOM.documentUpdated", "CSS.styleSheetAdded", "Log.entryAdded", "Audits.issueAdded"}
+			counts := func(mark int) map[string]int {
+				r := map[string]int{}
+				for _, raw := range c.client[mark:] {
+					_, m, s, _ := ucFields([]byte(raw))
+					if s == client {
+						r[m]++
+					}
+				}
+				return r
+			}
+			mark := len(c.client)
+			content(ucErrorDoc, "://", "sealed")
+			sealed := counts(mark)
+			for _, m := range methods {
+				if sealed[m] != 0 {
+					t.Errorf("sealed %s published", m)
+				}
+			}
+			c.forwarded(client, "Page.navigate", map[string]any{"url": ordinary})
+			mark = len(c.client)
+			if order == "late-stop" {
+				begin(ordinary, "")
+			} else {
+				begin(ordinary, "ORD")
+			}
+			emit(client, "Network.requestWillBeSent", map[string]any{"requestId": "ORD", "loaderId": "ORD", "frameId": ucPage, "type": "Document", "request": map[string]any{"url": ordinary}})
+			root = ucFrame(ucPage, "", ordinary, ucOrigin, "")
+			root["loaderId"] = "ORD"
+			c.frames[ucPage] = root
+			private := func() { frame(nav, root); emit(nav, "Runtime.executionContextCreated", context(ucOrigin, "ordinary")) }
+			public := func() { frame(client, root); content(ordinary, ucOrigin, "ordinary") }
+			discover := func() { c.target(ucPage, "page", ordinary, nil) }
+			switch order {
+			case "pending-confirm", "pending-hint", "failed-read":
+				c.holdFrame[ucPage] = true
+				frame(nav, root)
+				frame(ucClient, root)
+				frame(client, root)
+				discover()
+				check := c.g.navTargets[ucPage].confirm
+				if check == nil || check.done {
+					t.Fatal("expected outstanding independent confirmation")
+				}
+				check.targetHint = order != "pending-confirm"
+				content(ordinary, ucOrigin, "ordinary")
+				for _, m := range methods {
+					if counts(mark)[m] != 0 {
+						t.Fatalf("%s published before private context", m)
+					}
+				}
+				emit(nav, "Runtime.executionContextCreated", context(ucOrigin, "ordinary"))
+				for _, m := range methods {
+					if (counts(mark)[m] == 1) != (order == "pending-confirm") {
+						t.Errorf("wrong pending publication for %s", m)
+					}
+				}
+				stop()
+				if order == "failed-read" {
+					c.frameErr[ucPage] = true
+				}
+				c.releaseFrame(ucPage, root)
+				if order == "failed-read" {
+					for _, m := range methods {
+						if counts(mark)[m] != 0 {
+							t.Errorf("failed read published %s", m)
+						}
+					}
+					return
+				}
+			case "private-first":
+				discover()
+				private()
+				public()
+				stop()
+			case "client-first":
+				discover()
+				public()
+				private()
+				stop()
+			case "late-discovery":
+				private()
+				public()
+				discover()
+				stop()
+			case "late-stop":
+				discover()
+				private()
+				public()
+				stop()
+			}
+			out := counts(mark)
+			for _, m := range slices.Concat(methods, []string{"Network.requestWillBeSent", "Page.frameNavigated"}) {
+				if out[m] != 1 {
+					t.Errorf("ordinary %s: got %d, want one", m, out[m])
+				}
+			}
+			c.refused(client, "Runtime.evaluate", refusedHistory)
 		})
 	}
 }

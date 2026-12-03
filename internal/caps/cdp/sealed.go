@@ -87,6 +87,7 @@ func (g *guard) historyReplyLocked(m *message, data []byte) browserVerdict {
 }
 
 func (g *guard) subscriptionEventLocked(m *message, data []byte) (browserVerdict, bool) {
+	g.noteRecoveryContextLocked(m)
 	if v, handled := g.sealedEventLocked(m, data); handled {
 		return v, true
 	}
@@ -99,7 +100,7 @@ func (g *guard) sealedEventLocked(m *message, data []byte) (browserVerdict, bool
 		return browserVerdict{}, false
 	}
 	if !g.errorPageSessionLocked(m.SessionID) {
-		if protect.SealedContentEvent(m.Method) && g.lockedContentEventsLocked(m.SessionID) {
+		if protect.SealedContentEvent(m.Method) && g.recoveryEventLocked(m.SessionID, m.Method) {
 			return g.withholdContentEventLocked(m, data), true
 		}
 		return browserVerdict{}, false
@@ -139,6 +140,16 @@ func (g *guard) withholdContentEventLocked(m *message, data []byte) browserVerdi
 		return v
 	case "DOM.documentUpdated":
 		g.holdRecoverySignalLocked(m, data)
+	case "CSS.styleSheetAdded", "Log.entryAdded", "Audits.issueAdded":
+		t := g.sessionTargetLocked(m.SessionID)
+		if t != nil && g.recoverySignalCandidate(t, g.navTargets[t.id]) {
+			v := eventHandlers[m.Method](g, m, data)
+			if v.forward != nil {
+				g.holdRecoverySignalLocked(m, v.forward)
+			}
+			v.forward = nil
+			return v
+		}
 	case "Debugger.paused", "Debugger.resumed", "Debugger.scriptParsed", "Debugger.scriptFailedToParse":
 		v, _ := g.debuggerEventLocked(m, data)
 		v.forward = nil
