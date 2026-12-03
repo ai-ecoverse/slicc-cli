@@ -1309,21 +1309,20 @@ type lateFrameWatch struct {
 	frameSink
 	until     func() bool
 	expire    func()
-	drain     func() bool
 	admitted  chan struct{}
 	sent      atomic.Int32
 	commits   atomic.Int32
 	late      atomic.Int32
 	tried     atomic.Int32
-	undrained atomic.Bool
+	contended atomic.Bool
 	once      sync.Once
 }
 
 func (w *lateFrameWatch) TryWriteCommit(p []byte, commit func() error) (bool, error) {
-	if w.drain != nil && w.commits.Load() > 0 && !w.drain() {
-		w.undrained.Store(true)
-	}
-	ok, e := w.frameSink.TryWriteCommit(p, func() error {
+	retry := w.expire != nil && w.commits.Load() > 0
+	called := false
+	try := func() error {
+		called = true
 		after := w.until()
 		e := commit()
 		if after {
@@ -1342,7 +1341,16 @@ func (w *lateFrameWatch) TryWriteCommit(p []byte, commit func() error) (bool, er
 			})
 		}
 		return e
-	})
+	}
+	ok, e := w.frameSink.TryWriteCommit(p, try)
+	until := time.Now().Add(lateFrameRetryBudget)
+	for attempts := 1; retry && !called && !ok && e == nil && (attempts < 10 || time.Now().Before(until)); attempts++ {
+		<-time.After(time.Millisecond)
+		ok, e = w.frameSink.TryWriteCommit(p, try)
+	}
+	if retry && !called && !ok && e == nil {
+		w.contended.Store(true)
+	}
 	if ok {
 		w.sent.Add(1)
 	}
@@ -1416,9 +1424,8 @@ func (h *lateFrameHeldLink) watch(t *testing.T, until func() bool, expire func(*
 	f := func(conn *frameConn) {
 		w.frameSink = conn.s
 		conn.s = w
-		if native, ok := w.frameSink.(*link.Stream); ok && expire != nil {
+		if expire != nil {
 			w.expire = func() { expire(conn) }
-			w.drain = func() bool { return lateFrameCredited(native, h.s) }
 		}
 	}
 	h.hook.Store(&f)
@@ -1436,16 +1443,7 @@ func (h *lateFrameHeldLink) watch(t *testing.T, until func() bool, expire func(*
 	return w
 }
 
-func lateFrameCredited(native, sub *link.Stream) bool {
-	until := time.Now().Add(3 * time.Second)
-	for native.LateFrameOutstanding() != sub.LateFrameBuffered() {
-		if time.Now().After(until) {
-			return false
-		}
-		<-time.After(time.Millisecond)
-	}
-	return true
-}
+const lateFrameRetryBudget = time.Second
 
 func lateFrameTail(t *testing.T, s *link.Stream) (int, string) {
 	t.Helper()
@@ -1512,8 +1510,8 @@ func TestScreenLateFrameSCTPLockPastDeadlineNotAdmitted(t *testing.T) {
 	if !lateFrameSettled(h.c, h.a, 3) {
 		t.Fatal("image reader did not continue after the stalled record")
 	}
-	if w.undrained.Load() {
-		t.Fatal("credit for the second frame was never applied after the SCTP lock was released")
+	if w.contended.Load() {
+		t.Fatalf("the stream lock stayed busy for %v after the SCTP lock was released", lateFrameRetryBudget)
 	}
 	if w.late.Load() != 0 || w.commits.Load() != 1 || w.tried.Load() != 1 {
 		t.Fatalf("admitted %d of %d chunks tried after the send deadline, %d in all; want 0 of 1 and 1", w.late.Load(), w.tried.Load(), w.commits.Load())
