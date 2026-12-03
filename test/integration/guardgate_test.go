@@ -62,6 +62,7 @@ type guardGate struct {
 	origin      string
 	transform   func([]byte) []byte
 	observe     func(gateCommand)
+	stock       *stockGateTrace
 }
 
 func gateKey(session string, id int64) string { return fmt.Sprintf("%s/%d", session, id) }
@@ -148,7 +149,9 @@ func (g *guardGate) socket(w http.ResponseWriter, r *http.Request) {
 	c := &gateConnection{down: down, sessions: map[string]string{}, attaches: map[string]string{}, urls: map[string][]string{}, forwarded: map[string]bool{}}
 	g.mu.Lock()
 	g.connections = append(g.connections, c)
+	number := len(g.connections)
 	g.mu.Unlock()
+	raw := r.Header.Get("Origin") != ""
 	go func() {
 		defer cancel()
 		for {
@@ -157,6 +160,9 @@ func (g *guardGate) socket(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			c.noteInbound(data, g.observe)
+			if g.stock != nil {
+				g.stock.record(number, raw, true, false, data)
+			}
 			if up.Write(ctx, kind, data) != nil {
 				return
 			}
@@ -214,6 +220,9 @@ func (g *guardGate) socket(w http.ResponseWriter, r *http.Request) {
 		}
 		full := c.bufferBytes > 64<<20
 		c.mu.Unlock()
+		if g.stock != nil {
+			g.stock.record(number, raw, false, held, data)
+		}
 		if !held {
 			err = down.Write(ctx, kind, data)
 			if err == nil {

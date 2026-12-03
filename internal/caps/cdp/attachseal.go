@@ -127,5 +127,6 @@ func (g *guard) answerAttachSealLocked(t *target, p *attachSealRead, m message) 
 	nt.awayAt = g.reads.away(nt.start)
 	g.navTargets[t.id] = nt
 	g.observeSealedLocked(t, nt, f)
+	t.noteTabWitness(f)
 	return g.navAttachedLocked(nt, message{Result: encode(map[string]any{"sessionId": sid})})
 }

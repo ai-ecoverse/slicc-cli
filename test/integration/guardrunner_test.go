@@ -647,6 +647,9 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	gates := make([]*guardGate, n)
 	for i, b := range chromes {
 		gates[i] = newGuardGate(t, b.endpoint, srv.URL)
+		if i == n-1 && (run.only == "C8.sealed-attach.puppeteer" || n >= 3 && run.only == "" && !run.errorPageVault) {
+			gates[i].stock = newStockGateTrace()
+		}
 		t.Cleanup(func() {
 			if t.Failed() && !b.answers() {
 				t.Logf("guard slot %d: browser unavailable: %s", i, chromeOutput(b.stderr))
@@ -735,6 +738,12 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		}
 		if sum == nil && time.Now().After(deadline) {
 			t.Fatalf("the guard run didn't finish in time; %d rows done", seen)
+		}
+	}
+	for i := range sum.Results {
+		r := &sum.Results[i]
+		if r.ID == "C8.sealed-attach.puppeteer" && r.Guarded == "fail" {
+			addStockGateTrace(t, r, gates[n-1].stock, env.a.stderr.String())
 		}
 	}
 	t.Logf("%d rows in %s with %d slots on %s", len(sum.Results), time.Since(begin).Round(time.Second), n, runtime.GOOS)

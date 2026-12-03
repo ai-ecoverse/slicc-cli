@@ -116,6 +116,7 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 	send = append(send, g.noteObservedFrameLocked(m, owner, f)...)
 	send = append(send, g.probeInheritedFrameLocked(t)...)
 	g.observeSealedLocked(t, g.navTargets[t.id], f)
+	t.noteSealEpoch(m.Method, f, g.navSessions[m.SessionID] != nil)
 	if m.Method == "Page.documentOpened" {
 		t.eventConfirm = nil
 		g.invalidatePopupReadLocked(t)

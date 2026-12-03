@@ -14,15 +14,15 @@ export function stockPool(size, dedicated) {
   };
 }
 
-export function bindStockRoutes(guarded, control, open) {
-  guarded[routeKey] = { leg: 'guarded' };
+export function bindStockRoutes(guarded, control, open, trace) {
+  guarded[routeKey] = { leg: 'guarded', trace };
   control[routeKey] = { leg: 'control', open };
 }
 
 export async function stockLeg({ client, targetId, leg }, connect) {
   const route = client[routeKey];
   if (!route || route.leg !== leg) throw new Error('no stock transport for this leg');
-  if (leg === 'guarded') return connect({ client, targetId });
+  if (leg === 'guarded') { route.trace?.begin(targetId); return connect({ client, targetId }); }
   const isolated = await route.open();
   try {
     const stock = await connect({ client: isolated, targetId });

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {stockTrace} from './link/stocktrace.js';
 import {bindStockRoutes, burstWitness, stockLeg, stockPool} from './link/guard-recovery.js';
 
 for (const size of [4, 8, 10]) {
@@ -35,3 +36,15 @@ b.event({sessionId:'S', method:'DOM.documentUpdated'});
 assert.equal(b.report().navigated, true);
 assert.ok(b.report().missing.includes('Page.frameNavigated') && b.report().missing.includes('Log.entryAdded') && !b.report().missing.includes('DOM.documentUpdated'));
 assert.ok(!JSON.stringify(b.report()).includes('token'));
+const id = 'A'.repeat(32), sid = 'B'.repeat(32), marker = 'stock-trace-private-marker';
+const trace = stockTrace(), fake = {send: async () => ({sessionId:sid, title:marker})};
+trace.wrap(fake);
+trace.begin(id);
+await fake.send('Target.attachToTarget', {targetId:id, expression:marker});
+trace.event({method:'Target.attachedToTarget', params:{sessionId:sid, targetInfo:{targetId:id, type:'page', title:marker, url:marker}}});
+trace.event({method:'Runtime.consoleAPICalled', params:{args:[marker]}});
+trace.event({method:'Page.frameNavigated', sessionId:sid, params:{frame:{id, url:'chrome-error://chromewebdata/',unreachableUrl:marker}}});
+const witness = trace.report();
+assert.equal(witness.target, id);assert.deepEqual(witness.entries.map(e=>e.phase), ['stock','client-call','client-reply','client-event','client-event']);
+assert.equal(witness.entries[1].id, witness.entries[2].id);assert.equal(witness.entries[2].child,sid);assert.equal(witness.entries.at(-1).errorDocument,true);
+assert.ok(!JSON.stringify(witness).includes(marker));

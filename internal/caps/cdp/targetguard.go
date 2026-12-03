@@ -151,6 +151,7 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 	}
 	g.recordConfirmedOriginLocked(t, nt, frame, raw)
 	g.observeSealedLocked(t, nt, frame)
+	t.noteTabWitness(frame)
 	g.contextMarkBaselineLocked(t, frame.ID, frame.LoaderID)
 	g.noteErrorPageSnapshotLocked(nt, frame.URL, frame.SecurityOrigin, frame.UnreachableURL)
 	if g.o.Loaded(frame.URL) || g.o.Loaded(frame.SecurityOrigin) {

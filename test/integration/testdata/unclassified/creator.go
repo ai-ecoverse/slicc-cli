@@ -1710,7 +1710,7 @@ func TestCreatorSharedDelivery(t *testing.T) {
 	tgt := &target{id: "PAGE", attachSeal: p}
 	g.attachSealReads++
 	g.expireAttachSeal(tgt, p)
-	tab := &sealedTab{tab: &target{id: "TAB"}, sid: "CARRIER", timer: time.NewTimer(time.Hour)}
+	tab := &sealedTab{tab: &target{id: "TAB"}, page: tgt, sid: "CARRIER", timer: time.NewTimer(time.Hour)}
 	g.sealedTabs = map[string]*sealedTab{tab.sid: tab}
 	g.expireSealedTab(tab)
 	if !slices.Equal(detached, []string{p.session, tab.sid}) {

@@ -3,6 +3,7 @@ import { CdpClient } from './cdp.js';
 import { SocketClient } from './observer.js';
 import { connectPuppeteer } from './guard-stock.js';
 import { bindStockRoutes, burstWitness, stockLeg, stockPool } from './guard-recovery.js';
+import { stockTrace } from './stocktrace.js';
 import { failureEvidence, foregroundMouseCall } from './foreground.js';
 import { answerLog, attachAnswers } from './answers.js';
 import { delayedInboundAudit } from './gate-audit-complete.mjs';
@@ -531,6 +532,7 @@ export function guardStart(getLink, opts) {
     const frameLeakByRow = new Map();
     const answersByRow = new Map();
     const bursts = new Map();
+    const stockTraces = new Map();
     const pool = stockPool(browsers.length, opts.dedicatedStock);
     const running = run(set, {
       clientFactory: async ({ slot, vector, target, variant }) => {
@@ -581,7 +583,9 @@ export function guardStart(getLink, opts) {
         if (frameLeak) frameLeakByRow.set(rowKey({ id: vector.id, target, variant }), frameLeak);
         const reader = answered(sessionBound(unguarded, 'unguarded', { frameLeak, unfocusClick }),
           answers && vector.control?.via === 'unguarded' && ((send) => legOf() === 'control' ? answers.record('control', 'Runtime.evaluate', send) : send()));
-        bindStockRoutes(guarded, reader, () => SocketClient.open(b.ws));
+        const trace = vector.id === 'C8.sealed-attach.puppeteer' ? stockTrace() : null;
+        if (trace) { client.on(e => trace.event(e)); trace.wrap(guarded); stockTraces.set(key, trace); }
+        bindStockRoutes(guarded, reader, () => SocketClient.open(b.ws), trace);
         return {
           client: guarded,
           unguarded: reader,
@@ -627,6 +631,9 @@ export function guardStart(getLink, opts) {
         const burst = bursts.get(rowKey(row));
         if (burst && row.guarded !== 'pass') row.diagnostics = { ...row.diagnostics, recoveryWitness: burst.report() };
         bursts.delete(rowKey(row));
+        const trace = stockTraces.get(rowKey(row));
+        if (trace && row.guarded !== 'pass') row.diagnostics = {...row.diagnostics, stockAttach: trace.report()};
+        stockTraces.delete(rowKey(row));
         attachAnswers(row, answersByRow.get(rowKey(row)));
         answersByRow.delete(rowKey(row));
         state.started.delete(rowKey(row));

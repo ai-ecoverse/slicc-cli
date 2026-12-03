@@ -83,6 +83,8 @@ type target struct {
 	gone               bool
 	document           string
 	documentRevision   uint64
+	sealEpoch          uint64
+	sealWitness        string
 	opaqueDocument     documentStamp
 	ordinaryDocument   documentStamp
 	ownMarked          bool

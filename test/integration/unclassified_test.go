@@ -338,6 +338,7 @@ func unclassifiedTempFile(t *testing.T, dir, pattern string, data []byte) string
 func unclassifiedOverlay(t *testing.T, root, scratch string, sources map[string]string) string {
 	t.Helper()
 	replace := map[string]string{filepath.Join(root, unclassifiedTest): filepath.Join(root, unclassifiedFixture), filepath.Join(root, "internal/caps/cdp/sealed_wire_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/sealed.go"), filepath.Join(root, "internal/caps/cdp/freshness_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/freshness.go"), filepath.Join(root, "internal/caps/cdp/publication_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/publication.go"), filepath.Join(root, "internal/caps/cdp/creator_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/creator.go")}
+	replace[filepath.Join(root, "internal/caps/cdp/taborders_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/taborders.go")
 	for path, source := range sources {
 		replace[path] = unclassifiedTempFile(t, scratch, "source-*.go", []byte(source))
 	}
@@ -366,7 +367,7 @@ func unclassifiedChild(t *testing.T, root, cache, overlay, run string) (string, 
 	return string(output), exit.ExitCode()
 }
 
-var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder|Publication|Creator)(\S+) \(`)
+var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder|Publication|Creator|TabOrder)(\S+) \(`)
 
 func unclassifiedRowsOf(output string) map[string]string {
 	results := map[string]string{}
@@ -430,6 +431,18 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 			{name: "LoseRedactedHintTitle", edits: []unclassifiedEdit{{"internal/caps/cdp/errorproof.go", "info.URL == nt.errorURL && g.o.Loaded(info.URL)", "false && info.URL == nt.errorURL && g.o.Loaded(info.URL)"}}, named: []string{"ErrorHint/Target.getTargetInfo", "ErrorHint/Target.getTargets"}},
 			{name: "LoseParentCompletionOrder", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "if !rootCompletionEvent(m) {", "if m != nil || !rootCompletionEvent(m) {"}}, named: []string{"ChildCompletion/ordinary", "ChildCompletion/protected", "ChildCompletion/removed", "ChildCompletion/retired", "ChildCompletion/deadline"}},
 			{name: "KeepStaleSetupLatch", edits: []unclassifiedEdit{{"internal/caps/cdp/navguard.go", "g.confirmSetupCommitLocked(nt, m, before)", ""}}, named: []string{"SetupRecovery"}},
+		})
+	})
+	t.Run("TabOrder", func(t *testing.T) {
+		runGuardMatrix(t, cache, "^TestTabOrder", 29, []unclassifiedMutation{
+			{name: "OmitPrivateTabWitness", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "t.sealWitness == nt.loaderID && ", ""}}, named: []string{"PrivateWitness"}},
+			{name: "RequireSealBeforeTab", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", " || g.pendingTabPageLocked(t, tab)", ""}}, named: []string{"Handshake/precommit", "Handshake/precommit-revoked"}, incidental: []string{"Reject/ambiguous", "PrivateWitness"}},
+			{name: "InvalidateMatchingSealHint", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "r.page == t && !matches", "r.page == t && (!matches || true)"}}, named: []string{"Handshake/late-hint", "Handshake/late-hint-live"}},
+			{name: "CountDuplicateSeal", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtabwait.go", `replaced := method == "Page.documentOpened"`, `replaced := method == "Page.frameNavigated" || method == "Page.documentOpened"`}}, named: []string{"Handshake/dup-private-enable", "Handshake/dup-client-stop", "Handshake/dup-client-live"}},
+			{name: "CutPendingTabSetup", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "return pageVerdict{wait: g.waitTabLocked(r)}", "return pageVerdict{reply:refusal(c.id,c.session,refusedTarget)}"}}, named: []string{"Handshake/pending-command"}},
+			{name: "LosePendingTabChild", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "if g.holdSealedChildLocked(", "if false && g.holdSealedChildLocked("}}, named: []string{"Handshake/pending-child", "Handshake/expired"}},
+			{name: "CutPendingTabAck", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "(!g.readySealedTabLocked(r) && !g.tabConfirmPendingLocked(r))", "!g.readySealedTabLocked(r)"}}, named: []string{"Handshake/pending-ack"}},
+			{name: "KeepReplacedTabProof", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtabwait.go", " && r.page.sealEpoch == r.epoch", ""}}, named: []string{"Handshake/replacement"}},
 		})
 	})
 	t.Run("Creator", func(t *testing.T) {
