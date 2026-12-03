@@ -63,6 +63,9 @@ func (m *Model) setEntries(entries []browser.Entry) {
 	if i := slices.IndexFunc(entries, func(e browser.Entry) bool { return e.ID == m.last }); i > 0 {
 		entries = append([]browser.Entry{entries[i]}, slices.Delete(slices.Clone(entries), i, i+1)...)
 	}
+	if i := slices.IndexFunc(entries, flow.IsSixHome); i > 0 {
+		entries = append([]browser.Entry{entries[i]}, slices.Delete(slices.Clone(entries), i, i+1)...)
+	}
 	m.entries = entries
 	m.order = nil
 	var folded []group
@@ -292,7 +295,7 @@ func (m Model) choice() []browser.Entry {
 
 func (m Model) goChoice() (tea.Model, tea.Cmd) {
 	sel := m.choice()
-	if len(m.selected) == 0 && !m.moved && len(sel) == 1 && flow.IsSix(sel[0]) {
+	if len(m.selected) == 0 && !m.moved && len(sel) == 1 && flow.IsSix(sel[0]) && !flow.IsSixHome(sel[0]) {
 		m.message = sixUnpicked
 		return m, nil
 	}
@@ -450,6 +453,9 @@ func (m Model) sectionHeader(g group) string {
 	case groupSix:
 		if m.cfg.PickLease != nil {
 			return m.sectionLine("Running six profiles", "select one session")
+		}
+		if slices.ContainsFunc(m.entries, flow.IsSixHome) {
+			return m.sectionLine("SLICC six profiles", sixMoves)
 		}
 		return m.sectionLine("SLICC six profiles", "") + "  " + m.risk().Render("re-use existing SLICC profile (might lose data)")
 	case groupPair:
@@ -614,7 +620,7 @@ func (m Model) chips(ei int) []span {
 	switch {
 	case e.ID == m.last:
 		out = append(out, span{m.st.good, "last launched"})
-	case m.cfg.PickLease == nil && ei == 0 && len(m.selected) == 0 && !flow.IsSix(e) && flow.CanHost(e) == nil:
+	case m.cfg.PickLease == nil && ei == 0 && len(m.selected) == 0 && (!flow.IsSix(e) || flow.IsSixHome(e)) && flow.CanHost(e) == nil:
 		out = append(out, span{m.st.accent, "best match"})
 	}
 	switch groupOf(e) {
@@ -705,6 +711,9 @@ func (m Model) opens(e browser.Entry) string {
 		}
 		return "Opens seven in " + name + " at " + hostPort(e.Endpoint.CDP) + " (new tab)"
 	case groupSix:
+		if flow.IsSixHome(e) {
+			return m.sixHomeOpens(e, name)
+		}
 		if e.Endpoint != nil && e.Endpoint.SevenOpen {
 			return "Links the seven tab in SLICC profile " + name + ", running in " + m.sixBrowser(e) + " at " + hostPort(e.Endpoint.CDP)
 		}
@@ -716,6 +725,15 @@ func (m Model) opens(e browser.Entry) string {
 		return "Opens seven in your " + m.st.title.Render("default browser") + " and pairs it over loopback (no cdp: slicc controls no browser)"
 	}
 	return "Adds " + name + " as an extra browser"
+}
+
+const sixMoves = "moves SLICC six into seven in place, on www.sliccy.ai/7/"
+
+func (m Model) sixHomeOpens(e browser.Entry, name string) string {
+	if e.Endpoint != nil {
+		return "Moves SLICC six into seven in place: opens " + flow.SixPage + " in SLICC profile " + name + ", running in " + m.sixBrowser(e) + " at " + hostPort(e.Endpoint.CDP)
+	}
+	return "Moves SLICC six into seven in place: opens " + flow.SixPage + " in SLICC profile " + name + " in " + m.sixBrowser(e)
 }
 
 func (m Model) risk() lipgloss.Style {

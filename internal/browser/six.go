@@ -35,6 +35,7 @@ type Six struct {
 	Dir   string
 	Label string
 	Port  int
+	Home  bool
 }
 
 func ParseSixProfile(s string) (int, bool, error) {
@@ -430,4 +431,53 @@ func SixExists(dir string) error {
 
 func SixHeld(dir string) bool {
 	return lockHeld(dir)
+}
+
+var (
+	SixWWWData   = filepath.Join("Default", "IndexedDB", "https_www.sliccy.ai_0.indexeddb.leveldb")
+	SixLocalData = filepath.Join("Default", "IndexedDB", "http_localhost_5710_0.indexeddb.leveldb")
+)
+
+type SixData struct {
+	Six     Six
+	Found   bool
+	WWW     bool
+	Local   bool
+	Unknown bool
+}
+
+func FindSixHome(o Options) SixData {
+	if !discoveryFor(o).profiles {
+		return SixData{}
+	}
+	return SixDataIn(SixProfileFor(o, 0))
+}
+
+func SixDataIn(six Six) SixData {
+	d := SixData{Six: six}
+	fi, err := os.Stat(six.Dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return d
+	case err != nil:
+		d.Unknown = true
+		return d
+	case !fi.IsDir():
+		return d
+	}
+	d.Found = true
+	d.WWW, d.Unknown = present(filepath.Join(six.Dir, SixWWWData))
+	d.Local, _ = present(filepath.Join(six.Dir, SixLocalData))
+	return d
+}
+
+func present(name string) (bool, bool) {
+	_, err := os.Stat(name)
+	switch {
+	case err == nil:
+		return true, false
+	case errors.Is(err, os.ErrNotExist):
+		return false, false
+	}
+	return false, true
 }
