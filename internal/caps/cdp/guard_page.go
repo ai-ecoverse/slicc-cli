@@ -107,6 +107,11 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	if reply := g.answerHoldResumeLocked(c); reply != nil {
 		return pageVerdict{reply: reply}
 	}
+	if c.method == "Target.attachToTarget" && !g.lost {
+		if v, wait := g.blankAttachReadLocked(c); wait {
+			return v
+		}
+	}
 	if reason := g.checkLocked(c); reason != "" {
 		return g.refusedCommandLocked(c, reason)
 	}

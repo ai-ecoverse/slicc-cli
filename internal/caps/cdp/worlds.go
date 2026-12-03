@@ -567,8 +567,18 @@ func frameLockedDOMMethod(method string) bool {
 	return (domain == "DOM" || domain == "DOMSnapshot" || domain == "Accessibility") && verb != "enable" && verb != "disable"
 }
 
+func (g *guard) sealedChildPaintLocked(c *command, target string) string {
+	if (framePaintMethods[c.method] || c.method == "Page.captureSnapshot") && g.sealedChildPresentLocked(target) {
+		return refusedSealedChild
+	}
+	return ""
+}
+
 func (g *guard) frameContentCheckLocked(c *command, target string) string {
 	if reason := g.extensionFrameContentLocked(c, target); reason != "" {
+		return reason
+	}
+	if reason := g.sealedChildPaintLocked(c, target); reason != "" {
 		return reason
 	}
 	tree := c.method == "Page.getFrameTree" || c.method == "Page.getResourceTree"

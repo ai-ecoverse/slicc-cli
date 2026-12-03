@@ -850,7 +850,7 @@ func (g *guard) attachedShouldHideLocked(info targetInfo, parentSession string) 
 	if workerTypes[info.Type] && g.sessionRefusedLocked(parentSession) {
 		return true
 	}
-	return g.targetProtectedLocked(info.TargetID) || info.URL != "" && g.targets[info.TargetID] != nil && g.targets[info.TargetID].originUnreadable
+	return g.targetProtectedLocked(info.TargetID) || info.URL != "" && g.targets[info.TargetID] != nil && g.targets[info.TargetID].originUnreadable && g.targets[info.TargetID].originProbe == nil
 }
 
 func (g *guard) attachedHoldParams(m *message, pSession string, waiting bool, info targetInfo) map[string]any {
@@ -956,6 +956,7 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 	if resumed != nil {
 		data, p.WaitingForDebugger = resumed, false
 	}
+	send = append(send, g.rereadBlankLocked(g.targets[info.TargetID])...)
 	send = append(send, g.probeInheritedFrameLocked(g.targets[info.TargetID])...)
 	if s := g.sessions[p.SessionID]; attachAnnounceDropCut() && (g.docFailed[p.SessionID] || g.attachCut[p.SessionID] || (s != nil && s.refused)) {
 		g.attachParent = ""

@@ -19,22 +19,36 @@ var framePaintMethods = map[string]bool{
 	"LayerTree.snapshotCommandLog":    true,
 }
 
+const refusedSealedChild = "a child frame on this page is sealed or still being read because its own origin isn't verified yet, so the guard doesn't capture the page's pixels while it is present"
+
 func (g *guard) framesProtectedLocked(target string) bool {
 	return g.frameLockLocked(target, false)
 }
 
-func targetContentLocked(t *target, tree bool) bool {
-	return t != nil && !t.gone && (t.childDocDOMBlocked || !tree && iframeOriginRestricted(t))
+func (g *guard) paintLockedLocked(target string) bool {
+	return g.framesProtectedLocked(target) || g.sealedChildPresentLocked(target)
+}
+
+func targetContentLocked(t *target, tree, own bool) bool {
+	return t != nil && !t.gone && (t.childDocDOMBlocked || own && !tree && iframeOriginRestricted(t))
 }
 
 func (g *guard) frameLockLocked(target string, tree bool) bool {
+	return g.frameLockFromLocked(target, tree, true)
+}
+
+func (g *guard) childLocksPageLocked(t *target) bool {
+	return t.protected || g.targetLoadedLocked(t) || g.frameLockFromLocked(t.id, false, false)
+}
+
+func (g *guard) frameLockFromLocked(target string, tree, own bool) bool {
 	if g.leaseFrameReads {
 		tree = false
 		if g.hasBlockedChildLocked(target) {
 			return true
 		}
 	}
-	if targetContentLocked(g.targets[target], tree) {
+	if targetContentLocked(g.targets[target], tree, own) {
 		return true
 	}
 	for frame := range g.frames[target] {
@@ -258,7 +272,7 @@ func (g *guard) forgetCastLocked(id string) {
 
 func (g *guard) screencastFrameEvent(m *message, data []byte) browserVerdict {
 	target := g.worldTargetLocked(m.SessionID)
-	if g.castCut[m.SessionID] || g.framesProtectedLocked(target) || g.extensionFramesPresentLocked(target) {
+	if g.castCut[m.SessionID] || g.paintLockedLocked(target) || g.extensionFramesPresentLocked(target) {
 		return browserVerdict{}
 	}
 	return browserVerdict{forward: data}
@@ -268,7 +282,7 @@ func (g *guard) answerPaintGateLocked(k callKey, m *message, method, target stri
 	if method == "" {
 		return v, false
 	}
-	if paint && g.framesProtectedLocked(target) {
+	if paint && g.paintLockedLocked(target) {
 		g.logf("cdp: dropped a rendering that finished after a protected frame appeared")
 		v.forward = refusal(*m.ID, m.SessionID, refusedTarget)
 		if stream {

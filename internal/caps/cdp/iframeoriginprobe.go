@@ -80,9 +80,16 @@ func (g *guard) inheritedOriginNeededLocked(t *target) bool {
 	return t != nil && !t.originChecked && g.sensitiveInheritedIframeLocked(t)
 }
 
+func readsOwnOrigin(url string) bool {
+	return url != "" && docConfirmURLClass(url) == "blank"
+}
+
 func (g *guard) sensitiveInheritedIframeLocked(t *target) bool {
 	if t == nil || t.gone || t.typ != "iframe" || t.protected || !protect.Inheriting(t.url) {
 		return false
+	}
+	if readsOwnOrigin(t.url) {
+		return true
 	}
 	for _, id := range []string{t.openerFrame, t.opener, g.frameParentOfLocked(t.id)} {
 		if g.targetProtectedLocked(id) || g.stickyFrameLocked(id) || g.creatorProtectedLocked(id) || iframeOriginRestricted(g.targets[id]) {
@@ -90,6 +97,47 @@ func (g *guard) sensitiveInheritedIframeLocked(t *target) bool {
 		}
 	}
 	return false
+}
+
+func (g *guard) blankWatchedLocked(t *target) bool {
+	nt := g.navTargets[t.id]
+	return nt != nil && nt.session != "" && !nt.failed && !g.gone[nt.session]
+}
+
+func (g *guard) staleBlankReadLocked(t *target) bool {
+	return t != nil && !t.gone && t.typ == "iframe" && !t.protected && t.originProbe == nil && t.originChecked && readsOwnOrigin(t.url) && !g.blankWatchedLocked(t)
+}
+
+func (g *guard) rereadBlankLocked(t *target) [][]byte {
+	if !g.staleBlankReadLocked(t) {
+		return nil
+	}
+	t.originChecked = false
+	return g.probeInheritedFrameLocked(t)
+}
+
+func (g *guard) blankAttachReadLocked(c *command) (pageVerdict, bool) {
+	t := g.targets[c.str("targetId")]
+	k := callKey{c.session, c.id}
+	if g.blankAttachReads[k] {
+		delete(g.blankAttachReads, k)
+		return pageVerdict{}, false
+	}
+	if t == nil || t.originProbe == nil && !g.staleBlankReadLocked(t) {
+		return pageVerdict{}, false
+	}
+	if len(g.blankAttachReads) >= maxHeldAnswers {
+		return pageVerdict{reply: refusal(c.id, c.session, refusedSealed)}, true
+	}
+	send := g.rereadBlankLocked(t)
+	if t.originProbe == nil {
+		return pageVerdict{send: send}, false
+	}
+	if g.blankAttachReads == nil {
+		g.blankAttachReads = map[callKey]bool{}
+	}
+	g.blankAttachReads[k] = true
+	return pageVerdict{wait: t.originProbe.ready, send: send}, true
 }
 
 func (g *guard) probeInheritedFrameLocked(t *target) [][]byte {

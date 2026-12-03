@@ -53,21 +53,41 @@ func (g *guard) iframeProtectedLocked(id string) bool {
 		return false
 	}
 	for _, t := range g.targets {
-		if t.gone || t.typ != "iframe" || t.ctx != page.ctx || (!t.protected && !g.targetLoadedLocked(t) && !g.framesProtectedLocked(t.id)) {
+		if t.gone || t.typ != "iframe" || t.ctx != page.ctx || !g.childLocksPageLocked(t) {
 			continue
 		}
-		if g.extensionFrameTargetLocked(t) {
+		if g.childOnPageLocked(t, page) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *guard) childOnPageLocked(t, page *target) bool {
+	if g.extensionFrameTargetLocked(t) {
+		return false
+	}
+	g.bindIframeDocumentLocked(t)
+	if g.iframeDocumentInactiveLocked(t) {
+		return false
+	}
+	parent := g.iframePageLocked(t)
+	if parent == nil && t.framePage != nil && !t.framePage.gone {
+		parent = t.framePage
+	}
+	return parent == nil || parent == page
+}
+
+func (g *guard) sealedChildPresentLocked(id string) bool {
+	page := g.targets[id]
+	if page == nil || page.gone || page.typ != "page" {
+		return false
+	}
+	for _, t := range g.targets {
+		if t.gone || t.typ != "iframe" || t.ctx != page.ctx || t.protected || !iframeOriginRestricted(t) {
 			continue
 		}
-		g.bindIframeDocumentLocked(t)
-		if g.iframeDocumentInactiveLocked(t) {
-			continue
-		}
-		parent := g.iframePageLocked(t)
-		if parent == nil && t.framePage != nil && !t.framePage.gone {
-			parent = t.framePage
-		}
-		if parent == nil || parent == page {
+		if g.childOnPageLocked(t, page) {
 			return true
 		}
 	}
@@ -114,7 +134,6 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 		t.originUnreadable = true
 	}
 	send = append(send, g.noteObservedFrameLocked(m, owner, f)...)
-	send = append(send, g.probeInheritedFrameLocked(t)...)
 	g.observeSealedLocked(t, g.navTargets[t.id], f)
 	t.noteSealEpoch(m.Method, f, g.navSessions[m.SessionID] != nil)
 	if m.Method == "Page.documentOpened" {
@@ -126,6 +145,7 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 	}
 	delete(g.frames, owner)
 	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
+	send = append(send, g.probeInheritedFrameLocked(t)...)
 	if t.typ != "iframe" && g.mainFrameLoaded(f.URL, f.SecurityOrigin) {
 		if nt := g.navTargets[t.id]; nt != nil {
 			nt.blockedHistoryURL = ""

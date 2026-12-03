@@ -182,7 +182,22 @@ func creatorCheckHiddenIframe(t *testing.T, c *ucChrome, id string) {
 		t.Fatalf("hidden child lookup: %+v", v)
 	}
 	cmd = c.command("", "Target.attachToTarget", map[string]any{"targetId": id, "flatten": true})
-	if v := c.g.fromCommand(cmd, cmd.id, true); v.forward != nil || string(v.reply) != string(refusal(cmd.id, "", refusedSealed)) {
+	v := c.g.fromCommand(cmd, cmd.id, true)
+	if url, _ := c.infos[id]["url"].(string); readsOwnOrigin(url) {
+		if v.forward != nil || !ucOpen(v.wait) || len(v.send) != 1 {
+			t.Fatalf("sealed blank child attach did not wait for a new own-origin read: %+v", v)
+		}
+		aid, m, sid, params := ucFields(v.send[0])
+		if m != "Target.attachToTarget" || sid != "RELAY" || params["targetId"] != id {
+			t.Fatalf("new own-origin read: %s", v.send[0])
+		}
+		c.feed(ucError(aid, sid))
+		if ucOpen(v.wait) {
+			t.Fatal("a failed new read did not settle the attach")
+		}
+		v = c.g.fromCommand(cmd, cmd.id, true)
+	}
+	if v.forward != nil || string(v.reply) != string(refusal(cmd.id, "", refusedSealed)) {
 		t.Fatalf("hidden child attach: %+v", v)
 	}
 }

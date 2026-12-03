@@ -298,6 +298,7 @@ type guard struct {
 	originProbeCount      int
 	iframeReaders         map[string]*target
 	popupReads            int
+	blankAttachReads      map[callKey]bool
 	popupOpening          int
 	popupReaders          map[string]*target
 	frames                map[string]map[string]bool

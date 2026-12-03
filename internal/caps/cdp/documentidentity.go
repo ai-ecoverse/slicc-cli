@@ -646,7 +646,7 @@ func (g *guard) deliverDocIdentityDataLocked(h *docIdentityHold) [][]byte {
 		return nil
 	}
 	sealed := g.sealedSessionLocked(h.session)
-	if sealed != nil || (framePaintMethods[h.method] || frameLockedDOMMethod(h.method)) && g.framesProtectedLocked(h.target) {
+	if sealed != nil || (framePaintMethods[h.method] || frameLockedDOMMethod(h.method)) && g.framesProtectedLocked(h.target) || framePaintMethods[h.method] && g.sealedChildPresentLocked(h.target) {
 		reason := refusedTarget
 		if sealed != nil && g.sealedLocked(sealed.id) {
 			reason = refusedOutlived

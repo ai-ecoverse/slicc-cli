@@ -390,6 +390,17 @@ func (c *ucChrome) failedLoadPopup(opener string) {
 	}
 }
 
+func (c *ucChrome) ordinaryBlankRead(id string) {
+	c.t.Helper()
+	if c.g.targets[id] == nil || c.g.targets[id].originProbe == nil {
+		c.t.Fatalf("no own-origin read for blank child %s", id)
+	}
+	c.feed(ucEvent(ucNav(id), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 70, "origin": ucOrigin, "auxData": map[string]any{"frameId": id, "isDefault": true}}}))
+	if c.g.targets[id].originProbe != nil || !c.g.targets[id].originChecked {
+		c.t.Fatalf("ordinary own-origin read did not settle %s", id)
+	}
+}
+
 func (c *ucChrome) attachedSeen(session string) string {
 	for _, m := range c.client {
 		if strings.Contains(m, `"method":"Target.attachedToTarget"`) && strings.Contains(m, `"sessionId":"`+session+`"`) {
@@ -659,11 +670,13 @@ func TestUnclassifiedProtected(t *testing.T) {
 				c.target("IF", "iframe", ucSeven, map[string]any{"parentFrameId": ucPage})
 			case "confirmation", "frame-event", "private-default":
 				c.target("IF", "iframe", "about:blank", map[string]any{"parentFrameId": ucPage})
+				c.attach("S-IF", "IF", ucClient)
+				c.ordinaryBlankRead("IF")
+				if c.attachedSeen("S-IF") == "" || c.g.navTargets["IF"] == nil {
+					t.Fatal("an ordinary own-origin read did not publish the blank child")
+				}
 				if source == "confirmation" {
 					c.frames["IF"] = ucFrame("IF", ucPage, "about:blank", ucSevenOrig, "")
-				}
-				c.attach("S-IF", "IF", ucClient)
-				if source == "confirmation" {
 					nt := c.g.navTargets["IF"]
 					c.g.beginConfirmLocked(nt)
 					c.outbound(c.g.confirmTargetLocked(nt))
@@ -879,8 +892,9 @@ func TestUnclassifiedProtected(t *testing.T) {
 		c := ucNew(t)
 		c.page(ucOrdinary)
 		c.target("IF", "iframe", "about:blank", map[string]any{"parentFrameId": ucPage})
-		c.frames["IF"] = map[string]any{"id": "IF", "parentId": ucPage, "loaderId": "L0", "url": "about:blank", "securityOrigin": ucSevenOrig}
 		c.attach("S-IF", "IF", ucClient)
+		c.frames["IF"] = map[string]any{"id": "IF", "parentId": ucPage, "loaderId": "L0", "url": "about:blank", "securityOrigin": ucSevenOrig}
+		c.ordinaryBlankRead("IF")
 		c.feed(ucEvent("S-IF", "Page.frameNavigated", map[string]any{"type": "BackForwardCacheRestore", "frame": ucFrame("IF", ucPage, "about:blank", "null", "")}))
 		if !c.g.targets["IF"].protected {
 			t.Fatal("a blank iframe whose own securityOrigin is seven's was not protected")
@@ -892,6 +906,7 @@ func TestUnclassifiedProtected(t *testing.T) {
 			c.page(ucOrdinary)
 			c.target("IF", "iframe", "about:blank", map[string]any{"parentFrameId": ucPage})
 			c.attach("S-IF", "IF", ucClient)
+			c.ordinaryBlankRead("IF")
 			if c.g.sessions["S-IF"] == nil || c.g.sessionRefusedLocked("S-IF") {
 				t.Fatal("expected an admitted iframe before its navigation")
 			}
