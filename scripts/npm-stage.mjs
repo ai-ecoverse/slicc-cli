@@ -90,9 +90,11 @@ const selected = values.only?.length
   ? TARGETS.filter((t) => values.only.includes(`${t.goos}-${t.goarch}`))
   : TARGETS;
 
-const sliccyReadme = `# sliccy@next
+const sliccyReadme = `# sliccy
 
-This is the preview of the new SLICC, seven, the SLICC on \`*.sliccy.ai\`. \`npx sliccy@next\` runs \`slicc\`, seven's command line: it launches and links browsers, and shares a machine's network, compute and browsers with seven over WebRTC. It installs two commands, \`sliccy\` and \`slicc\`, which run the same launcher. It is the same launcher as [@ai-ecoverse/slicc](https://www.npmjs.com/package/@ai-ecoverse/slicc), built from [ai-ecoverse/slicc-cli](https://github.com/ai-ecoverse/slicc-cli).
+\`npx sliccy\` runs \`slicc\`, the command line of SLICC seven, the SLICC on \`*.sliccy.ai\`: it launches and links browsers, and shares a machine's network, compute and browsers with seven over WebRTC. It installs two commands, \`sliccy\` and \`slicc\`, which run the same launcher. It is the same launcher as [@ai-ecoverse/slicc](https://www.npmjs.com/package/@ai-ecoverse/slicc), built from [ai-ecoverse/slicc-cli](https://github.com/ai-ecoverse/slicc-cli).
+
+**Versions.** sliccy's npm version is not the one \`slicc --version\` prints: it is slicc's major plus 6, with the same minor and patch. This is sliccy@${version}, which runs slicc ${depsVersion}; slicc 2.0.0 would be sliccy@8.0.0. Every release goes to \`latest\`, and \`next\` points at the same version, so \`npx sliccy@next\` runs it too.
 
 For SLICC six, run \`npx sliccy@6\`.
 `;

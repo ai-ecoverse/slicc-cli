@@ -52,7 +52,7 @@ const log = process.env.FAKE_NPM_LOG;
 appendFileSync(log, JSON.stringify(args) + '\n');
 const state = log + '.state';
 const attempts = existsSync(state) ? Number(readFileSync(state, 'utf8')) : 0;
-if (args[0] === '--version') console.log('11.5.1');
+if (args[0] === '--version') console.log('12.2.3');
 else if (args[0] === 'view') {
   const visible = ` + string(visible) + `;
   if (visible === 'always' || (attempts > 0 && visible === 'after') || (attempts > 1 && visible === 'afterRetry')) console.log('1.58.1');

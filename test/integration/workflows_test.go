@@ -188,7 +188,7 @@ func TestSemanticReleasePublishesFromTheTrustedCIWorkflow(t *testing.T) {
 	for _, want := range []string{
 		`"branches": ["main"]`,
 		`"prepareCmd": "sh scripts/verdict.sh release-build bash scripts/release-build.sh '${nextRelease.version}'"`,
-		"sh scripts/verdict.sh npm-publish node scripts/npm-publish.mjs --dir dist/npm-next --tag next",
+		"sh scripts/verdict.sh npm-publish node scripts/npm-publish.mjs --dir dist/npm-sliccy --tag latest",
 		`{ "path": "artifacts/release/SHA256SUMS", "label": "SHA256SUMS" }`,
 	} {
 		if !strings.Contains(rc, want) {

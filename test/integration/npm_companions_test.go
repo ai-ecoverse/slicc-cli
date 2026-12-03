@@ -111,14 +111,14 @@ func TestNPMStageAddsCompanionsThatAreOnTheRegistry(t *testing.T) {
 
 func TestNPMPublishDoesNotWaitForCompanions(t *testing.T) {
 	node := requireNode(t)
-	dep := "@ai-ecoverse/slicc-" + target() + "@1.2.3-test"
+	dep := "@ai-ecoverse/slicc-" + target() + "@1.2.3"
 	reg := newLatestRegistry(t, map[string]string{"@ai-ecoverse/slicc-jerk": "1.4.0"}, dep)
-	out, _ := stageWithEnv(t, node, publishEnv(t, "npm_config_registry="+reg.URL+"/"), "--name", "sliccy", "--launcher-only", "--version", "7.0.0-next.1.2.3", "--deps-version", "1.2.3-test", "--companions")
+	out, _ := stageWithEnv(t, node, publishEnv(t, "npm_config_registry="+reg.URL+"/"), "--name", "sliccy", "--launcher-only", "--version", "7.2.3", "--deps-version", "1.2.3", "--companions")
 	if deps := optionalDeps(t, out); deps["@ai-ecoverse/slicc-jerk"] != "^1.4.0" || len(deps) != 2 {
 		t.Fatalf("deps %v", deps)
 	}
-	r := publish(t, node, out, publishEnv(t, "npm_config_registry="+reg.URL+"/", "SLICC_REGISTRY_WAIT_SECONDS=0"), "--tag", "next", "--dry-run", "--require-registry")
-	if r.code != 0 || !strings.Contains(r.stdout, "every optional dependency of sliccy@7.0.0-next.1.2.3 is on the registry") || strings.Contains(r.stdout+r.stderr, "waiting for") {
+	r := publish(t, node, out, publishEnv(t, "npm_config_registry="+reg.URL+"/", "SLICC_REGISTRY_WAIT_SECONDS=0"), "--dry-run", "--require-registry")
+	if r.code != 0 || !strings.Contains(r.stdout, "every optional dependency of sliccy@7.2.3 is on the registry") || strings.Contains(r.stdout+r.stderr, "waiting for") {
 		t.Fatalf("the registry check waited for a companion: %+v", r)
 	}
 	for _, asked := range reg.requests() {

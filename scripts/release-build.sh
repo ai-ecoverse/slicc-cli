@@ -26,7 +26,8 @@ if [ "$got" != "slicc $version" ]; then
 fi
 
 node scripts/npm-stage.mjs --version "$version" --companions --wasi
-node scripts/npm-stage.mjs --name sliccy --launcher-only --out dist/npm-next \
-  --version "7.0.0-next.$version" --deps-version "$version" --companions
+sliccy="$(node scripts/sliccy-version.mjs "$version")"
+node scripts/npm-stage.mjs --name sliccy --launcher-only --out dist/npm-sliccy \
+  --version "$sliccy" --deps-version "$version" --companions
 
-echo "release-build: PASS $version, $host runs, $(wc -l < artifacts/release/SHA256SUMS | tr -d ' ') files in SHA256SUMS"
+echo "release-build: PASS $version, $host runs, sliccy@$sliccy staged, $(wc -l < artifacts/release/SHA256SUMS | tr -d ' ') files in SHA256SUMS"
