@@ -434,13 +434,19 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 		})
 	})
 	t.Run("TabOrder", func(t *testing.T) {
-		runGuardMatrix(t, cache, "^TestTabOrder", 29, []unclassifiedMutation{
+		runGuardMatrix(t, cache, "^TestTabOrder", 34, []unclassifiedMutation{
+			{name: "NoAckErrorCut", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "if r.retained != nil {\n\t\t\t\treturn browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.cutSealedTabLocked(r)}", "if false {\n return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.cutSealedTabLocked(r)}"}}, named: []string{"Handshake/ack-error"}},
+			{name: "StaleGateCuts", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", " && r.gate == gate", ""}}, named: []string{"Retained/stale-timer"}},
+			{name: "NoSizeCap", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtabwait.go", " || len(data) > 64<<10", ""}}, named: []string{"Retained/over-limit"}},
+			{name: "NoBlockConfirmed", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtabwait.go", " && nt.blockConfirmed && nt.blockedHistoryURL", " && nt.blockedHistoryURL"}}, named: []string{"Reject/pending-block"}},
+			{name: "NoForgetRetained", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "if r.retained != nil {\n\t\tdelete(g.hidden, r.retained.sid)", "if false {\n delete(g.hidden, r.retained.sid)"}}, named: []string{"Retained/parent-detach"}, incidental: []string{"Handshake/expired"}},
+			{name: "NoDetachRetained", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "if h := r.retained; h != nil && p.SessionID == h.sid {", "if h := r.retained; false && h != nil && p.SessionID == h.sid {"}}, named: []string{"Handshake/detached"}},
 			{name: "OmitPrivateTabWitness", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "t.sealWitness == nt.loaderID && ", ""}}, named: []string{"PrivateWitness"}},
 			{name: "RequireSealBeforeTab", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", " || g.pendingTabPageLocked(t, tab)", ""}}, named: []string{"Handshake/precommit", "Handshake/precommit-revoked"}, incidental: []string{"Reject/ambiguous", "PrivateWitness"}},
 			{name: "InvalidateMatchingSealHint", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "r.page == t && !matches", "r.page == t && (!matches || true)"}}, named: []string{"Handshake/late-hint", "Handshake/late-hint-live"}},
 			{name: "CountDuplicateSeal", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtabwait.go", `replaced := method == "Page.documentOpened"`, `replaced := method == "Page.frameNavigated" || method == "Page.documentOpened"`}}, named: []string{"Handshake/dup-private-enable", "Handshake/dup-client-stop", "Handshake/dup-client-live"}},
-			{name: "CutPendingTabSetup", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "return pageVerdict{wait: g.waitTabLocked(r)}", "return pageVerdict{reply:refusal(c.id,c.session,refusedTarget)}"}}, named: []string{"Handshake/pending-command"}},
-			{name: "LosePendingTabChild", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "if g.holdSealedChildLocked(", "if false && g.holdSealedChildLocked("}}, named: []string{"Handshake/pending-child", "Handshake/expired"}},
+			{name: "CutPendingTabSetup", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "return pageVerdict{wait: g.waitTabLocked(r)}", "return pageVerdict{reply:refusal(c.id,c.session,refusedTarget)}"}}, named: []string{"Handshake/pending-command"}, incidental: []string{"Retained/stale-timer"}},
+			{name: "LosePendingTabChild", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "if g.holdSealedChildLocked(", "if false && g.holdSealedChildLocked("}}, named: []string{"Handshake/pending-child", "Handshake/expired"}, incidental: []string{"Handshake/detached", "Retained/limit", "Retained/parent-detach", "Retained/stale-timer"}},
 			{name: "CutPendingTabAck", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "(!g.readySealedTabLocked(r) && !g.tabConfirmPendingLocked(r))", "!g.readySealedTabLocked(r)"}}, named: []string{"Handshake/pending-ack"}},
 			{name: "KeepReplacedTabProof", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtabwait.go", " && r.page.sealEpoch == r.epoch", ""}}, named: []string{"Handshake/replacement"}},
 		})

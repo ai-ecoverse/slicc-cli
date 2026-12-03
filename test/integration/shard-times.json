@@ -378,7 +378,7 @@
     "TestCDPSubtargetStateSequencing": 1,
     "TestCDPTabIframeLeakIsCrossSite": 74.8,
     "TestCDPTwoClientsAreIsolated": 4.1,
-    "TestCDPUnclassifiedFramesRowsAndMutants": 393.1,
+    "TestCDPUnclassifiedFramesRowsAndMutants": 431.3,
     "TestCDPUsageAndAPortThatIsTaken": 0.1,
     "TestCDPViewSourceAttachMutationConfirmDisabled": 2.7,
     "TestCDPViewSourceAttachRace": 3.2,

@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ type tabOrderWire struct {
 	mode, failed, nav string
 	frame, info       map[string]any
 	nt                *navTarget
+	blockCall         int64
 }
 
 func newTabOrderWire(t *testing.T, mode string) *tabOrderWire {
@@ -30,11 +32,17 @@ func newTabOrderWire(t *testing.T, mode string) *tabOrderWire {
 	v := w.g.fromBrowser(ucEvent(w.nav, "Fetch.requestPaused", params))
 	for _, msg := range v.send {
 		id, m, s, _ := ucFields(msg)
-		if m == "Fetch.failRequest" && mode == "unconfirmed-block" {
-			w.feed(ucError(id, s))
-		} else {
-			w.outbound([][]byte{msg})
+		if m == "Fetch.failRequest" {
+			switch mode {
+			case "unconfirmed-block":
+				w.feed(ucError(id, s))
+				continue
+			case "pending-block":
+				w.blockCall = id
+				continue
+			}
 		}
+		w.outbound([][]byte{msg})
 	}
 	return w
 }
@@ -195,7 +203,14 @@ func (w *tabOrderWire) complete(cmd *command) {
 			}
 			w.g.expireTabGate(r, r.gate)
 		case "detached":
+			r := w.g.sealedTabs[orderSession]
+			if r == nil || r.retained == nil || r.retained.sid != "STOCK" {
+				w.t.Fatal("Chrome detach did not race a retained child")
+			}
 			w.emit(orderSession, "Target.detachedFromTarget", map[string]any{"sessionId": "STOCK"})
+			if r.retained != nil || !w.g.gone["STOCK"] || w.g.hidden["STOCK"] {
+				w.t.Error("Chrome detach did not immediately retire the retained child")
+			}
 		case "ack-error":
 			w.feed(ucError(cmd.id, orderSession))
 		}
@@ -204,9 +219,7 @@ func (w *tabOrderWire) complete(cmd *command) {
 	seen := w.attachedSeen("STOCK")
 	switch w.mode {
 	case "failed-read", "expired", "detached", "replacement", "other-loader", "context-flip", "ack-error", "child-pressure":
-		if seen != "" || w.g.sessions["STOCK"] != nil {
-			w.t.Fatal("invalid child delivered")
-		}
+		w.requireCut("STOCK")
 	default:
 		if seen == "" || strings.Contains(seen, "failed-document") || w.g.sessions["STOCK"] == nil {
 			w.t.Fatal("stock page attachment lost or not redacted")
@@ -214,6 +227,19 @@ func (w *tabOrderWire) complete(cmd *command) {
 		w.refused("STOCK", "Runtime.evaluate", refusedErrorPage)
 	}
 }
+func (w *tabOrderWire) requireCut(sid string) {
+	w.t.Helper()
+	if w.attachedSeen(sid) != "" || w.g.sessions[sid] != nil {
+		w.t.Error("cut session was published")
+	}
+	if !w.g.gone[sid] && !slices.Contains(w.detached, sid) {
+		w.t.Error("cut session was neither detached nor gone")
+	}
+	if out := w.consoleEvent(sid); len(out) != 0 {
+		w.t.Error("cut session forwarded a console event")
+	}
+}
+
 func (w *tabOrderWire) rejectEarly() {
 	w.t.Helper()
 	g := w.g
@@ -246,6 +272,20 @@ func (w *tabOrderWire) rejectEarly() {
 	if r := g.sealedTabs[orderSession]; r != nil || v.forward != nil || len(v.page) != 0 {
 		w.t.Fatal("unproven tab escaped or probed")
 	}
+	if w.mode == "pending-block" {
+		w.take(v)
+		if w.blockCall == 0 || w.nt.blockConfirmed || w.nt.blockedHistoryURL != w.failed {
+			w.t.Fatal("expected a still-pending block for this destination")
+		}
+		w.requireCut(orderSession)
+		w.feed(ucReply(w.blockCall, w.nav, map[string]any{}))
+		w.commit(w.nav)
+		w.releaseFrame(ucPage, w.frame)
+		if !w.nt.blockConfirmed || w.g.sealedTabs[orderSession] != nil {
+			w.t.Fatal("late acknowledgement did not settle independently of the refused tab")
+		}
+		w.requireCut(orderSession)
+	}
 }
 func TestTabOrderPrivateWitness(t *testing.T) {
 	w := newTabOrderWire(t, "client-only")
@@ -275,10 +315,83 @@ func TestTabOrderPrivateWitness(t *testing.T) {
 }
 
 func TestTabOrderReject(t *testing.T) {
-	for _, mode := range []string{"lost", "explicit", "nonroot", "gone", "ambiguous", "no-context", "unconfirmed-block"} {
+	for _, mode := range []string{"lost", "explicit", "nonroot", "gone", "ambiguous", "no-context", "unconfirmed-block", "pending-block"} {
 		t.Run(mode, func(t *testing.T) { newTabOrderWire(t, mode).rejectEarly() })
 	}
 }
+func TestTabOrderRetained(t *testing.T) {
+	for _, mode := range []string{"limit", "over-limit", "parent-detach", "stale-timer"} {
+		t.Run(mode, func(t *testing.T) {
+			w := newTabOrderWire(t, mode)
+			w.prove()
+			cmd := w.request()
+			w.feed(ucReply(cmd.id, orderSession, map[string]any{}))
+			r := w.g.sealedTabs[orderSession]
+			w.pending()
+			if mode == "stale-timer" {
+				retry := w.command(orderSession, "Runtime.runIfWaitingForDebugger", nil)
+				v := w.g.fromCommand(retry, retry.id, true)
+				if !ucOpen(v.wait) {
+					t.Fatal("no first confirmation gate")
+				}
+				w.releaseFrame(ucPage, w.frame)
+				if ucOpen(v.wait) {
+					t.Fatal("verified document did not close first gate")
+				}
+				w.pending()
+				second := w.g.fromCommand(retry, retry.id, true)
+				if !ucOpen(second.wait) || second.wait == v.wait {
+					t.Fatal("no independent second gate")
+				}
+				w.g.expireTabGate(r, v.wait)
+				if w.g.sealedTabs[orderSession] != r || !ucOpen(second.wait) {
+					t.Fatal("stale timer cut the current tab or gate")
+				}
+			}
+			if mode == "over-limit" || mode == "limit" {
+				n := 64 << 10
+				if mode == "over-limit" {
+					n++
+				}
+				w.info["title"] = ""
+				p := map[string]any{"sessionId": "STOCK", "targetInfo": w.info, "waitingForDebugger": false}
+				w.info["title"] = strings.Repeat("x", n-len(ucEvent(orderSession, "Target.attachedToTarget", p)))
+				raw := ucEvent(orderSession, "Target.attachedToTarget", p)
+				if len(raw) != n {
+					t.Fatal("wrong wire length")
+				}
+				w.feed(raw)
+			} else {
+				w.take(w.attachment(orderSession, "STOCK", w.info))
+			}
+			if mode == "over-limit" {
+				if r.retained != nil {
+					t.Error("retained more than 64 KiB")
+				}
+				w.requireCut("STOCK")
+			} else if r.retained == nil || r.retained.sid != "STOCK" || len(w.consoleEvent("STOCK")) != 0 {
+				t.Fatal("child not held privately")
+			}
+			if mode == "parent-detach" {
+				w.emit("", "Target.detachedFromTarget", map[string]any{"sessionId": orderSession})
+				if r.retained != nil || w.g.hidden["STOCK"] || w.g.hiddenOwner["STOCK"] != "" {
+					t.Error("forgetting the tab left its private child held")
+				}
+				w.requireCut("STOCK")
+			}
+			w.releaseFrame(ucPage, w.frame)
+			if mode == "parent-detach" || mode == "over-limit" {
+				w.requireCut("STOCK")
+				return
+			}
+			if w.attachedSeen("STOCK") == "" || w.g.sessions["STOCK"] == nil {
+				t.Fatal("verified child was not delivered")
+			}
+			w.refused("STOCK", "Runtime.evaluate", refusedErrorPage)
+		})
+	}
+}
+
 func TestTabOrderHandshake(t *testing.T) {
 	for _, mode := range []string{"ordered", "precommit", "late-hint", "dup-private-enable", "dup-client-stop", "dup-client-live", "late-hint-live", "pending-command", "pending-child", "pending-ack", "child-before-ack", "stop-before-detached", "replacement", "other-loader", "failed-read", "expired", "detached", "ack-error", "context-flip", "precommit-revoked", "child-pressure"} {
 		t.Run(mode, func(t *testing.T) {
