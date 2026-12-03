@@ -134,7 +134,25 @@ func protectZoneRows(prefix string, names ...string) []string {
 func protectZoneMutants() []protectZoneMutant {
 	const protectGo, scrubGo = "internal/protect/protect.go", "internal/caps/cdp/scrub.go"
 	zoneHosts := protectZoneRows("TestZoneDifferential/Zones/Host/", "Seven", "Www", "VaultBranch", "Preview", "OneLabel", "ListedSuffix", "ListedPrefix", "ListedDash", "Upper", "TrailingDot", "UpperTrailingDot")
+	const page = "internal/caps/cdp/guard_page.go"
+	methods := []string{"Network.setCookie", "Network.setCookies", "Storage.setCookies", "Network.deleteCookies", "Page.deleteCookie"}
 	return []protectZoneMutant{
+		{
+			"URLUsesDomainScope", page, "g.o.HostOnlyCookie(host)", "g.o.CookieDomain(host)",
+			protectZoneRows("TestZoneCookieCommands/Apex/", methods...), []string{"TestZoneGuardCookies/Write/SetApexURL"},
+		},
+		{
+			"URLChecksPortOnly", page, " || g.o.HostOnlyCookie(host)", "",
+			protectZoneRows("TestZoneCookieCommands/OtherPort/", methods...), nil,
+		},
+		{
+			"DottedURLNotChecked", page, ` || strings.HasPrefix(host, ".") && g.o.CookieDomain(host)`, "",
+			protectZoneRows("TestZoneCookieCommands/DottedParentURL/", methods...), nil,
+		},
+		{
+			"ExplicitDomainNotChecked", page, "if g.sevenCookie(p) {", "if g.sevenPartition(p) {",
+			protectZoneRows("TestZoneCookieCommands/ExplicitParent/", methods[:4]...), protectZoneRows("TestZoneGuardCookies/Write/", "SetParentDomain", "SetPreviewParent"),
+		},
 		{
 			"ZoneHostZoneHalf", protectGo,
 			"\tfor _, z := range rules.Zones {\n\t\tif under(h, z.Domain) {\n\t\t\treturn true\n\t\t}\n\t}\n", "",

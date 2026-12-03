@@ -143,20 +143,20 @@ func cookieScopeMutations() []cookieScopeMutation {
 		},
 		{
 			name: "EarlyHintsMarkedKept", file: cookieScopeNet,
-			anchor:      "if g.requestMarkedLocked(k.session, k.request) || g.urlSeen[k] == 0 || g.setCookieGuarded(p[\"headers\"]) {",
-			replacement: "if g.urlSeen[k] == 0 || g.setCookieGuarded(p[\"headers\"]) {",
+			anchor:      "if g.requestMarkedLocked(k.session, k.request) || g.observedRequestLocked(k).source == 0 || g.setCookieGuarded(p[\"headers\"]) {",
+			replacement: "if g.observedRequestLocked(k).source == 0 || g.setCookieGuarded(p[\"headers\"]) {",
 			named:       cookieScopeRowsOf("EarlyHints", "protected-first/seven-url"),
 		},
 		{
 			name: "EarlyHintsUnseenKept", file: cookieScopeNet,
-			anchor:      "if g.requestMarkedLocked(k.session, k.request) || g.urlSeen[k] == 0 || g.setCookieGuarded(p[\"headers\"]) {",
+			anchor:      "if g.requestMarkedLocked(k.session, k.request) || g.observedRequestLocked(k).source == 0 || g.setCookieGuarded(p[\"headers\"]) {",
 			replacement: "if g.requestMarkedLocked(k.session, k.request) || g.setCookieGuarded(p[\"headers\"]) {",
 			named:       cookieScopeRowsOf("EarlyHints", "protected-first/unseen-request", "protected-first/no-request-id"),
 		},
 		{
 			name: "EarlyHintsLinesKept", file: cookieScopeNet,
-			anchor:      "if g.requestMarkedLocked(k.session, k.request) || g.urlSeen[k] == 0 || g.setCookieGuarded(p[\"headers\"]) {",
-			replacement: "if g.requestMarkedLocked(k.session, k.request) || g.urlSeen[k] == 0 {",
+			anchor:      "if g.requestMarkedLocked(k.session, k.request) || g.observedRequestLocked(k).source == 0 || g.setCookieGuarded(p[\"headers\"]) {",
+			replacement: "if g.requestMarkedLocked(k.session, k.request) || g.observedRequestLocked(k).source == 0 {",
 			named:       cookieScopeResponses("protected-first", []string{"early-hints"}, cookieScopeLines),
 		},
 		{
@@ -185,19 +185,19 @@ func cookieScopeMutations() []cookieScopeMutation {
 		},
 		{
 			name: "ExchangeOuterUnseenKept", file: cookieScopeNet,
-			anchor:      "if g.urlSeen[k] == 0 {\n\t\t\tchanged = stripResponse(outer)",
+			anchor:      "if g.observedRequestLocked(k).source == 0 {\n\t\t\tchanged = stripResponse(outer)",
 			replacement: "if false {\n\t\t\tchanged = stripResponse(outer)",
 			named:       cookieScopeRowsOf("SignedExchange", "protected-first/unseen-no-url"),
 		},
 		{
 			name: "ExchangeInnerLinesKept", file: cookieScopeNet,
-			anchor:      "if g.urlSeen[k] == 0 || g.setCookieGuarded(header[\"responseHeaders\"]) {",
-			replacement: "if g.urlSeen[k] == 0 {",
+			anchor:      "if g.observedRequestLocked(k).source == 0 || g.setCookieGuarded(header[\"responseHeaders\"]) {",
+			replacement: "if g.observedRequestLocked(k).source == 0 {",
 			named:       cookieScopeResponses("protected-first", []string{"exchange-inner"}, cookieScopeLines),
 		},
 		{
 			name: "ExchangeInnerUnseenKept", file: cookieScopeNet,
-			anchor:      "if g.urlSeen[k] == 0 || g.setCookieGuarded(header[\"responseHeaders\"]) {",
+			anchor:      "if g.observedRequestLocked(k).source == 0 || g.setCookieGuarded(header[\"responseHeaders\"]) {",
 			replacement: "if g.setCookieGuarded(header[\"responseHeaders\"]) {",
 			named:       cookieScopeRowsOf("SignedExchange", "protected-first/unseen-no-url"),
 		},
@@ -271,28 +271,28 @@ func cookieScopeMutations() []cookieScopeMutation {
 		},
 		{
 			name: "UnseenForwarded", file: cookieScopeExtra,
-			anchor:      "if g.urlSeen[k] == 0 || marked && !g.requestMarkedLocked(k.session, k.request) {",
+			anchor:      "if g.observedRequestLocked(k).source == 0 || marked && !g.requestMarkedLocked(k.session, k.request) {",
 			replacement: "if marked && !g.requestMarkedLocked(k.session, k.request) {",
 			named:       cookieScopeRowsOf("Unseen", "protected-first/finished-only/request", "protected-first/finished-only/response", "protected-first/failed-only/request", "protected-first/failed-only/response", "protected-first/forgotten-session/request"),
 			incidental:  cookieScopeRowsOf("Wire", "protected-first/saturated-request", "protected-first/saturated-response"),
 		},
 		{
 			name: "ExpiredFiltered", file: cookieScopeExtra,
-			anchor:      "if g.urlSeen[k] == 0 || marked && !g.requestMarkedLocked(k.session, k.request) {",
-			replacement: "if g.urlSeen[k] == 0 {",
+			anchor:      "if g.observedRequestLocked(k).source == 0 || marked && !g.requestMarkedLocked(k.session, k.request) {",
+			replacement: "if g.observedRequestLocked(k).source == 0 {",
 			named:       cookieScopeRowsOf("Unseen", "protected-first/expired-seen/request"),
 			incidental:  cookieScopeRowsOf("Unseen", "protected-first/expired-seen/response"),
 		},
 		{
 			name: "RequestURLNotNoted", file: cookieScopeNet,
-			anchor:      "\t\tif u != \"\" {\n\t\t\tg.noteURLLocked(requestKey{m.SessionID, id})\n\t\t}\n\t\tif !g.requestMarkedLocked(m.SessionID, id) {\n\t\t\tif !g.responseGuarded(redirect) {",
-			replacement: "\t\tif !g.requestMarkedLocked(m.SessionID, id) {\n\t\t\tif !g.responseGuarded(redirect) {",
+			anchor:      "\t\tif u != \"\" {\n\t\t\tg.noteURLLocked(requestKey{m.SessionID, id})\n\t\t}\n\t\tif !g.requestMarkedLocked(m.SessionID, id) {\n\t\t\tk := requestKey{m.SessionID, id}\n\t\t\te := g.redirectEvidenceLocked(k, p, redirect, wait)",
+			replacement: "\t\tif !g.requestMarkedLocked(m.SessionID, id) {\n\t\t\tk := requestKey{m.SessionID, id}\n\t\t\te := g.redirectEvidenceLocked(k, p, redirect, wait)",
 			named:       cookieScopeJoin(cookieScopeRowsOf("Unseen", "ordinary/seen-request-failed/request"), cookieScopeResponses("ordinary", []string{"early-hints"}, cookieScopeOrdinary), cookieScopeRowsOf("SignedExchange", "ordinary/seen-no-url")),
 		},
 		{
 			name: "ResponseURLNotNoted", file: cookieScopeNet,
-			anchor:      "\t\tif u != \"\" {\n\t\t\tg.noteURLLocked(requestKey{m.SessionID, id})\n\t\t}\n\t\tif !g.requestMarkedLocked(m.SessionID, id) {\n\t\t\tif g.responseGuarded(r) {",
-			replacement: "\t\tif !g.requestMarkedLocked(m.SessionID, id) {\n\t\t\tif g.responseGuarded(r) {",
+			anchor:      "\t\tif u != \"\" {\n\t\t\tg.noteURLLocked(requestKey{m.SessionID, id})\n\t\t}\n\t\tif !g.requestMarkedLocked(m.SessionID, id) {\n\t\t\tk := requestKey{m.SessionID, id}\n\t\t\tif e := g.urlSeen[k]",
+			replacement: "\t\tif !g.requestMarkedLocked(m.SessionID, id) {\n\t\t\tk := requestKey{m.SessionID, id}\n\t\t\tif e := g.urlSeen[k]",
 			named:       cookieScopeRowsOf("Unseen", "ordinary/seen-response/request"),
 			incidental:  cookieScopeJoin(cookieScopeRowsOf("Wire", "protected-first/associatedCookies-object", "protected-first/associatedCookies-null", "protected-first/blockedCookies-object", "protected-first/blockedCookies-null", "protected-first/exemptedCookies-object", "protected-first/exemptedCookies-null"), cookieScopeRowsOf("Wire", "ordinary/associatedCookies-absent", "ordinary/blockedCookies-absent", "ordinary/exemptedCookies-absent", "ordinary/blocked-opaque")),
 		},
@@ -304,7 +304,7 @@ func cookieScopeMutations() []cookieScopeMutation {
 		},
 		{
 			name: "SocketURLNotNoted", file: cookieScopeNet,
-			anchor:      "\t\tif u != \"\" && id != \"\" {\n\t\t\tk := requestKey{m.SessionID, id}\n\t\t\tg.noteURLLocked(k)\n\t\t\tif m.Method == \"Network.webSocketCreated\" {\n\t\t\t\tg.urlSeen[k] = observedWebSocket\n\t\t\t}\n\t\t}\n",
+			anchor:      "\t\tif u != \"\" && id != \"\" {\n\t\t\tk := requestKey{m.SessionID, id}\n\t\t\tg.noteURLLocked(k)\n\t\t\tif m.Method == \"Network.webSocketCreated\" {\n\t\t\t\tg.urlSeen[k].source = observedWebSocket\n\t\t\t\tif g.o.HostOnlyCookie(protect.Host(u)) {\n\t\t\t\t\tg.urlSeen[k].source = observedCookieSocket\n\t\t\t\t}\n\t\t\t}\n\t\t}\n",
 			replacement: "",
 			named:       cookieScopeRowsOf("Unseen", "ordinary/seen-socket/request"),
 			incidental:  cookieScopeJoin(cookieScopeRowsOf("Wire", "ordinary/handshake-request", "ordinary/handshake-response"), cookieScopeResponses("ordinary", []string{"socket-map", "socket-text"}, cookieScopeOrdinary), cookieScopeResponses("protected-first", []string{"socket-map", "socket-text"}, cookieScopeDomains)),
@@ -482,8 +482,8 @@ func cookieScopeMutations() []cookieScopeMutation {
 		},
 		{
 			name: "ResponseEventOpen", file: cookieScopeNet,
-			anchor:      "\t\t\tif g.responseGuarded(r) {\n\t\t\t\treturn true, stripCookieResponse(r), nil",
-			replacement: "\t\t\tif false {\n\t\t\t\treturn true, stripCookieResponse(r), nil",
+			anchor:      "\t\t\tif g.responseGuarded(r) {\n\t\t\t\treturn true, stripCookieResponse(r) || changed, nil",
+			replacement: "\t\t\tif false {\n\t\t\t\treturn true, stripCookieResponse(r) || changed, nil",
 			named:       cookieScopeResponses("protected-first", []string{"response"}, cookieScopeLines),
 			incidental:  cookieScopeJoin(cookieScopeRowsOf("Wire", "protected-first/map-value", "protected-first/list-value", "protected-first/list-entry", "protected-first/not-headers", "protected-first/not-text"), cookieScopeResponses("protected-first", []string{"response-text"}, []string{"parent"})),
 		},
@@ -600,7 +600,7 @@ func cookieScopeMutations() []cookieScopeMutation {
 		},
 		{
 			name: "SocketUnseenOpen", file: cookieScopeNet,
-			anchor:      "blind := g.urlSeen[requestKey{m.SessionID, id}] != observedWebSocket",
+			anchor:      "blind := e.source < observedWebSocket",
 			replacement: "blind := false",
 			named:       cookieScopeRowsOf("Wire", "protected-first/handshake-request", "protected-first/handshake-response", "protected-first/handshake-request-other-url", "protected-first/handshake-response-other-url"),
 		},
@@ -686,9 +686,12 @@ func cookieScopeTempFile(t *testing.T, dir, pattern string, data []byte) string 
 	return file.Name()
 }
 
-func cookieScopeOverlay(t *testing.T, root, scratch, file, source string) string {
+func cookieScopeOverlay(t *testing.T, root, scratch, file, source, fixture string) string {
 	t.Helper()
 	replace := map[string]string{filepath.Join(root, cookieScopeTest): filepath.Join(root, cookieScopeFixture)}
+	if fixture != "" {
+		replace[filepath.Join(root, "internal/caps/cdp/cookie_recorded_test.go")] = filepath.Join(root, fixture)
+	}
 	if file != "" {
 		replace[filepath.Join(root, file)] = cookieScopeTempFile(t, scratch, "source-*.go", []byte(source))
 	}
@@ -699,11 +702,11 @@ func cookieScopeOverlay(t *testing.T, root, scratch, file, source string) string
 	return cookieScopeTempFile(t, scratch, "overlay-*.json", data)
 }
 
-func cookieScopeChild(t *testing.T, root, overlay string) (string, int) {
+func cookieScopeChild(t *testing.T, root, overlay, run string) (string, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-overlay", overlay, "-v", "-run", cookieScopeRun, "./internal/caps/cdp")
+	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-overlay", overlay, "-v", "-run", run, "./internal/caps/cdp")
 	command.Dir = root
 	output, err := command.CombinedOutput()
 	if err == nil {
@@ -770,11 +773,15 @@ func cookieScopeCheck(t *testing.T, mutation cookieScopeMutation, baseline, resu
 }
 
 func TestCDPCookieScopeRowsAndMutants(t *testing.T) {
+	cookieScopeSuite(t, "", cookieScopeRun, cookieScopeRows, cookieScopeMutations())
+}
+
+func cookieScopeSuite(t *testing.T, fixture, run string, rows int, mutations []cookieScopeMutation) {
+	t.Helper()
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	mutations := cookieScopeMutations()
 	sources := make([]string, len(mutations))
 	for i, mutation := range mutations {
 		sources[i], err = cookieScopeApply(root, mutation)
@@ -784,9 +791,9 @@ func TestCDPCookieScopeRowsAndMutants(t *testing.T) {
 	}
 	t.Logf("checked %d mutation anchors", len(mutations))
 	scratch := t.TempDir()
-	output, code := cookieScopeChild(t, root, cookieScopeOverlay(t, root, scratch, "", ""))
+	output, code := cookieScopeChild(t, root, cookieScopeOverlay(t, root, scratch, "", "", fixture), run)
 	baseline := cookieScopeParse(output)
-	if code != 0 || len(baseline) != cookieScopeRows {
+	if code != 0 || len(baseline) != rows {
 		t.Fatalf("guard rows: %d rows, exit %d\n%s", len(baseline), code, output)
 	}
 	for row, status := range baseline {
@@ -796,7 +803,7 @@ func TestCDPCookieScopeRowsAndMutants(t *testing.T) {
 	}
 	for i, mutation := range mutations {
 		t.Run(mutation.name, func(t *testing.T) {
-			output, code := cookieScopeChild(t, root, cookieScopeOverlay(t, root, scratch, mutation.file, sources[i]))
+			output, code := cookieScopeChild(t, root, cookieScopeOverlay(t, root, scratch, mutation.file, sources[i], fixture), run)
 			if code != 1 {
 				t.Errorf("guard rows: exit %d, want 1", code)
 			}

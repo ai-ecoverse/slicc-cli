@@ -96,14 +96,14 @@ func cookieLinesMutations() []cookieLinesMutation {
 		},
 		{
 			name: "ResponseEventAmbiguousOpen", file: "internal/caps/cdp/guard_net.go",
-			anchor:      "\t\t\tif g.responseGuarded(r) {\n\t\t\t\treturn true, stripCookieResponse(r), nil",
-			replacement: "\t\t\tif false && g.responseGuarded(r) {\n\t\t\t\treturn true, stripCookieResponse(r), nil",
+			anchor:      "\t\t\tif g.responseGuarded(r) {\n\t\t\t\treturn true, stripCookieResponse(r) || changed, nil",
+			replacement: "\t\t\tif false && g.responseGuarded(r) {\n\t\t\t\treturn true, stripCookieResponse(r) || changed, nil",
 			red:         []string{"ResponseEvent/protected-first/ambiguous-line"},
 		},
 		{
 			name: "RedirectAmbiguousOpen", file: "internal/caps/cdp/guard_net.go",
-			anchor:      "\t\t\tif !g.responseGuarded(redirect) {\n\t\t\t\treturn true, world, nil\n\t\t\t}",
-			replacement: "\t\t\tif true {\n\t\t\t\treturn true, world, nil\n\t\t\t}",
+			anchor:      "\t\t\tif !g.responseGuarded(redirect) {\n\t\t\t\treturn true, changed, nil\n\t\t\t}",
+			replacement: "\t\t\tif true {\n\t\t\t\treturn true, changed, nil\n\t\t\t}",
 			red:         []string{"RedirectEvent"},
 		},
 		{

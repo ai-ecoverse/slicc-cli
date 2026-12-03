@@ -134,12 +134,14 @@ type session struct {
 	refused         bool
 	waiting         bool
 	emptyAtAnnounce bool
+	cookieLossFull  bool
 	at              time.Time
 }
 
 type guard struct {
 	reserveHold     func([]byte) (*link.Reservation, bool)
 	reserveBytes    func(int) (*link.Reservation, bool)
+	tryReserveBytes func(int) *link.Reservation
 	pendingRelease  []*link.Reservation
 	mu              sync.Mutex
 	o               *protect.Origins
@@ -241,8 +243,13 @@ type guard struct {
 	heldExtraCount           int
 	seen                     map[requestKey]reqLevel
 	seenOrder                []requestKey
-	urlSeen                  map[requestKey]urlEvidence
+	urlSeen                  map[requestKey]*requestEvidence
 	urlSeenOrder             []requestKey
+	cookieLoss               map[requestKey]bool
+	cookieLossFull           bool
+	deliveryMu               sync.Mutex
+	heldRecorded             map[requestKey]*recordedQueue
+	heldRecordedCount        int
 	handed                   map[requestKey]int
 	handedOrder              []handedPause
 	pauses                   int
@@ -1941,6 +1948,9 @@ func (g *guard) releaseAllocations() {
 			h.timer = nil
 		}
 		g.releaseDocIdentityReservationLocked(h)
+	}
+	for k := range g.heldRecorded {
+		g.discardRecordedKeyLocked(k)
 	}
 	clear(g.heldExtras)
 	clear(g.heldAnswers)

@@ -130,7 +130,7 @@ func TestCookieLinesAssociated(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			g := clGuard(t)
 			p := map[string]any{"associatedCookies": []any{c.entry}, "headers": map[string]any{"Cookie": "s=1", "Authorization": "Bearer x"}}
-			g.requestExtra(p, false)
+			stripRequestExtra(p, false, g.dropAssociated(p, "associatedCookies"))
 			if list, _ := p["associatedCookies"].([]any); len(list) != c.kept {
 				t.Fatalf("kept %d entries, want %d", len(list), c.kept)
 			}
