@@ -277,8 +277,8 @@ func TestUpdateNamesTheNPMCommand(t *testing.T) {
 	}{
 		{t.TempDir(), "npm", "installed with npm; update it with `npm install -g @ai-ecoverse/slicc@latest`, or run the latest with `npx @ai-ecoverse/slicc@latest`"},
 		{filepath.Join(root, "lib", "node_modules", "@ai-ecoverse", "slicc", "node_modules", platform), "", "`npm install -g @ai-ecoverse/slicc@latest`"},
-		{filepath.Join(root, "lib", "node_modules", "sliccy", "node_modules", platform), "npm", "`npm install -g sliccy@latest`, or run the latest with `npx sliccy@latest`; sliccy's npm version is slicc's major plus 6, so slicc 1.76.8 is sliccy@7.76.8"},
-		{filepath.Join(npx, platform), "npm", "installed with npm (npx); run `npx sliccy@latest` for the latest; sliccy's npm version is slicc's major plus 6, so slicc 1.76.8 is sliccy@7.76.8"},
+		{filepath.Join(root, "lib", "node_modules", "sliccy", "node_modules", platform), "npm", "`npm install -g sliccy@latest`, or run the latest with `npx sliccy@latest` (if that is still SLICC six, use @ai-ecoverse/slicc@latest); sliccy's npm version is slicc's major plus 6, so slicc 1.76.8 is sliccy@7.76.8"},
+		{filepath.Join(npx, platform), "npm", "installed with npm (npx); run `npx sliccy@latest` for the latest (if that is still SLICC six, use @ai-ecoverse/slicc@latest); sliccy's npm version is slicc's major plus 6, so slicc 1.76.8 is sliccy@7.76.8"},
 		{filepath.Join(root, "_npx", "def", "node_modules", platform), "npm", "installed with npm (npx); run `npx @ai-ecoverse/slicc@latest` for the latest"},
 	}
 	gh := newFakeGitHub(t, "v1.1.0", nil)

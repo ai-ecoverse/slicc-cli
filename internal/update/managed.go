@@ -66,7 +66,7 @@ func (m Manager) UpdateCommand() string {
 func npmAdvice(exe string) string {
 	pkg, note := "@ai-ecoverse/slicc@latest", ""
 	if fromSliccy(exe) {
-		pkg, note = "sliccy@latest", "; sliccy's npm version is slicc's major plus 6, so slicc 1.76.8 is sliccy@7.76.8"
+		pkg, note = "sliccy@latest", " (if that is still SLICC six, use @ai-ecoverse/slicc@latest); sliccy's npm version is slicc's major plus 6, so slicc 1.76.8 is sliccy@7.76.8"
 	}
 	if hasSegment(exe, "_npx") {
 		return fmt.Sprintf("slicc was installed with npm (npx); run `npx %s` for the latest%s", pkg, note)

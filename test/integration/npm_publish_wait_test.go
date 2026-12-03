@@ -21,10 +21,13 @@ const (
 	waitVersion = "1.2.3"
 )
 
-var waitDeps = []string{"@ai-ecoverse/slicc-darwin-arm64", "@ai-ecoverse/slicc-linux-amd64"}
+var waitTags = map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"}
+
+var waitDeps = allPlatforms
 
 type waitRegistry struct {
 	*httptest.Server
+	state  *npmState
 	mu     sync.Mutex
 	first  time.Time
 	after  time.Duration
@@ -35,8 +38,11 @@ type waitRegistry struct {
 
 func newWaitRegistry(t *testing.T, after time.Duration, never bool) *waitRegistry {
 	t.Helper()
-	reg := &waitRegistry{after: after, never: never, misses: map[string]int{}, hits: map[string]int{}}
+	reg := &waitRegistry{state: newNPMState(waitTags), after: after, never: never, misses: map[string]int{}, hits: map[string]int{}}
 	reg.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reg.state.serve(w, r) {
+			return
+		}
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		at := strings.LastIndex(path, "/")
 		reg.mu.Lock()
@@ -87,23 +93,7 @@ type fakeNPM struct {
 func newFakeNPM(t *testing.T, node string) fakeNPM {
 	t.Helper()
 	dir := t.TempDir()
-	script := "#!" + node + `
-const { appendFileSync } = require('node:fs');
-const args = process.argv.slice(2);
-appendFileSync(process.env.FAKE_NPM_LOG, JSON.stringify(args) + '\n');
-if (args[0] === '--version') console.log('12.2.3');
-else if (args[0] === 'config' && args[1] === 'get' && args[2] === 'registry') console.log(process.env.npm_config_registry || 'https://registry.npmjs.org/');
-else if (args[0] === 'view') process.exit(1);
-else if (args[0] === 'publish') {
-  const fail = process.env.FAKE_NPM_FAIL;
-  if (fail && args[1].endsWith('/' + fail)) {
-    console.error('npm error E403 forbidden');
-    process.exit(1);
-  }
-  console.log('published ' + args[1]);
-} else if (args[0] === 'dist-tag' && args[1] === 'add') console.log('+' + args[3] + ': ' + args[2]);
-else process.exit(99);
-`
+	script := "#!" + node + "\n" + fakeNPMScript
 	if err := os.WriteFile(filepath.Join(dir, "npm"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +159,8 @@ func waitEnv(t *testing.T, f fakeNPM, reg *waitRegistry, extra ...string) []stri
 		"FAKE_NPM_LOG=" + f.log,
 		"SLICC_REGISTRY_WAIT_SECONDS=3",
 		"SLICC_REGISTRY_POLL_SECONDS=1",
+		"SLICC_TAG_WAIT_SECONDS=3",
+		"SLICC_RELEASE_REPO=" + defaultRepo(t),
 	}, extra...)...)
 }
 
@@ -200,7 +192,7 @@ func platformDeps() map[string]string {
 
 func nextDir(t *testing.T, version string) string {
 	t.Helper()
-	return writePackages(t, map[string]map[string]any{"slicc": {"name": "sliccy", "version": version, "optionalDependencies": platformDeps()}})
+	return writePackages(t, map[string]map[string]any{"slicc": {"name": "sliccy", "version": version, "optionalDependencies": platformDeps(), "repository": map[string]string{"type": "git", "url": sliccyRepo}}})
 }
 
 var allPlatforms = []string{
@@ -215,13 +207,16 @@ func nextDirWith(t *testing.T, deps []string) string {
 	for _, d := range deps {
 		pins[d] = waitVersion
 	}
-	return writePackages(t, map[string]map[string]any{"slicc": {"name": "sliccy", "version": waitNext, "optionalDependencies": pins}})
+	return writePackages(t, map[string]map[string]any{"slicc": {"name": "sliccy", "version": waitNext, "optionalDependencies": pins, "repository": map[string]string{"type": "git", "url": sliccyRepo}}})
 }
 
 func handlerRegistry(t *testing.T, h http.HandlerFunc) *waitRegistry {
 	t.Helper()
-	reg := &waitRegistry{misses: map[string]int{}, hits: map[string]int{}}
+	reg := &waitRegistry{state: newNPMState(waitTags), misses: map[string]int{}, hits: map[string]int{}}
 	reg.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reg.state.serve(w, r) {
+			return
+		}
 		reg.mu.Lock()
 		reg.misses[strings.TrimPrefix(r.URL.Path, "/")]++
 		reg.mu.Unlock()
@@ -278,7 +273,7 @@ func TestSliccyPublishesWhenItsPlatformPackagesAppearInTime(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.stdout, "every optional dependency of sliccy@"+waitNext+" is on the registry") {
 		t.Fatalf("publish: %+v", r)
 	}
-	if !regexp.MustCompile(`^npm-publish: PASS latest: published 1, 0 already published of 1 packages; next moved to sliccy@`+regexp.QuoteMeta(waitNext)+`; registry wait [0-9]+ s of 3 s, last to appear `+depList()+`$`).MatchString(lastLine(r.stdout)) || strings.Contains(r.stdout+r.stderr, "PARTIAL") || strings.Contains(r.stdout+r.stderr, "WARN") {
+	if !regexp.MustCompile(`^npm-publish: PASS latest: published 1, 0 already published of 1 packages; latest and next on sliccy@`+regexp.QuoteMeta(waitNext)+`; registry wait [0-9]+ s of 3 s, last to appear `+depList()+`$`).MatchString(lastLine(r.stdout)) || strings.Contains(r.stdout+r.stderr, "PARTIAL") || strings.Contains(r.stdout+r.stderr, "WARN") {
 		t.Fatalf("verdict: %+v", r)
 	}
 	want := "publish " + filepath.Join(dir, "slicc") + " --access public --tag latest --provenance"
@@ -300,14 +295,14 @@ func TestSliccyVerdictNamesNoWaitWhenNothingWaited(t *testing.T) {
 	f := newFakeNPM(t, node)
 	reg := newWaitRegistry(t, 0, false)
 	r := publish(t, node, nextDir(t, waitNext), waitEnv(t, f, reg), "--tag", "latest")
-	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 1, 0 already published of 1 packages; next moved to sliccy@"+waitNext {
+	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 1, 0 already published of 1 packages; latest and next on sliccy@"+waitNext {
 		t.Fatalf("verdict: %+v", r)
 	}
 	if out := r.stdout + r.stderr; strings.Contains(out, "registry wait") || strings.Contains(out, "waiting for ") || strings.Contains(out, "WARN") {
 		t.Fatalf("a publish that never waited: %+v", r)
 	}
-	if n := reg.asked(); n != len(waitDeps)+1 {
-		t.Fatalf("asked the registry %d times, want one request per platform package (%d) and one for the dist-tags", n, len(waitDeps))
+	if n := reg.asked(); n != len(waitDeps) {
+		t.Fatalf("asked the registry %d times, want one request per platform package (%d)", n, len(waitDeps))
 	}
 }
 
@@ -326,7 +321,7 @@ func TestSliccyWaitsUpTo5400SecondsByDefault(t *testing.T) {
 			env = append(env, wait)
 		}
 		r := publish(t, node, nextDir(t, waitNext), env, "--tag", "latest")
-		if r.code != 0 || !regexp.MustCompile(`^npm-publish: PASS latest: published 1, 0 already published of 1 packages; next moved to sliccy@`+regexp.QuoteMeta(waitNext)+`; registry wait [0-9]+ s of 5400 s, last to appear `+depList()+`$`).MatchString(lastLine(r.stdout)) {
+		if r.code != 0 || !regexp.MustCompile(`^npm-publish: PASS latest: published 1, 0 already published of 1 packages; latest and next on sliccy@`+regexp.QuoteMeta(waitNext)+`; registry wait [0-9]+ s of 5400 s, last to appear `+depList()+`$`).MatchString(lastLine(r.stdout)) {
 			t.Fatalf("%q: %+v", wait, r)
 		}
 	}
@@ -351,8 +346,13 @@ func TestReleaseJobOutlastsTheRegistryWait(t *testing.T) {
 			job = release
 		}
 	}
-	if job*60 < wait+10*60 {
-		t.Errorf("the release job's %d-minute timeout ends it before the %d s registry wait and 10 minutes for the release build", job, wait)
+	tags := regexp.MustCompile(`seconds\('SLICC_TAG_WAIT_SECONDS', ([0-9]+), 0\)`).FindStringSubmatch(readRepo(t, "scripts/npm-publish.mjs"))
+	if tags == nil {
+		t.Fatal("npm-publish.mjs has no default SLICC_TAG_WAIT_SECONDS")
+	}
+	tagWait, _ := strconv.Atoi(tags[1])
+	if job*60 < wait+3*tagWait+10*60 {
+		t.Errorf("the release job's %d-minute timeout ends it before the %d s registry wait, three %d s tag waits and 10 minutes for the release build", job, wait, tagWait)
 	}
 }
 
@@ -362,11 +362,11 @@ func TestSliccyIsSkippedWhenItsPlatformPackagesNeverAppear(t *testing.T) {
 	reg := newWaitRegistry(t, 0, true)
 	latest := latestDir(t)
 	r := publish(t, node, latest, waitEnv(t, f, reg), "--tag", "latest")
-	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 3, 0 already published of 3 packages" {
+	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 7, 0 already published of 7 packages" {
 		t.Fatalf("latest leg: %+v", r)
 	}
 	latestPublishes := f.publishes(t)
-	if len(latestPublishes) != 3 || reg.asked() != 0 {
+	if len(latestPublishes) != 7 || reg.asked() != 0 {
 		t.Fatalf("latest leg publishes %q, registry asked %d times", latestPublishes, reg.asked())
 	}
 	for _, p := range latestPublishes {
@@ -401,7 +401,7 @@ func TestSliccyIsSkippedWhenItsPlatformPackagesNeverAppear(t *testing.T) {
 	}
 	for _, call := range f.calls(t) {
 		joined := strings.Join(call, " ")
-		if joined != "--version" && joined != "view sliccy@"+waitNext+" version" && joined != "config get registry" {
+		if joined != "--version" && joined != "view sliccy@"+waitNext+" version" && joined != "config get registry" && joined != "config get dry-run" {
 			t.Fatalf("the next leg ran npm %q", joined)
 		}
 	}
@@ -490,7 +490,7 @@ func TestNPMPublishDryRunIgnoresTheSliccySkip(t *testing.T) {
 	reg := newWaitRegistry(t, 0, true)
 	dir := nextDir(t, waitNext)
 	r := publish(t, node, dir, waitEnv(t, f, reg), "--tag", "latest", "--dry-run")
-	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: checked 1 of 1 packages; next would move to sliccy@"+waitNext || reg.asked() != 0 {
+	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: checked 1 of 1 packages; latest and next would move to sliccy@"+waitNext || reg.asked() != 0 {
 		t.Fatalf("dry run: %+v, registry asked %d times", r, reg.asked())
 	}
 	want := "publish " + filepath.Join(dir, "slicc") + " --access public --tag latest --dry-run"

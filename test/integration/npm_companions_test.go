@@ -111,10 +111,16 @@ func TestNPMStageAddsCompanionsThatAreOnTheRegistry(t *testing.T) {
 
 func TestNPMPublishDoesNotWaitForCompanions(t *testing.T) {
 	node := requireNode(t)
-	dep := "@ai-ecoverse/slicc-" + target() + "@1.2.3"
-	reg := newLatestRegistry(t, map[string]string{"@ai-ecoverse/slicc-jerk": "1.4.0"}, dep)
-	out, _ := stageWithEnv(t, node, publishEnv(t, "npm_config_registry="+reg.URL+"/"), "--name", "sliccy", "--launcher-only", "--version", "7.2.3", "--deps-version", "1.2.3", "--companions")
-	if deps := optionalDeps(t, out); deps["@ai-ecoverse/slicc-jerk"] != "^1.4.0" || len(deps) != 2 {
+	var deps []string
+	for _, d := range allPlatforms {
+		deps = append(deps, d+"@1.2.3")
+	}
+	reg := newLatestRegistry(t, map[string]string{"@ai-ecoverse/slicc-jerk": "1.4.0"}, deps...)
+	out := t.TempDir()
+	if r := runBin(t, publishEnv(t, "npm_config_registry="+reg.URL+"/"), node, "../../scripts/npm-stage.mjs", "--name", "sliccy", "--launcher-only", "--version", "7.2.3", "--deps-version", "1.2.3", "--companions", "--from", t.TempDir(), "--out", out); r.code != 0 {
+		t.Fatalf("npm-stage: %+v", r)
+	}
+	if deps := optionalDeps(t, out); deps["@ai-ecoverse/slicc-jerk"] != "^1.4.0" || len(deps) != len(allPlatforms)+1 {
 		t.Fatalf("deps %v", deps)
 	}
 	r := publish(t, node, out, publishEnv(t, "npm_config_registry="+reg.URL+"/", "SLICC_REGISTRY_WAIT_SECONDS=0"), "--dry-run", "--require-registry")

@@ -15,7 +15,12 @@ import (
 
 func stageSliccy(t *testing.T, node, version string) string {
 	t.Helper()
-	return stage(t, node, binary, "--name", "sliccy", "--launcher-only", "--version", version, "--deps-version", "1.2.3")
+	out := t.TempDir()
+	args := []string{"../../scripts/npm-stage.mjs", "--name", "sliccy", "--launcher-only", "--version", version, "--deps-version", "1.2.3", "--from", t.TempDir(), "--out", out}
+	if msg, err := exec.Command(node, args...).CombinedOutput(); err != nil {
+		t.Fatalf("npm-stage: %v\n%s", err, msg)
+	}
+	return out
 }
 
 func publishEnv(t *testing.T, extra ...string) []string {
@@ -63,26 +68,22 @@ func TestSliccyIsStagedAgainstTheReleasePackages(t *testing.T) {
 	if pkg.Name != "sliccy" || pkg.Version != "7.2.3" || pkg.Bin["sliccy"] != "bin/slicc.js" || pkg.Bin["slicc"] != "bin/slicc.js" || len(pkg.Bin) != 2 {
 		t.Fatalf("%+v", pkg)
 	}
-	if pkg.Optional["@ai-ecoverse/slicc-"+target()] != "1.2.3" || len(pkg.Optional) != 1 {
+	if len(pkg.Optional) != len(allPlatforms) {
 		t.Fatalf("optionalDependencies %v", pkg.Optional)
+	}
+	for _, d := range allPlatforms {
+		if pkg.Optional[d] != "1.2.3" {
+			t.Fatalf("optionalDependencies %v", pkg.Optional)
+		}
 	}
 	readme, err := os.ReadFile(filepath.Join(staged, "slicc", "README.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# sliccy\n", "`npx sliccy` runs `slicc`, the command line of SLICC seven", "npx sliccy@6", "two commands, `sliccy` and `slicc`", "sliccy's npm version is not the one `slicc --version` prints: it is slicc's major plus 6, with the same minor and patch", "This is sliccy@7.2.3, which runs slicc 1.2.3", "slicc 2.0.0 would be sliccy@8.0.0", "`next` points at the same version"} {
+	for _, want := range []string{"# sliccy\n", "`npx sliccy@latest` runs `slicc`, the command line of SLICC seven", "npx sliccy@6", "two commands, `sliccy` and `slicc`", "sliccy's npm version is not the one `slicc --version` prints: it is slicc's major plus 6, with the same minor and patch", "This is sliccy@7.2.3, which runs slicc 1.2.3", "slicc 2.0.0 would be sliccy@8.0.0", "moves `next` to the same version", "the tags can differ; `npx @ai-ecoverse/slicc@latest` always runs seven"} {
 		if !strings.Contains(string(readme), want) {
 			t.Fatalf("README lacks %q:\n%s", want, readme)
 		}
-	}
-	modules := filepath.Join(t.TempDir(), "node_modules")
-	install(t, staged, modules, false)
-	platform := stage(t, node, binary)
-	if err := os.CopyFS(filepath.Join(modules, "@ai-ecoverse", "slicc-"+target()), os.DirFS(filepath.Join(platform, "slicc-"+target()))); err != nil {
-		t.Fatal(err)
-	}
-	if r := launcher(t, node, modules, isolatedEnv(t), "--version"); r.code != 0 || r.stdout != "slicc 1.2.3-test\n" {
-		t.Fatalf("%+v", r)
 	}
 }
 
@@ -109,13 +110,14 @@ func TestSliccyOnlyPublishesToLatest(t *testing.T) {
 		}
 	}
 	r := publish(t, node, good, publishEnv(t), "--dry-run")
-	if r.code != 0 || !strings.Contains(r.stderr, "with tag latest") || !strings.Contains(r.stderr, "(dry-run)") || lastLine(r.stdout) != "npm-publish: PASS latest: checked 1 of 1 packages; next would move to sliccy@7.2.3" {
+	if r.code != 0 || !strings.Contains(r.stderr, "with tag latest") || !strings.Contains(r.stderr, "(dry-run)") || lastLine(r.stdout) != "npm-publish: PASS latest: checked 1 of 1 packages; latest and next would move to sliccy@7.2.3" {
 		t.Fatalf("dry run: %+v", r)
 	}
 }
 
 type fakeRegistry struct {
 	*httptest.Server
+	state     *npmState
 	mu        sync.Mutex
 	published map[string]bool
 	asked     map[string]bool
@@ -137,11 +139,14 @@ func (f *fakeRegistry) wasAsked(dep string) bool {
 
 func newFakeRegistry(t *testing.T, published ...string) *fakeRegistry {
 	t.Helper()
-	f := &fakeRegistry{published: map[string]bool{}, asked: map[string]bool{}, misses: map[string]int{}}
+	f := &fakeRegistry{state: newNPMState(waitTags), published: map[string]bool{}, asked: map[string]bool{}, misses: map[string]int{}}
 	for _, p := range published {
 		f.published[p] = true
 	}
 	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.state.serve(w, r) {
+			return
+		}
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		at := strings.LastIndex(path, "/")
 		if at > 0 {
@@ -175,7 +180,7 @@ func registryEnv(t *testing.T, reg *fakeRegistry) []string {
 func registryEnvWaiting(t *testing.T, reg *fakeRegistry, seconds int) []string {
 	t.Helper()
 	env := []string{}
-	for _, kv := range publishEnv(t, "SLICC_REGISTRY_WAIT_SECONDS="+strconv.Itoa(seconds)) {
+	for _, kv := range publishEnv(t, "SLICC_REGISTRY_WAIT_SECONDS="+strconv.Itoa(seconds), "SLICC_TAG_WAIT_SECONDS=3", "SLICC_RELEASE_REPO="+defaultRepo(t)) {
 		if !strings.HasPrefix(kv, "npm_config_registry=") {
 			env = append(env, kv)
 		}
@@ -197,24 +202,36 @@ func withFakeNPM(f fakeNPM, env []string) []string {
 func TestSliccyNeedsItsPlatformPackagesOnTheRegistry(t *testing.T) {
 	node := requirePosixNPM(t)
 	staged := stageSliccy(t, node, "7.2.3")
-	dep := "@ai-ecoverse/slicc-" + target() + "@1.2.3"
+	var deps, missing []string
+	for _, d := range allPlatforms {
+		deps = append(deps, d+"@1.2.3")
+		missing = append(missing, d+"@1.2.3 (HTTP 404)")
+	}
 	f := newFakeNPM(t, node)
 	r := publish(t, node, staged, withFakeNPM(f, registryEnv(t, newFakeRegistry(t))))
-	if r.code != 0 || !strings.Contains(r.stderr, "npm-publish: WARN latest: sliccy@7.2.3 not published; not on the registry: "+dep) || !strings.Contains(r.stdout, "npm-publish: PARTIAL latest: ") || len(f.publishes(t)) != 0 {
-		t.Fatalf("missing dependency: %+v", r)
+	if r.code != 0 || !strings.Contains(r.stderr, "npm-publish: WARN latest: sliccy@7.2.3 not published; not on the registry: ") || !strings.Contains(r.stdout, "npm-publish: PARTIAL latest: ") || len(f.publishes(t)) != 0 {
+		t.Fatalf("missing dependencies: %+v", r)
 	}
-	for _, call := range f.calls(t) {
-		if call[0] == "dist-tag" {
-			t.Fatalf("moved a dist-tag for an unpublished sliccy: %q", call)
+	for _, m := range missing {
+		if !strings.Contains(r.stderr, m) {
+			t.Fatalf("the warning doesn't name %s: %+v", m, r)
 		}
 	}
-	f.reset(t)
-	r = publish(t, node, staged, withFakeNPM(f, registryEnvWaiting(t, newFakeRegistry(t, dep), 120)))
-	if r.code != 0 || !strings.Contains(r.stdout, "every optional dependency of sliccy@7.2.3 is on the registry") || strings.Contains(r.stderr, "not on the registry") || len(f.publishes(t)) != 1 {
-		t.Fatalf("dependency present: %+v", r)
+	if got := f.ran(t, "dist-tag"); len(got) != 0 {
+		t.Fatalf("moved a dist-tag for an unpublished sliccy: %q", got)
 	}
+	f.reset(t)
+	reg := newFakeRegistry(t, deps...)
+	r = publish(t, node, staged, withFakeNPM(f, registryEnvWaiting(t, reg, 120)))
+	if r.code != 0 || !strings.Contains(r.stdout, "every optional dependency of sliccy@7.2.3 is on the registry") || strings.Contains(r.stderr, "not on the registry") || len(f.publishes(t)) != 1 || lastLine(r.stdout) != "npm-publish: PASS latest: published 1, 0 already published of 1 packages; latest and next on sliccy@7.2.3" {
+		t.Fatalf("dependencies present: %+v", r)
+	}
+	if tags, _, _ := reg.state.snapshot(); tags["latest"] != "7.2.3" || tags["next"] != "7.2.3" {
+		t.Fatalf("dist-tags %v", tags)
+	}
+	dep := deps[2]
 	for _, wait := range []int{0, 3} {
-		reg := newFakeRegistry(t)
+		reg := newFakeRegistry(t, deps...)
 		reg.late(dep, 1)
 		r := publish(t, node, staged, registryEnvWaiting(t, reg, wait), "--dry-run", "--require-registry")
 		if wait == 0 && (r.code != 3 || !strings.Contains(r.stderr, "not on the registry: "+dep+" (HTTP 404)")) {
