@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/cdp"
+	"github.com/ai-ecoverse/slicc-cli/internal/signal"
 )
 
 type flowEvent struct {
@@ -414,7 +415,7 @@ func TestDefaultKeepsEachBrowsersIDPastOneWithoutABrowserSession(t *testing.T) {
 	unguarded := narrowBrowser(t, false)
 	second := newFakeCDPBrowser(t, func(string, json.RawMessage) (string, []string) { return "{}", nil })
 	id := func(url string) string { return "cdp:" + strings.TrimPrefix(url, "http://") }
-	f := startFlow(t, isolatedEnv(t), "--json", "--no-kernel", "--no-jerk", "--page", page,
+	f := startFlow(t, isolatedEnv(t, signal.ReadyEnv+"=1h"), "--json", "--no-kernel", "--no-jerk", "--page", page,
 		"--cdp", seven.srv.URL, "--cdp", unguarded, "--cdp", second.srv.URL,
 		"--browser", id(seven.srv.URL), "--browser", id(unguarded), "--browser", id(second.srv.URL))
 	f.next(t, "discovered")
