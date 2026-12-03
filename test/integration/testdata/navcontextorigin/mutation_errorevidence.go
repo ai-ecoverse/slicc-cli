@@ -103,6 +103,10 @@ type navTarget struct {
 	iframe             bool
 	shared             bool
 	historyLocked      bool
+	blockedHistoryURL  string
+	blockedSealed      bool
+	blockConfirmed     bool
+	sealSetup          bool
 	protectedHistory   map[string]string
 	setupProtectedSeen bool
 	setupProtectedSeq  int64
@@ -297,6 +301,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 	if m.Method == "Page.frameStartedNavigating" || m.Method == "Page.frameNavigated" || m.Method == "Page.frameStoppedLoading" {
 		nt.revision++
 	}
+	g.confirmSetupCommitLocked(nt, m, before)
 	if nt.confirm != nil && !nt.confirm.done {
 		send = append(send, g.confirmTargetLocked(nt)...)
 	}
@@ -332,18 +337,45 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 	if g.o.Loaded(p.Request.URL) && (p.ResourceType == "Document" || g.clientOwnedLocked(nt.target, p.NetworkID)) {
 		if p.ResourceType == "Document" {
 			if nt.documentLocks(p.FrameID) {
-				nt.historyLocked = true
+				nt.blockHistory(p.Request.URL)
 			}
 			send = append(send, g.blockChildLocked(nt.target, p.FrameID)...)
 		}
 		g.logf("cdp: failed a protected document or client-issued request in a target this stream touched target=%s session=%s frame=%s", nt.target, nt.session, p.FrameID)
-		msg, _ := g.newCallLocked(nt.session, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "BlockedByClient"}, false)
+		msg := g.failGuardedRequestLocked(nt, p.RequestID, p.Request.URL)
 		g.noteSetupProtectedNavLocked(nt, m)
 		return append(send, msg)
 	}
 	msg, _ := g.newCallLocked(nt.session, "Fetch.continueRequest", map[string]any{"requestId": p.RequestID}, false)
 	g.noteSetupProtectedNavLocked(nt, m)
 	return append(send, msg)
+}
+
+func (nt *navTarget) keepBlockedURL(url string) {
+	if nt.blockedHistoryURL != url {
+		nt.blockedHistoryURL = ""
+		nt.blockedSealed = false
+	}
+}
+func (nt *navTarget) blockHistory(url string) {
+	nt.keepBlockedURL(url)
+	if !nt.historyLocked {
+		nt.blockedHistoryURL = url
+		nt.blockedSealed = false
+		nt.blockConfirmed = false
+	}
+	nt.historyLocked = true
+}
+func (g *guard) failGuardedRequestLocked(nt *navTarget, id, url string) []byte {
+	return g.callbackLocked(nt.session, "Fetch.failRequest", map[string]any{"requestId": id, "errorReason": "BlockedByClient"}, func(reply message) [][]byte {
+		if nt.blockedHistoryURL == url {
+			nt.blockConfirmed = reply.Error == nil
+			if !nt.blockConfirmed {
+				nt.keepBlockedURL("")
+			}
+		}
+		return nil
+	})
 }
 
 func (g *guard) navDetachedLocked(sessionID string) {
@@ -407,6 +439,9 @@ func (g *guard) navWaitLocked(sessionID string) <-chan struct{} {
 	if !ok {
 		return nil
 	}
+	if g.sealedLocked(s.target) && nt.done {
+		return nil
+	}
 	if !nt.done {
 		return nt.ready
 	}
@@ -425,12 +460,15 @@ func (g *guard) navCheckLocked(sessionID string) string {
 		return ""
 	}
 	nt, ok := g.navTargets[s.target]
+	if ok && nt.done && g.sealedLocked(s.target) {
+		return ""
+	}
 	if ok && nt.confirm != nil && (!nt.confirm.done || nt.confirm.failed) {
 		return g.confirmReasonLocked(nt)
 	}
 	switch {
 	case ok && nt.done && !nt.failed:
-		if g.blankProtectedRecoveryLocked(nt) {
+		if g.blankProtectedRecoveryLocked(nt) && !g.sealedLocked(nt.target) {
 			return refusedGuard + ": its origin isn't confirmed yet"
 		}
 		return ""
@@ -587,7 +625,8 @@ func (g *guard) errorPageNavLocked(sessionID string) *navTarget {
 }
 
 func (g *guard) errorPageSessionLocked(sessionID string) bool {
-	return g.errorPageNavLocked(sessionID) != nil
+	t := g.sessionTargetLocked(sessionID)
+	return g.errorPageNavLocked(sessionID) != nil || popupSealed(t)
 }
 
 var errorPageRecovery = map[string]bool{"Page.navigate": true, "Page.reload": true, "Page.navigateToHistoryEntry": true, "Page.close": true}
@@ -602,6 +641,12 @@ func (g *guard) errorPageRecoveryLocked(c *command) bool {
 
 func (g *guard) errorPageCheckLocked(c *command) string {
 	if !g.errorPageSessionLocked(c.session) {
+		return ""
+	}
+	if g.sealedSessionLocked(c.session) != nil && c.method != "Page.getFrameTree" {
+		if !protect.SealedCommandAllowed(c.method) && !protect.SealedPreload(c.method, c.params) || c.method == "Page.reload" && c.params["scriptToEvaluateOnLoad"] != nil {
+			return refusedErrorPage
+		}
 		return ""
 	}
 	if c.method == "Page.reload" && c.params["scriptToEvaluateOnLoad"] != nil {
@@ -627,9 +672,10 @@ func errorPageEvent(method string) bool {
 }
 
 type commitMark struct {
-	nt            *navTarget
-	commits       int
-	historyLocked bool
+	sealedSensitive bool
+	nt              *navTarget
+	commits         int
+	historyLocked   bool
 }
 
 type failedForm struct {
@@ -664,7 +710,7 @@ func (g *guard) failedFormsLocked(sessionID string) []failedForm {
 }
 
 func (g *guard) noteCommitLocked(k callKey, c *command) {
-	if errorPageMethods[c.method] || continueOK[c.method] {
+	if (errorPageMethods[c.method] || continueOK[c.method]) && (protect.SealedCommandAllowed(c.method) || c.method == "Page.getFrameTree") {
 		return
 	}
 	s, ok := g.sessions[c.session]
@@ -672,12 +718,12 @@ func (g *guard) noteCommitLocked(k callKey, c *command) {
 		return
 	}
 	if nt, ok := g.navTargets[s.target]; ok {
-		g.commitMarks[k] = commitMark{nt: nt, commits: nt.commits, historyLocked: nt.historyLocked}
+		g.commitMarks[k] = commitMark{nt: nt, commits: nt.commits, historyLocked: nt.historyLocked, sealedSensitive: !protect.SealedCommandAllowed(c.method)}
 	}
 }
 
 func (g *guard) outlivedLocked(k callKey) bool {
 	mk, ok := g.commitMarks[k]
 	delete(g.commitMarks, k)
-	return ok && (mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
+	return ok && (mk.sealedSensitive && g.sealedSessionLocked(k.session) != nil || mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
 }

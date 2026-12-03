@@ -33,13 +33,11 @@ func navContextOriginOverlayRun(t *testing.T, file, mutant, run, row string) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-overlay", overlay, "-run", run, "./internal/caps/cdp")
+	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-v", "-overlay", overlay, "-run", run, "./internal/caps/cdp")
 	command.Dir = root
 	output, err := command.CombinedOutput()
 	if row != "" {
-		if err == nil || !strings.Contains(string(output), "--- FAIL: "+row+" ") {
-			t.Fatalf("mutant %s must fail %s\n%s", mutant, row, output)
-		}
+		requireSingleRowFailure(t, ctx, row, output, err)
 		return
 	}
 	if err != nil {
