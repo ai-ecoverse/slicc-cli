@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -234,16 +235,13 @@ func Serve(h *Holder) (*Server, error) {
 	if lock == nil {
 		return nil, fmt.Errorf("%s is locked", path)
 	}
-	_ = os.Remove(path)
-	ln, err := net.Listen("unix", path)
-	if err != nil {
+	if err := reclaim(path); err != nil {
 		flock.Unlock(lock)
 		_ = lock.Close()
 		return nil, err
 	}
-	sock, err := os.Lstat(path)
+	ln, err := net.Listen("unix", path)
 	if err != nil {
-		_ = ln.Close()
 		flock.Unlock(lock)
 		_ = lock.Close()
 		return nil, err
@@ -251,11 +249,53 @@ func Serve(h *Holder) (*Server, error) {
 	if ul, ok := ln.(*net.UnixListener); ok {
 		ul.SetUnlinkOnClose(false)
 	}
+	sock, err := os.Lstat(path)
+	if err == nil && sock.Mode().Type() != fs.ModeSocket {
+		err = fmt.Errorf("%s changed while it was bound", path)
+	}
+	if err != nil {
+		_ = ln.Close()
+		flock.Unlock(lock)
+		_ = lock.Close()
+		return nil, err
+	}
 	_ = os.Chmod(path, 0o600)
 	s := &Server{ln: ln, lock: lock, sock: sock, path: path, h: h}
 	s.wg.Add(1)
 	go s.accept()
 	return s, nil
+}
+
+func reclaim(path string) error {
+	old, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if old.Mode().Type() != fs.ModeSocket {
+		return fmt.Errorf("%s isn't a socket", path)
+	}
+	c, err := net.DialTimeout("unix", path, ioTimeout)
+	if err == nil {
+		_ = c.Close()
+		return fmt.Errorf("%s is in use", path)
+	}
+	if !refused(err) {
+		return err
+	}
+	now, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !os.SameFile(old, now) {
+		return fmt.Errorf("%s keeps changing", path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func holdLock(path string, wait time.Duration) (*os.File, error) {
@@ -282,7 +322,7 @@ func current(f *os.File, path string) bool {
 	if err != nil {
 		return false
 	}
-	now, err := os.Stat(path)
+	now, err := os.Lstat(path)
 	return err == nil && os.SameFile(held, now)
 }
 
@@ -316,7 +356,7 @@ func (s *Server) Close() {
 
 func (s *Server) removeSocket() bool {
 	now, err := os.Lstat(s.path)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
 	if err != nil || !os.SameFile(s.sock, now) {

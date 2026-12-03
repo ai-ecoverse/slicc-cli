@@ -393,6 +393,7 @@ func gone(t *testing.T) {
 }
 
 func TestSignedLeaseFirstPairReview(t *testing.T) {
+	t.Run("ControlSocketOwnership", controlSocketOwnership)
 	t.Run("ApproveMatchingHolder", func(t *testing.T) {
 		fx := newColdFixture(t, true)
 		p := fx.review(t, strings.ToUpper(fx.hub.srv.URL)+"/")
