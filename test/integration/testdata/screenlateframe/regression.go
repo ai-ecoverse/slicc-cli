@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"io"
@@ -269,8 +270,18 @@ func lateFrameAged(t *testing.T, a *lateFrameApp, header any, body []byte) {
 	case <-time.After(time.Second):
 		t.Fatal("image reader never consumed the first length byte")
 	}
-	<-time.After(700 * time.Millisecond)
+	lateFramePastHold(time.Now())
 	writePart(record[1:])
+}
+
+func lateFramePastHold(read time.Time) {
+	<-time.After(time.Until(read.Add(holdLimit)) + time.Millisecond)
+}
+
+func lateFrameLanes(c *Client) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return fmt.Sprintf("native lanes closed %v, last heartbeat %v ago", lateFrameClosed(c.stop), time.Since(c.health).Round(time.Millisecond))
 }
 
 func lateFrameRecord(header, body []byte) []byte {
@@ -709,16 +720,14 @@ func TestScreenLateFrameAgedAuthorizedNotForwarded(t *testing.T) {
 	s := lateFrameSubscribe(t, c, l, binding)
 	lateFrameFirst(t, c, a, s, binding)
 	const seq = 1
-	<-time.After(150 * time.Millisecond)
 	lease := lateFrameLease(c)
 	lateFrameAged(t, a, lateFrameHeader(a, binding, seq+1), lateFrameJPEG(t))
 	if !lateFrameSettled(c, a, seq+1) {
-		t.Fatal("aged authorized frame not checked")
+		t.Fatal("aged authorized frame not checked: " + lateFrameLanes(c))
 	}
 	if lateFrameLease(c) != lease {
 		t.Fatal("aged authorized frame renewed the image lease")
 	}
-	<-time.After(150 * time.Millisecond)
 	lateFrameSend(t, a, binding, seq+2)
 	got, e := lateFrameReceive(t, s, 3*time.Second)
 	if e != nil || got.Seq != Counter(strconv.Itoa(seq+2)) {
@@ -1035,7 +1044,6 @@ func TestScreenLateFrameHeldAtLockNotForwarded(t *testing.T) {
 	binding := lateFrameRealGrant(t, c, a, "1")
 	s := lateFrameSubscribe(t, c, l, binding)
 	lateFrameFirst(t, c, a, s, binding)
-	<-time.After(150 * time.Millisecond)
 	started := make(chan struct{})
 	a.ageStart <- started
 	c.broker.mu.Lock()
@@ -1049,16 +1057,15 @@ func TestScreenLateFrameHeldAtLockNotForwarded(t *testing.T) {
 		c.broker.mu.Unlock()
 		t.Fatal("image reader never consumed the first length byte")
 	}
+	lateFramePastHold(time.Now())
 	lease := c.broker.lastImage
-	<-time.After(700 * time.Millisecond)
 	c.broker.mu.Unlock()
 	if !lateFrameSettled(c, a, 2) {
-		t.Fatal("frame held at the broker lock not checked")
+		t.Fatal("frame held at the broker lock not checked: " + lateFrameLanes(c))
 	}
 	if lateFrameLease(c) != lease {
 		t.Fatal("frame held at the broker lock renewed the image lease")
 	}
-	<-time.After(150 * time.Millisecond)
 	lateFrameSend(t, a, binding, 3)
 	got, e := lateFrameReceive(t, s, 3*time.Second)
 	if e != nil || got.Seq != "3" {
@@ -1085,7 +1092,7 @@ func TestScreenLateFrameHeldForBufferRoomNotForwarded(t *testing.T) {
 	var armed atomic.Bool
 	c, a := lateFrameClient(t, lateFrameOptions{frame: func(conn *frameConn, write func() error) error {
 		if armed.CompareAndSwap(true, false) {
-			conn.s = lateFrameRoom{conn.s, time.Now().Add(700 * time.Millisecond)}
+			conn.s = lateFrameRoom{conn.s, time.Now().Add(holdLimit)}
 		}
 		return write()
 	}})
@@ -1097,9 +1104,8 @@ func TestScreenLateFrameHeldForBufferRoomNotForwarded(t *testing.T) {
 	armed.Store(true)
 	lateFrameSend(t, a, binding, 2)
 	if !lateFrameSettled(c, a, 2) || a.writes.Load() != 2 {
-		t.Fatalf("frame held for buffer room not checked: %d record writes", a.writes.Load())
+		t.Fatalf("frame held for buffer room not checked: %d record writes, %s", a.writes.Load(), lateFrameLanes(c))
 	}
-	<-time.After(150 * time.Millisecond)
 	lateFrameSend(t, a, binding, 3)
 	got, e := lateFrameReceive(t, s, 3*time.Second)
 	if e != nil || got.Seq != "3" {
@@ -1181,12 +1187,11 @@ func TestScreenLateFrameHeldAtStreamLockNotForwarded(t *testing.T) {
 		release()
 		t.Fatal("image reader never consumed the first length byte")
 	}
-	<-time.After(700 * time.Millisecond)
+	lateFramePastHold(time.Now())
 	release()
 	if !lateFrameSettled(c, a, 2) {
-		t.Fatal("frame held at the stream lock not checked")
+		t.Fatal("frame held at the stream lock not checked: " + lateFrameLanes(c))
 	}
-	<-time.After(150 * time.Millisecond)
 	lateFrameSend(t, a, binding, 3)
 	got, e := lateFrameReceive(t, s, 3*time.Second)
 	if e != nil || got.Seq != "3" {
@@ -1536,12 +1541,11 @@ func TestScreenLateFrameSCTPLockOverAgeNotAdmitted(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("image reader never consumed the first length byte")
 	}
-	<-time.After(700 * time.Millisecond)
+	lateFramePastHold(time.Now())
 	h.hold.Release()
 	if !lateFrameSettled(h.c, h.a, 2) {
-		t.Fatal("frame held behind the SCTP lock not checked")
+		t.Fatal("frame held behind the SCTP lock not checked: " + lateFrameLanes(h.c))
 	}
-	<-time.After(150 * time.Millisecond)
 	lateFrameSend(t, h.a, h.b, 3)
 	got, e := lateFrameReceive(t, h.s, 3*time.Second)
 	if e != nil || got.Seq != "3" {
