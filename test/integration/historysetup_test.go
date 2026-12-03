@@ -131,8 +131,8 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "initial-info-latch-removed",
-			from:    "\t} else if g.o.Loaded(url) {\n\t\tg.settleInitialProtectedLocked(nt)\n",
-			to:      "\t} else if g.o.Loaded(url) {\n\t\tnt.historyLocked = true\n\t\tnt.settle(false)\n",
+			from:    "\t\tg.settleInitialProtectedLocked(nt)\n\t\treturn g.markBlankProtectedLocked(nt, url, asked)",
+			to:      "\t\tnt.historyLocked = true\n\t\tnt.settle(false)\n\t\treturn g.markBlankProtectedLocked(nt, url, asked)",
 			run:     "^TestHistorySetupInitialLatchDirections$/^protected-current-info$",
 			failing: "TestHistorySetupInitialLatchDirections/protected-current-info",
 		},
@@ -615,6 +615,10 @@ func TestCDPHistorySetupMutations(t *testing.T) {
 			command := exec.CommandContext(ctx, "go", "test", "-count=1", "-v", "-overlay", overlay, "-run", m.run, "./internal/caps/cdp")
 			command.Dir = root
 			output, err := command.CombinedOutput()
+			if strings.Contains(m.failing, "/") && m.run == "^"+strings.ReplaceAll(m.failing, "/", "$/^")+"$" {
+				requireSingleRowFailure(t, ctx, m.failing, output, err)
+				return
+			}
 			if err == nil {
 				t.Fatalf("mutation %s must make %s red; got green\n%s", m.name, m.failing, output)
 			}

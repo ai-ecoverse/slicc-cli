@@ -1069,6 +1069,7 @@ func (g *guard) frameNavigatedEvent(m *message, data []byte) browserVerdict {
 	var p struct {
 		Type  string `json:"type"`
 		Frame struct {
+			LoaderID       string `json:"loaderId"`
 			ID             string `json:"id"`
 			ParentID       string `json:"parentId"`
 			SecurityOrigin string `json:"securityOrigin"`
@@ -1098,6 +1099,9 @@ func (g *guard) frameNavigatedEvent(m *message, data []byte) browserVerdict {
 	}
 	send := append(cut, settleSend...)
 	send = append(send, g.failedLoadFrameNavigatedLocked(t, m, p.Type, p.Frame.URL, p.Frame.UnreachableURL)...)
+	if s := g.sessions[m.SessionID]; s != nil {
+		s.eventLoader = p.Frame.LoaderID
+	}
 	return browserVerdict{forward: data, send: send, page: settle}
 }
 

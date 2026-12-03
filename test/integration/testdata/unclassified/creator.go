@@ -718,6 +718,103 @@ func TestCreatorRecoveredBurst(t *testing.T) {
 	}
 }
 
+func TestCreatorRecoveryDiscovery(t *testing.T) {
+	for _, mode := range []string{"current", "context-cleared", "new-document", "expired", "pressure"} {
+		t.Run(mode, func(t *testing.T) {
+			c := ucNew(t)
+			nav := ucNav(ucPage)
+			const sid = "RECOVER"
+			failed, ord := ucSeven+"blocked", ucOrdinary+"/recover"
+			start := "data:text/html,ordinary"
+			c.frames[ucPage] = ucFrame(ucPage, "", start, "://", "")
+			c.page(start)
+			emit := func(s, m string, p map[string]any) { c.feed(ucEvent(s, m, p)) }
+			frame := func(s string, f map[string]any) { emit(s, "Page.frameNavigated", map[string]any{"frame": f}) }
+			begin := func(url, loader string) {
+				emit(nav, "Page.frameStartedNavigating", map[string]any{"frameId": ucPage, "url": url, "loaderId": loader, "navigationType": "differentDocument"})
+			}
+			begin(failed, "FAIL")
+			emit(nav, "Fetch.requestPaused", map[string]any{"requestId": "BLOCK", "frameId": ucPage, "resourceType": "Document", "request": map[string]any{"url": failed}})
+			f := ucFrame(ucPage, "", ucErrorDoc, "://", "")
+			f["loaderId"], f["unreachableUrl"] = "FAIL", failed
+			c.frames[ucPage] = f
+			frame(nav, f)
+			c.target(ucPage, "page", failed, nil)
+			c.attach(sid, ucPage, "")
+			for _, dom := range []string{"Page", "Network", "Runtime", "Log", "DOM", "CSS", "Audits"} {
+				c.forwarded(sid, dom+".enable", nil)
+			}
+			emit(nav, "Page.documentOpened", map[string]any{"frame": f})
+			emit(sid, "Page.documentOpened", map[string]any{"frame": f})
+			emit(sid, "DOM.documentUpdated", map[string]any{})
+			if len(c.g.recoverySignals) != 0 {
+				t.Fatal("sealed replay must not be retained")
+			}
+			c.forwarded(sid, "Page.navigate", map[string]any{"url": ord})
+			mark := len(c.client)
+			begin(ord, "ORD")
+			emit(sid, "Network.requestWillBeSent", map[string]any{"requestId": "ORD", "loaderId": "ORD", "frameId": ucPage, "type": "Document", "request": map[string]any{"url": ord}})
+			f = ucFrame(ucPage, "", ord, ucOrigin, "")
+			f["loaderId"] = "ORD"
+			c.frames[ucPage] = f
+			frame(nav, f)
+			frame(sid, f)
+			ctx := map[string]any{"context": map[string]any{"id": 99, "uniqueId": "ORD99", "origin": ucOrigin, "auxData": map[string]any{"frameId": ucPage, "type": "default", "isDefault": true}}}
+			held := 2
+			if mode == "pressure" {
+				held = 0
+				c.g.tryReserveBytes = func(int) *link.Reservation { return nil }
+			}
+			emit(nav, "Runtime.executionContextCreated", ctx)
+			emit(sid, "Runtime.executionContextCreated", ctx)
+			emit(sid, "DOM.documentUpdated", map[string]any{})
+			emit(sid, "Log.entryAdded", map[string]any{"entry": map[string]any{"text": "not-for-replay"}})
+			if len(c.g.recoverySignals) != held || recoverySaw(c.client[mark:], sid, "Runtime.executionContextCreated") || recoverySaw(c.client[mark:], sid, "DOM.documentUpdated") {
+				t.Fatal("must hold only two recovery signals pending independent target discovery")
+			}
+			switch mode {
+			case "context-cleared":
+				emit(sid, "Runtime.executionContextsCleared", map[string]any{})
+			case "new-document":
+				begin(ucOrdinary+"/different", "DIFFERENT")
+			case "expired":
+				for _, h := range slices.Clone(c.g.recoverySignals) {
+					c.g.expireRecoverySignal(h)
+				}
+			}
+			c.target(ucPage, "page", ord, nil)
+			if len(c.g.recoverySignals) != 0 {
+				t.Fatal("recovery signals not settled")
+			}
+			if recoverySaw(c.client[mark:], sid, "Runtime.executionContextCreated") != (mode == "current") || recoverySaw(c.client[mark:], sid, "DOM.documentUpdated") != (mode == "current" || mode == "context-cleared") || recoverySaw(c.client[mark:], sid, "Log.entryAdded") {
+				t.Fatal("wrong recovery publication after " + mode)
+			}
+			if mode != "current" {
+				return
+			}
+			emit(sid, "CSS.styleSheetAdded", map[string]any{"header": map[string]any{"styleSheetId": "O", "frameId": ucPage, "sourceURL": ord}})
+			emit(sid, "Log.entryAdded", map[string]any{"entry": map[string]any{"url": ord, "text": "ordinary"}})
+			emit(sid, "Audits.issueAdded", map[string]any{"issue": map[string]any{"code": "ContentSecurityPolicyIssue", "details": map[string]any{"contentSecurityPolicyIssueDetails": map[string]any{"blockedURL": "https://recover.invalid/"}}}})
+			for _, m := range []string{"Runtime.executionContextCreated", "DOM.documentUpdated", "CSS.styleSheetAdded", "Log.entryAdded", "Audits.issueAdded", "Network.requestWillBeSent", "Page.frameNavigated"} {
+				if !recoverySaw(c.client[mark:], sid, m) {
+					t.Error("missing ordinary recovery witness " + m)
+				}
+			}
+			c.refused(sid, "Runtime.evaluate", refusedHistory)
+		})
+	}
+}
+
+func recoverySaw(messages []string, sid, method string) bool {
+	for _, s := range messages {
+		_, m, id, _ := ucFields([]byte(s))
+		if id == sid && m == method {
+			return true
+		}
+	}
+	return false
+}
+
 func TestCreatorSharedDelivery(t *testing.T) {
 	c := ucNew(t)
 	c.page(ucOrdinary)

@@ -18,7 +18,7 @@ func (g *guard) changedAttachSealLocked(t *target, info targetInfo) [][]byte {
 	if t.attachSeal != nil {
 		send = g.finishAttachSealLocked(t, t.attachSeal)
 	}
-	t.sealCandidate = t.typ == "page" && t.url != "" && !t.protected && !g.o.Loaded(t.url) && g.navTargets[t.id] == nil && g.o.Loaded(info.URL)
+	t.sealCandidate = t.typ == "page" && !t.protected && g.navTargets[t.id] == nil && g.ordinaryOwnOrigin(t.url) && g.o.Loaded(info.URL)
 	return send
 }
 

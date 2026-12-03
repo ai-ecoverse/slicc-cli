@@ -152,6 +152,7 @@ type session struct {
 	waiting         bool
 	emptyAtAnnounce bool
 	cookieLossFull  bool
+	eventLoader     string
 	at              time.Time
 }
 
@@ -201,6 +202,7 @@ type guard struct {
 	nextID                int64
 	marked                map[string]map[string]bool
 	attachSealReads       int
+	recoverySignals       []*recoverySignal
 	sealedRequests        map[requestKey]bool
 	sealedFull            bool
 	sealedAcks            map[callKey]bool
@@ -1522,6 +1524,11 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 func (g *guard) releaseAllocations() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for _, h := range g.recoverySignals {
+		h.timer.Stop()
+		h.reservation.Release()
+	}
+	g.recoverySignals = nil
 	for s := range g.frameCompletions {
 		g.finishRootCompletionLocked(s, false)
 	}
