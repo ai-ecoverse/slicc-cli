@@ -459,6 +459,105 @@ func creatorSealedStockReplies(t *testing.T, c *ucChrome, s string) {
 		if len(out) != 1 || !strings.Contains(out[0], "refused") || strings.Contains(out[0], "private-payload") {
 			t.Fatal("content-bearing preload reply published")
 		}
+		id, _ = c.send(s, cmd.method, cmd.params)
+		out = c.feed(ucReply(id, s, map[string]any{"identifier": "inert-id"}))
+		if len(out) != 1 || !strings.Contains(out[0], `"identifier":"inert-id"`) || !c.g.scripts[admittedScriptKey(s, "inert-id")] {
+			t.Fatalf("checked preload receipt missing: %v", out)
+		}
+	}
+}
+
+func TestCreatorPreloadReceipt(t *testing.T) {
+	for _, mode := range []string{"sealed", "interleaved", "ordinary", "ordinary-to-sealed", "replacement", "recovery", "document-open", "pending-read", "failed-read", "revoked", "extra-field"} {
+		t.Run(mode, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			s := ucClient
+			failed := ucSeven + "failed"
+			nav := ucNav(ucPage)
+			commit := func(url, origin, unreachable, loader string) {
+				f := ucFrame(ucPage, "", url, origin, "")
+				f["loaderId"] = loader
+				if unreachable != "" {
+					f["unreachableUrl"] = unreachable
+				}
+				c.frames[ucPage] = f
+				c.feed(ucEvent(nav, "Page.frameNavigated", map[string]any{"frame": f}))
+				if unreachable != "" {
+					url = unreachable
+				}
+				c.target(ucPage, "page", url, nil)
+			}
+			sealed := mode != "ordinary" && mode != "ordinary-to-sealed"
+			if sealed {
+				commit(ucErrorDoc, "://", failed, "FAILED-1")
+			}
+			if (c.g.sealedSessionLocked(s) != nil) != sealed {
+				t.Fatal("wrong initial seal")
+			}
+			cmd := c.command(s, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": "//# sourceURL=pptr:internal", "worldName": "utility"})
+			v := c.g.fromCommand(cmd, cmd.id, true)
+			if v.reply != nil || string(v.forward) != string(cmd.bytes()) {
+				t.Fatalf("expected the actual checked stock setup to reach Chrome: %+v", v)
+			}
+			switch mode {
+			case "interleaved":
+				c.feed(ucEvent(nav, "Page.frameStoppedLoading", map[string]any{"frameId": ucPage}))
+				c.forwarded(s, "DOM.enable", nil)
+			case "ordinary-to-sealed", "replacement":
+				commit(ucErrorDoc, "://", failed, "FAILED-2")
+			case "recovery":
+				commit(ucOrdinary+"/recovered", ucOrigin, "", "ORD-2")
+			case "document-open":
+				c.feed(ucEvent(nav, "Page.documentOpened", map[string]any{"frame": c.frames[ucPage]}))
+			case "pending-read", "failed-read":
+				nt := c.g.navTargets[ucPage]
+				c.holdFrame[ucPage] = true
+				c.g.beginConfirmLocked(nt)
+				c.outbound(c.g.confirmTargetLocked(nt))
+				if mode == "failed-read" {
+					c.frameErr[ucPage] = true
+					c.releaseFrame(ucPage, c.frames[ucPage])
+				}
+			case "revoked":
+				commit(failed, ucSevenOrig, "", "PROTECTED")
+				if !c.g.sessionRefusedLocked(s) {
+					t.Fatal("protected commit did not revoke the original session")
+				}
+			}
+			const identifier = "browser-issued-id"
+			result := map[string]any{"identifier": identifier}
+			if mode == "extra-field" {
+				result["unexpected"] = "not-a-receipt"
+			}
+			out := c.feed(ucReply(cmd.id, s, result))
+			if len(out) != 1 {
+				t.Fatalf("expected exactly one preload answer, got %v", out)
+			}
+			m, ok := decodeObject([]byte(out[0]))
+			if !ok {
+				t.Fatal("malformed answer")
+			}
+			got, _ := m["result"].(map[string]any)
+			id, _, sid, _ := ucFields([]byte(out[0]))
+			if id != cmd.id || sid != s {
+				t.Fatalf("wrong receipt route: %s", out[0])
+			}
+			want := mode == "ordinary" || mode == "sealed" || mode == "interleaved"
+			registered := c.g.scripts[admittedScriptKey(s, identifier)]
+			if !want {
+				if m["error"] == nil || got != nil || registered || strings.Contains(out[0], identifier) {
+					t.Fatalf("stale or non-receipt answer admitted on %s: %s", mode, out[0])
+				}
+				return
+			}
+			if m["error"] != nil || len(got) != 1 || got["identifier"] != identifier || !registered {
+				t.Fatalf("same-document checked preload lost Chrome's identifier on %s: %s", mode, out[0])
+			}
+			if sealed {
+				c.refused(s, "Runtime.evaluate", refusedErrorPage)
+			}
+		})
 	}
 }
 

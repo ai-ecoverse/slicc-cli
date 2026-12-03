@@ -672,6 +672,7 @@ func errorPageEvent(method string) bool {
 }
 
 type commitMark struct {
+	preload         *sealedPreloadDocument
 	sealedSensitive bool
 	nt              *navTarget
 	commits         int
@@ -718,12 +719,17 @@ func (g *guard) noteCommitLocked(k callKey, c *command) {
 		return
 	}
 	if nt, ok := g.navTargets[s.target]; ok {
-		g.commitMarks[k] = commitMark{nt: nt, commits: nt.commits, historyLocked: nt.historyLocked, sealedSensitive: !protect.SealedCommandAllowed(c.method)}
+		mark := commitMark{nt: nt, commits: nt.commits, historyLocked: nt.historyLocked, sealedSensitive: !protect.SealedCommandAllowed(c.method)}
+		if g.sealedAcks[k] && protect.SealedPreload(c.method, c.params) && g.sealedSessionLocked(c.session) != nil {
+			doc := g.sealedPreloadDocumentLocked(c.session)
+			mark.preload = &doc
+		}
+		g.commitMarks[k] = mark
 	}
 }
 
 func (g *guard) outlivedLocked(k callKey) bool {
 	mk, ok := g.commitMarks[k]
 	delete(g.commitMarks, k)
-	return ok && (mk.sealedSensitive && g.sealedSessionLocked(k.session) != nil || mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
+	return ok && (g.sealChangedLocked(k.session, mk) || mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
 }
