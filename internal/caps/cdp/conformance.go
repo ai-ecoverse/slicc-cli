@@ -333,6 +333,10 @@ func (g *guard) rememberHistoryRefusals(nt *navTarget, m message) {
 		if nt.protectedHistory == nil {
 			nt.protectedHistory = map[string]string{}
 		}
+		if entry.URL != nt.blockedHistoryURL || entry.UserTypedURL != "" && entry.UserTypedURL != nt.blockedHistoryURL {
+			nt.blockedHistoryURL = ""
+			nt.blockedSealed = false
+		}
 		nt.protectedHistory[entry.ID.String()] = g.destinationReason(entry.URL, entry.UserTypedURL)
 		nt.historyLocked = true
 	}
@@ -406,6 +410,10 @@ func (g *guard) initialTargetInfoLocked(nt *navTarget, info message, state histo
 		g.settleInitialProtectedLocked(nt)
 		return nil
 	} else if g.o.Loaded(url) {
+		if g.sealedLocked(nt.target) && g.targets[nt.target].sealedURL == url {
+			nt.settle(false)
+			return nil
+		}
 		g.settleInitialProtectedLocked(nt)
 		return g.markBlankProtectedLocked(nt, url, asked)
 	}

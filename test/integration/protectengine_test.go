@@ -30,6 +30,10 @@ func TestProtectEngineErrorRefusesCommand(t *testing.T) {
 			t.Fatalf("%s startup configuration: %v\n%s", r.pkg, err, out)
 		}
 	}
+	ready := protectOverlayRun{pkg: "./internal/caps/cdp", file: "internal/caps/cdp/ready_test.go", regress: "test/integration/testdata/protectengine/readiness.go", run: "^TestGuardReadyBeforeOpened$"}
+	if out, err := protectOverlay(t, ready, map[string]string{"_, err := o.classifier().Info()": "err:=fmt.Errorf(\"unready classifier\")"}, nil); err != nil {
+		t.Fatalf("stream readiness: %v\n%s", err, out)
+	}
 }
 
 func TestVersionDoesNotInstantiateGuardEngine(t *testing.T) {

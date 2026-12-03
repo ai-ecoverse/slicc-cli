@@ -64,7 +64,7 @@ export async function connectPuppeteer({ client, targetId }) {
     }
   };
   try {
-    browser = await puppeteer.connect({ transport });
+    browser = await puppeteer.connect({ transport, targetFilter: (target) => target.type() === 'tab' || target._targetId === targetId });
     const target = await browser.waitForTarget((t) => t._targetId === targetId, { timeout: 15000 });
     const page = await target.page();
     if (!page) throw new Error('stock Puppeteer returned no page');

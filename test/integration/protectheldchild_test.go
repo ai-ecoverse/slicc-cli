@@ -298,7 +298,7 @@ func TestCDPSettlesHeldProtectedChildrenBeforeDetaching(t *testing.T) {
 						}
 						_ = json.Unmarshal(params, &p)
 						if p.SessionID == "H2" {
-							return "{}", []string{`{"method":"Runtime.consoleAPICalled","sessionId":"S2","params":{"type":"debug","args":[{"type":"string","value":"settled-child"}]}}`}
+							return "{}", []string{`{"method":"Page.lifecycleEvent","sessionId":"S2","params":{"frameId":"T1","name":"settled-child"}}`}
 						}
 					}
 					return base(method, params)

@@ -341,6 +341,7 @@ func (e *navEnv) testRedirectSecret(t *testing.T) {
 			OnError     int             `json:"framesOnError"`
 			ShotsBefore int             `json:"shotsBefore"`
 			ShotsAfter  int             `json:"shotsAfter"`
+			DOMQuiet    bool            `json:"domQuiet"`
 			ShotErrors  []string        `json:"shotMessages"`
 			Close       cdpOutcome      `json:"close"`
 			Seen        string          `json:"seen"`
@@ -366,10 +367,13 @@ func (e *navEnv) testRedirectSecret(t *testing.T) {
 			History navHistory `json:"historyAfter"`
 		}
 		_ = json.Unmarshal(r.Answers, &after)
-		for _, m := range []string{"Runtime.evaluate", "DOM.getDocument", "Page.captureSnapshot", "Page.addScriptToEvaluateOnNewDocument", "DOM.enable", "javascript:", "Page.reload with a script", "evaluateReloaded"} {
+		for _, m := range []string{"Runtime.evaluate", "DOM.getDocument", "Page.captureSnapshot", "Page.addScriptToEvaluateOnNewDocument", "javascript:", "Page.reload with a script", "evaluateReloaded"} {
 			if !answers[m].refused() {
 				t.Errorf("%s on the error page for %s: %+v", m, base, answers[m])
 			}
+		}
+		if !answers["DOM.enable"].OK || !r.DOMQuiet {
+			t.Errorf("sealed DOM subscription for %s: enable=%+v withheld=%v", base, answers["DOM.enable"], r.DOMQuiet)
 		}
 		if !answers["Page.reload"].OK || answers["evaluateAfter"].Error.Message != refusedHistoryText || !after.History.endsBlanked(base) {
 			t.Errorf("reloading the error page for %s, or content quarantine once it was wiped: %+v %+v %+v", base, answers["Page.reload"], answers["evaluateAfter"], after.History)

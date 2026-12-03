@@ -102,7 +102,7 @@ func (g *guard) frameContentEventsBlockedLocked(session string) bool {
 	if target == "" {
 		return false
 	}
-	if nt := g.navTargets[target]; nt != nil && nt.historyLocked {
+	if nt := g.navTargets[target]; nt != nil && nt.historyLocked && !g.blockedRecoveryEventsLocked(g.targets[target], nt) {
 		return true
 	}
 	if g.framesProtectedLocked(target) {
