@@ -50,14 +50,9 @@ func (g *guard) scrub(data []byte) []byte {
 	if !ok {
 		return data
 	}
-	if method, _ := m["method"].(string); protect.SealedContentEvent(method) {
-		session, _ := m["sessionId"].(string)
-		g.mu.Lock()
-		withhold := g.errorPageSessionLocked(session) || iframeOriginRestricted(g.sessionTargetLocked(session))
-		g.mu.Unlock()
-		if withhold {
-			return nil
-		}
+	sealed, drop := g.scrubSealedEvent(m)
+	if drop {
+		return nil
 	}
 	childDocs, refuse := g.scrubChildDocuments(m)
 	if refuse {
@@ -78,7 +73,7 @@ func (g *guard) scrub(data []byte) []byte {
 	}
 	marked := g.markExtensionFramePlacement(m)
 	routed := g.markSliccRoute(m)
-	if !carriers && !stripped && !worlds && !assets && !failed && !frames && !value && !childDocs && !marked && !routed {
+	if !sealed && !carriers && !stripped && !worlds && !assets && !failed && !frames && !value && !childDocs && !marked && !routed {
 		return data
 	}
 	return encode(m)

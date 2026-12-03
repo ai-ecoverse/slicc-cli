@@ -1,6 +1,7 @@
 import { run } from '/vendor/slicc-browsers/guard-runner.mjs';
 import { CdpClient } from './cdp.js';
 import { SocketClient } from './observer.js';
+import { connectPuppeteer } from './guard-stock.js';
 import { failureEvidence, foregroundMouseCall } from './foreground.js';
 import { answerLog, attachAnswers } from './answers.js';
 import { delayedInboundAudit } from './gate-audit-complete.mjs';
@@ -594,7 +595,7 @@ export function guardStart(getLink, opts) {
       capabilities: opts.capabilities,
       variant: opts.variants,
       parallel: opts.parallel,
-      fixture: fixtureLog(opts.log),
+      fixture: { ...fixtureLog(opts.log), connectPuppeteer },
       log: (row) => {
         const evidence = failureEvidence(row, mouseDiagnostics.get(rowKey(row)));
         if (evidence) row.diagnostics = evidence;

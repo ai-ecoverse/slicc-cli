@@ -56,8 +56,8 @@ type rnMutation struct {
 
 func rnMutations() []rnMutation {
 	health := "\tnt := g.errorPageNavLocked(c.session)\n\treturn nt != nil && nt.done && !nt.failed\n"
-	errorPageRefusal := "if !protect.SealedCommandAllowed(c.method) ||"
-	errorPageAdmit := "if false && !protect.SealedCommandAllowed(c.method) ||"
+	errorPageRefusal := "if !protect.SealedCommandAllowed(c.method) && !protect.SealedPreload(c.method, c.params) ||"
+	errorPageAdmit := "if false ||"
 	return []rnMutation{
 		{name: "sealed-tree-loses-failed-origin", edits: []rnEdit{{"sealed.go", "redactURL(t.sealedURL)", "\"\""}}, run: "^TestRecoveryNavReadsKeepConfirmGate$/^frame-tree$/^fail$/^after-confirmError$", failing: "TestRecoveryNavReadsKeepConfirmGate/frame-tree/fail/after-confirmError"},
 		{

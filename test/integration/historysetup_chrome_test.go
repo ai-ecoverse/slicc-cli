@@ -111,7 +111,7 @@ type hsChromeAutoChildProbe struct {
 	ElapsedMs int64 `json:"elapsedMs"`
 }
 
-func historySetupChromeLockedOrdinaryAuto(t *testing.T) (*hrChromeLockedOrdinaryResult, hsChromeSetupProbe, hsChromeAutoChildProbe) {
+func historySetupChromeLockedOrdinaryAuto(t *testing.T, stock bool) (*hrChromeLockedOrdinaryResult, hsChromeSetupProbe, hsChromeAutoChildProbe) {
 	t.Helper()
 	historyRestoreRequireChrome(t)
 	fixture := historyRestoreChromeFixture(t)
@@ -323,6 +323,15 @@ func historySetupChromeLockedOrdinaryAuto(t *testing.T) (*hrChromeLockedOrdinary
 		t.Fatalf("step=guarded-lock-engaged: want history-refused Runtime.evaluate; got ok=%t err=%q", lockOK, lockErr)
 	}
 	t.Logf("step=guarded-lock-engaged ok refused err=%q", lockErr)
+	if stock {
+		t.Run("stock-puppeteer-history-lock", func(t *testing.T) {
+			var got struct{ Refused, Clean, Enabled bool }
+			env.p.evalWithin("linkTest.historyStock("+jsArgs(map[string]any{"browser": browser, "targetId": host.target})+")", &got, 35*time.Second)
+			if !got.Refused || !got.Clean || !got.Enabled {
+				t.Fatalf("stock attach on history-locked page: %+v", got)
+			}
+		})
+	}
 
 	setupOpts := map[string]any{}
 	for k, v := range baseOpts {
@@ -398,7 +407,7 @@ func historySetupChromeLockedOrdinaryAuto(t *testing.T) (*hrChromeLockedOrdinary
 }
 
 func TestCDPHistorySetupChromeOrdinaryIframeAutoAttach(t *testing.T) {
-	r, setup, child := historySetupChromeLockedOrdinaryAuto(t)
+	r, setup, child := historySetupChromeLockedOrdinaryAuto(t, true)
 	for _, s := range setup.Steps {
 		switch s.Name {
 		case "guarded-setBypassServiceWorker", "guarded-setAutoAttach", "guarded-evaluate-history-refused", "guarded-getDocument-admitted", "guarded-getDocument-reply-clean", "guarded-dom-disable", "guarded-getDocument-wrong-depth-refused":
@@ -664,7 +673,7 @@ func TestCDPHistorySetupChromeLatchRemovedAdmitsAfterBlockedStart(t *testing.T) 
 	historyRestoreRequireChrome(t)
 	mutant := hsBuildLatchRemovedBinary(t)
 	t.Setenv("SLICC_TEST_ATTACH_BINARY", mutant)
-	r, setup, _ := historySetupChromeLockedOrdinaryAuto(t)
+	r, setup, _ := historySetupChromeLockedOrdinaryAuto(t, false)
 	if !setup.BypassOK || !setup.AutoAttachOK {
 		t.Fatalf("step=latch-mutant-baseline: want admitted setup on locked ordinary; bypassOK=%t autoOK=%t", setup.BypassOK, setup.AutoAttachOK)
 	}

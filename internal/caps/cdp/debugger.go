@@ -107,7 +107,7 @@ func debuggerDomain(method string) bool {
 
 func (g *guard) debuggerAdmissionLocked(c *command) string {
 	t := g.sessionTargetLocked(c.session)
-	if t == nil || t.gone || !navTypes[t.typ] || g.targetLoadedLocked(t) || g.sealedSessionLocked(c.session) != nil {
+	if t == nil || t.gone || !navTypes[t.typ] || g.targetLoadedLocked(t) || g.lockedContentEventsLocked(c.session) {
 		return refusedTarget
 	}
 	if reason := g.frameContentCheckLocked(&command{method: "Page.getFrameTree", params: map[string]any{}}, t.id); reason != "" {

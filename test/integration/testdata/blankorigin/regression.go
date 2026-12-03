@@ -1162,7 +1162,7 @@ func TestBlankOriginErrorRecovery(t *testing.T) {
 		{"Page.addScriptToEvaluateOnNewDocument", "", map[string]any{"source": "0"}},
 		{"Page.setLifecycleEventsEnabled", "", map[string]any{"enabled": true}},
 	}
-	allowed := []string{"Page.navigate (ordinary)", "Page.reload", "Page.navigateToHistoryEntry", "Page.close", "Page.getNavigationHistory", "Page.enable", "Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.detachFromTarget"}
+	allowed := []string{"Page.navigate (ordinary)", "Page.reload", "Page.navigateToHistoryEntry", "Page.close", "Page.getNavigationHistory", "Page.enable", "Runtime.enable", "DOM.enable", "Network.enable", "Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.setAutoAttach", "Target.detachFromTarget", "Runtime.runIfWaitingForDebugger", "Page.setLifecycleEventsEnabled"}
 	rows := []struct {
 		name      string
 		blank     bool

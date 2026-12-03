@@ -332,6 +332,9 @@ func guardPageServer(t *testing.T, pkg string, fixturePort int) *httptest.Server
 		r.Out.Host = r.In.Host
 	}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveStockPuppeteer(w, r) {
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/vendor/slicc-browsers/") {
 			if strings.HasSuffix(r.URL.Path, ".mjs") {
 				w.Header().Set("Content-Type", "text/javascript")

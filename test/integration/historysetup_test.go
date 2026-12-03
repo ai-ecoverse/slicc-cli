@@ -435,9 +435,9 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "history-locked-events-narrowed-to-list",
-			from:    "\tif strings.HasPrefix(m.Method, \"DOM.\") {\n",
-			to:      "\tif false && strings.HasPrefix(m.Method, \"DOM.\") {\n",
-			file:    "internal/caps/cdp/paint.go",
+			from:    "if protect.SealedContentEvent(m.Method) && g.lockedContentEventsLocked(m.SessionID) {",
+			to:      "if m.Method==\"DOM.documentUpdated\" && g.lockedContentEventsLocked(m.SessionID) {",
+			file:    "internal/caps/cdp/sealed.go",
 			run:     "^TestHistorySetupProbeEventsDropped$",
 			failing: "TestHistorySetupProbeEventsDropped",
 		},

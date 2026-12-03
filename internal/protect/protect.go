@@ -212,7 +212,14 @@ func New(extra []string) (*Origins, error) {
 		}
 	}
 	if len(o.extra) > 0 {
-		o.engine = engine.New(engineConfig(o.extra))
+		var err error
+		o.engine, err = engine.NewChecked(engineConfig(o.extra))
+		if err != nil {
+			return nil, fmt.Errorf("protect: invalid extra origins: %w", err)
+		}
+		if o.invalidExtras() {
+			return nil, fmt.Errorf("protect: engine did not recognize configured origin")
+		}
 		runtime.AddCleanup(o, func(e *engine.Engine) { _ = e.Close() }, o.engine)
 	}
 	return o, nil

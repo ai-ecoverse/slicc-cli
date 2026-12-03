@@ -1,7 +1,6 @@
 package cdp
 
 import (
-	"bytes"
 	"testing"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
@@ -16,12 +15,20 @@ func TestGuardEngineError(t *testing.T) {
 	if v := probe(nil); v.forward == nil || v.reply != nil {
 		t.Fatalf("ordinary control did not forward: %+v", v)
 	}
-	o := protect.MustNew([]string{"https://extra.example"})
-	if v := probe(o); v.forward != nil || !bytes.Contains(v.reply, []byte("slicc: refused:")) {
-		t.Fatalf("ordinary destination with broken engine: forwarded=%t reply=%s", v.forward != nil, v.reply)
+	r := NewRegistry(t.Logf)
+	if err := r.Protect([]string{"https://extra.example"}); err == nil || r.protected != nil {
+		t.Fatalf("invalid engine accepted at configuration: %v", err)
 	}
-	if o.ExtensionFrame("chrome-extension://ext/frame") || !o.MaskExtensionFrame("chrome-extension://ext/frame") {
-		t.Fatal("engine error granted a frame exemption or skipped masking")
+	o := r.origins()
+	if v := probe(o); v.forward == nil {
+		t.Fatal("rejected config replaced prior guard")
+	}
+	o = protect.MustNew(nil)
+	if _, err := protect.New([]string{"https://extra.example"}); err == nil {
+		t.Fatal("broken configuration did not return an error")
+	}
+	if !o.MaskExtensionFrame("chrome-extension://ext/frame") {
+		t.Fatal("failed configuration opened extension frames")
 	}
 	g := newGuard(o, t.Logf)
 	g.noteExtensionFrameURLLocked("page", "child", "chrome-extension://ext/frame")

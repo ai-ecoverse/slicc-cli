@@ -690,7 +690,7 @@ func TestHistorySetupConditions(t *testing.T) {
 				t.Fatalf("want a protected error page")
 			}
 			return c
-		}, map[string]string{"*": hsTextErrorPage}},
+		}, map[string]string{"*": hsTextErrorPage, "autoattach": ""}},
 		{"ordinary-error-page", func(t *testing.T) *hsChrome {
 			c := hsLockedTab(t)
 			c.failLoad(hsOrdMiss)
@@ -716,7 +716,11 @@ func TestHistorySetupConditions(t *testing.T) {
 				if !ok {
 					text = st.want["*"]
 				}
-				c.requireRefused(k, text)
+				if text == "" {
+					c.requireForwarded(k)
+				} else {
+					c.requireRefused(k, text)
+				}
 			})
 		}
 	}
@@ -870,11 +874,26 @@ var hsMethodsRefused = []hsCall{
 	{"snapshot", "DOMSnapshot.captureSnapshot", map[string]any{"computedStyles": []any{}}},
 }
 
+func (c *hsChrome) checkLockedCommand(k hsCall) {
+	c.t.Helper()
+	switch k.method {
+	case "DOM.enable", "Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Page.setLifecycleEventsEnabled":
+		c.requireForwarded(k)
+		c.client = nil
+		c.feed(hsEvent(hsClient, "DOM.documentUpdated", map[string]any{}))
+		if len(c.client) != 0 {
+			c.t.Fatalf("locked subscription exposed DOM event: %v", c.client)
+		}
+	default:
+		c.requireRefused(k, hsTextHistory)
+	}
+}
+
 func TestHistorySetupParamsRefused(t *testing.T) {
 	for _, k := range append(append([]hsCall{}, hsParamsRefused...), hsMethodsRefused...) {
 		t.Run(k.name, func(t *testing.T) {
 			c := hsLockedTab(t)
-			c.requireRefused(k, hsTextHistory)
+			c.checkLockedCommand(k)
 		})
 	}
 	t.Run("dom-get-document-depth-minus-one-point-zero", func(t *testing.T) {
@@ -947,13 +966,13 @@ func TestHistorySetupContentStaysRefused(t *testing.T) {
 	for _, k := range hsContent {
 		t.Run(k.name, func(t *testing.T) {
 			c := hsLockedTab(t)
-			c.requireRefused(k, hsTextHistory)
+			c.checkLockedCommand(k)
 			for _, s := range hsSetup {
 				c.requireForwarded(s)
 			}
 			c.requireForwarded(hsProbe)
 			c.requireForwarded(hsProbeDisable)
-			c.requireRefused(k, hsTextHistory)
+			c.checkLockedCommand(k)
 			c.requireLocked()
 		})
 	}
@@ -1655,7 +1674,7 @@ func TestHistorySetupNavEventLatchPaths(t *testing.T) {
 		c.feed(hsEvent(hsNav, "Page.frameNavigated", map[string]any{"frame": c.frame(), "type": "Navigation"}))
 		c.requireLatched()
 		c.requireRefused(hsSetup[0], hsTextErrorPage)
-		c.requireRefused(hsSetup[1], hsTextErrorPage)
+		c.requireForwarded(hsSetup[1])
 	})
 	t.Run("non-fetch/stopped-loading-keeps-latch", func(t *testing.T) {
 		c := hsLockedTab(t)
