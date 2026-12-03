@@ -223,8 +223,10 @@ function stop(why, hint = '') {
   const V = sliccyVersion(cli);
   const wrote = sliccy.wrote.length ? `This sliccy run ran ${sliccy.wrote.join(', then ')}` : 'This sliccy run wrote nothing to npm';
   const message = `${why}. ${wrote}. Last observed dist-tags: ${sliccy.observed}. ${hint}`
-    + `Nothing more is moved automatically. Check npm dist-tag ls sliccy, npm view sliccy@${V} and git ls-remote --tags origin first; `
-    + `if v${cli} is still slicc-cli's newest release tag and sliccy@${V} is this release's, run npm dist-tag add sliccy@${V} latest and npm dist-tag add sliccy@${V} next for each tag that isn't on ${V}`;
+    + `Nothing more is moved automatically. Before any manual change, read npm dist-tag ls sliccy and git ls-remote --tags origin again. `
+    + `If latest or next is newer than ${V}, or either can't be read for certain, move nothing and investigate. `
+    + `If v${cli} isn't origin's newest release tag, or sliccy@${V} isn't on npm, leave the tags to the next release. `
+    + `Only once sliccy@${V}'s provenance names ai-ecoverse/slicc-cli at the commit of origin's v${cli}, run npm dist-tag add sliccy@${V} <tag> for each tag that is older than ${V} or absent from a successful read, and for no other`;
   annotate('sliccy not released', message, 'error');
   fail(`FAIL ${message}`, 4);
 }

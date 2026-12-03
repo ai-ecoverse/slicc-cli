@@ -367,7 +367,7 @@ func publishSliccy(t *testing.T, node, dir string, env []string, args ...string)
 	return publish(t, node, dir, env, append(append([]string{}, sliccyLeg...), args...)...)
 }
 
-const manualRepair = "Nothing more is moved automatically. Check npm dist-tag ls sliccy, npm view sliccy@7.2.3 and git ls-remote --tags origin first; if v1.2.3 is still slicc-cli's newest release tag and sliccy@7.2.3 is this release's, run npm dist-tag add sliccy@7.2.3 latest and npm dist-tag add sliccy@7.2.3 next for each tag that isn't on 7.2.3"
+const manualRepair = "Nothing more is moved automatically. Before any manual change, read npm dist-tag ls sliccy and git ls-remote --tags origin again. If latest or next is newer than 7.2.3, or either can't be read for certain, move nothing and investigate. If v1.2.3 isn't origin's newest release tag, or sliccy@7.2.3 isn't on npm, leave the tags to the next release. Only once sliccy@7.2.3's provenance names ai-ecoverse/slicc-cli at the commit of origin's v1.2.3, run npm dist-tag add sliccy@7.2.3 <tag> for each tag that is older than 7.2.3 or absent from a successful read, and for no other"
 
 func TestSliccyVersionIsSliccsMajorPlusSix(t *testing.T) {
 	node := requireNode(t)
@@ -864,29 +864,37 @@ func TestSliccyFailsClosedOnUnexpectedTags(t *testing.T) {
 	node := requirePosixNPM(t)
 	dir := sliccyDir(t, "7.2.3", pinned(tagsCLI))
 	for _, c := range []struct {
-		name   string
-		tags   map[string]string
-		status int
-		body   string
-		want   string
+		name      string
+		tags      map[string]string
+		status    int
+		body      string
+		published bool
+		want      string
 	}{
-		{"404", nil, http.StatusNotFound, "", "npm-publish: FAIL can't read sliccy's dist-tags from the registry (HTTP 404). This sliccy run wrote nothing to npm."},
-		{"500", nil, http.StatusInternalServerError, "", "npm-publish: FAIL can't read sliccy's dist-tags from the registry (HTTP 500)."},
-		{"array", nil, 0, `["7.2.3"]`, "npm-publish: FAIL can't read sliccy's dist-tags from the registry (the answer is not a JSON object)."},
-		{"no next", map[string]string{"latest": "6.300.1"}, 0, "", "npm-publish: FAIL sliccy@next on the registry is missing, not a version."},
-		{"no latest", map[string]string{"next": "7.0.0-next.1.2.2"}, 0, "", "npm-publish: FAIL sliccy@latest on the registry is missing, not a version."},
-		{"bad latest", nil, 0, `{"latest":"banana","next":"7.2.0"}`, `npm-publish: FAIL sliccy@latest on the registry is "banana", not a version.`},
-		{"numeric next", nil, 0, `{"latest":"7.2.0","next":7}`, `npm-publish: FAIL sliccy@next on the registry is 7, not a version.`},
-		{"leading zero", nil, 0, `{"latest":"6.300.1","next":"7.0.0-next.01"}`, `npm-publish: FAIL sliccy@next on the registry is "7.0.0-next.01", not a version.`},
-		{"newer latest", map[string]string{"latest": "7.4.0", "next": "7.4.0"}, 0, "", "npm-publish: FAIL sliccy@latest on the registry is 7.4.0, newer than 7.2.3. This sliccy run wrote nothing to npm. Last observed dist-tags: latest \"7.4.0\", next \"7.4.0\"."},
-		{"newer next major", map[string]string{"latest": "7.2.0", "next": "8.0.0"}, 0, "", "npm-publish: FAIL sliccy@next on the registry is 8.0.0, newer than 7.2.3."},
+		{"404", nil, http.StatusNotFound, "", false, "npm-publish: FAIL can't read sliccy's dist-tags from the registry (HTTP 404). This sliccy run wrote nothing to npm."},
+		{"500", nil, http.StatusInternalServerError, "", false, "npm-publish: FAIL can't read sliccy's dist-tags from the registry (HTTP 500)."},
+		{"array", nil, 0, `["7.2.3"]`, false, "npm-publish: FAIL can't read sliccy's dist-tags from the registry (the answer is not a JSON object)."},
+		{"no next", map[string]string{"latest": "6.300.1"}, 0, "", false, "npm-publish: FAIL sliccy@next on the registry is missing, not a version."},
+		{"no latest", map[string]string{"next": "7.0.0-next.1.2.2"}, 0, "", false, "npm-publish: FAIL sliccy@latest on the registry is missing, not a version."},
+		{"bad latest", nil, 0, `{"latest":"banana","next":"7.2.0"}`, false, `npm-publish: FAIL sliccy@latest on the registry is "banana", not a version.`},
+		{"numeric next", nil, 0, `{"latest":"7.2.0","next":7}`, false, `npm-publish: FAIL sliccy@next on the registry is 7, not a version.`},
+		{"leading zero", nil, 0, `{"latest":"6.300.1","next":"7.0.0-next.01"}`, false, `npm-publish: FAIL sliccy@next on the registry is "7.0.0-next.01", not a version.`},
+		{"newer latest", map[string]string{"latest": "7.4.0", "next": "7.4.0"}, 0, "", false, "npm-publish: FAIL sliccy@latest on the registry is 7.4.0, newer than 7.2.3. This sliccy run wrote nothing to npm. Last observed dist-tags: latest \"7.4.0\", next \"7.4.0\"."},
+		{"newer next major", map[string]string{"latest": "7.2.0", "next": "8.0.0"}, 0, "", false, "npm-publish: FAIL sliccy@next on the registry is 8.0.0, newer than 7.2.3."},
+		{"published, newer next", map[string]string{"latest": "7.2.3", "next": "8.0.0"}, 0, "", true, "npm-publish: FAIL sliccy@next on the registry is 8.0.0, newer than 7.2.3. This sliccy run wrote nothing to npm. Last observed dist-tags: latest \"7.2.3\", next \"8.0.0\". " + manualRepair},
 	} {
 		f := newFakeNPM(t, node)
 		reg := newTagRegistry(t, c.tags, func(s *npmState) { s.tagStatus, s.tagBody = c.status, c.body })
+		if c.published {
+			reg.publishDoc("sliccy", "7.2.3")
+		}
 		before, _, _ := reg.snapshot()
 		r := publishSliccy(t, node, dir, tagEnv(t, f, reg, "GITHUB_ACTIONS=true", "SLICC_TAG_WAIT_SECONDS=3"))
-		if r.code != 4 || !strings.Contains(r.stderr, c.want) || !strings.Contains(r.stdout, "::error title=sliccy not released::") {
+		if r.code != 4 || !strings.Contains(r.stderr, c.want) || !strings.Contains(r.stderr, manualRepair) || !strings.Contains(r.stdout, "::error title=sliccy not released::") {
 			t.Errorf("%s: %+v", c.name, r)
+		}
+		if strings.Contains(r.stderr, "isn't on 7.2.3") {
+			t.Errorf("%s: the repair text moves every tag that isn't on the version: %+v", c.name, r)
 		}
 		if got := f.writes(t); len(got) != 0 {
 			t.Errorf("%s: wrote %q", c.name, got)

@@ -85,6 +85,14 @@ func TestSliccyIsStagedAgainstTheReleasePackages(t *testing.T) {
 			t.Fatalf("README lacks %q:\n%s", want, readme)
 		}
 	}
+	out := t.TempDir()
+	if msg, err := exec.Command(node, "../../scripts/npm-stage.mjs", "--name", "sliccy", "--launcher-only", "--version", "8.0.0", "--deps-version", "2.0.0", "--from", t.TempDir(), "--out", out).CombinedOutput(); err != nil {
+		t.Fatalf("npm-stage: %v\n%s", err, msg)
+	}
+	readme, err = os.ReadFile(filepath.Join(out, "slicc", "README.md"))
+	if err != nil || !strings.Contains(string(readme), "`npx sliccy@8` runs this major") || strings.Contains(string(readme), "sliccy@7`") {
+		t.Fatalf("the sliccy@8.0.0 README: %v\n%s", err, readme)
+	}
 }
 
 func TestSliccyOnlyPublishesToLatest(t *testing.T) {
