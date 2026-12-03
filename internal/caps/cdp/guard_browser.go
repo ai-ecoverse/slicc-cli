@@ -308,6 +308,7 @@ type responseMeta struct {
 	attached    string
 	bc          bodyCall
 	body        bool
+	sealedAck   bool
 	outlived    bool
 }
 
@@ -324,6 +325,8 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	delete(g.versionCalls, k)
 	meta.markMethod = g.extensionMarkCalls[k]
 	delete(g.extensionMarkCalls, k)
+	meta.sealedAck = g.sealedAcks[k]
+	delete(g.sealedAcks, k)
 	meta.kind = g.pending[k]
 	meta.childMethod = g.pendingMethods[k]
 	delete(g.pending, k)
@@ -353,6 +356,9 @@ func (g *guard) staleResponseLocked(m *message, meta responseMeta) (browserVerdi
 			reason = refusedTarget
 		}
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(g.sessionTargetLocked(m.SessionID), reason))}, true
+	}
+	if meta.sealedAck && !safeSetupReply(meta.kind, m) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedOutlived)}, true
 	}
 	if meta.outlived {
 		g.logf("cdp: dropped an answer from a previous document")

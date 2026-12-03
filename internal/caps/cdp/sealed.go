@@ -2,6 +2,8 @@ package cdp
 
 import (
 	"encoding/json"
+	"strings"
+
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
@@ -92,8 +94,23 @@ func (g *guard) subscriptionEventLocked(m *message, data []byte) (browserVerdict
 
 func (g *guard) sealedEventLocked(m *message, data []byte) (browserVerdict, bool) {
 	t := g.sealedSessionLocked(m.SessionID)
-	if !g.errorPageSessionLocked(m.SessionID) || g.sessionRefusedLocked(m.SessionID) {
+	if g.sessionRefusedLocked(m.SessionID) {
 		return browserVerdict{}, false
+	}
+	if !g.errorPageSessionLocked(m.SessionID) {
+		if protect.SealedContentEvent(m.Method) && g.lockedContentEventsLocked(m.SessionID) {
+			return g.withholdContentEventLocked(m, data), true
+		}
+		return browserVerdict{}, false
+	}
+	if strings.HasPrefix(m.Method, "Network.") || strings.HasPrefix(m.Method, "Fetch.") {
+		g.noteSealedRequestLocked(m)
+		if m.Method == "Fetch.requestPaused" || m.Method == "Fetch.authRequired" || m.Method == "Network.requestIntercepted" {
+			return g.sealedPauseLocked(m), true
+		}
+	}
+	if m.Method == "Page.javascriptDialogOpening" || m.Method == "Page.javascriptDialogClosed" {
+		return browserVerdict{forward: data}, true
 	}
 	if t != nil && (m.Method == "Target.targetCreated" || m.Method == "Target.targetInfoChanged") {
 		var p struct{ TargetInfo targetInfo }
@@ -107,17 +124,21 @@ func (g *guard) sealedEventLocked(m *message, data []byte) (browserVerdict, bool
 	if !protect.SealedContentEvent(m.Method) {
 		return browserVerdict{}, false
 	}
+	return g.withholdContentEventLocked(m, data), true
+}
+
+func (g *guard) withholdContentEventLocked(m *message, data []byte) browserVerdict {
 	switch m.Method {
 	case "Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared":
 		v := eventHandlers[m.Method](g, m, data)
 		v.forward = nil
-		return v, true
+		return v
 	case "Debugger.paused", "Debugger.resumed", "Debugger.scriptParsed", "Debugger.scriptFailedToParse":
 		v, _ := g.debuggerEventLocked(m, data)
 		v.forward = nil
-		return v, true
+		return v
 	}
-	return browserVerdict{}, true
+	return browserVerdict{}
 }
 
 func (g *guard) sealedMetadataLocked(c *command) []byte {

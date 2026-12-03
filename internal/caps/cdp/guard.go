@@ -198,6 +198,9 @@ type guard struct {
 	retiredCalls          map[callKey]time.Time
 	nextID                int64
 	marked                map[string]map[string]bool
+	sealedRequests        map[requestKey]bool
+	sealedFull            bool
+	sealedAcks            map[callKey]bool
 	markedCount           int
 	saturated             map[string]bool
 	swProtected           map[string]bool
@@ -1402,6 +1405,11 @@ func (g *guard) forgetSessionLocked(id string) {
 	g.releaseExtensionPaintsForSessionLocked(id)
 	delete(g.sessions, id)
 	delete(g.browserSessions, id)
+	for k := range g.sealedRequests {
+		if k.session == id {
+			delete(g.sealedRequests, k)
+		}
+	}
 	g.markedCount -= len(g.marked[id])
 	delete(g.marked, id)
 	delete(g.saturated, id)

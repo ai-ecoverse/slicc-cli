@@ -613,7 +613,7 @@ func (g *guard) errorPageCheckLocked(c *command) string {
 		return ""
 	}
 	if g.sealedSessionLocked(c.session) != nil && c.method != "Page.getFrameTree" {
-		if !protect.SealedCommandAllowed(c.method) || c.method == "Page.reload" && c.params["scriptToEvaluateOnLoad"] != nil {
+		if !protect.SealedCommandAllowed(c.method) && !protect.SealedPreload(c.method, c.params) || c.method == "Page.reload" && c.params["scriptToEvaluateOnLoad"] != nil {
 			return refusedErrorPage
 		}
 		return ""

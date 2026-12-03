@@ -10,6 +10,21 @@ import (
 
 func SealedCommandAllowed(method string) bool { return slices.Contains(rules.SealedAllowed, method) }
 
+func SealedPreload(method string, params map[string]any) bool {
+	if method != "Page.addScriptToEvaluateOnNewDocument" || len(params) != 2 {
+		return false
+	}
+	world, _ := params["worldName"].(string)
+	src, ok := params["source"].(string)
+	return world != "" && ok && slices.Contains(rules.SealedPreloadSources, src)
+}
+
+func (o *Origins) SealedPayload(method string, params json.RawMessage) (json.RawMessage, bool) {
+	f := engine.PageFrame{ID: "root", URL: "about:blank"}.WithOriginRead("failed")
+	res, err := o.classifier().Event(engine.DispatchFacts{Method: method, Params: params, Page: engine.MeasuredPage{Frames: []engine.MeasuredFrame{{ReadPageFrame: f}}}})
+	return res.Params, err == nil && res.Action == "rewrite"
+}
+
 func SealedContentEvent(method string) bool {
 	domain, _, ok := strings.Cut(method, ".")
 	return ok && (slices.Contains(rules.SealedEvents, method) || slices.Contains(rules.SealedEvents, domain+".*"))

@@ -2,7 +2,6 @@ package cdp
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
@@ -159,12 +158,6 @@ func (g *guard) childDocMarkBlocksEventsLocked(session string) bool {
 func (g *guard) frameContentEventDropped(m *message) bool {
 	if m == nil {
 		return false
-	}
-	if strings.HasPrefix(m.Method, "DOM.") {
-		target := g.worldTargetLocked(m.SessionID)
-		if nt := g.navTargets[target]; nt != nil && nt.historyLocked {
-			return true
-		}
 	}
 	if frameContentEventMethods[m.Method] {
 		return g.frameContentEventsBlockedLocked(m.SessionID)
