@@ -19,6 +19,7 @@ type procHit struct {
 	port     int
 	dir      string
 	exe      string
+	cmd      string
 	headless bool
 }
 
@@ -99,7 +100,7 @@ func argvHit(pid int, cmd string) (procHit, bool) {
 	if !ok {
 		return procHit{}, false
 	}
-	return procHit{pid: pid, port: port, dir: flagValue(cmd, catalog.Discovery.Process.UserDataDirFlag), exe: displayExecutable(cmd), headless: hasFlag(cmd, "--headless")}, true
+	return procHit{pid: pid, port: port, dir: flagValue(cmd, catalog.Discovery.Process.UserDataDirFlag), exe: displayExecutable(cmd), cmd: cmd, headless: hasFlag(cmd, "--headless")}, true
 }
 
 func hasFlag(cmd, flag string) bool {
@@ -273,6 +274,10 @@ func underLegacyProfiles(dir string) bool {
 }
 
 func processCandidates(ctx context.Context, o Options, d discovery, six sixMatcher) []candidate {
+	return candidatesFrom(processHits(ctx, o, d), six)
+}
+
+func processHits(ctx context.Context, o Options, d discovery) []procHit {
 	if !d.process {
 		return nil
 	}
@@ -284,9 +289,16 @@ func processCandidates(ctx context.Context, o Options, d discovery, six sixMatch
 	if err != nil {
 		return nil
 	}
+	return parseProcessTable(out, runtime.GOOS == "windows", os.Getpid())
+}
+
+func candidatesFrom(hits []procHit, six sixMatcher) []candidate {
 	var cands []candidate
-	for _, h := range parseProcessTable(out, runtime.GOOS == "windows", os.Getpid()) {
+	for _, h := range hits {
 		isSix := six.is(h.dir)
+		if d := six.named(h.cmd); !isSix && d != "" {
+			h.dir, isSix = d, true
+		}
 		app := ""
 		if h.exe != "" {
 			app = processApp(h.exe)

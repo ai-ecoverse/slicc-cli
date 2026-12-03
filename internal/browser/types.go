@@ -101,6 +101,7 @@ type Entry struct {
 type Options struct {
 	Home         string
 	Getenv       func(string) string
+	LookupEnv    func(string) (string, bool)
 	ProbePorts   []int
 	CDPURLs      []string
 	Origins      []string

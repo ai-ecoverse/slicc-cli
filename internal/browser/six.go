@@ -16,6 +16,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/ai-ecoverse/slicc-cli/internal/cdp"
 )
 
 const SixProfile = "six"
@@ -69,11 +72,20 @@ func (p platform) sixRoot() string {
 	case "windows":
 		r = sixInfo.Roots.Windows
 	}
-	base := p.getenv(r.Base.Env)
-	if r.Base.Env == "" || base == "" {
+	base, set := "", false
+	if r.Base.Env != "" {
+		base, set = p.lookupenv(r.Base.Env)
+	}
+	if !set {
 		base = p.join(append([]string{p.home}, r.Base.Home...)...)
 	}
-	return p.join(append([]string{base}, r.Path...)...)
+	root := p.join(append([]string{base}, r.Path...)...)
+	if p.goos == runtime.GOOS && !filepath.IsAbs(root) {
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
+	}
+	return root
 }
 
 func (p platform) sixEnvDir() string {
@@ -189,6 +201,13 @@ func newSixMatcher(p platform, on bool) sixMatcher {
 		m.dirs = append(m.dirs, withReal(d)...)
 	}
 	return m
+}
+
+func (m sixMatcher) named(cmd string) string {
+	if !m.on || cmd == "" {
+		return ""
+	}
+	return userDataDirIn(cmd, slices.Concat(m.envs, m.dirs))
 }
 
 func (m sixMatcher) overlaps(dir string) bool {
@@ -323,9 +342,11 @@ func ProbeSix(ctx context.Context, o Options, dir string) (*Endpoint, error) {
 	d := discoveryFor(o)
 	o = o.withDefaults()
 	client := o.httpClient()
-	for _, c := range sixCandidates(ctx, o, d, dir) {
+	hits := processHits(ctx, o, d)
+	owners := sixOwners(dir, hits)
+	for _, c := range sixCandidates(o, hits, dir) {
 		ep, err := probeCandidate(ctx, client, c, o)
-		if err != nil || ep.WSOnly {
+		if err != nil || ep.WSOnly || !ownedBy(ctx, o, ep.WebSocketURL, owners) {
 			continue
 		}
 		ep.CDP = normalizedCDP(ep.CDP)
@@ -334,7 +355,69 @@ func ProbeSix(ctx context.Context, o Options, dir string) (*Endpoint, error) {
 	return nil, ErrSixBusy
 }
 
-func sixCandidates(ctx context.Context, o Options, d discovery, dir string) []candidate {
+func sixOwners(dir string, hits []procHit) map[int]bool {
+	owners := map[int]bool{}
+	if pid := profileOwner(dir); pid > 0 {
+		owners[pid] = true
+	}
+	dirs := withReal(dir)
+	for _, h := range hits {
+		if (h.dir != "" && SameDir(h.dir, dir)) || userDataDirIn(h.cmd, dirs) != "" {
+			owners[h.pid] = true
+		}
+	}
+	return owners
+}
+
+func ownedBy(ctx context.Context, o Options, wsURL string, owners map[int]bool) bool {
+	if len(owners) == 0 || wsURL == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, max(o.Timeout, 2*time.Second))
+	defer cancel()
+	c, err := cdp.Dial(ctx, wsURL)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = c.Close() }()
+	var info struct {
+		ProcessInfo []struct {
+			Type string `json:"type"`
+			ID   int    `json:"id"`
+		} `json:"processInfo"`
+	}
+	if c.Call(ctx, "", "SystemInfo.getProcessInfo", nil, &info) != nil {
+		return false
+	}
+	for _, p := range info.ProcessInfo {
+		if p.Type == "browser" {
+			return owners[p.ID]
+		}
+	}
+	return false
+}
+
+func userDataDirIn(cmd string, dirs []string) string {
+	flag := catalog.Discovery.Process.UserDataDirFlag + "="
+	c := strings.ReplaceAll(cmd, `\`, "/")
+	for i := strings.Index(c, flag); i >= 0; {
+		rest := strings.TrimLeft(c[i+len(flag):], `"'`)
+		for _, d := range dirs {
+			n := normPath(d)
+			if len(rest) >= len(n) && strings.EqualFold(rest[:len(n)], n) && (len(rest) == len(n) || strings.ContainsRune(" \t\"'", rune(rest[len(n)]))) {
+				return d
+			}
+		}
+		next := strings.Index(c[i+1:], flag)
+		if next < 0 {
+			break
+		}
+		i += 1 + next
+	}
+	return ""
+}
+
+func sixCandidates(o Options, hits []procHit, dir string) []candidate {
 	var out []candidate
 	seen := map[string]bool{}
 	add := func(c candidate) {
@@ -349,7 +432,7 @@ func sixCandidates(ctx context.Context, o Options, d discovery, dir string) []ca
 	if port, ws, err := ReadActivePort(dir); err == nil {
 		add(candidate{base: "http://127.0.0.1:" + strconv.Itoa(port), wsPath: ws, source: SourceActivePort})
 	}
-	for _, c := range processCandidates(ctx, o, d, newSixMatcher(o.platform(runtime.GOOS), true)) {
+	for _, c := range candidatesFrom(hits, newSixMatcher(o.platform(runtime.GOOS), true)) {
 		if c.dir != "" && SameDir(c.dir, dir) {
 			add(c)
 		}
@@ -476,6 +559,8 @@ type SixData struct {
 	Unknown bool
 }
 
+type StatFunc func(name string) (os.FileInfo, error)
+
 func FindSixHome(o Options) SixData {
 	if !discoveryFor(o).profiles {
 		return SixData{}
@@ -484,8 +569,12 @@ func FindSixHome(o Options) SixData {
 }
 
 func SixDataIn(six Six) SixData {
+	return SixDataWith(os.Stat, six)
+}
+
+func SixDataWith(stat StatFunc, six Six) SixData {
 	d := SixData{Six: six}
-	fi, err := os.Stat(six.Dir)
+	fi, err := stat(six.Dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return d
@@ -496,13 +585,15 @@ func SixDataIn(six Six) SixData {
 		return d
 	}
 	d.Found = true
-	d.WWW, d.Unknown = present(filepath.Join(six.Dir, SixWWWData))
-	d.Local, _ = present(filepath.Join(six.Dir, SixLocalData))
+	var www, local bool
+	d.WWW, www = present(stat, filepath.Join(six.Dir, SixWWWData))
+	d.Local, local = present(stat, filepath.Join(six.Dir, SixLocalData))
+	d.Unknown = www || local
 	return d
 }
 
-func present(name string) (bool, bool) {
-	_, err := os.Stat(name)
+func present(stat StatFunc, name string) (bool, bool) {
+	_, err := stat(name)
 	switch {
 	case err == nil:
 		return true, false
@@ -510,4 +601,21 @@ func present(name string) (bool, bool) {
 		return false, false
 	}
 	return false, true
+}
+
+func SameFile(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(fa, fb)
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+func TouchesSix(o Options, dir string) bool {
+	o = o.withDefaults()
+	return newSixMatcher(o.platform(runtime.GOOS), true).overlaps(dir)
 }

@@ -11,16 +11,22 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/flow"
 )
 
+var sixHomeOptOuts = map[string]bool{"browser": true, "cdp": true, "profile": true, "page": true, "default-browser": true}
+
 func (f defaultFlags) sixHomeAllowed() bool {
-	return len(f.browsers) == 0 && len(f.cdp) == 0 && f.profile == "" && f.six == nil && !f.pageSet
+	return !f.chose && len(f.browsers) == 0 && len(f.cdp) == 0 && f.profile == "" && f.six == nil && !f.pageSet
 }
 
 func (f defaultFlags) sixData(o browser.Options) browser.SixData {
 	switch {
 	case f.sixHomeAllowed():
 		return browser.FindSixHome(o)
-	case f.six != nil && browser.SixLabel(*f.six) == browser.SixProfile:
-		d := browser.SixDataIn(browser.SixProfileFor(o, *f.six))
+	case f.six != nil:
+		chosen, home := browser.SixProfileFor(o, *f.six), browser.SixProfileFor(o, 0)
+		if !browser.SameFile(chosen.Dir, home.Dir) {
+			return browser.SixData{}
+		}
+		d := browser.SixDataIn(chosen)
 		d.WWW, d.Unknown = false, false
 		return d
 	}
@@ -36,7 +42,7 @@ func printSixNotices(w io.Writer, d browser.SixData, home bool) {
 func withSixNotices(notice string, d browser.SixData) string {
 	lines := flow.SixNotices(d, false)
 	if len(lines) == 0 {
-		return notice
+		return strings.TrimSpace(notice)
 	}
 	return strings.TrimSpace(strings.TrimSpace(notice) + "\n" + strings.Join(lines, "\n"))
 }

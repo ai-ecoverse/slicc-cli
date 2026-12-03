@@ -82,10 +82,28 @@ func acceptOne(w http.ResponseWriter, r *http.Request) string {
 	_ = rw.Flush()
 	payload := readFrame(rw.Reader)
 	var msg struct {
+		ID     int64  `json:"id"`
 		Method string `json:"method"`
 	}
 	_ = json.Unmarshal(payload, &msg)
+	if msg.Method == "SystemInfo.getProcessInfo" {
+		b, _ := json.Marshal(map[string]any{"id": msg.ID, "result": map[string]any{"processInfo": []map[string]any{{"type": "browser", "id": os.Getpid(), "cpuTime": 0}}}})
+		writeFrame(rw.Writer, b)
+		_ = rw.Flush()
+	}
 	return msg.Method
+}
+
+func writeFrame(w *bufio.Writer, p []byte) {
+	_ = w.WriteByte(0x81)
+	if len(p) < 126 {
+		_ = w.WriteByte(byte(len(p)))
+	} else {
+		_ = w.WriteByte(126)
+		_ = w.WriteByte(byte(len(p) >> 8))
+		_ = w.WriteByte(byte(len(p)))
+	}
+	_, _ = w.Write(p)
 }
 
 func readFrame(r *bufio.Reader) []byte {

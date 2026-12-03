@@ -25,11 +25,23 @@ func nothingToHost(o browser.Options, entries []browser.Entry, skipSix bool) boo
 		case skipSix && IsSix(e):
 		case e.Kind == browser.KindEndpoint:
 			return false
-		case e.Kind == browser.KindInstalled && e.Installed != nil && e.Installed.Engine != browser.EngineElectron && len(Profiles(o, *e.Installed)) > 0:
+		case e.Kind == browser.KindInstalled && e.Installed != nil && e.Installed.Engine != browser.EngineElectron && hasProfile(o, *e.Installed, skipSix):
 			return false
 		}
 	}
 	return true
+}
+
+func hasProfile(o browser.Options, in browser.Installed, skipSix bool) bool {
+	for _, name := range Profiles(o, in) {
+		if !skipSix {
+			return true
+		}
+		if dir, err := browser.ProfileDir(o, in, name); err == nil && !browser.TouchesSix(o, dir) {
+			return true
+		}
+	}
+	return false
 }
 
 func IsPair(e browser.Entry) bool { return e.Kind == KindPair }

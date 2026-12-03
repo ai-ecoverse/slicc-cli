@@ -100,6 +100,7 @@ type defaultFlags struct {
 	cdp        []string
 	page       string
 	pageSet    bool
+	chose      bool
 	origins    []string
 	profile    string
 	six        *int
@@ -196,7 +197,10 @@ func parseDefault(args []string, stderr io.Writer) (defaultFlags, int) {
 		fmt.Fprintf(stderr, "slicc: %v\n", err)
 		return f, 2
 	}
-	fs.Visit(func(fl *flag.Flag) { f.pageSet = f.pageSet || fl.Name == "page" })
+	fs.Visit(func(fl *flag.Flag) {
+		f.pageSet = f.pageSet || fl.Name == "page"
+		f.chose = f.chose || sixHomeOptOuts[fl.Name]
+	})
 	return f, -1
 }
 
@@ -528,6 +532,7 @@ func runTUI(cfg flow.Config, pair pairFunc, lc *liveCaps, st *stopper, tr tuiRun
 		Dir:      tuiDir(cfg.Browser),
 		Color:    os.Getenv("NO_COLOR") == "",
 		Notice:   withSixNotices(takeNotice(), tr.six),
+		Warning:  strings.Join(flow.SixNotices(tr.six, false), "\n"),
 		Profiles: tuiProfiles(cfg.Browser),
 		Stop:     cancel,
 		Runner:   defaultRunner(),
@@ -591,13 +596,7 @@ func runTUI(cfg flow.Config, pair pairFunc, lc *liveCaps, st *stopper, tr tuiRun
 	p = tea.NewProgram(tui.New(tcfg), tea.WithOutput(stdout))
 	go func() {
 		entries := browser.Discover(ctx, cfg.Browser).Entries
-		if pair != nil {
-			entries = flow.WithPair(cfg.Browser, entries)
-		}
-		entries = flow.WithSixRows(cfg.Browser, entries)
-		if flow.SixHome(tr.six, cfg.Browser, entries) {
-			entries = flow.WithSixHome(entries, tr.six.Six)
-		}
+		entries = flow.PickerEntries(cfg.Browser, entries, tr.six, pair != nil)
 		if c, ok := tr.resume.choice(entries); ok {
 			p.Send(tui.GoMsg(c))
 			return

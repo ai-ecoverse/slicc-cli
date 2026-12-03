@@ -645,6 +645,7 @@ func TestSixLaunchCommandAttachesWithoutClosing(t *testing.T) {
 	dir := filepath.Join(sixRootIn(h), "browser-coding-agent-chrome-5720")
 	makeSixTree(t, dir, cdpSrv.activePort())
 	holdSixLock(t, dir, os.Getpid())
+	cdpSrv.answerAsBrowser(os.Getpid())
 	before := snapshotTree(t, dir)
 	l := startLaunch(t, sixEnv(h, "isolated"), "--profile", "six:5720")
 	e := l.next(t)
@@ -727,9 +728,33 @@ func TestSixWithAStaleActivePortAttachesThroughItsProcess(t *testing.T) {
 	ctx := context.Background()
 	o := h.options()
 	o.Processes = ps(stranger, helper, owner)
+	if ep, err := browser.ProbeSix(ctx, o, dir); ep != nil || !errors.Is(err, browser.ErrSixBusy) {
+		t.Fatalf("a listener that doesn't say which process it is isn't six's: %+v %v", ep, err)
+	}
+	six.answerAsBrowser(4242)
 	ep, err := browser.ProbeSix(ctx, o, dir)
 	if err != nil || ep == nil || ep.CDP != six.URL || !ep.Six || !ep.SevenOpen {
 		t.Fatalf("six's Chrome answers on its command line's port: %+v %v", ep, err)
+	}
+
+	imposter := newFakeCDP(t, "Chrome/156.0.8078.48", sevenPages())
+	imposter.answerAsBrowser(5151)
+	lost := fmt.Sprintf("4242 %s --remote-debugging-port=%d --user-data-dir=%s", chrome, imposter.port, dir)
+	o.Processes = ps(lost)
+	if ep, err := browser.ProbeSix(ctx, o, dir); ep != nil || !errors.Is(err, browser.ErrSixBusy) {
+		t.Fatalf("another browser on the port six asked for isn't six's: %+v %v", ep, err)
+	}
+
+	quoted := newFakeCDP(t, "Chrome/156.0.8078.48", nil)
+	quoted.answerAsBrowser(4250)
+	for _, line := range []string{
+		fmt.Sprintf(`4250 %s --remote-debugging-port=%d "--user-data-dir=%s" --no-first-run`, chrome, quoted.port, dir),
+		fmt.Sprintf("4250 %s --remote-debugging-port=%d --user-data-dir=%s https://www.sliccy.ai/", chrome, quoted.port, dir),
+	} {
+		o.Processes = ps(line)
+		if ep, err := browser.ProbeSix(ctx, o, dir); err != nil || ep == nil || ep.CDP != quoted.URL {
+			t.Fatalf("%s: %+v %v", line, ep, err)
+		}
 	}
 
 	o.Processes = ps(stranger)

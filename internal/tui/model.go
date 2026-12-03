@@ -25,6 +25,7 @@ type Config struct {
 	Update    func()
 	Color     bool
 	Notice    string
+	Warning   string
 	Now       func() time.Time
 
 	Settings    Settings

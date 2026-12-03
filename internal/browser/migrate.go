@@ -14,7 +14,7 @@ func MigrateProfiles(o Options) []string {
 		return nil
 	}
 	o = o.withDefaults()
-	p := platform{goos: runtime.GOOS, home: o.Home, env: o.Getenv}
+	p := o.platform(runtime.GOOS)
 	pairs := [][2]string{{p.legacyProfilesDir(), p.profilesDir()}}
 	if p.goos == "linux" {
 		for _, k := range knownBrowsers {

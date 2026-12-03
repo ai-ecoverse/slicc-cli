@@ -117,6 +117,9 @@ func NormalizeCDPURL(raw string) (string, string, error) {
 func (o Options) withDefaults() Options {
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
+		if o.LookupEnv == nil {
+			o.LookupEnv = os.LookupEnv
+		}
 	}
 	if o.Home == "" {
 		o.Home, _ = os.UserHomeDir()
@@ -135,7 +138,7 @@ func (o Options) httpClient() *http.Client {
 }
 
 func (o Options) platform(goos string) platform {
-	return platform{goos: goos, home: o.Home, env: o.Getenv}
+	return platform{goos: goos, home: o.Home, env: o.Getenv, lookup: o.LookupEnv}
 }
 
 func (o Options) profilesDir(p platform) string {
@@ -416,6 +419,23 @@ func markSix(cands []candidate, six sixMatcher) {
 	}
 }
 
+func sixDirsOf(cands []candidate, results []*Endpoint) map[string]string {
+	proven := map[string]bool{}
+	for i, ep := range results {
+		if ep != nil && !ep.Six && cands[i].wsPath != "" && cands[i].dir != "" {
+			proven[endpointKey(cands[i].base)] = true
+		}
+	}
+	sixDirs := map[string]string{}
+	for i, ep := range results {
+		key := endpointKey(cands[i].base)
+		if ep != nil && ep.Six && !proven[key] && sixDirs[key] == "" {
+			sixDirs[key] = ep.UserDataDir
+		}
+	}
+	return sixDirs
+}
+
 func mergeEndpoints(cands []candidate, results []*Endpoint) []Endpoint {
 	best := map[string]*Endpoint{}
 	for i, ep := range results {
@@ -443,14 +463,7 @@ func mergeEndpoints(cands []candidate, results []*Endpoint) []Endpoint {
 		}
 		headless[key] = headless[key] || cands[i].headless
 	}
-	sixDirs := map[string]string{}
-	for i, ep := range results {
-		if ep != nil && ep.Six {
-			if key := endpointKey(cands[i].base); sixDirs[key] == "" {
-				sixDirs[key] = ep.UserDataDir
-			}
-		}
-	}
+	sixDirs := sixDirsOf(cands, results)
 	out := make([]Endpoint, 0, len(best))
 	for key, ep := range best {
 		e := *ep

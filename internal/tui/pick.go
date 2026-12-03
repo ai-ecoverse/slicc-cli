@@ -60,7 +60,7 @@ type line struct {
 func (m *Model) setEntries(entries []browser.Entry) {
 	entries = flow.Demoted(entries)
 	m.last = m.lastEntry(entries)
-	if i := slices.IndexFunc(entries, func(e browser.Entry) bool { return e.ID == m.last }); i > 0 {
+	if i := slices.IndexFunc(entries, func(e browser.Entry) bool { return e.ID == m.last }); i > 0 && (!flow.IsSix(entries[i]) || flow.IsSixHome(entries[i])) {
 		entries = append([]browser.Entry{entries[i]}, slices.Delete(slices.Clone(entries), i, i+1)...)
 	}
 	if i := slices.IndexFunc(entries, flow.IsSixHome); i > 0 {
@@ -370,6 +370,11 @@ func (m Model) pickView() string {
 	if m.message != "" {
 		bottom = append(bottom, "", m.st.bad.Render(m.message))
 	}
+	for _, w := range strings.Split(strings.TrimSpace(m.cfg.Warning), "\n") {
+		if w != "" {
+			bottom = append(bottom, "", "  "+m.risk().Render(w))
+		}
+	}
 	if m.note != "" {
 		bottom = append(bottom, "", "  "+m.st.faint.Render(m.note))
 	}
@@ -617,10 +622,13 @@ func (m Model) chipWidth(items []item, g group) int {
 func (m Model) chips(ei int) []span {
 	e := m.entries[ei]
 	var out []span
+	best := m.cfg.PickLease == nil && ei == 0 && len(m.selected) == 0 && (!flow.IsSix(e) || flow.IsSixHome(e)) && flow.CanHost(e) == nil
 	switch {
+	case e.ID == m.last && best && flow.IsSixHome(e):
+		out = append(out, span{m.st.accent, "best match"}, span{m.st.good, "last launched"})
 	case e.ID == m.last:
 		out = append(out, span{m.st.good, "last launched"})
-	case m.cfg.PickLease == nil && ei == 0 && len(m.selected) == 0 && (!flow.IsSix(e) || flow.IsSixHome(e)) && flow.CanHost(e) == nil:
+	case best:
 		out = append(out, span{m.st.accent, "best match"})
 	}
 	switch groupOf(e) {
