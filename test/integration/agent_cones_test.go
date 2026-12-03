@@ -174,6 +174,24 @@ func TestPromptConeOnAPeerWithoutTargeting(t *testing.T) {
 	if len(st.ConePrompts) != 0 || len(st.Prompts) != 0 {
 		t.Fatalf("the text reached seven: %+v", st)
 	}
+	ab := s.run(t, nil, "abort", "--cone", "research")
+	if code := ab.wait(t, 60*time.Second); code != 1 || !strings.Contains(ab.stderr.String(), "didn't confirm the cone it aborted") {
+		t.Fatalf("abort without an echo: exit %d, stderr %q", code, ab.stderr.String())
+	}
+
+	s.p.agentDo("cones(" + twoCones + ", {shown: '" + coneA + "', reset: 'EOPNOTSUPP: cone targeting is not supported'})")
+	w := s.run(t, nil, "watch", "--cone", "research")
+	if code := w.wait(t, 60*time.Second); code != 1 || !strings.Contains(w.stderr.String(), "this seven can't list or address its cones") {
+		t.Fatalf("watch on EOPNOTSUPP: exit %d, stderr %q", code, w.stderr.String())
+	}
+	s.p.agentDo("cones(" + twoCones + ", {shown: '" + coneA + "', reset: 'EOPNOTSUPP: the agent is not running'})")
+	pr = s.run(t, nil, "prompt", "--cone", "research", "hi")
+	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "the agent is not running") {
+		t.Fatalf("agent not running: exit %d, stderr %q", code, pr.stderr.String())
+	}
+	if st := s.p.agent(); st.Watches != 0 || st.ConeWatches != 0 || len(st.Prompts) != 0 || len(st.ConePrompts) != 0 {
+		t.Fatalf("something went out: %+v", st)
+	}
 }
 
 func TestPromptConeAccessDenied(t *testing.T) {

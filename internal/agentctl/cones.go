@@ -18,6 +18,7 @@ const minConePrefix = 8
 var (
 	ErrNoCones    = errors.New("this seven can't list or address its cones; update it, or leave out --cone to reach the cone its tab shows")
 	ErrUntargeted = errors.New("this seven didn't confirm the cone; nothing was sent to it")
+	ErrAbortAside = errors.New("this seven didn't confirm the cone it aborted; it may have aborted the cone its tab shows instead")
 )
 
 type Cone struct {
@@ -87,7 +88,14 @@ func parseCones(b []byte) (ConeList, error) {
 	return c, nil
 }
 
-func conesErr(err error) error { return snapshotErr(err, ErrNoCones, "no cones") }
+func conesErr(err error) error {
+	err = snapshotErr(err, ErrNoCones, "no cones")
+	var unavailable *UnavailableError
+	if errors.As(err, &unavailable) && !strings.Contains(unavailable.Message, "not running") {
+		return ErrNoCones
+	}
+	return err
+}
 
 func Cones(ctx context.Context, l Link) (ConeList, error) {
 	st, err := openSnapshots(ctx, l, conesOpen{Kind: Kind, Op: "cones"}, conesEvent, parseCones, conesErr)

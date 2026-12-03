@@ -187,6 +187,9 @@ func Abort(ctx context.Context, l Link, cone string) (bool, error) {
 	_ = json.Unmarshal(s.Opened(), &opened)
 	_ = s.CloseWrite()
 	_, _ = io.Copy(io.Discard, s)
+	if !confirmed(s.Opened(), cone) {
+		return opened.Aborted, ErrAbortAside
+	}
 	return opened.Aborted, nil
 }
 
