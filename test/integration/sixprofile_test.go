@@ -877,6 +877,42 @@ func TestNothingMovesOutOfSixsProfileWhenItIsTheOldProfilesFolder(t *testing.T) 
 	}
 }
 
+func TestTheProfileMoveLeavesFoldersThatHoldSixsProfileAlone(t *testing.T) {
+	t.Run("six's profile inside an old SLICC profile", func(t *testing.T) {
+		h := newFakeHome(t)
+		legacy := h.legacyProfilesDir(t)
+		six := filepath.Join(legacy, "work", "six")
+		makeSixTree(t, six, "")
+		writeFile(t, filepath.Join(six, "Default", "IndexedDB", "https_www.sliccy.ai_0.indexeddb.leveldb", "CURRENT"), "MANIFEST-000001\n")
+		writeFile(t, filepath.Join(legacy, "chrome", "Default", "Preferences"), `{"seven":true}`)
+		before := snapshotTree(t, filepath.Join(legacy, "work"))
+		env := overrideEnv(sixEnv(h, "home"), map[string]string{"SLICC_USER_DATA_DIR": six})
+		browsersJSON(t, env)
+		requireSameTree(t, "the old profile that holds six's", before, snapshotTree(t, filepath.Join(legacy, "work")))
+		if _, err := os.Stat(filepath.Join(h.profilesDir(), "work")); err == nil {
+			t.Fatal("the folder that holds six's profile moved into seven-profiles")
+		}
+		if _, err := os.Stat(filepath.Join(h.profilesDir(), "chrome", "Default", "Preferences")); err != nil {
+			t.Fatalf("the other old profile didn't move: %v", err)
+		}
+	})
+
+	t.Run("seven-profiles is six's profile", func(t *testing.T) {
+		h := newFakeHome(t)
+		legacy := h.legacyProfilesDir(t)
+		writeFile(t, filepath.Join(legacy, "chrome", "Default", "Preferences"), `{"seven":true}`)
+		six := h.profilesDir()
+		makeSixTree(t, six, "")
+		before := snapshotTree(t, six)
+		env := overrideEnv(sixEnv(h, "home"), map[string]string{"SLICC_USER_DATA_DIR": six})
+		browsersJSON(t, env)
+		requireSameTree(t, "six's profile, which is where seven-profiles would be", before, snapshotTree(t, six))
+		if _, err := os.Stat(filepath.Join(legacy, "chrome", "Default", "Preferences")); err != nil {
+			t.Fatalf("the old profile left: %v", err)
+		}
+	})
+}
+
 func TestSixWithTheSameBrowserTwiceHasNoExtra(t *testing.T) {
 	h := newFakeHome(t)
 	o := h.options()

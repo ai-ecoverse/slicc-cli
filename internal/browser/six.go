@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -173,6 +174,7 @@ type sixMatcher struct {
 	on    bool
 	roots []string
 	envs  []string
+	dirs  []string
 }
 
 func newSixMatcher(p platform, on bool) sixMatcher {
@@ -183,7 +185,35 @@ func newSixMatcher(p platform, on bool) sixMatcher {
 	if d := p.sixEnvDir(); d != "" {
 		m.envs = withReal(d)
 	}
+	for _, d := range p.sixDirs() {
+		m.dirs = append(m.dirs, withReal(d)...)
+	}
 	return m
+}
+
+func (m sixMatcher) overlaps(dir string) bool {
+	if !m.on || dir == "" {
+		return false
+	}
+	if m.within(dir) {
+		return true
+	}
+	for _, d := range withReal(dir) {
+		for _, six := range slices.Concat(m.envs, m.dirs) {
+			if under(six, d) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func under(child, parent string) bool {
+	c, p := normPath(child), normPath(parent)
+	if len(c) <= len(p) || !strings.EqualFold(c[:len(p)], p) {
+		return false
+	}
+	return p == "/" || c[len(p)] == '/'
 }
 
 func withReal(dir string) []string {
@@ -211,7 +241,7 @@ func (m sixMatcher) is(dir string) bool {
 		return false
 	}
 	for _, d := range withReal(dir) {
-		for _, e := range m.envs {
+		for _, e := range slices.Concat(m.envs, m.dirs) {
 			if samePath(d, e) {
 				return true
 			}
