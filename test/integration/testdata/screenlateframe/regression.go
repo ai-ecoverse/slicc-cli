@@ -274,8 +274,17 @@ func lateFrameAged(t *testing.T, a *lateFrameApp, header any, body []byte) {
 	writePart(record[1:])
 }
 
+const lateFrameHoldBound = 500 * time.Millisecond
+
 func lateFramePastHold(read time.Time) {
-	<-time.After(time.Until(read.Add(holdLimit)) + time.Millisecond)
+	<-time.After(time.Until(read.Add(lateFrameHoldBound)) + time.Millisecond)
+}
+
+func lateFrameNextSlot(c *Client) {
+	c.broker.mu.Lock()
+	next := c.broker.frameAt.Add(time.Second / time.Duration(c.broker.fps))
+	c.broker.mu.Unlock()
+	<-time.After(time.Until(next))
 }
 
 func lateFrameLanes(c *Client) string {
@@ -1092,7 +1101,7 @@ func TestScreenLateFrameHeldForBufferRoomNotForwarded(t *testing.T) {
 	var armed atomic.Bool
 	c, a := lateFrameClient(t, lateFrameOptions{frame: func(conn *frameConn, write func() error) error {
 		if armed.CompareAndSwap(true, false) {
-			conn.s = lateFrameRoom{conn.s, time.Now().Add(holdLimit)}
+			conn.s = lateFrameRoom{conn.s, time.Now().Add(lateFrameHoldBound)}
 		}
 		return write()
 	}})
@@ -1189,9 +1198,10 @@ func TestScreenLateFrameHeldAtStreamLockNotForwarded(t *testing.T) {
 	}
 	lateFramePastHold(time.Now())
 	release()
-	if !lateFrameSettled(c, a, 2) {
-		t.Fatal("frame held at the stream lock not checked: " + lateFrameLanes(c))
+	if !lateFrameSettled(c, a, 2) || a.writes.Load() != 2 {
+		t.Fatalf("frame held at the stream lock not checked: %d record writes, %s", a.writes.Load(), lateFrameLanes(c))
 	}
+	lateFrameNextSlot(c)
 	lateFrameSend(t, a, binding, 3)
 	got, e := lateFrameReceive(t, s, 3*time.Second)
 	if e != nil || got.Seq != "3" {
@@ -1543,9 +1553,10 @@ func TestScreenLateFrameSCTPLockOverAgeNotAdmitted(t *testing.T) {
 	}
 	lateFramePastHold(time.Now())
 	h.hold.Release()
-	if !lateFrameSettled(h.c, h.a, 2) {
-		t.Fatal("frame held behind the SCTP lock not checked: " + lateFrameLanes(h.c))
+	if !lateFrameSettled(h.c, h.a, 2) || h.a.writes.Load() != 2 {
+		t.Fatalf("frame held behind the SCTP lock not checked: %d record writes, %s", h.a.writes.Load(), lateFrameLanes(h.c))
 	}
+	lateFrameNextSlot(h.c)
 	lateFrameSend(t, h.a, h.b, 3)
 	got, e := lateFrameReceive(t, h.s, 3*time.Second)
 	if e != nil || got.Seq != "3" {
