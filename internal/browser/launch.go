@@ -90,13 +90,21 @@ var EnabledFeatures = []string{"ForceForegroundPriorityForAllTabs"}
 var ChromiumSwitches = []string{"--silent-debugger-extension-api"}
 
 func ChromiumArgs(profileDir, startURL string, headless, sevenFlags bool, extra []string) []string {
+	return chromiumArgs(profileDir, startURL, headless, sevenFlags, Throwaway(profileDir), extra)
+}
+
+func SixChromiumArgs(profileDir, startURL string, headless, sevenFlags bool, extra []string) []string {
+	return chromiumArgs(profileDir, startURL, headless, sevenFlags, false, extra)
+}
+
+func chromiumArgs(profileDir, startURL string, headless, sevenFlags, throwaway bool, extra []string) []string {
 	args := make([]string, 0, len(catalog.Launch.ChromiumArgs)+len(ThrowawaySwitches)+len(SevenSwitches)+len(extra)+6)
 	for _, a := range catalog.Launch.ChromiumArgs {
 		args = append(args, strings.ReplaceAll(a, "{profile}", profileDir))
 	}
 	args = append(args, enableFeatures+strings.Join(EnabledFeatures, ","))
 	args = append(args, ChromiumSwitches...)
-	if Throwaway(profileDir) {
+	if throwaway {
 		args = append(args, ThrowawaySwitches...)
 	}
 	if sevenFlags {

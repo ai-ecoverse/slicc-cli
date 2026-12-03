@@ -489,8 +489,16 @@ func TestSixLaunchLeavesTheProfileAsItWas(t *testing.T) {
 	if err := json.Unmarshal([]byte(readText(t, log)), &logged); err != nil {
 		t.Fatal(err)
 	}
-	if want := browser.ChromiumArgs(six.Dir, "about:blank", true, true, nil); !reflect.DeepEqual(logged.Args, want) {
+	if want := browser.SixChromiumArgs(six.Dir, "about:blank", true, true, nil); !reflect.DeepEqual(logged.Args, want) {
 		t.Fatalf("args %q, want only the runtime flags %q", logged.Args, want)
+	}
+	if !browser.Throwaway(six.Dir) {
+		t.Fatalf("the fixture %s should be in the temp dir", six.Dir)
+	}
+	for _, a := range logged.Args {
+		if a == "--use-mock-keychain" || strings.HasPrefix(a, "--password-store") {
+			t.Fatalf("args %q: six's profile in the temp dir got %s, which changes how its saved cookies and passwords are read", logged.Args, a)
+		}
 	}
 	if !slices.Contains(logged.Args, "--disable-blink-features=AutomationControlled") {
 		t.Fatalf("args %q: six's launch with the seven flags hides navigator.webdriver too", logged.Args)

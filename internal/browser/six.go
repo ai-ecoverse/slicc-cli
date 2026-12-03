@@ -400,7 +400,7 @@ func LaunchSix(ctx context.Context, in Installed, six Six, lo LaunchOptions) (*B
 	}
 	staleAt, _ := os.Stat(filepath.Join(dir, ActivePortFile))
 	stale, _ := os.ReadFile(filepath.Join(dir, ActivePortFile))
-	name, args := spawnCommand(in, ChromiumArgs(dir, lo.URL, lo.Headless, !lo.NoSevenFlags, lo.ExtraArgs), dir, lo.Headless)
+	name, args := spawnCommand(in, SixChromiumArgs(dir, lo.URL, lo.Headless, !lo.NoSevenFlags, lo.ExtraArgs), dir, lo.Headless)
 	b, err := start(in, name, args)
 	if err != nil {
 		return nil, err
