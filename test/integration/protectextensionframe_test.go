@@ -31,7 +31,8 @@ func (e *protectEnv) openHiddenExtensionFrameTab(t *testing.T, tag string) (page
 	var created struct {
 		TargetID string `json:"targetId"`
 	}
-	e.unguardedCall(t, "Target.createTarget", map[string]any{"url": e.allowed + "/?n=" + tag}, &created)
+	tabURL := e.allowed + "/?n=" + tag
+	e.unguardedCall(t, "Target.createTarget", map[string]any{"url": tabURL}, &created)
 	t.Cleanup(func() { e.b.closeTarget(created.TargetID) })
 	waitTargetURL(t, e.b, created.TargetID, e.allowed)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -43,6 +44,7 @@ func (e *protectEnv) openHiddenExtensionFrameTab(t *testing.T, tag string) (page
 	if err := s.Call(ctx, "Runtime.enable", nil, nil); err != nil {
 		t.Fatal(err)
 	}
+	pollDirect(t, s, "location.href === "+jsArgs(tabURL)+" && document.readyState === 'complete'")
 	if err := s.Call(ctx, "Runtime.evaluate", map[string]any{
 		"expression": `(() => {
   const f = document.createElement('iframe');
