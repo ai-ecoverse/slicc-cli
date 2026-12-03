@@ -13,7 +13,7 @@ func TestPublicationFailedRead(t *testing.T) {
 	for _, row := range []struct {
 		name, failed  string
 		lease, refuse bool
-	}{{"lease-root-protected", ucSeven, true, true}, {"lease-root-ordinary", ucOrdinary, true, true}, {"lease-ordinary-success", "", true, false}, {"remote-root-protected", ucSeven, false, false}} {
+	}{{"lease-root-protected", ucSeven, true, true}, {"lease-root-ordinary", ucOrdinary, true, true}, {"lease-ordinary-success", "", true, false}, {"remote-root-protected", ucSeven, false, true}, {"remote-root-ordinary-failure", ucOrdinary, false, false}} {
 		t.Run(row.name, func(t *testing.T) {
 			c := ucNew(t)
 			c.page(ucOrdinary)

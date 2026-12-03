@@ -82,8 +82,8 @@ func unclassifiedMutations() []unclassifiedMutation {
 		},
 		{
 			name:  "WidenProtectedErrorRecovery",
-			edits: edit("sealed.go", "if t == nil || c.method != \"Page.getFrameTree\"", "if t == nil || c.method == \"Page.getFrameTree\""),
-			named: []string{"Protected/protected-error-recovery", "Protected/protected-failure-after-ordinary-blank-read"}, incidental: []string{"PopupOrigin/read-error", "PopupOrigin/timeout", "Sealed/protected", "Sealed/rejected"},
+			edits: edit("sealed.go", "result, ok := g.o.SealedTree(call.method, t.id, doc.loader, url, doc.failed, read, m.Result)", "result, ok := m.Result, url+read != \"\""),
+			named: []string{"Protected/protected-error-recovery", "Protected/protected-failure-after-ordinary-blank-read"},
 		},
 		{
 			name:       "BlankPageCommandRefusal",
@@ -427,9 +427,10 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 		})
 	})
 	t.Run("Publication", func(t *testing.T) {
-		runGuardMatrix(t, cache, "^TestPublication", 21, []unclassifiedMutation{
+		runGuardMatrix(t, cache, "^TestPublication", 22, []unclassifiedMutation{
 			{name: "EraseFailedChildMarker", edits: []unclassifiedEdit{{"internal/caps/cdp/framecarrier.go", `frame["url"] = url`, ""}}, named: []string{"FailedChildMarker/seven", "FailedChildMarker/vault", "FailedChildMarker/vault-x", "FailedChildMarker/preview", "FailedChildMarker/own", "FailedChildMarker/unparseable"}},
-			{name: "PassFailedLeaseTree", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "(failed || g.framesProtectedLocked(t.id))", "(failed && false || g.framesProtectedLocked(t.id))"}}, named: []string{"FailedRead/lease-root-protected", "FailedRead/lease-root-ordinary"}},
+			{name: "PassFailedLeaseTree", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "(failed || g.framesProtectedLocked(t.id))", "(failed && false || g.framesProtectedLocked(t.id))"}}, named: []string{"FailedRead/lease-root-ordinary"}},
+			{name: "ForwardUnpinnedSealedRoot", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "if g.treeRootSealedLocked(t, m.Result) {", "if false {"}}, named: []string{"FailedRead/remote-root-protected"}},
 			{name: "LoseRedactedHintTitle", edits: []unclassifiedEdit{{"internal/caps/cdp/errorproof.go", "info.URL == nt.errorURL && g.o.Loaded(info.URL)", "false && info.URL == nt.errorURL && g.o.Loaded(info.URL)"}}, named: []string{"ErrorHint/Target.getTargetInfo", "ErrorHint/Target.getTargets"}},
 			{name: "LoseParentCompletionOrder", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "if !rootCompletionEvent(m) {", "if m != nil || !rootCompletionEvent(m) {"}}, named: []string{"ChildCompletion/ordinary", "ChildCompletion/protected", "ChildCompletion/removed", "ChildCompletion/retired", "ChildCompletion/deadline"}},
 			{name: "KeepStaleSetupLatch", edits: []unclassifiedEdit{{"internal/caps/cdp/navguard.go", "g.confirmSetupCommitLocked(nt, m, before)", ""}}, named: []string{"SetupRecovery"}},

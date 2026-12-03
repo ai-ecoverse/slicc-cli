@@ -163,7 +163,7 @@ func (g *guard) sealedMetadataLocked(c *command) []byte {
 	if t == nil || !protect.SealedTreeRead(c.method) {
 		return nil
 	}
-	if g.leaseFrameReads || g.frameLockLocked(t.id, true) || len(c.params) != 0 {
+	if g.leaseFrameReads || g.frameLockLocked(t.id, false) || len(c.params) != 0 || len(g.sealedTrees) >= maxSealedTrees {
 		return refusal(c.id, c.session, sealedRefusal(t, refusedTarget))
 	}
 	if doc := g.sealedTreeDocLocked(c.session); doc.target != t {
@@ -172,15 +172,16 @@ func (g *guard) sealedMetadataLocked(c *command) []byte {
 	return nil
 }
 
+const maxSealedTrees = 256
+
 type sealedTreeDoc struct {
 	target   *target
 	nav      *navTarget
 	loader   string
 	document string
 	failed   string
-	commits  int
 	navGen   int
-	revision uint64
+	epoch    uint64
 	popup    popupVerdict
 }
 
@@ -198,7 +199,7 @@ func (g *guard) sealedTreeDocLocked(sid string) sealedTreeDoc {
 	if nt == nil || nt.loaderID == "" {
 		return sealedTreeDoc{}
 	}
-	return sealedTreeDoc{t, nt, nt.loaderID, nt.documentURL, t.sealedURL, nt.commits, nt.navGen, t.documentRevision, t.popupVerdict}
+	return sealedTreeDoc{t, nt, nt.loaderID, nt.documentURL, t.sealedURL, nt.navGen, t.sealEpoch, t.popupVerdict}
 }
 
 func (g *guard) noteSealedTreeLocked(k callKey, c *command) {
@@ -211,9 +212,24 @@ func (g *guard) noteSealedTreeLocked(k callKey, c *command) {
 func (g *guard) sealedTreeReplyLocked(m *message, call sealedTreeCall) browserVerdict {
 	doc := call.doc
 	t := doc.target
-	refuse := browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedOutlived))}
-	if t == nil || m.Error != nil || len(m.Result) == 0 || g.sealedSessionLocked(m.SessionID) != t || g.sealedTreeDocLocked(m.SessionID) != doc || g.leaseFrameReads || g.frameLockLocked(t.id, true) {
-		return refuse
+	refuse := func(why string) browserVerdict {
+		g.logf("cdp: refused a sealed %s answer: %s", call.method, why)
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedOutlived))}
+	}
+	switch {
+	case t == nil:
+		return refuse("no pinned document")
+	case m.Error != nil || len(m.Result) == 0:
+		return refuse("browser error")
+	case g.sealedSessionLocked(m.SessionID) != t:
+		return refuse("no longer sealed")
+	case g.sealedTreeDocLocked(m.SessionID) != doc:
+		return refuse("document changed")
+	case g.leaseFrameReads || g.frameLockLocked(t.id, false):
+		return refuse("frame lock")
+	}
+	if protected, _ := g.treeRootVerdictLocked(t, m.Result); protected {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.markExecutingFrameLocked(t)}
 	}
 	url, read := "chrome-error://chromewebdata/", ""
 	if doc.failed == "" {
@@ -221,7 +237,7 @@ func (g *guard) sealedTreeReplyLocked(m *message, call sealedTreeCall) browserVe
 	}
 	result, ok := g.o.SealedTree(call.method, t.id, doc.loader, url, doc.failed, read, m.Result)
 	if !ok {
-		return refuse
+		return refuse("not projectable")
 	}
 	return browserVerdict{forward: encode(message{ID: m.ID, SessionID: m.SessionID, Result: result})}
 }

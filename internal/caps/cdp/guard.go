@@ -63,6 +63,7 @@ const (
 	kindTrustTokens
 	kindAffectedURLs
 	kindHistory
+	kindStorageKey
 )
 
 type relayCall struct {
@@ -1501,6 +1502,16 @@ func (g *guard) forgetSessionLocked(id string) {
 	for k := range g.pendingTouch {
 		if k.session == id {
 			delete(g.pendingTouch, k)
+		}
+	}
+	for k := range g.treeCalls {
+		if k.session == id {
+			delete(g.treeCalls, k)
+		}
+	}
+	for k := range g.sealedTrees {
+		if k.session == id {
+			delete(g.sealedTrees, k)
 		}
 	}
 }

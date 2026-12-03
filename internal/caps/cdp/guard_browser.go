@@ -453,6 +453,9 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 		return browserVerdict{forward: data, send: treeSend, page: treePage}
 	}
 	res, ok := decodeObject(m.Result)
+	if meta.kind == kindStorageKey && !g.storageKeyReplyLocked(res, ok) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: treeSend, page: treePage}
+	}
 	if !ok {
 		return browserVerdict{forward: data, send: treeSend, page: treePage}
 	}
@@ -472,6 +475,11 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	return browserVerdict{forward: encode(m), send: send, page: treePage}
 }
 
+func (g *guard) storageKeyReplyLocked(res map[string]any, ok bool) bool {
+	key, isString := res["storageKey"].(string)
+	return ok && isString && !g.o.StorageKey(key)
+}
+
 func (g *guard) treeResponseLocked(treeCall bool, m *message) browserVerdict {
 	if !treeCall || m.Error != nil {
 		return browserVerdict{}
@@ -483,6 +491,9 @@ func (g *guard) treeResponseLocked(treeCall bool, m *message) browserVerdict {
 	protected, failed := g.treeRootVerdictLocked(t, m.Result)
 	if protected {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.markExecutingFrameLocked(t)}
+	}
+	if g.treeRootSealedLocked(t, m.Result) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedOutlived))}
 	}
 	g.noteFrameTreeResultLocked(t.id, m.Result)
 	v := browserVerdict{page: g.takeContextSettlePageLocked(), send: g.takeContextSettleSendLocked()}

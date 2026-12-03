@@ -366,6 +366,8 @@ func resultKind(method string) callKind {
 		return kindTrustTokens
 	case "Storage.getAffectedUrlsForThirdPartyCookieMetadata":
 		return kindAffectedURLs
+	case "Storage.getStorageKeyForFrame":
+		return kindStorageKey
 	}
 	return kindPlain
 }

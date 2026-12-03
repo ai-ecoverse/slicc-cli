@@ -73,9 +73,57 @@ func rnMutations() []rnMutation {
 		},
 		{
 			name:    "sealed-tree-loader-change-unchecked",
-			edits:   []rnEdit{{"sealed.go", " || g.sealedTreeDocLocked(m.SessionID) != doc", ""}},
+			edits:   []rnEdit{{"sealed.go", "\tcase g.sealedTreeDocLocked(m.SessionID) != doc:\n\t\treturn refuse(\"document changed\")\n", ""}},
 			run:     "^TestRecoveryNavSealedTree$/^loader-change$/^old$/^Page.getFrameTree$",
 			failing: "TestRecoveryNavSealedTree/loader-change/old/Page.getFrameTree",
+		},
+		{
+			name:    "unpinned-sealed-root-forwarded",
+			edits:   []rnEdit{{"guard_browser.go", "if g.treeRootSealedLocked(t, m.Result) {", "if false {"}},
+			run:     "^TestRecoveryNavTreeAnswerEvidence$/^unpinned-sealed-root-refused$",
+			failing: "TestRecoveryNavTreeAnswerEvidence/unpinned-sealed-root-refused",
+		},
+		{
+			name:    "pinned-protected-origin-ignored",
+			edits:   []rnEdit{{"sealed.go", "if protected, _ := g.treeRootVerdictLocked(t, m.Result); protected {", "if protected, _ := g.treeRootVerdictLocked(t, m.Result); protected && false {"}},
+			run:     "^TestRecoveryNavTreeAnswerEvidence$/^pinned-protected-origin-consumed$",
+			failing: "TestRecoveryNavTreeAnswerEvidence/pinned-protected-origin-consumed",
+		},
+		{
+			name:    "pin-counts-repeated-reports",
+			edits:   []rnEdit{{"sealed.go", "t.sealEpoch, t.popupVerdict}", "t.sealEpoch + t.documentRevision, t.popupVerdict}"}},
+			run:     "^TestRecoveryNavSealedTreeCorroboration$/^both$",
+			failing: "TestRecoveryNavSealedTreeCorroboration/both",
+		},
+		{
+			name:    "teardown-keeps-pins",
+			edits:   []rnEdit{{"guard.go", "\t\t\tdelete(g.sealedTrees, k)\n", "\t\t\t_ = k\n"}},
+			run:     "^TestRecoveryNavSealedTreeTeardown$/^session-detached$",
+			failing: "TestRecoveryNavSealedTreeTeardown/session-detached",
+		},
+		{
+			name:    "pins-unbounded",
+			edits:   []rnEdit{{"sealed.go", " || len(g.sealedTrees) >= maxSealedTrees", ""}},
+			run:     "^TestRecoveryNavSealedTreeTeardown$/^bounded$",
+			failing: "TestRecoveryNavSealedTreeTeardown/bounded",
+		},
+		{
+			name:    "sealed-gate-uses-tree-exception",
+			edits:   []rnEdit{{"sealed.go", "g.frameLockLocked(t.id, false) || len(c.params)", "g.frameLockLocked(t.id, true) || len(c.params)"}},
+			run:     "^TestRecoveryNavSealedTreeFrameLock$/^Page.getFrameTree$",
+			failing: "TestRecoveryNavSealedTreeFrameLock/Page.getFrameTree",
+		},
+		{
+			name:    "storage-key-reply-unclassified",
+			edits:   []rnEdit{{"guard_page.go", "\tcase \"Storage.getStorageKeyForFrame\":\n\t\treturn kindStorageKey\n", ""}},
+			run:     "^TestRecoveryNavStorageKeyReply$/^published-malformed$",
+			failing: "TestRecoveryNavStorageKeyReply/published-malformed",
+		},
+		{
+			name:    "frame-tree-pin-skipped",
+			edits:   []rnEdit{{"sealed.go", "if !protect.SealedTreeRead(c.method) || g.sealedSessionLocked(c.session) == nil {", "if !protect.SealedTreeRead(c.method) || g.sealedSessionLocked(c.session) == nil || c.method == \"Page.getFrameTree\" {"}},
+			run:     "^TestRecoveryNavReadsKeepConfirmGate$/^frame-tree$/^settle$/^after-confirm$",
+			failing: "TestRecoveryNavReadsKeepConfirmGate/frame-tree/settle/after-confirm",
 		},
 		{
 			name:    "sealed-tree-params-admitted",
