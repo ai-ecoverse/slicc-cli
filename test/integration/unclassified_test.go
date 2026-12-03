@@ -433,9 +433,11 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 		})
 	})
 	t.Run("Creator", func(t *testing.T) {
-		runGuardMatrix(t, cache, "^TestCreator", 43, []unclassifiedMutation{
+		runGuardMatrix(t, cache, "^TestCreator", 54, []unclassifiedMutation{
 			{name: "OriginCheckEndsURLHold", edits: []unclassifiedEdit{{"internal/caps/cdp/guard.go", `g.explicit[t.id] == 0 && t.url == ""`, `g.explicit[t.id] == 0 && t.url == "" && !t.originChecked`}}, named: []string{"IframeURLHold/protected/seven", "IframeURLHold/protected/vault", "IframeURLHold/ordinary/seven", "IframeURLHold/ordinary/vault", "IframeURLHold/no-url/seven", "IframeURLHold/no-url/vault", "Iframe/empty-url"}},
 			{name: "LoseRootBoundary", edits: []unclassifiedEdit{{"internal/caps/cdp/frameevents.go", "g.flushRootBoundaryLocked(m, v)", ""}}, named: []string{"RootBoundary/Page.frameStartedNavigating", "RootBoundary/Page.lifecycleEvent", "RootBoundary/Page.frameNavigated", "RootBoundary/private-first"}},
+			{name: "OmitUntouchedSealProof", edits: []unclassifiedEdit{{"internal/caps/cdp/attachseal.go", "g.attachSealReads >= maxHeldAnswers", "g.attachSealReads >= 0"}}, named: []string{"HostedAttach/matching"}, incidental: []string{"HostedAttach/executing", "HostedAttach/origin", "HostedAttach/wrong-url", "HostedAttach/failed-read", "HostedAttach/timeout", "HostedAttach/stale"}},
+			{name: "LoseBlockedRecovery", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedpayload.go", "return nt.blockedSealed &&", "return false && nt.blockedSealed &&"}}, named: []string{"RecoveredBurst/ordinary-before-block"}},
 			{name: "SplitCompletionDelivery", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "g.deliveryMu.Lock()\n\tdefer g.deliveryMu.Unlock()", ""}}, named: []string{"SharedDelivery"}},
 			{name: "PassSealedPayload", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedpayload.go", "r, ok := g.o.SealedPayload(method, encode(p))", "r, ok := encode(p), true"}}, named: []string{"SealedPayload/error", "SealedPayload/popup"}},
 			{name: "ForgetSealedReceipt", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedpayload.go", "g.sealedRequests[k] = true", "g.sealedRequests[k] = false"}}, named: []string{"SealedPayload/error", "SealedPayload/popup"}},
