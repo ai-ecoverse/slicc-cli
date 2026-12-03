@@ -149,6 +149,8 @@ func (g *guard) cutSealedTabLocked(r *sealedTab) [][]byte {
 }
 
 func (g *guard) expireSealedTab(r *sealedTab) {
+	g.deliveryMu.Lock()
+	defer g.deliveryMu.Unlock()
 	g.mu.Lock()
 	var send [][]byte
 	if !r.live {

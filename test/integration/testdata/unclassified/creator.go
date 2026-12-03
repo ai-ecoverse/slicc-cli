@@ -384,7 +384,7 @@ func TestCreatorSealedPolicy(t *testing.T) {
 			if (c.g.sealedSessionLocked(session) != nil) != sealed {
 				t.Fatal("wrong fixture seal")
 			}
-			for _, method := range []string{"Page.enable", "Runtime.enable", "Network.enable", "Log.enable", "DOM.enable", "CSS.enable", "Audits.enable", "Performance.enable", "Target.setAutoAttach", "Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled"} {
+			for _, method := range []string{"Page.enable", "Runtime.enable", "Network.enable", "Log.enable", "DOM.enable", "CSS.enable", "Audits.enable", "Performance.enable", "Target.setAutoAttach", "Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setFocusEmulationEnabled", "Emulation.setEmulatedMedia"} {
 				cmd := c.command(session, method, nil)
 				v := c.g.fromCommand(cmd, cmd.id, true)
 				if string(v.forward) != string(cmd.bytes()) || v.reply != nil {
@@ -572,7 +572,7 @@ func TestCreatorLockSubscriptions(t *testing.T) {
 			if c.g.lockedContentEventsLocked(ucClient) != locked {
 				t.Fatal("unexpected lock state")
 			}
-			for _, m := range []string{"Page.enable", "DOM.enable", "CSS.enable", "Runtime.enable", "Network.enable", "Log.enable", "Audits.enable", "Performance.enable", "Emulation.setTouchEmulationEnabled", "Emulation.setDeviceMetricsOverride"} {
+			for _, m := range []string{"Page.enable", "DOM.enable", "CSS.enable", "Runtime.enable", "Network.enable", "Log.enable", "Audits.enable", "Performance.enable", "Emulation.setTouchEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Emulation.setFocusEmulationEnabled", "Emulation.setEmulatedMedia"} {
 				c.forwarded(ucClient, m, nil)
 			}
 			c.forwarded(ucClient, "Target.setAutoAttach", map[string]any{"autoAttach": true, "flatten": true, "waitForDebuggerOnStart": true, "filter": []any{map[string]any{}}})
@@ -931,7 +931,7 @@ func TestCreatorRecoveredBurst(t *testing.T) {
 }
 
 func TestCreatorRecoveryDiscovery(t *testing.T) {
-	for _, mode := range []string{"current", "context-cleared", "new-document", "expired", "pressure"} {
+	for _, mode := range []string{"current", "context-cleared", "new-document", "expired", "pressure", "locked-before-write"} {
 		t.Run(mode, func(t *testing.T) {
 			c := ucNew(t)
 			nav := ucNav(ucPage)
@@ -985,6 +985,9 @@ func TestCreatorRecoveryDiscovery(t *testing.T) {
 				t.Fatal("must hold only two recovery signals pending independent target discovery")
 			}
 			switch mode {
+			case "locked-before-write":
+				c.checkRecoveryWriteLock(sid, ord)
+				return
 			case "context-cleared":
 				emit(sid, "Runtime.executionContextsCleared", map[string]any{})
 			case "new-document":
@@ -1014,6 +1017,55 @@ func TestCreatorRecoveryDiscovery(t *testing.T) {
 			}
 			c.refused(sid, "Runtime.evaluate", refusedHistory)
 		})
+	}
+}
+
+type recoveryWriteStream struct {
+	relayStream
+	writes int
+}
+
+func (s *recoveryWriteStream) Write(p []byte) (int, error) { s.writes++; return len(p), nil }
+func (s *recoveryWriteStream) ReserveAllocation(n int, _ bool) *link.Reservation {
+	return link.ReserveLocal(n)
+}
+
+func (c *ucChrome) checkRecoveryWriteLock(sid, ord string) {
+	c.t.Helper()
+	g := c.g
+	info := c.infos[ucPage]
+	info["url"] = ord
+	v := g.fromBrowser(ucEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
+	defer releaseReservations(v.releases)
+	var signals [][]byte
+	var methods []string
+	for _, raw := range v.page {
+		_, method, s, _ := ucFields(raw)
+		if s == sid {
+			signals = append(signals, raw)
+			methods = append(methods, method)
+		}
+	}
+	if len(g.recoverySignals) != 0 || !slices.Equal(methods, []string{"Runtime.executionContextCreated", "DOM.documentUpdated"}) {
+		c.t.Fatalf("expected two released recovery notifications in order, got %v", methods)
+	}
+	stream := &recoveryWriteStream{}
+	rl := &relay{s: stream, g: g}
+	if err := rl.writePage(signals[0]); err != nil {
+		c.t.Fatal(err)
+	}
+	if stream.writes != 1 {
+		c.t.Fatal("ordinary recovery notification did not reach the wire")
+	}
+	c.feed(ucEvent(ucNav(ucPage), "Fetch.requestPaused", map[string]any{"frameId": ucPage, "resourceType": "Document", "requestId": "NEXT", "request": map[string]any{"url": ucSeven + "other"}}))
+	if !g.lockedContentEventsLocked(sid) || g.errorPageSessionLocked(sid) || g.sessionRefusedLocked(sid) {
+		c.t.Fatal("expected an independent history lock on the same live ordinary session")
+	}
+	if err := rl.writePage(signals[1]); err != nil {
+		c.t.Fatal(err)
+	}
+	if stream.writes != 1 {
+		c.t.Fatal("writePage sent a retained recovery signal after the history lock engaged")
 	}
 }
 
@@ -1173,11 +1225,19 @@ func TestCreatorSharedDelivery(t *testing.T) {
 	s := ucClient
 	before := ucEvent(s, "Page.domContentEventFired", map[string]any{"timestamp": 1})
 	after := ucEvent(s, "Network.loadingFinished", map[string]any{"requestId": "req"})
-	var sent []string
-	g.flushAsync = func(_ [][]byte, page [][]byte) {
+	var sent, detached []string
+	g.flushAsync = func(send, page [][]byte) {
 		if g.deliveryMu.TryLock() {
 			g.deliveryMu.Unlock()
 			t.Error("publication escaped delivery order")
+		}
+		for _, b := range send {
+			_, method, _, p := ucFields(b)
+			sid, _ := p["sessionId"].(string)
+			if method != "Target.detachFromTarget" {
+				t.Fatalf("unexpected expiry send %s", method)
+			}
+			detached = append(detached, sid)
 		}
 		for _, b := range page {
 			sent = append(sent, string(b))
@@ -1193,6 +1253,16 @@ func TestCreatorSharedDelivery(t *testing.T) {
 	g.expireRecorded(k, q)
 	if !slices.Equal(sent, []string{string(before), string(after)}) {
 		t.Fatalf("deadline order %v", sent)
+	}
+	p := &attachSealRead{ready: make(chan struct{}), session: "PRIVATE", timer: time.NewTimer(time.Hour)}
+	tgt := &target{id: "PAGE", attachSeal: p}
+	g.attachSealReads++
+	g.expireAttachSeal(tgt, p)
+	tab := &sealedTab{tab: &target{id: "TAB"}, sid: "CARRIER", timer: time.NewTimer(time.Hour)}
+	g.sealedTabs = map[string]*sealedTab{tab.sid: tab}
+	g.expireSealedTab(tab)
+	if !slices.Equal(detached, []string{p.session, tab.sid}) {
+		t.Fatalf("missing ordered expiry detaches: %v", detached)
 	}
 }
 

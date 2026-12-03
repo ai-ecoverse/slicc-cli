@@ -91,6 +91,8 @@ func (g *guard) finishAttachSealLocked(t *target, p *attachSealRead) [][]byte {
 }
 
 func (g *guard) expireAttachSeal(t *target, p *attachSealRead) {
+	g.deliveryMu.Lock()
+	defer g.deliveryMu.Unlock()
 	g.mu.Lock()
 	send := g.finishAttachSealLocked(t, p)
 	flush := g.flushAsync
