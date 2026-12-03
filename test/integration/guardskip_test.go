@@ -39,6 +39,10 @@ func guardSkipClassFor(r guardRow, declared map[string]bool) string {
 		return guardSkipNotApplicable
 	}
 	switch r.Reason {
+	case "not-supported:originReadFault":
+		if !declared["originReadFault"] && slices.Contains([]string{"C8.failed-origin-read.blank", "C8.failed-origin-read.srcdoc", "C8.failed-origin-read.empty"}, r.ID) {
+			return guardSkipUnsupported
+		}
 	case "not-supported:siteIsolationOff":
 		if r.ID == "C4.iframe-preattach.blank.shared" || r.ID == "C4.iframe-preattach.srcdoc.shared" {
 			return guardSkipUnsupported
@@ -202,6 +206,7 @@ func TestGuardSkipSignInHoldOnlyOnTheSignInHoldRows(t *testing.T) {
 	for _, c := range []struct {
 		id, reason, want string
 	}{
+		{"C8.failed-origin-read.blank", "not-supported:originReadFault", guardSkipUnsupported}, {"C8.sealed-attach.burst", "not-supported:originReadFault", guardSkipUnexplained},
 		{"C4.iframe-preattach.blank.shared", "not-supported:siteIsolationOff", guardSkipUnsupported},
 		{"C4.iframe-preattach.srcdoc.shared", "not-supported:siteIsolationOff", guardSkipUnsupported},
 		{"C4.iframe-preattach.blank.isolated", "not-supported:siteIsolationOff", guardSkipUnexplained},

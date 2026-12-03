@@ -70,7 +70,7 @@ type Broker struct {
 func New(ctx context.Context, browser, label string, protected []string) (*Broker, error) {
 	o, e := protect.New(protected)
 	if e != nil {
-		return nil, invalid
+		return nil, e
 	}
 	pub, priv, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {

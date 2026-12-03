@@ -161,6 +161,7 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 	k := callKey{c.session, c.id}
 	kind := resultKind(c.method)
 	g.setPendingLocked(k, kind, c.method)
+	g.noteSealedAckLocked(k, c)
 	g.noteTreeCallLocked(k, c.method)
 	if frameLockedDOMMethod(c.method) || kind == kindPaint || framePaintMethods[c.method] || kind == kindStreams && protect.ExtensionPresentMethod(c.method) {
 		g.frameReplyMethods[k] = c.method
@@ -390,7 +391,7 @@ func (g *guard) laterDocumentRuleLocked(c *command) string {
 	switch c.method {
 	case "Page.addScriptToEvaluateOnNewDocument":
 		source, _ := c.params["source"].(string)
-		if noCodeSource.MatchString(source) {
+		if noCodeSource.MatchString(source) || protect.SealedPreload(c.method, c.params) {
 			return ""
 		}
 	case "Page.removeScriptToEvaluateOnNewDocument":
@@ -476,6 +477,9 @@ func (g *guard) checkLocked(c *command) string {
 	}
 	if reason := g.errorPageCheckLocked(c); reason != "" {
 		return sealedRefusal(g.sessionTargetLocked(c.session), reason)
+	}
+	if g.sealedBodyLocked(c) {
+		return refusedBody
 	}
 	if reason := g.contentRuleLocked(c); reason != "" {
 		return reason

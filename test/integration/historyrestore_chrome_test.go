@@ -20,10 +20,21 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/cdp"
 )
 
+func serveStockPuppeteer(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path != "/vendor/puppeteer-core-browser.js" {
+		return false
+	}
+	http.ServeFile(w, r, filepath.Join("..", "..", "node_modules", "puppeteer-core", "lib", "es5-iife", "puppeteer-core-browser.js"))
+	return true
+}
+
 func historyRestoreChromeFixture(t *testing.T) *httptest.Server {
 	t.Helper()
 	files := http.FileServer(http.Dir(filepath.Join("testdata", "link")))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveStockPuppeteer(w, r) {
+			return
+		}
 		_, port, _ := strings.Cut(r.Host, ":")
 		frame := "http://frame.other.test:" + port + "/inner"
 		w.Header().Set("Content-Type", "text/html")

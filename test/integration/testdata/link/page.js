@@ -587,6 +587,7 @@ globalThis.linkTest = {
   historyRestoreLockedOrdinaryExplicitOpen: (opts) => import('./ordinaryoopif.js').then((m) => m.measureHistoryRestoreLockedOrdinaryExplicitOpen(() => state.link, opts)),
   historyRestoreLockedOrdinaryExplicitLockProbe: (opts) => import('./ordinaryoopif.js').then((m) => m.measureHistoryRestoreLockedOrdinaryExplicitLockProbe(opts)),
   historyRestoreLockedOrdinaryExplicitAttach: (opts) => import('./ordinaryoopif.js').then((m) => m.measureHistoryRestoreLockedOrdinaryExplicitAttach(opts)),
+  historyStock: (opts) => import('./guard-stock.js').then((m) => m.historyStock(() => state.link, opts)),
   historySetupLockedOrdinarySetup: (opts) => import('./ordinaryoopif.js').then((m) => m.measureHistorySetupLockedOrdinarySetup(opts)),
   historySetupProbeMarkers: (opts) => import('./ordinaryoopif.js').then((m) => m.measureHistorySetupProbeMarkers(opts)),
   historySetupWaitConfirmSettled: (opts) => import('./ordinaryoopif.js').then((m) => m.measureHistorySetupWaitConfirmSettled(opts)),

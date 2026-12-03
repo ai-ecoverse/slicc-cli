@@ -384,19 +384,21 @@ func TestCreatorSealedPolicy(t *testing.T) {
 			if (c.g.sealedSessionLocked(session) != nil) != sealed {
 				t.Fatal("wrong fixture seal")
 			}
-			for _, method := range []string{"Runtime.enable", "Network.enable", "Log.enable", "DOM.enable", "CSS.enable", "Target.setAutoAttach"} {
+			for _, method := range []string{"Page.enable", "Runtime.enable", "Network.enable", "Log.enable", "DOM.enable", "CSS.enable", "Audits.enable", "Performance.enable", "Target.setAutoAttach", "Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled"} {
 				cmd := c.command(session, method, nil)
 				v := c.g.fromCommand(cmd, cmd.id, true)
-				if sealed {
-					if v.forward != nil || !strings.Contains(string(v.reply), "slicc: refused:") {
-						t.Fatalf("stock setup %s must be refused, not forwarded or acknowledged: %+v", method, v)
-					}
-				} else if v.forward == nil {
-					t.Fatalf("ordinary setup %s refused: %s", method, v.reply)
+				if string(v.forward) != string(cmd.bytes()) || v.reply != nil {
+					t.Fatalf("stock setup %s: must forward, got %+v", method, v)
+				}
+				if out := c.feed(ucReply(cmd.id, session, map[string]any{})); len(out) != 1 || strings.Contains(out[0], "error") {
+					t.Fatalf("stock setup %s ack: %v", method, out)
 				}
 			}
+			if sealed {
+				creatorSealedStockReplies(t, c, session)
+			}
 			c.forwarded(session, "Page.enable", nil)
-			for _, method := range []string{"Runtime.executionContextCreated", "Runtime.executionContextsCleared", "Runtime.bindingCalled", "Log.entryAdded", "Accessibility.nodesUpdated", "Debugger.scriptParsed", "Page.screencastFrame"} {
+			for _, method := range []string{"Runtime.executionContextCreated", "Runtime.executionContextsCleared", "Runtime.bindingCalled", "Log.entryAdded", "Audits.issueAdded", "Performance.metrics", "CSS.styleSheetAdded", "DOM.documentUpdated", "Accessibility.nodesUpdated", "Debugger.scriptParsed", "Page.screencastFrame"} {
 				p := map[string]any{"context": map[string]any{"id": 42, "origin": ucOrigin, "name": "safe-ordinary-world", "auxData": map[string]any{"isDefault": false, "frameId": ucPage}}}
 				out := c.feed(ucEvent(session, method, p))
 				if sealed && c.g.scrub(ucEvent(session, method, p)) != nil {
@@ -431,6 +433,205 @@ func TestCreatorSealedPolicy(t *testing.T) {
 				t.Fatalf("history projection: got %v want %s", got, want)
 			}
 		})
+	}
+}
+
+func creatorSealedStockReplies(t *testing.T, c *ucChrome, s string) {
+	t.Helper()
+	id, _ := c.send(s, "Network.enable", nil)
+	got := c.feed(ucReply(id, s, map[string]any{"private": "payload"}))
+	if len(got) != 1 || strings.Contains(got[0], "payload") || !strings.Contains(got[0], "refused") {
+		t.Fatalf("nonempty setup answer: %q", got)
+	}
+	for _, source := range []string{"", "//# sourceURL=pptr:internal", "alert(1)"} {
+		cmd := c.command(s, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": source, "worldName": "utility"})
+		v := c.g.fromCommand(cmd, cmd.id, true)
+		if source == "alert(1)" {
+			if v.forward != nil || v.reply == nil {
+				t.Fatal("executable preload accepted")
+			}
+			continue
+		}
+		if v.forward == nil {
+			t.Fatalf("inert preload: %s", v.reply)
+		}
+		out := c.feed(ucReply(cmd.id, s, map[string]any{"identifier": "SCRIPT", "source": "private-payload"}))
+		if len(out) != 1 || !strings.Contains(out[0], "refused") || strings.Contains(out[0], "private-payload") {
+			t.Fatal("content-bearing preload reply published")
+		}
+	}
+}
+
+func TestCreatorSealedPayload(t *testing.T) {
+	for _, mode := range []string{"popup", "error", "ordinary"} {
+		t.Run(mode, func(t *testing.T) {
+			c := ucNew(t)
+			c.page(ucOrdinary)
+			s := ucClient
+			target := ucPage
+			if mode == "popup" {
+				c.target("SEVEN", "page", ucSeven, nil)
+				c.target("POP", "page", "about:blank", map[string]any{"openerId": "SEVEN"})
+				cmd := c.command("", "Target.attachToTarget", map[string]any{"targetId": "POP", "flatten": true})
+				v := c.g.fromCommand(cmd, cmd.id, true)
+				if len(v.send) != 1 {
+					t.Fatal("missing private read")
+				}
+				id, _, sid, _ := ucFields(v.send[0])
+				c.attach("SP", "POP", "")
+				c.feed(ucError(id, sid))
+				s, target = "SP", "POP"
+			} else if mode == "error" {
+				f := ucFrame(ucPage, "", ucErrorDoc, "://", "")
+				f["unreachableUrl"] = ucSeven + "private"
+				c.frames[ucPage] = f
+				c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": f}))
+				c.target(ucPage, "page", ucErrorDoc, nil)
+			}
+			sealed := mode != "ordinary"
+			if (c.g.sealedSessionLocked(s) != nil) != sealed {
+				t.Fatal("incorrect fixture seal")
+			}
+			u := ucOrigin + "/private-marker"
+			headers := map[string]any{"X-Marker": "private-marker"}
+			req := map[string]any{"requestId": "rid", "frameId": target, "loaderId": "LOAD", "type": "XHR", "request": map[string]any{"url": u, "method": "POST", "headers": headers, "postData": "private-marker"}}
+			resp := map[string]any{"requestId": "rid", "type": "XHR", "response": map[string]any{"url": u, "headers": headers, "securityDetails": map[string]any{"issuer": "private-marker"}}}
+			extra := map[string]any{"requestId": "rid", "headers": headers, "headersText": "private-marker"}
+			dialog := map[string]any{"frameId": target, "type": "prompt", "url": u, "message": "private-marker", "defaultPrompt": "private-marker"}
+			for _, r := range []struct {
+				m string
+				p map[string]any
+			}{{"Network.requestWillBeSent", req}, {"Network.responseReceived", resp}, {"Network.responseReceivedExtraInfo", extra}, {"Network.loadingFinished", map[string]any{"requestId": "rid", "timestamp": 1}}, {"Page.javascriptDialogOpening", dialog}} {
+				out := c.feed(ucEvent(s, r.m, r.p))
+				if len(out) == 0 {
+					t.Fatalf("%s no metadata", r.m)
+				}
+				v := strings.Join(out, " ")
+				if sealed && strings.Contains(v, "private-marker") {
+					t.Fatalf("%s sealed payload leaked: %v", r.m, out)
+				}
+				if r.m == "Network.responseReceived" && sealed && (!strings.Contains(v, `"headers":{}`) || !strings.Contains(v, ucOrigin) || strings.Contains(v, "securityDetails")) {
+					t.Fatalf("bad response metadata: %s", v)
+				}
+				if r.m == "Page.javascriptDialogOpening" && sealed && !strings.Contains(v, `"message":""`) {
+					t.Fatalf("bad dialog metadata: %s", v)
+				}
+				if !sealed && r.m == "Network.requestWillBeSent" && !strings.Contains(v, "private-marker") {
+					t.Fatal("ordinary payload removed")
+				}
+			}
+			if !sealed {
+				return
+			}
+			if v := c.feed(ucEvent(s, "Fetch.requestPaused", map[string]any{"requestId": "fid", "networkId": "rid", "request": req["request"]})); len(v) != 0 {
+				t.Fatal("sealed Fetch pause was delivered")
+			}
+			c.forwarded(s, "Page.handleJavaScriptDialog", map[string]any{"accept": false})
+			check := func() {
+				for m, b := range bodyMethods {
+					id := "rid"
+					if b.key == "interceptionId" || strings.HasPrefix(m, "Fetch.") {
+						id = "fid"
+					}
+					cmd := c.command(s, m, map[string]any{b.key: id})
+					v := c.g.fromCommand(cmd, cmd.id, true)
+					if v.forward != nil || !strings.Contains(string(v.reply), "refused") {
+						t.Fatalf("%s escaped sealed request: %+v", m, v)
+					}
+				}
+			}
+			check()
+			c.frames[target] = ucFrame(target, "", ucOrdinary, ucOrigin, "")
+			c.feed(ucEvent(ucNav(target), "Page.frameNavigated", map[string]any{"frame": c.frames[target]}))
+			c.target(target, "page", ucOrdinary, nil)
+			if c.g.sealedSessionLocked(s) != nil {
+				t.Fatal("ordinary recovery did not clear seal")
+			}
+			check()
+			out := c.feed(ucEvent(s, "Network.responseReceivedExtraInfo", extra))
+			if strings.Contains(strings.Join(out, " "), "private-marker") {
+				t.Fatalf("late extra leaked: %q", out)
+			}
+		})
+	}
+}
+
+func TestCreatorLockSubscriptions(t *testing.T) {
+	for _, mode := range []string{"history-back", "child-lock-lifts", "ordinary"} {
+		t.Run(mode, func(t *testing.T) {
+			c := ucNew(t)
+			if mode == "history-back" {
+				c.history[ucPage] = []map[string]any{{"id": 1, "url": ucSeven}, {"id": 2, "url": ucOrdinary}}
+			}
+			c.page(ucOrdinary)
+			if mode == "child-lock-lifts" {
+				c.feed(ucEvent(ucClient, "Page.frameAttached", map[string]any{"frameId": "K", "parentFrameId": ucPage}))
+				c.feed(ucEvent(ucClient, "Page.frameNavigated", map[string]any{"frame": ucFrame("K", ucPage, ucSeven, ucSevenOrig, "")}))
+			}
+			locked := mode != "ordinary"
+			if c.g.lockedContentEventsLocked(ucClient) != locked {
+				t.Fatal("unexpected lock state")
+			}
+			for _, m := range []string{"Page.enable", "DOM.enable", "CSS.enable", "Runtime.enable", "Network.enable", "Log.enable", "Emulation.setTouchEmulationEnabled", "Emulation.setDeviceMetricsOverride"} {
+				c.forwarded(ucClient, m, nil)
+			}
+			c.forwarded(ucClient, "Target.setAutoAttach", map[string]any{"autoAttach": true, "flatten": true, "waitForDebuggerOnStart": true, "filter": []any{map[string]any{}}})
+			ev := ucEvent(ucClient, "Log.entryAdded", map[string]any{"entry": map[string]any{"text": "private-marker"}})
+			if got := c.feed(ev); (len(got) == 0) != locked {
+				t.Fatalf("locked=%v event=%q", locked, got)
+			}
+			switch mode {
+			case "history-back":
+				c.refused(ucClient, "Runtime.evaluate", refusedHistory)
+				c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"type": "BackForwardCacheRestore", "frame": ucFrame(ucPage, "", ucSeven, ucSevenOrig, "")}))
+				if !slices.Contains(c.detached, ucClient) {
+					t.Fatal("Back did not revoke original session")
+				}
+				c.refused(ucClient, "DOM.enable", refusedTarget)
+				if got := c.feed(ev); len(got) != 0 {
+					t.Fatal("revoked events published")
+				}
+			case "child-lock-lifts":
+				c.refused(ucClient, "DOM.getDocument", refusedTarget)
+				c.feed(ucEvent(ucClient, "Page.frameDetached", map[string]any{"reason": "remove", "frameId": "K"}))
+				if c.g.lockedContentEventsLocked(ucClient) || len(c.feed(ev)) != 1 {
+					t.Fatal("content events did not resume after lock lifted")
+				}
+				c.forwarded(ucClient, "Runtime.evaluate", nil)
+			default:
+				c.forwarded(ucClient, "Runtime.evaluate", nil)
+			}
+		})
+	}
+}
+
+func TestCreatorSharedDelivery(t *testing.T) {
+	c := ucNew(t)
+	c.page(ucOrdinary)
+	g := c.g
+	s := ucClient
+	before := ucEvent(s, "Page.domContentEventFired", map[string]any{"timestamp": 1})
+	after := ucEvent(s, "Network.loadingFinished", map[string]any{"requestId": "req"})
+	var sent []string
+	g.flushAsync = func(_ [][]byte, page [][]byte) {
+		if g.deliveryMu.TryLock() {
+			g.deliveryMu.Unlock()
+			t.Error("publication escaped delivery order")
+		}
+		for _, b := range page {
+			sent = append(sent, string(b))
+		}
+	}
+	k := requestKey{s, "req"}
+	q := &recordedQueue{timer: time.AfterFunc(time.Hour, func() {}), events: []*heldRecorded{{full: after, method: "Network.loadingFinished"}}}
+	fc := &frameCompletion{timer: time.AfterFunc(time.Hour, func() {}), events: []*heldFrameAttach{{data: before}}}
+	g.heldRecorded = map[requestKey]*recordedQueue{k: q}
+	g.heldRecordedCount = 1
+	g.frameCompletions = map[string]*frameCompletion{s: fc}
+	g.expireRootCompletion(s, fc)
+	g.expireRecorded(k, q)
+	if !slices.Equal(sent, []string{string(before), string(after)}) {
+		t.Fatalf("deadline order %v", sent)
 	}
 }
 

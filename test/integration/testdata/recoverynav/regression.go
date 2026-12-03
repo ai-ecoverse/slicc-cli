@@ -528,7 +528,7 @@ var rnReads = []struct {
 	{"frame-tree", "Page.getFrameTree", nil, "admit"},
 	{"navigation-history", "Page.getNavigationHistory", nil, "admit"},
 	{"runtime-enable", "Runtime.enable", nil, "admit"},
-	{"lifecycle", "Page.setLifecycleEventsEnabled", map[string]any{"enabled": true}, "refused: " + refusedHistory},
+	{"lifecycle", "Page.setLifecycleEventsEnabled", map[string]any{"enabled": true}, "admit"},
 	{"stop-loading", "Page.stopLoading", nil, "admit"},
 	{"reset-history", "Page.resetNavigationHistory", nil, "admit"},
 	{"bring-to-front", "Page.bringToFront", nil, "admit"},
@@ -544,7 +544,7 @@ func TestRecoveryNavReadsKeepConfirmGate(t *testing.T) {
 					c := rnSettledErrorPage(t, rnProtected)
 					res := c.run(sc.script, at, "direct", cmd.method, cmd.params)
 					want := cmd.settled
-					if res.sealedAt && (cmd.method == "Runtime.enable" || cmd.method == "Page.resetNavigationHistory") {
+					if res.sealedAt && cmd.method == "Page.resetNavigationHistory" {
 						want = "refused: " + refusedErrorPage
 					} else if res.confirmAt && !res.sealedAt {
 						want = "refused: " + refusedGuard
