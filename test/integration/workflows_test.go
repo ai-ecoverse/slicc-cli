@@ -101,7 +101,7 @@ func TestCIRunsOnPullRequestsMergeGroupsAndMainAndCancelsOnlyPullRequests(t *tes
 	ci := ciYAML(t)
 	for _, want := range []string{
 		"\non:\n  pull_request:\n  merge_group:\n  push:\n    branches: [main]\n",
-		"\nconcurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
+		"\nconcurrency:\n  group: ci-${{ github.event.pull_request.number || github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
 		"\npermissions:\n  contents: write\n  actions: read\n  issues: write\n  pull-requests: write\n  statuses: write\n  id-token: write\n  attestations: write\n\n",
 	} {
 		if !strings.Contains(ci, want) {
