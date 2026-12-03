@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -523,17 +522,7 @@ func TestSixLaunchLeavesTheProfileAsItWas(t *testing.T) {
 }
 
 func TestSixAttachOpensSevenAndLeavesTheProfileAsItWas(t *testing.T) {
-	b := launchBrowser(t)
-	v, err := getVersion(b.endpoint)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ws, _ := url.Parse(fmt.Sprint(v["webSocketDebuggerUrl"]))
-	h := newFakeHome(t)
-	dir := filepath.Join(sixRootIn(h), "browser-coding-agent-chrome")
-	makeSixTree(t, dir, fmt.Sprintf("%d\n%s", b.port, ws.Path))
-	holdSixLock(t, dir, b.cmd.Process.Pid)
-	before := snapshotTree(t, dir)
+	h, dir, b := launchSixChrome(t)
 	pageURL := pageServer(t).URL + "/"
 	start := time.Now()
 	t.Cleanup(func() {
@@ -560,7 +549,7 @@ func TestSixAttachOpensSevenAndLeavesTheProfileAsItWas(t *testing.T) {
 	if n := countTabs(t, b.client, pageURL); n != 1 {
 		t.Fatalf("%d seven tabs", n)
 	}
-	requireSameTree(t, "after the attach", before, snapshotTree(t, dir))
+	requireNoSevenPrefs(t, dir)
 	if err := interrupt(f.cmd); err != nil {
 		t.Fatal(err)
 	}
@@ -574,23 +563,14 @@ func TestSixAttachOpensSevenAndLeavesTheProfileAsItWas(t *testing.T) {
 	if _, err := getVersion(b.endpoint); err != nil {
 		t.Fatalf("slicc closed six's Chrome: %v", err)
 	}
-	requireSameTree(t, "after the exit", before, snapshotTree(t, dir))
+	requireNoSevenPrefs(t, dir)
 	if strings.Contains(f.stderr.String(), dir) {
 		t.Fatalf("stderr names six's profile dir: %s", f.stderr.String())
 	}
 }
 
 func TestSixOpensSevenWhereSixUpgradesInPlace(t *testing.T) {
-	b := launchBrowserOn(t, 0, "--host-resolver-rules=MAP www.sliccy.ai ~NOTFOUND, MAP seven.sliccy.ai ~NOTFOUND")
-	v, err := getVersion(b.endpoint)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ws, _ := url.Parse(fmt.Sprint(v["webSocketDebuggerUrl"]))
-	h := newFakeHome(t)
-	dir := filepath.Join(sixRootIn(h), "browser-coding-agent-chrome")
-	makeSixTree(t, dir, fmt.Sprintf("%d\n%s", b.port, ws.Path))
-	holdSixLock(t, dir, b.cmd.Process.Pid)
+	h, _, b := launchSixChrome(t, noSliccyRules)
 	others := []string{flow.DefaultPage, "https://www.sliccy.ai/"}
 	for _, u := range others {
 		openTabAt(t, b, u)
@@ -731,14 +711,14 @@ func TestSixWithAStaleActivePortAttachesThroughItsProcess(t *testing.T) {
 	if ep, err := browser.ProbeSix(ctx, o, dir); ep != nil || !errors.Is(err, browser.ErrSixBusy) {
 		t.Fatalf("a listener that doesn't say which process it is isn't six's: %+v %v", ep, err)
 	}
-	six.answerAsBrowser(4242)
+	six.answerAsBrowser(os.Getpid())
 	ep, err := browser.ProbeSix(ctx, o, dir)
 	if err != nil || ep == nil || ep.CDP != six.URL || !ep.Six || !ep.SevenOpen {
 		t.Fatalf("six's Chrome answers on its command line's port: %+v %v", ep, err)
 	}
 
 	imposter := newFakeCDP(t, "Chrome/156.0.8078.48", sevenPages())
-	imposter.answerAsBrowser(5151)
+	imposter.answerAsBrowser(os.Getpid() + 1)
 	lost := fmt.Sprintf("4242 %s --remote-debugging-port=%d --user-data-dir=%s", chrome, imposter.port, dir)
 	o.Processes = ps(lost)
 	if ep, err := browser.ProbeSix(ctx, o, dir); ep != nil || !errors.Is(err, browser.ErrSixBusy) {
@@ -746,16 +726,33 @@ func TestSixWithAStaleActivePortAttachesThroughItsProcess(t *testing.T) {
 	}
 
 	quoted := newFakeCDP(t, "Chrome/156.0.8078.48", nil)
-	quoted.answerAsBrowser(4250)
+	quoted.answerAsBrowser(os.Getpid())
+	o.Processes = ps(fmt.Sprintf(`4250 %s --remote-debugging-port=%d "--user-data-dir=%s" --no-first-run`, chrome, quoted.port, dir))
+	if ep, err := browser.ProbeSix(ctx, o, dir); err != nil || ep == nil || ep.CDP != quoted.URL {
+		t.Fatalf("a whole quoted switch: %+v %v", ep, err)
+	}
 	for _, line := range []string{
-		fmt.Sprintf(`4250 %s --remote-debugging-port=%d "--user-data-dir=%s" --no-first-run`, chrome, quoted.port, dir),
 		fmt.Sprintf("4250 %s --remote-debugging-port=%d --user-data-dir=%s https://www.sliccy.ai/", chrome, quoted.port, dir),
+		fmt.Sprintf("4250 %s --remote-debugging-port=%d --user-data-dir=%s-archive", chrome, quoted.port, dir),
 	} {
 		o.Processes = ps(line)
-		if ep, err := browser.ProbeSix(ctx, o, dir); err != nil || ep == nil || ep.CDP != quoted.URL {
-			t.Fatalf("%s: %+v %v", line, ep, err)
+		if ep, err := browser.ProbeSix(ctx, o, dir); ep != nil || !errors.Is(err, browser.ErrSixBusy) {
+			t.Fatalf("%s names no folder that is six's as a whole: %+v %v", line, ep, err)
 		}
 	}
+	elsewhere := "another-host"
+	if err := os.Remove(filepath.Join(dir, "SingletonLock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(fmt.Sprintf("%s-%d", elsewhere, os.Getpid()), filepath.Join(dir, "SingletonLock")); err != nil {
+		t.Fatal(err)
+	}
+	o.Processes = ps(owner)
+	if ep, err := browser.ProbeSix(ctx, o, dir); ep != nil {
+		t.Fatalf("a lock that names another host proves no owner here: %+v %v", ep, err)
+	}
+	_ = os.Remove(filepath.Join(dir, "SingletonLock"))
+	holdSixLock(t, dir, os.Getpid())
 
 	o.Processes = ps(stranger)
 	if ep, err := browser.ProbeSix(ctx, o, dir); ep != nil || !errors.Is(err, browser.ErrSixBusy) {
@@ -936,6 +933,103 @@ func TestTheProfileMoveLeavesFoldersThatHoldSixsProfileAlone(t *testing.T) {
 			t.Fatalf("the old profile left: %v", err)
 		}
 	})
+}
+
+func TestTheProfileMoveComparesPhysicalPaths(t *testing.T) {
+	t.Run("seven-profiles links into six's profile", func(t *testing.T) {
+		h := newFakeHome(t)
+		legacy := h.legacyProfilesDir(t)
+		writeFile(t, filepath.Join(legacy, "work", "Default", "Preferences"), `{"seven":true}`)
+		six := filepath.Join(sixRootIn(h), "browser-coding-agent-chrome")
+		makeSixTree(t, six, "")
+		symlinkOrSkip(t, filepath.Join(six, "Default"), h.profilesDir())
+		before := snapshotTree(t, six)
+		_, errOut, code := runWithEnv(t, sixEnv(h, "home"), "browsers", "--json")
+		if code != 0 || !strings.Contains(errOut, "SLICC profiles stay in") {
+			t.Fatalf("%d %q", code, errOut)
+		}
+		requireSameTree(t, "six's profile", before, snapshotTree(t, six))
+		if _, err := os.Stat(filepath.Join(legacy, "work", "Default", "Preferences")); err != nil {
+			t.Fatalf("the old profile left: %v", err)
+		}
+	})
+
+	t.Run("a relative override, resolved against the working directory", func(t *testing.T) {
+		h := newFakeHome(t)
+		legacy := h.legacyProfilesDir(t)
+		six := filepath.Join(legacy, "work", "six")
+		makeSixTree(t, six, "")
+		t.Chdir(legacy)
+		m := envMap(h.env)
+		m["SLICC_USER_DATA_DIR"] = filepath.Join("work", "six")
+		notices := browser.MigrateProfiles(browser.Options{Home: h.root, Getenv: func(k string) string { return m[k] }})
+		if _, err := os.Stat(filepath.Join(six, "Last Version")); err != nil {
+			t.Fatalf("six's profile moved: %v (%q)", err, notices)
+		}
+		if len(notices) != 1 || !strings.Contains(notices[0], "profile work stays in") {
+			t.Fatalf("notices %q", notices)
+		}
+	})
+
+	t.Run("an override that doesn't exist blocks nothing", func(t *testing.T) {
+		h := newFakeHome(t)
+		legacy := h.legacyProfilesDir(t)
+		writeFile(t, filepath.Join(legacy, "work", "Default", "Preferences"), `{"seven":true}`)
+		env := overrideEnv(sixEnv(h, "home"), map[string]string{"SLICC_USER_DATA_DIR": filepath.Join(legacy, "work", "future")})
+		if _, errOut, code := runWithEnv(t, env, "browsers", "--json"); code != 0 || strings.Contains(errOut, "stays in") {
+			t.Fatalf("%d %q", code, errOut)
+		}
+		if _, err := os.Stat(filepath.Join(h.profilesDir(), "work", "Default", "Preferences")); err != nil {
+			t.Fatalf("the ordinary profile didn't move: %v", err)
+		}
+	})
+}
+
+func TestASevenProfileThatResolvesToSixsIsNeverPrepared(t *testing.T) {
+	for _, listable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("six's root listable: %v", listable), func(t *testing.T) {
+			if !listable && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("needs a folder this user can't list")
+			}
+			h := newFakeHome(t)
+			o := h.options()
+			chrome := filepath.Join(h.profilesDir(), "chrome")
+			makeSixTree(t, chrome, "")
+			root := sixRootIn(h)
+			symlinkOrSkip(t, chrome, filepath.Join(root, "browser-coding-agent-chrome"))
+			if !listable {
+				if err := os.Chmod(root, 0o311); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+			}
+			before := snapshotTree(t, chrome)
+			_, err := browser.Launch(context.Background(), browser.Installed{ID: "chrome", Name: "Google Chrome", Engine: browser.EngineChromium, Path: "/nonexistent/chrome", Executable: "/nonexistent/chrome"}, browser.LaunchOptions{Options: o, Profile: "chrome", Headless: true})
+			if !errors.Is(err, browser.ErrSixDir) {
+				t.Fatalf("launching the SLICC profile that is six's: %v", err)
+			}
+			requireSameTree(t, "after the refused launch", before, snapshotTree(t, chrome))
+		})
+	}
+
+	h := newFakeHome(t)
+	work := filepath.Join(h.profilesDir(), "work")
+	saved := filepath.Join(work, "saved-six")
+	makeSixTree(t, saved, "")
+	o := h.options()
+	m := envMap(h.env)
+	m["SLICC_USER_DATA_DIR"] = saved
+	o.Getenv = func(k string) string { return m[k] }
+	before := snapshotTree(t, saved)
+	in := browser.Installed{ID: "chrome", Name: "Google Chrome", Engine: browser.EngineChromium, Path: "/nonexistent/chrome", Executable: "/nonexistent/chrome"}
+	if _, err := browser.Launch(context.Background(), in, browser.LaunchOptions{Options: o, Profile: "work", Headless: true}); errors.Is(err, browser.ErrSixDir) {
+		t.Fatal("a SLICC profile that only holds six's profile in a folder of its own was refused")
+	}
+	requireSameTree(t, "six's profile inside the SLICC profile", before, snapshotTree(t, saved))
+	m["SLICC_USER_DATA_DIR"] = filepath.Join(work, "Default")
+	if _, err := browser.Launch(context.Background(), in, browser.LaunchOptions{Options: o, Profile: "work", Headless: true}); !errors.Is(err, browser.ErrSixDir) {
+		t.Fatalf("six's profile where the launch writes: %v", err)
+	}
 }
 
 func TestSixWithTheSameBrowserTwiceHasNoExtra(t *testing.T) {

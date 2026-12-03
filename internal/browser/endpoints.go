@@ -419,21 +419,34 @@ func markSix(cands []candidate, six sixMatcher) {
 	}
 }
 
-func sixDirsOf(cands []candidate, results []*Endpoint) map[string]string {
-	proven := map[string]bool{}
+type claims struct {
+	six, other bool
+	dir        string
+}
+
+func claimsOf(cands []candidate, results []*Endpoint) map[string]*claims {
+	out := map[string]*claims{}
 	for i, ep := range results {
-		if ep != nil && !ep.Six && cands[i].wsPath != "" && cands[i].dir != "" {
-			proven[endpointKey(cands[i].base)] = true
+		if ep == nil || cands[i].dir == "" {
+			continue
 		}
-	}
-	sixDirs := map[string]string{}
-	for i, ep := range results {
 		key := endpointKey(cands[i].base)
-		if ep != nil && ep.Six && !proven[key] && sixDirs[key] == "" {
-			sixDirs[key] = ep.UserDataDir
+		c := out[key]
+		if c == nil {
+			c = &claims{}
+			out[key] = c
+		}
+		switch {
+		case cands[i].six:
+			c.six = true
+			if c.dir == "" {
+				c.dir = cands[i].dir
+			}
+		case !ep.WSOnly:
+			c.other = true
 		}
 	}
-	return sixDirs
+	return out
 }
 
 func mergeEndpoints(cands []candidate, results []*Endpoint) []Endpoint {
@@ -463,15 +476,16 @@ func mergeEndpoints(cands []candidate, results []*Endpoint) []Endpoint {
 		}
 		headless[key] = headless[key] || cands[i].headless
 	}
-	sixDirs := sixDirsOf(cands, results)
+	claimed := claimsOf(cands, results)
 	out := make([]Endpoint, 0, len(best))
 	for key, ep := range best {
 		e := *ep
 		e.App, e.headless = apps[key], headless[key]
-		if dir, ok := sixDirs[key]; ok {
-			e.Six = true
+		e.Six, e.Conflict = false, false
+		if c := claimed[key]; c != nil && c.six {
+			e.Six, e.Conflict = true, c.other
 			if e.UserDataDir == "" {
-				e.UserDataDir = dir
+				e.UserDataDir = c.dir
 			}
 		}
 		e.CDP = normalizedCDP(e.CDP)

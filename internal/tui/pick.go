@@ -90,6 +90,7 @@ func (m *Model) setEntries(entries []browser.Entry) {
 	}
 	m.order = append(m.order, folded...)
 	m.cursor = m.firstEntry()
+	m.focusEligible()
 	m.used = map[string]time.Time{}
 	for _, e := range entries {
 		if e.Six != nil {
@@ -173,6 +174,23 @@ func (m Model) firstEntry() int {
 		}
 	}
 	return 0
+}
+
+func (m *Model) focusEligible() {
+	eligible := func(e browser.Entry) bool { return flow.CanHost(e) == nil && (!flow.IsSix(e) || flow.IsSixHome(e)) }
+	if cur, ok := m.current(); m.cfg.PickLease != nil || (ok && eligible(cur)) {
+		return
+	}
+	ei := slices.IndexFunc(m.entries, eligible)
+	if ei < 0 {
+		return
+	}
+	if g := groupOf(m.entries[ei]); g.folds() {
+		m.open[g] = true
+	}
+	if i := slices.IndexFunc(m.items(), func(it item) bool { return it.entry == ei }); i >= 0 {
+		m.cursor = i
+	}
 }
 
 func (m Model) at() (item, bool) {
@@ -316,7 +334,7 @@ func (m Model) start(sel []browser.Entry, profiles map[string]string) (tea.Model
 	if len(sel) == 0 {
 		return m, nil
 	}
-	notice := m.dash.notice
+	notice := strings.TrimSpace(strings.TrimSpace(m.dash.notice) + "\n" + m.cfg.Warning)
 	m.went = true
 	m.mode = ModeDashboard
 	m.dash = newDashboard(m.cfg.Now())

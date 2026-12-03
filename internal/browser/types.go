@@ -73,6 +73,7 @@ type Endpoint struct {
 	Profile      string `json:"profile,omitempty"`
 	WSOnly       bool   `json:"wsOnly,omitempty"`
 	Six          bool   `json:"six,omitempty"`
+	Conflict     bool   `json:"conflict,omitempty"`
 	App          string `json:"-"`
 	headless     bool
 	SevenOpen    bool  `json:"sevenOpen"`

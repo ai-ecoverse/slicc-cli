@@ -4,11 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -307,16 +304,7 @@ func TestALaunchedBrowserKeepsOneSevenTab(t *testing.T) {
 }
 
 func TestSixWithABareOriginPageOpensSevensPath(t *testing.T) {
-	b := launchBrowserOn(t, 0, "--host-resolver-rules=MAP www.sliccy.ai ~NOTFOUND, MAP seven.sliccy.ai ~NOTFOUND")
-	v, err := getVersion(b.endpoint)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ws, _ := url.Parse(fmt.Sprint(v["webSocketDebuggerUrl"]))
-	h := newFakeHome(t)
-	dir := filepath.Join(sixRootIn(h), "browser-coding-agent-chrome")
-	makeSixTree(t, dir, fmt.Sprintf("%d\n%s", b.port, ws.Path))
-	holdSixLock(t, dir, b.cmd.Process.Pid)
+	h, _, b := launchSixChrome(t, noSliccyRules)
 	root := "https://www.sliccy.ai/"
 	openTabAt(t, b, root)
 	f := startFlow(t, sixEnv(h, "isolated"), "--json", "--profile", "six", "--page", "https://www.sliccy.ai", "--no-kernel")

@@ -19,7 +19,6 @@ type procHit struct {
 	port     int
 	dir      string
 	exe      string
-	cmd      string
 	headless bool
 }
 
@@ -100,7 +99,7 @@ func argvHit(pid int, cmd string) (procHit, bool) {
 	if !ok {
 		return procHit{}, false
 	}
-	return procHit{pid: pid, port: port, dir: flagValue(cmd, catalog.Discovery.Process.UserDataDirFlag), exe: displayExecutable(cmd), cmd: cmd, headless: hasFlag(cmd, "--headless")}, true
+	return procHit{pid: pid, port: port, dir: flagValue(cmd, catalog.Discovery.Process.UserDataDirFlag), exe: displayExecutable(cmd), headless: hasFlag(cmd, "--headless")}, true
 }
 
 func hasFlag(cmd, flag string) bool {
@@ -220,6 +219,9 @@ func flagValue(cmd, marker string) string {
 		}
 		i := start + rel
 		after := i + len(marker)
+		if v, ok := quotedSwitch(cmd, i, after); ok {
+			return v
+		}
 		if i > 0 && !unicode.IsSpace(rune(cmd[i-1])) {
 			start = i + 1
 			continue
@@ -233,6 +235,22 @@ func flagValue(cmd, marker string) string {
 		}
 		start = after
 	}
+}
+
+func quotedSwitch(cmd string, i, after int) (string, bool) {
+	if i == 0 || !strings.HasPrefix(cmd[after:], "=") || !strings.ContainsRune(`"'`, rune(cmd[i-1])) {
+		return "", false
+	}
+	if i > 1 && !unicode.IsSpace(rune(cmd[i-2])) {
+		return "", false
+	}
+	q := cmd[i-1]
+	rest := cmd[after+1:]
+	end := strings.IndexByte(rest, q)
+	if end < 0 || (end+1 < len(rest) && !unicode.IsSpace(rune(rest[end+1]))) {
+		return "", false
+	}
+	return rest[:end], true
 }
 
 func takeValue(s string) string {
@@ -296,9 +314,6 @@ func candidatesFrom(hits []procHit, six sixMatcher) []candidate {
 	var cands []candidate
 	for _, h := range hits {
 		isSix := six.is(h.dir)
-		if d := six.named(h.cmd); !isSix && d != "" {
-			h.dir, isSix = d, true
-		}
 		app := ""
 		if h.exe != "" {
 			app = processApp(h.exe)

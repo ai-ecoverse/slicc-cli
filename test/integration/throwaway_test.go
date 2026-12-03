@@ -81,7 +81,7 @@ func TestOnlyThrowawayProfilesGetAMockKeychain(t *testing.T) {
 	args := launchedArgs(t, log, func() (*browser.Browser, error) {
 		return browser.LaunchSix(ctx, in, tempSix, browser.LaunchOptions{Options: o, Headless: true, LaunchTimeout: 20 * time.Second})
 	})
-	if keychain, store := throwawayFlags(args); !keychain || !store {
-		t.Errorf("a six profile in the temp dir: %q", args)
+	if keychain, store := throwawayFlags(args); keychain || store {
+		t.Errorf("a six profile in the temp dir is reused as it is, with its own credential store: %q", args)
 	}
 }

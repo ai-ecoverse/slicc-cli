@@ -363,9 +363,9 @@ func runPlain(cfg flow.Config, f defaultFlags, six browser.SixData, mounts []hos
 		fmt.Fprintf(stderr, "slicc: %v\n", err)
 	}
 	out.event(flow.Event{Schema: flow.Schema, Event: flow.Discovered, Entries: r.Entries})
-	home := flow.SixHome(six, cfg.Browser, r.Entries)
-	printSixNotices(stderr, six, home)
-	if home {
+	six = flow.DecideSix(six, cfg.Browser, r.Entries)
+	printSixNotices(stderr, six)
+	if six.Chosen {
 		port := 0
 		f.six, cfg.Chosen = &port, true
 	}
@@ -531,8 +531,7 @@ func runTUI(cfg flow.Config, pair pairFunc, lc *liveCaps, st *stopper, tr tuiRun
 		Last:     browser.LoadLast(cfg.Browser),
 		Dir:      tuiDir(cfg.Browser),
 		Color:    os.Getenv("NO_COLOR") == "",
-		Notice:   withSixNotices(takeNotice(), tr.six),
-		Warning:  strings.Join(flow.SixNotices(tr.six, false), "\n"),
+		Notice:   strings.TrimSpace(takeNotice()),
 		Profiles: tuiProfiles(cfg.Browser),
 		Stop:     cancel,
 		Runner:   defaultRunner(),
@@ -596,7 +595,11 @@ func runTUI(cfg flow.Config, pair pairFunc, lc *liveCaps, st *stopper, tr tuiRun
 	p = tea.NewProgram(tui.New(tcfg), tea.WithOutput(stdout))
 	go func() {
 		entries := browser.Discover(ctx, cfg.Browser).Entries
-		entries = flow.PickerEntries(cfg.Browser, entries, tr.six, pair != nil)
+		entries, six := flow.PickerEntries(cfg.Browser, entries, tr.six, pair != nil)
+		six.Chosen = false
+		if notices := flow.SixNotices(six); len(notices) > 0 {
+			p.Send(tui.WarningMsg(strings.Join(notices, "\n")))
+		}
 		if c, ok := tr.resume.choice(entries); ok {
 			p.Send(tui.GoMsg(c))
 			return

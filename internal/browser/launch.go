@@ -188,7 +188,7 @@ func Launch(ctx context.Context, in Installed, lo LaunchOptions) (*Browser, erro
 	if err != nil {
 		return nil, err
 	}
-	if o := lo.withDefaults(); newSixMatcher(o.platform(runtime.GOOS), true).overlaps(dir) {
+	if o := lo.withDefaults(); newSixMatcher(o.platform(runtime.GOOS), true).unsafeToPrepare(dir) {
 		return nil, ErrSixDir
 	}
 	var sites []string

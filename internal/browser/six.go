@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,6 +65,14 @@ func SixLabel(port int) string {
 }
 
 func (p platform) sixRoot() string {
+	return p.sixRootFrom(true)
+}
+
+func (p platform) sixRoots() []string {
+	return uniqueStrings([]string{p.sixRootFrom(true), p.sixRootFrom(false)})
+}
+
+func (p platform) sixRootFrom(useEnv bool) string {
 	r := sixInfo.Roots.Linux
 	switch p.goos {
 	case "darwin":
@@ -73,7 +81,7 @@ func (p platform) sixRoot() string {
 		r = sixInfo.Roots.Windows
 	}
 	base, set := "", false
-	if r.Base.Env != "" {
+	if useEnv && r.Base.Env != "" {
 		base, set = p.lookupenv(r.Base.Env)
 	}
 	if !set {
@@ -185,46 +193,46 @@ func (p platform) sixDirs() []string {
 type sixMatcher struct {
 	on    bool
 	roots []string
-	envs  []string
 	dirs  []string
+	live  []string
 }
 
 func newSixMatcher(p platform, on bool) sixMatcher {
 	if !on {
 		return sixMatcher{}
 	}
-	m := sixMatcher{on: true, roots: withReal(p.sixRoot())}
+	m := sixMatcher{on: true}
+	var dirs []string
 	if d := p.sixEnvDir(); d != "" {
-		m.envs = withReal(d)
+		dirs = append(dirs, d)
 	}
-	for _, d := range p.sixDirs() {
-		m.dirs = append(m.dirs, withReal(d)...)
+	for _, root := range p.sixRoots() {
+		m.roots = append(m.roots, resolvedPath(root))
+		dirs = append(dirs, p.join(root, sixInfo.DefaultName))
+		dirs = append(dirs, dirsIn(root)...)
+	}
+	for _, d := range uniqueStrings(dirs) {
+		r := resolvedPath(d)
+		m.dirs = append(m.dirs, r)
+		if _, err := os.Lstat(d); !errors.Is(err, os.ErrNotExist) {
+			m.live = append(m.live, r)
+		}
 	}
 	return m
 }
 
-func (m sixMatcher) named(cmd string) string {
-	if !m.on || cmd == "" {
-		return ""
+func dirsIn(root string) []string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
 	}
-	return userDataDirIn(cmd, slices.Concat(m.envs, m.dirs))
-}
-
-func (m sixMatcher) overlaps(dir string) bool {
-	if !m.on || dir == "" {
-		return false
-	}
-	if m.within(dir) {
-		return true
-	}
-	for _, d := range withReal(dir) {
-		for _, six := range slices.Concat(m.envs, m.dirs) {
-			if under(six, d) {
-				return true
-			}
+	var out []string
+	for _, e := range entries {
+		if sixNameRE.MatchString(e.Name()) {
+			out = append(out, filepath.Join(root, e.Name()))
 		}
 	}
-	return false
+	return out
 }
 
 func under(child, parent string) bool {
@@ -233,14 +241,6 @@ func under(child, parent string) bool {
 		return false
 	}
 	return p == "/" || c[len(p)] == '/'
-}
-
-func withReal(dir string) []string {
-	out := []string{dir}
-	if r, err := filepath.EvalSymlinks(dir); err == nil && r != dir {
-		out = append(out, r)
-	}
-	return out
 }
 
 func samePath(a, b string) bool {
@@ -259,35 +259,61 @@ func (m sixMatcher) is(dir string) bool {
 	if !m.on || dir == "" {
 		return false
 	}
-	for _, d := range withReal(dir) {
-		for _, e := range slices.Concat(m.envs, m.dirs) {
-			if samePath(d, e) {
-				return true
-			}
+	r := resolvedPath(dir)
+	for _, d := range m.dirs {
+		if samePath(r, d) {
+			return true
 		}
-		n := normPath(d)
-		i := strings.LastIndexByte(n, '/')
-		if i < 0 || !sixNameRE.MatchString(n[i+1:]) {
-			continue
-		}
-		for _, r := range m.roots {
-			if samePath(n[:i], r) {
-				return true
-			}
+	}
+	n := normPath(r)
+	i := strings.LastIndexByte(n, '/')
+	if i < 0 || !sixNameRE.MatchString(n[i+1:]) {
+		return false
+	}
+	for _, root := range m.roots {
+		if samePath(n[:i], root) {
+			return true
 		}
 	}
 	return false
 }
 
-func SameDir(a, b string) bool {
-	for _, x := range withReal(a) {
-		for _, y := range withReal(b) {
-			if samePath(x, y) {
-				return true
-			}
+func (m sixMatcher) within(dir string) bool {
+	if !m.on || dir == "" {
+		return false
+	}
+	for d := resolvedPath(dir); d != ""; {
+		if m.is(d) {
+			return true
+		}
+		up := filepath.Dir(d)
+		if up == d {
+			return false
+		}
+		d = up
+	}
+	return false
+}
+
+func (m sixMatcher) holds(dir string) bool {
+	if !m.on || dir == "" {
+		return false
+	}
+	r := resolvedPath(dir)
+	for _, d := range m.live {
+		if samePath(d, r) || under(d, r) {
+			return true
 		}
 	}
 	return false
+}
+
+func (m sixMatcher) unsafeToPrepare(dir string) bool {
+	return m.within(dir) || m.holds(filepath.Join(dir, "Default"))
+}
+
+func SameDir(a, b string) bool {
+	return a != "" && b != "" && samePath(resolvedPath(a), resolvedPath(b))
 }
 
 func SixName(six Six) string {
@@ -304,22 +330,6 @@ func SixProfileEntry(six Six, in *Installed) Entry {
 		e.Version = in.Version
 	}
 	return e
-}
-
-func (m sixMatcher) within(dir string) bool {
-	if !m.on || dir == "" {
-		return false
-	}
-	for d := filepath.Clean(dir); ; {
-		if m.is(d) {
-			return true
-		}
-		up := filepath.Dir(d)
-		if up == d {
-			return false
-		}
-		d = up
-	}
 }
 
 func IsSixDir(o Options, dir string) bool {
@@ -339,14 +349,16 @@ func ProbeSix(ctx context.Context, o Options, dir string) (*Endpoint, error) {
 	if !lockHeld(dir) {
 		return nil, nil
 	}
+	owner := lockOwner(dir)
+	if owner <= 0 {
+		return nil, ErrSixBusy
+	}
 	d := discoveryFor(o)
 	o = o.withDefaults()
 	client := o.httpClient()
-	hits := processHits(ctx, o, d)
-	owners := sixOwners(dir, hits)
-	for _, c := range sixCandidates(o, hits, dir) {
+	for _, c := range sixCandidates(processHits(ctx, o, d), dir) {
 		ep, err := probeCandidate(ctx, client, c, o)
-		if err != nil || ep.WSOnly || !ownedBy(ctx, o, ep.WebSocketURL, owners) {
+		if err != nil || ep.WSOnly || browserPID(ctx, o, ep.WebSocketURL) != owner {
 			continue
 		}
 		ep.CDP = normalizedCDP(ep.CDP)
@@ -355,29 +367,12 @@ func ProbeSix(ctx context.Context, o Options, dir string) (*Endpoint, error) {
 	return nil, ErrSixBusy
 }
 
-func sixOwners(dir string, hits []procHit) map[int]bool {
-	owners := map[int]bool{}
-	if pid := profileOwner(dir); pid > 0 {
-		owners[pid] = true
-	}
-	dirs := withReal(dir)
-	for _, h := range hits {
-		if (h.dir != "" && SameDir(h.dir, dir)) || userDataDirIn(h.cmd, dirs) != "" {
-			owners[h.pid] = true
-		}
-	}
-	return owners
-}
-
-func ownedBy(ctx context.Context, o Options, wsURL string, owners map[int]bool) bool {
-	if len(owners) == 0 || wsURL == "" {
-		return false
-	}
+func browserPID(ctx context.Context, o Options, wsURL string) int {
 	ctx, cancel := context.WithTimeout(ctx, max(o.Timeout, 2*time.Second))
 	defer cancel()
 	c, err := cdp.Dial(ctx, wsURL)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer func() { _ = c.Close() }()
 	var info struct {
@@ -387,37 +382,17 @@ func ownedBy(ctx context.Context, o Options, wsURL string, owners map[int]bool) 
 		} `json:"processInfo"`
 	}
 	if c.Call(ctx, "", "SystemInfo.getProcessInfo", nil, &info) != nil {
-		return false
+		return 0
 	}
 	for _, p := range info.ProcessInfo {
 		if p.Type == "browser" {
-			return owners[p.ID]
+			return p.ID
 		}
 	}
-	return false
+	return 0
 }
 
-func userDataDirIn(cmd string, dirs []string) string {
-	flag := catalog.Discovery.Process.UserDataDirFlag + "="
-	c := strings.ReplaceAll(cmd, `\`, "/")
-	for i := strings.Index(c, flag); i >= 0; {
-		rest := strings.TrimLeft(c[i+len(flag):], `"'`)
-		for _, d := range dirs {
-			n := normPath(d)
-			if len(rest) >= len(n) && strings.EqualFold(rest[:len(n)], n) && (len(rest) == len(n) || strings.ContainsRune(" \t\"'", rune(rest[len(n)]))) {
-				return d
-			}
-		}
-		next := strings.Index(c[i+1:], flag)
-		if next < 0 {
-			break
-		}
-		i += 1 + next
-	}
-	return ""
-}
-
-func sixCandidates(o Options, hits []procHit, dir string) []candidate {
+func sixCandidates(hits []procHit, dir string) []candidate {
 	var out []candidate
 	seen := map[string]bool{}
 	add := func(c candidate) {
@@ -432,9 +407,9 @@ func sixCandidates(o Options, hits []procHit, dir string) []candidate {
 	if port, ws, err := ReadActivePort(dir); err == nil {
 		add(candidate{base: "http://127.0.0.1:" + strconv.Itoa(port), wsPath: ws, source: SourceActivePort})
 	}
-	for _, c := range candidatesFrom(hits, newSixMatcher(o.platform(runtime.GOOS), true)) {
-		if c.dir != "" && SameDir(c.dir, dir) {
-			add(c)
+	for _, h := range hits {
+		if h.port > 0 && SameDir(h.dir, dir) {
+			add(candidate{base: "http://127.0.0.1:" + strconv.Itoa(h.port), source: SourceProcess})
 		}
 	}
 	return out
@@ -546,61 +521,48 @@ func SixHeld(dir string) bool {
 	return lockHeld(dir)
 }
 
-var (
-	SixWWWData   = filepath.Join("Default", "IndexedDB", "https_www.sliccy.ai_0.indexeddb.leveldb")
-	SixLocalData = filepath.Join("Default", "IndexedDB", "http_localhost_5710_0.indexeddb.leveldb")
-)
+type osSixFS struct{}
 
-type SixData struct {
-	Six     Six
-	Found   bool
-	WWW     bool
-	Local   bool
-	Unknown bool
-}
+func (osSixFS) Stat(name string) (fs.FileInfo, error) { return os.Stat(name) }
 
-type StatFunc func(name string) (os.FileInfo, error)
+func (osSixFS) EvalSymlinks(name string) (string, error) { return filepath.EvalSymlinks(name) }
 
 func FindSixHome(o Options) SixData {
 	if !discoveryFor(o).profiles {
 		return SixData{}
 	}
-	return SixDataIn(SixProfileFor(o, 0))
-}
-
-func SixDataIn(six Six) SixData {
-	return SixDataWith(os.Stat, six)
-}
-
-func SixDataWith(stat StatFunc, six Six) SixData {
-	d := SixData{Six: six}
-	fi, err := stat(six.Dir)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return d
-	case err != nil:
-		d.Unknown = true
-		return d
-	case !fi.IsDir():
-		return d
+	o = o.withDefaults()
+	p := o.platform(runtime.GOOS)
+	six := SixProfileFor(o, 0)
+	roots, legacy := []string{o.profilesDir(p)}, []string{p.legacyProfilesDir()}
+	if p.goos == "linux" {
+		for _, k := range knownBrowsers {
+			if k.linux.snap != "" {
+				roots = append(roots, p.snapProfilesDir(k.linux.snap))
+				legacy = append(legacy, p.snapLegacyProfilesDir(k.linux.snap))
+			}
+		}
 	}
-	d.Found = true
-	var www, local bool
-	d.WWW, www = present(stat, filepath.Join(six.Dir, SixWWWData))
-	d.Local, local = present(stat, filepath.Join(six.Dir, SixLocalData))
-	d.Unknown = www || local
-	return d
+	look := SixLook{Six: six, Dir: absPath(six.Dir), SixRoot: absPath(p.sixRoot())}
+	for _, r := range uniqueStrings(roots) {
+		look.Roots = append(look.Roots, absPath(r))
+	}
+	for _, r := range uniqueStrings(legacy) {
+		look.Legacy = append(look.Legacy, absPath(r))
+	}
+	return SixDataWith(osSixFS{}, look)
 }
 
-func present(stat StatFunc, name string) (bool, bool) {
-	_, err := stat(name)
-	switch {
-	case err == nil:
-		return true, false
-	case errors.Is(err, os.ErrNotExist):
-		return false, false
+func absPath(p string) string {
+	if a, err := filepath.Abs(p); err == nil {
+		return a
 	}
-	return false, true
+	return p
+}
+
+func SixLocalIn(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, SixLocalData))
+	return err == nil
 }
 
 func SameFile(a, b string) bool {
@@ -613,9 +575,4 @@ func SameFile(a, b string) bool {
 		return os.SameFile(fa, fb)
 	}
 	return filepath.Clean(a) == filepath.Clean(b)
-}
-
-func TouchesSix(o Options, dir string) bool {
-	o = o.withDefaults()
-	return newSixMatcher(o.platform(runtime.GOOS), true).overlaps(dir)
 }
