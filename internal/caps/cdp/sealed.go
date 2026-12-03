@@ -132,8 +132,13 @@ func (g *guard) withholdContentEventLocked(m *message, data []byte) browserVerdi
 	switch m.Method {
 	case "Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared":
 		v := eventHandlers[m.Method](g, m, data)
+		if m.Method == "Runtime.executionContextCreated" && v.forward != nil {
+			g.holdRecoverySignalLocked(m, v.forward)
+		}
 		v.forward = nil
 		return v
+	case "DOM.documentUpdated":
+		g.holdRecoverySignalLocked(m, data)
 	case "Debugger.paused", "Debugger.resumed", "Debugger.scriptParsed", "Debugger.scriptFailedToParse":
 		v, _ := g.debuggerEventLocked(m, data)
 		v.forward = nil

@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import {bindStockRoutes, burstWitness, stockLeg} from './link/guard-recovery.js';
+
+const guarded = {}, control = {};
+const tracked = (client) => new Proxy(client, { get: (base, key) => Reflect.get(base, key) });
+const sent = [], closed = [];
+const isolated = {close: async () => closed.push('isolated')};
+bindStockRoutes(guarded, control, async () => isolated);
+const connect = async ({client, targetId}) => { assert.equal(targetId, 'T'); sent.push(client); return {close: async () => closed.push('stock')}; };
+const args = (client, leg) => ({client, leg, targetId: 'T'});
+const c = tracked(control), g = tracked(guarded);
+await (await stockLeg(args(c, 'control'), connect)).close();
+await (await stockLeg(args(g, 'guarded'), connect)).close();
+assert.deepEqual(sent, [isolated, g]);
+assert.deepEqual(closed, ['stock', 'isolated', 'stock']);
+await assert.rejects(stockLeg(args(g, 'control'), connect), /no stock transport/);
+await assert.rejects(stockLeg(args(c, 'guarded'), connect), /no stock transport/);
+await assert.rejects(stockLeg(args(c, 'control'), async () => {throw Error('connect failed');}), /connect failed/);
+assert.deepEqual(closed, ['stock', 'isolated', 'stock', 'isolated']);
+const b = burstWitness('https://ordinary.test');
+b.command('Page.navigate', {url: 'https://ordinary.test/blank?burst=token'}, 'S');
+b.event({sessionId:'wrong', method:'Page.frameNavigated'});
+b.event({sessionId:'S', method:'Log.entryAdded', params:{entry:{text:'old'}}});
+b.event({sessionId:'S', method:'DOM.documentUpdated'});
+assert.equal(b.report().navigated, true);
+assert.ok(b.report().missing.includes('Page.frameNavigated') && b.report().missing.includes('Log.entryAdded') && !b.report().missing.includes('DOM.documentUpdated'));
+assert.ok(!JSON.stringify(b.report()).includes('token'));
