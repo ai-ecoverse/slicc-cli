@@ -211,6 +211,7 @@ type Request struct {
 type Server struct {
 	ln   net.Listener
 	lock *os.File
+	sock os.FileInfo
 	path string
 	h    *Holder
 	wg   sync.WaitGroup
@@ -240,8 +241,18 @@ func Serve(h *Holder) (*Server, error) {
 		_ = lock.Close()
 		return nil, err
 	}
+	sock, err := os.Lstat(path)
+	if err != nil {
+		_ = ln.Close()
+		flock.Unlock(lock)
+		_ = lock.Close()
+		return nil, err
+	}
+	if ul, ok := ln.(*net.UnixListener); ok {
+		ul.SetUnlinkOnClose(false)
+	}
 	_ = os.Chmod(path, 0o600)
-	s := &Server{ln: ln, lock: lock, path: path, h: h}
+	s := &Server{ln: ln, lock: lock, sock: sock, path: path, h: h}
 	s.wg.Add(1)
 	go s.accept()
 	return s, nil
@@ -295,12 +306,24 @@ func (s *Server) Close() {
 	s.once.Do(func() {
 		_ = s.ln.Close()
 		s.wg.Wait()
-		if err := os.Remove(s.path); err == nil || errors.Is(err, os.ErrNotExist) {
+		if s.removeSocket() && current(s.lock, s.path+".lock") {
 			_ = os.Remove(s.path + ".lock")
 		}
 		flock.Unlock(s.lock)
 		_ = s.lock.Close()
 	})
+}
+
+func (s *Server) removeSocket() bool {
+	now, err := os.Lstat(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil || !os.SameFile(s.sock, now) {
+		return false
+	}
+	err = os.Remove(s.path)
+	return err == nil || errors.Is(err, os.ErrNotExist)
 }
 
 func (s *Server) accept() {

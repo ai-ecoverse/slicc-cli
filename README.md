@@ -1625,7 +1625,7 @@ PID   MODE    SEVEN           DEVICE     STATE                   OFFERS
 - **`peers`:** on `open`, `pair` and the default flow's default-browser mode, the fingerprints of the pages it holds a link with (left out when none).
 - **`-a`:** also the trays this machine knows but isn't following now, from `tray-certs.json` and `tray-join.json`, as `docker ps -a` does: PID `-`, state `not running`, the leader's name from the last link and the device for that hub. Neither file's join URL is shown.
 
-**Control sockets.** Each of those processes serves a control socket while it runs, `<dir>/<pid>.sock`, and removes it on exit.
+**Control sockets.** Each of those processes serves a control socket while it runs, `<dir>/<pid>.sock`, and removes it on exit. It removes the socket only while that path is still the socket it bound, and `<pid>.sock.lock` only while that is still the lock file it holds and the socket is gone, so a socket or lock another process put in their place stays.
 - **Where `<dir>` is:**
   - **Linux:** `$XDG_RUNTIME_DIR/slicc`, otherwise `$TMPDIR/slicc-<uid>`.
   - **macOS:** `$TMPDIR/slicc-<uid>`.
