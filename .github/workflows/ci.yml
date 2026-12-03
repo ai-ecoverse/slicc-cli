@@ -22,7 +22,7 @@ concurrency:
 jobs:
   ci:
     if: github.event_name != 'push'
-    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v3.3.4
+    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v3.4.0
     secrets:
       AWS_BEARER_TOKEN_BEDROCK: ${{ secrets.AWS_BEARER_TOKEN_BEDROCK }}
       SLICC_ISSUES_TOKEN: ${{ secrets.SLICC_ISSUES_TOKEN }}
