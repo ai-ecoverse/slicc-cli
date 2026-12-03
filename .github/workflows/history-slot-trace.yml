@@ -1,0 +1,40 @@
+name: History and slot trace
+
+on:
+  push:
+    branches: [check/1011-history-slot-ecb04b7b]
+
+permissions:
+  contents: read
+
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [Prompt, Lagging]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '>=26.13.0 <27'
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+      - run: npm ci
+      - run: npx --yes --package @ai-ecoverse/slicc-cdp slicc-cdp install-browser --with-deps --version 158.0.8127.107
+      - run: xvfb-run -a go test -race -count=1 -timeout 17m -run '^TestCDPProtectVectors${{ matrix.variant }}$' -v ./test/integration/
+      - if: always()
+        run: |
+          grep -E 'oom|oom_kill' /sys/fs/cgroup/memory.events || true
+          sudo dmesg | grep -Ei 'out of memory|oom-kill|killed process|chrome.*segfault' | tail -40 || true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: trace-${{ matrix.variant }}
+          path: artifacts/guard/
+          retention-days: 3

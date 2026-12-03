@@ -2,6 +2,7 @@ import { run } from '/vendor/slicc-browsers/guard-runner.mjs';
 import { CdpClient } from './cdp.js';
 import { SocketClient } from './observer.js';
 import { connectPuppeteer } from './guard-stock.js';
+import {slotNote,watchHistory} from './history-trace.js';
 import { bindStockRoutes, burstWitness, stockLeg } from './guard-recovery.js';
 import { failureEvidence, foregroundMouseCall } from './foreground.js';
 import { answerLog, attachAnswers } from './answers.js';
@@ -531,11 +532,13 @@ export function guardStart(getLink, opts) {
     const frameLeakByRow = new Map();
     const answersByRow = new Map();
     const bursts = new Map();
+    const traces = new Map();
     const running = run(set, {
       clientFactory: async ({ slot, vector, target, variant }) => {
         const b = opts.dedicatedStock
           ? vector.id === 'C8.sealed-attach.puppeteer' ? browsers.at(-1) : browsers[slot % (browsers.length - 1)]
           : browsers[slot % browsers.length];
+        const traceSlot=browsers.indexOf(b);slotNote(traceSlot,vector.id,'factory','start');
         const client = await retried(() => CdpClient.open(getLink(), b.id));
         client.transport = 'cli';
         client.callTimeout = callTimeout;
@@ -582,6 +585,7 @@ export function guardStart(getLink, opts) {
         if (frameLeak) frameLeakByRow.set(rowKey({ id: vector.id, target, variant }), frameLeak);
         const reader = answered(sessionBound(unguarded, 'unguarded', { frameLeak, unfocusClick }),
           answers && vector.control?.via === 'unguarded' && ((send) => legOf() === 'control' ? answers.record('control', 'Runtime.evaluate', send) : send()));
+        traces.set(key,watchHistory(guarded,reader,vector.id,traceSlot,opts.targets.seven,opts.targets.ordinary,legOf));
         bindStockRoutes(guarded, reader, () => SocketClient.open(b.ws));
         return {
           client: guarded,
@@ -628,6 +632,7 @@ export function guardStart(getLink, opts) {
         const burst = bursts.get(rowKey(row));
         if (burst && row.guarded !== 'pass') row.diagnostics = { ...row.diagnostics, recoveryWitness: burst.report() };
         bursts.delete(rowKey(row));
+        const trace = traces.get(rowKey(row));if(trace)row.diagnostics={...row.diagnostics,slotTrace:trace()};traces.delete(rowKey(row));
         attachAnswers(row, answersByRow.get(rowKey(row)));
         answersByRow.delete(rowKey(row));
         state.started.delete(rowKey(row));

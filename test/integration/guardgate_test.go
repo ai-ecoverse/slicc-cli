@@ -55,6 +55,7 @@ type gateConnection struct {
 }
 
 type guardGate struct {
+	trace       *slotTrace
 	mu          sync.Mutex
 	connections []*gateConnection
 	srv         *httptest.Server
@@ -97,6 +98,12 @@ func (g *guardGate) browserVersion(ctx context.Context) (map[string]any, error) 
 func (g *guardGate) version(w http.ResponseWriter, r *http.Request) {
 	v, err := g.browserVersion(r.Context())
 	if err != nil {
+		g.mu.Lock()
+		tr := g.trace
+		g.mu.Unlock()
+		if tr != nil {
+			tr.health("version-502")
+		}
 		http.Error(w, "browser unavailable", http.StatusBadGateway)
 		return
 	}
@@ -156,7 +163,17 @@ func (g *guardGate) socket(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
-			c.noteInbound(data, g.observe)
+			c.noteInbound(data, func(m gateCommand) {
+				if g.observe != nil {
+					g.observe(m)
+				}
+				g.mu.Lock()
+				tr := g.trace
+				g.mu.Unlock()
+				if tr != nil {
+					tr.wire(m, r.Header.Get("Origin") != "")
+				}
+			})
 			if up.Write(ctx, kind, data) != nil {
 				return
 			}

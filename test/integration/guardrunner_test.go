@@ -647,6 +647,10 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	gates := make([]*guardGate, n)
 	for i, b := range chromes {
 		gates[i] = newGuardGate(t, b.endpoint, srv.URL)
+		tr := openSlotTrace(t, b, i)
+		gates[i].mu.Lock()
+		gates[i].trace = tr
+		gates[i].mu.Unlock()
 		t.Cleanup(func() {
 			if t.Failed() && !b.answers() {
 				t.Logf("guard slot %d: browser unavailable: %s", i, chromeOutput(b.stderr))
@@ -736,6 +740,15 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		if sum == nil && time.Now().After(deadline) {
 			t.Fatalf("the guard run didn't finish in time; %d rows done", seen)
 		}
+	}
+	var timeline json.RawMessage
+	env.p.eval("globalThis.slotTimeline", &timeline)
+	path := filepath.Join("..", "..", "artifacts", "guard")
+	if err := os.MkdirAll(path, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "timeline-"+run.variant+".json"), timeline, 0600); err != nil {
+		t.Fatal(err)
 	}
 	t.Logf("%d rows in %s with %d slots on %s", len(sum.Results), time.Since(begin).Round(time.Second), n, runtime.GOOS)
 	return sum
