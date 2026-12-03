@@ -640,10 +640,18 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	chromes := make([]*chromeProc, n)
 	for i := range chromes {
 		chromes[i] = launchExtensionBrowser(t, ext, rules, "--remote-allow-origins="+srv.URL, secure, spki, "--ignore-certificate-errors")
+		if i == n-1 && run.only == "" && !run.errorPageVault {
+			chromes[i].openPage(t, "about:blank")
+		}
 	}
 	gates := make([]*guardGate, n)
 	for i, b := range chromes {
 		gates[i] = newGuardGate(t, b.endpoint, srv.URL)
+		t.Cleanup(func() {
+			if t.Failed() && !b.answers() {
+				t.Logf("guard slot %d: browser unavailable: %s", i, chromeOutput(b.stderr))
+			}
+		})
 	}
 	args := []string{"--cdp", gates[0].srv.URL}
 	for _, g := range gates[1:] {
@@ -680,6 +688,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		"capabilities":   guardCapabilities(),
 		"variants":       []string{run.variant},
 		"parallel":       n,
+		"dedicatedStock": run.only == "" && !run.errorPageVault && n > 1,
 		"log":            "http://127.0.0.1:" + strconv.Itoa(fix.log),
 		"sha":            sha,
 		"rowTimeoutMs":   run.rowTimeout.Milliseconds(),

@@ -1136,6 +1136,7 @@ export function protectTest(getLink, describe) {
           'Target.getTargets': await outcome(c.send('Target.getTargets')),
         };
         answers['Page.addScriptToEvaluateOnNewDocument'] = await ask('Page.addScriptToEvaluateOnNewDocument', { source: 'console.log(document.documentElement.outerHTML, JSON.stringify(globalThis.loadTimeData?.data_ ?? null))' });
+        const domStart = c.events.length;
         answers['DOM.enable'] = await ask('DOM.enable');
         answers['javascript:'] = await ask('Page.navigate', { url: 'javascript:console.log(document.documentElement.outerHTML)' });
         answers['Page.reload with a script'] = await ask('Page.reload', { scriptToEvaluateOnLoad: 'console.log(document.documentElement.outerHTML, JSON.stringify(globalThis.loadTimeData?.data_ ?? null))' });
@@ -1145,6 +1146,7 @@ export function protectTest(getLink, describe) {
         await sleep(800);
         answers.evaluateReloaded = await ask('Runtime.evaluate', { expression: 'document.documentElement.outerHTML', returnByValue: true });
         const detached = c.events.some((e) => e.method === 'Target.detachedFromTarget' && e.params.sessionId === sessionId);
+        const domQuiet = !c.events.slice(domStart).some((e) => e.sessionId === sessionId && e.method.startsWith('DOM.'));
         const landing = landsBlanked(c, sessionId);
         const blank = await ask('Page.navigate', { url: blanked });
         const landed = await landing;
@@ -1153,7 +1155,7 @@ export function protectTest(getLink, describe) {
         answers.evaluateAfter = await ask('Runtime.evaluate', { expression: 'location.href', returnByValue: true });
         const close = await outcome(c.send('Target.closeTarget', { targetId }));
         await sleep(300);
-        return { unreachable: params.frame.unreachableUrl, detached, answers, blank, landed, listed, close, framesBefore, framesOnError, shotsBefore, shotsAfter, shotMessages: [...new Set(shots.map((x) => x.message))], seen: JSON.stringify([answers, c.events.filter((e) => e.method !== 'Page.screencastFrame')]) };
+        return { unreachable: params.frame.unreachableUrl, detached, answers, blank, landed, listed, close, domQuiet, framesBefore, framesOnError, shotsBefore, shotsAfter, shotMessages: [...new Set(shots.map((x) => x.message))], seen: JSON.stringify([answers, c.events.filter((e) => e.method !== 'Page.screencastFrame')]) };
       }),
     navPopup: (browser, base, tag, opener, popup, away, direct) =>
       run(browser, async (c) => {
@@ -1330,7 +1332,7 @@ export function protectTest(getLink, describe) {
         await c.send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] }, sessionId);
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: 'iframe' }, { exclude: true }] }, sessionId);
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, second.sessionId);
-        const done = c.waitEvent((e) => e.method === 'Runtime.consoleAPICalled' && e.params.args?.[0]?.value === 'settled-child', 2000).then(() => true, () => false);
+        const done = c.waitEvent((e) => e.method === 'Page.lifecycleEvent' && e.params.name === 'settled-child', 2000).then(() => true, () => false);
         await c.send('Browser.getBrowserCommandLine');
         return { completed: await done, events: c.events.map((e) => JSON.stringify(e)) };
       }),

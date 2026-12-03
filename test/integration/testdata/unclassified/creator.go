@@ -572,7 +572,7 @@ func TestCreatorLockSubscriptions(t *testing.T) {
 			if c.g.lockedContentEventsLocked(ucClient) != locked {
 				t.Fatal("unexpected lock state")
 			}
-			for _, m := range []string{"Page.enable", "DOM.enable", "CSS.enable", "Runtime.enable", "Network.enable", "Log.enable", "Emulation.setTouchEmulationEnabled", "Emulation.setDeviceMetricsOverride"} {
+			for _, m := range []string{"Page.enable", "DOM.enable", "CSS.enable", "Runtime.enable", "Network.enable", "Log.enable", "Audits.enable", "Performance.enable", "Emulation.setTouchEmulationEnabled", "Emulation.setDeviceMetricsOverride"} {
 				c.forwarded(ucClient, m, nil)
 			}
 			c.forwarded(ucClient, "Target.setAutoAttach", map[string]any{"autoAttach": true, "flatten": true, "waitForDebuggerOnStart": true, "filter": []any{map[string]any{}}})
@@ -582,6 +582,9 @@ func TestCreatorLockSubscriptions(t *testing.T) {
 			}
 			switch mode {
 			case "history-back":
+				for _, optional := range []string{"Accessibility.enable", "DOMStorage.enable", "IndexedDB.enable", "DOMSnapshot.enable"} {
+					c.refused(ucClient, optional, refusedHistory)
+				}
 				c.refused(ucClient, "Runtime.evaluate", refusedHistory)
 				c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"type": "BackForwardCacheRestore", "frame": ucFrame(ucPage, "", ucSeven, ucSevenOrig, "")}))
 				if !slices.Contains(c.detached, ucClient) {
@@ -600,6 +603,116 @@ func TestCreatorLockSubscriptions(t *testing.T) {
 				c.forwarded(ucClient, "Runtime.evaluate", nil)
 			default:
 				c.forwarded(ucClient, "Runtime.evaluate", nil)
+			}
+		})
+	}
+}
+
+func TestCreatorHostedAttach(t *testing.T) {
+	for _, mode := range []string{"executing", "origin", "wrong-url", "failed-read", "timeout", "stale", "matching"} {
+		t.Run(mode, func(t *testing.T) {
+			c := ucNew(t)
+			id := "UNTOUCHED"
+			c.target(id, "page", ucOrdinary, nil)
+			failed := ucSeven + "sealed-attach/token"
+			c.target(id, "page", failed, nil)
+			f := ucFrame(id, "", ucErrorDoc, "://", "")
+			f["unreachableUrl"] = failed
+			c.frames[id] = f
+			switch mode {
+			case "executing":
+				f["url"] = failed
+			case "origin":
+				f["securityOrigin"] = ucSevenOrig
+			case "wrong-url":
+				f["unreachableUrl"] = ucSeven + "other"
+			case "failed-read":
+				c.frameErr[id] = true
+			}
+			cmd := c.command("", "Target.attachToTarget", map[string]any{"targetId": id, "flatten": true})
+			v := c.g.fromCommand(cmd, cmd.id, true)
+			if v.forward != nil || !ucOpen(v.wait) || len(v.send) != 1 {
+				t.Fatalf("protected hint must not attach publicly: %+v", v)
+			}
+			if mode == "stale" {
+				c.target(id, "page", ucSeven+"changed", nil)
+			} else if mode == "timeout" {
+				tgt := c.g.targets[id]
+				c.g.expireAttachSeal(tgt, tgt.attachSeal)
+			}
+			c.outbound(v.send)
+			if ucOpen(v.wait) || c.g.attachSealReads != 0 || slices.Contains(c.detached, ucNav(id)) != (mode != "matching") {
+				t.Fatal("private proof attachment not released")
+			}
+			v = c.g.fromCommand(cmd, cmd.id, true)
+			if mode != "matching" {
+				if v.forward != nil || !strings.Contains(string(v.reply), "refused") || c.g.navTargets[id] != nil {
+					t.Fatalf("unproven target admitted or marked touched: %+v", v)
+				}
+				return
+			}
+			if v.forward == nil || !c.g.sealedLocked(id) {
+				t.Fatalf("confirmed error parent not attachable: %+v", v)
+			}
+			c.attach("FRESH", id, "")
+			c.refused("FRESH", "Runtime.evaluate", refusedErrorPage)
+			c.forwarded("FRESH", "Network.enable", nil)
+		})
+	}
+}
+
+func TestCreatorRecoveredBurst(t *testing.T) {
+	for _, mode := range []string{"with-history", "failed-block", "ordinary-before-block", "real-commit"} {
+		t.Run(mode, func(t *testing.T) {
+			c := ucNew(t)
+			if mode == "with-history" {
+				c.history[ucPage] = []map[string]any{{"id": 1, "url": ucSeven}, {"id": 2, "url": ucOrdinary}}
+			}
+			c.page(ucOrdinary)
+			failed := ucSeven + "denied"
+			nav := ucNav(ucPage)
+			if mode != "real-commit" {
+				v := c.g.fromBrowser(ucEvent(nav, "Fetch.requestPaused", map[string]any{"requestId": "FAIL", "frameId": ucPage, "resourceType": "Document", "request": map[string]any{"url": failed}}))
+				if len(v.send) == 0 {
+					t.Fatal("failed request was not intercepted")
+				}
+				for _, msg := range v.send {
+					id, m, s, _ := ucFields(msg)
+					if m == "Fetch.failRequest" {
+						if mode == "failed-block" {
+							c.feed(ucError(id, s))
+						} else {
+							c.feed(ucReply(id, s, map[string]any{}))
+						}
+					} else {
+						c.outbound([][]byte{msg})
+					}
+				}
+			} else {
+				c.feed(ucEvent(nav, "Page.frameNavigated", map[string]any{"frame": ucFrame(ucPage, "", failed, ucSevenOrig, "")}))
+			}
+			f := ucFrame(ucPage, "", ucErrorDoc, "://", "")
+			f["unreachableUrl"] = failed
+			c.frames[ucPage] = f
+			c.feed(ucEvent(nav, "Page.frameNavigated", map[string]any{"frame": f}))
+			c.target(ucPage, "page", failed, nil)
+			c.attach("B", ucPage, "")
+			ev := ucEvent("B", "Log.entryAdded", map[string]any{"entry": map[string]any{"text": "buffered"}})
+			if got := c.feed(ev); len(got) != 0 {
+				t.Fatal("sealed burst published")
+			}
+			ord := ucOrdinary + "/recover"
+			c.frames[ucPage] = ucFrame(ucPage, "", ord, ucOrigin, "")
+			c.frames[ucPage]["loaderId"] = "L-ordinary"
+			c.feed(ucEvent(nav, "Page.frameNavigated", map[string]any{"frame": c.frames[ucPage]}))
+			c.target(ucPage, "page", ord, nil)
+			c.feed(ucEvent("B", "Page.frameNavigated", map[string]any{"frame": c.frames[ucPage]}))
+			out := c.feed(ev)
+			if (len(out) == 1) != (mode == "ordinary-before-block") {
+				t.Fatalf("recovery event %s: %v", mode, out)
+			}
+			if mode != "real-commit" {
+				c.refused("B", "Runtime.evaluate", refusedHistory)
 			}
 		})
 	}

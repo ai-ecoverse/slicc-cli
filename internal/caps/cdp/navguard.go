@@ -103,6 +103,10 @@ type navTarget struct {
 	iframe             bool
 	shared             bool
 	historyLocked      bool
+	blockedHistoryURL  string
+	blockedSealed      bool
+	blockConfirmed     bool
+	sealSetup          bool
 	protectedHistory   map[string]string
 	setupProtectedSeen bool
 	setupProtectedSeq  int64
@@ -333,18 +337,45 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 	if g.o.Loaded(p.Request.URL) && (p.ResourceType == "Document" || g.clientOwnedLocked(nt.target, p.NetworkID)) {
 		if p.ResourceType == "Document" {
 			if nt.documentLocks(p.FrameID) {
-				nt.historyLocked = true
+				nt.blockHistory(p.Request.URL)
 			}
 			send = append(send, g.blockChildLocked(nt.target, p.FrameID)...)
 		}
 		g.logf("cdp: failed a protected document or client-issued request in a target this stream touched target=%s session=%s frame=%s", nt.target, nt.session, p.FrameID)
-		msg, _ := g.newCallLocked(nt.session, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "BlockedByClient"}, false)
+		msg := g.failGuardedRequestLocked(nt, p.RequestID, p.Request.URL)
 		g.noteSetupProtectedNavLocked(nt, m)
 		return append(send, msg)
 	}
 	msg, _ := g.newCallLocked(nt.session, "Fetch.continueRequest", map[string]any{"requestId": p.RequestID}, false)
 	g.noteSetupProtectedNavLocked(nt, m)
 	return append(send, msg)
+}
+
+func (nt *navTarget) keepBlockedURL(url string) {
+	if nt.blockedHistoryURL != url {
+		nt.blockedHistoryURL = ""
+		nt.blockedSealed = false
+	}
+}
+func (nt *navTarget) blockHistory(url string) {
+	nt.keepBlockedURL(url)
+	if !nt.historyLocked {
+		nt.blockedHistoryURL = url
+		nt.blockedSealed = false
+		nt.blockConfirmed = false
+	}
+	nt.historyLocked = true
+}
+func (g *guard) failGuardedRequestLocked(nt *navTarget, id, url string) []byte {
+	return g.callbackLocked(nt.session, "Fetch.failRequest", map[string]any{"requestId": id, "errorReason": "BlockedByClient"}, func(reply message) [][]byte {
+		if nt.blockedHistoryURL == url {
+			nt.blockConfirmed = reply.Error == nil
+			if !nt.blockConfirmed {
+				nt.keepBlockedURL("")
+			}
+		}
+		return nil
+	})
 }
 
 func (g *guard) navDetachedLocked(sessionID string) {

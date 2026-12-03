@@ -139,11 +139,19 @@ func (r *Registry) serveStream(s relayStream) {
 		return
 	}
 	defer r.untrack(e, rl)
-	if err := s.Accept(opened); err != nil {
+	if err := rl.acceptGuarded(opened); err != nil {
 		_ = conn.CloseNow()
 		return
 	}
 	rl.run()
+}
+
+func (rl *relay) acceptGuarded(opened Opened) error {
+	if err := rl.g.o.Ready(); err != nil {
+		_ = rl.s.Reset("ECONNREFUSED: cannot initialize CDP guard")
+		return err
+	}
+	return rl.s.Accept(opened)
 }
 
 type versionInfo struct {

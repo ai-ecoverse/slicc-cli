@@ -196,6 +196,8 @@ func (o *Origins) invalidExtras() bool {
 	return o.invalid
 }
 
+func (o *Origins) Ready() error { _, err := o.classifier().Info(); return err }
+
 func New(extra []string) (*Origins, error) {
 	o := &Origins{}
 	for _, e := range extra {

@@ -105,23 +105,10 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 		return pageVerdict{reply: reply}
 	}
 	if reason := g.checkLocked(c); reason != "" {
-		if reason == extensionShownPending {
-			return pageVerdict{extension: c}
-		}
-		if reason == closeProofPending {
-			return pageVerdict{closeProof: c}
-		}
-		if reason == missingSessionMessage {
-			g.logf("cdp: missing session on %s", c.method)
-			return pageVerdict{reply: missingSession(c.id, c.session)}
-		}
-		g.logf("cdp: refused %s: %s", c.method, reason)
-		return pageVerdict{reply: refusal(c.id, c.session, reason)}
+		return g.refusedCommandLocked(c, reason)
 	}
-	if c.method == "Target.attachToTarget" {
-		if wait, send := g.popupOriginLocked(g.targets[c.str("targetId")]); wait != nil {
-			return pageVerdict{wait: wait, send: send}
-		}
+	if v, wait := g.attachReadyLocked(c); wait {
+		return v
 	}
 	if reply := g.sealedMetadataLocked(c); reply != nil {
 		return pageVerdict{reply: reply}
@@ -148,6 +135,43 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 		return pageVerdict{reply: missingTarget(c.id, c.session)}
 	}
 	return g.admitLocked(c)
+}
+
+func (g *guard) refusedCommandLocked(c *command, reason string) pageVerdict {
+	if reason == refusedTarget {
+		if v, ok := g.readAttachSealLocked(c); ok {
+			return v
+		}
+	}
+	if reason == extensionShownPending {
+		return pageVerdict{extension: c}
+	}
+	if reason == closeProofPending {
+		return pageVerdict{closeProof: c}
+	}
+	if reason == missingSessionMessage {
+		g.logf("cdp: missing session on %s", c.method)
+		return pageVerdict{reply: missingSession(c.id, c.session)}
+	}
+	g.logf("cdp: refused %s: %s", c.method, reason)
+	return pageVerdict{reply: refusal(c.id, c.session, reason)}
+}
+
+func (g *guard) attachReadyLocked(c *command) (pageVerdict, bool) {
+	if c.method == "Target.attachToTarget" {
+		if nt := g.navTargets[c.str("targetId")]; nt != nil && nt.sealSetup {
+			if !nt.done {
+				return pageVerdict{wait: nt.ready}, true
+			}
+			if nt.failed {
+				return pageVerdict{reply: refusal(c.id, c.session, refusedTarget)}, true
+			}
+		}
+		if wait, send := g.popupOriginLocked(g.targets[c.str("targetId")]); wait != nil {
+			return pageVerdict{wait: wait, send: send}, true
+		}
+	}
+	return pageVerdict{}, false
 }
 
 func (g *guard) admitLocked(c *command) pageVerdict {

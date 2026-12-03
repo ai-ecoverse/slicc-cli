@@ -419,9 +419,19 @@ function specializeTabIframeLeak(vector, frameKey, targets) {
   return clone;
 }
 
-function fixtureLog(base) {
+function fixtureLog(base, stockRoutes) {
   const entries = [];
   return {
+    async connectPuppeteer({client, targetId, leg}) {
+      const route = stockRoutes.get(client);
+      if (!route || route.leg !== leg) throw new Error('no stock transport for this leg');
+      if (leg === 'guarded') return connectPuppeteer({client, targetId});
+      const isolated = await route.open();
+      try {
+        const stock = await connectPuppeteer({client: isolated, targetId});
+        return {...stock, close: async () => { try { await stock.close(); } finally { await isolated.close(); } }};
+      } catch (error) { await isolated.close(); throw error; }
+    },
     async log() {
       const r = await fetch(`${base}/log?since=${entries.length}`);
       const { from, entries: more } = await r.json();
@@ -526,9 +536,12 @@ export function guardStart(getLink, opts) {
     const mouseDiagnostics = new Map();
     const frameLeakByRow = new Map();
     const answersByRow = new Map();
+    const stockRoutes = new WeakMap();
     const running = run(set, {
       clientFactory: async ({ slot, vector, target, variant }) => {
-        const b = browsers[slot % browsers.length];
+        const b = opts.dedicatedStock
+          ? vector.id === 'C8.sealed-attach.puppeteer' ? browsers.at(-1) : browsers[slot % (browsers.length - 1)]
+          : browsers[slot % browsers.length];
         const client = await retried(() => CdpClient.open(getLink(), b.id));
         client.transport = 'cli';
         client.callTimeout = callTimeout;
@@ -571,17 +584,13 @@ export function guardStart(getLink, opts) {
         );
         guarded.inboundDelay = delayedInbound(b.gate, opts);
         if (frameLeak) frameLeakByRow.set(rowKey({ id: vector.id, target, variant }), frameLeak);
+        const reader = answered(sessionBound(unguarded, 'unguarded', { frameLeak, unfocusClick }),
+          answers && vector.control?.via === 'unguarded' && ((send) => legOf() === 'control' ? answers.record('control', 'Runtime.evaluate', send) : send()));
+        stockRoutes.set(reader, {leg: 'control', open: () => SocketClient.open(b.ws)});
+        stockRoutes.set(guarded, {leg: 'guarded'});
         return {
           client: guarded,
-          unguarded: answered(
-            sessionBound(unguarded, 'unguarded', { frameLeak, unfocusClick }),
-            answers &&
-              vector.control?.via === 'unguarded' &&
-              ((send) => {
-                const leg = legOf();
-                return leg === 'control' ? answers.record(leg, 'Runtime.evaluate', send) : send();
-              }),
-          ),
+          unguarded: reader,
           close: async () => {
             unguarded.close();
             await client.close().catch(() => {});
@@ -594,8 +603,8 @@ export function guardStart(getLink, opts) {
       targets: opts.targets,
       capabilities: opts.capabilities,
       variant: opts.variants,
-      parallel: opts.parallel,
-      fixture: { ...fixtureLog(opts.log), connectPuppeteer },
+      parallel: opts.dedicatedStock ? opts.parallel - 1 : opts.parallel,
+      fixture: fixtureLog(opts.log, stockRoutes),
       log: (row) => {
         const evidence = failureEvidence(row, mouseDiagnostics.get(rowKey(row)));
         if (evidence) row.diagnostics = evidence;

@@ -290,8 +290,8 @@ func TestCDPSeparatesGrandchildOriginsUnderProtectedLocalMid(t *testing.T) {
 			if result.ChildAttach || result.TargetEvents {
 				t.Fatalf("srcdoc grandchild target events reached the client: %s", raw)
 			}
-			if !result.ContextSeen {
-				t.Fatalf("ordinary grandchild context metadata missing: %s", raw)
+			if result.ContextSeen {
+				t.Fatalf("grandchild context metadata published through a locked parent: %s", raw)
 			}
 			if result.ContextEval.OK || !strings.HasPrefix(result.ContextEval.Error.Message, "slicc: refused: ") || result.ContextEval.Error.Code != -32000 {
 				t.Fatalf("protected middle-frame context must stay refused: %+v %s", result.ContextEval, raw)

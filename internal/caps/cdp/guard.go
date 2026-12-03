@@ -88,6 +88,8 @@ type target struct {
 	ownMarked          bool
 	executingProtected bool
 	sealedURL          string
+	sealCandidate      bool
+	attachSeal         *attachSealRead
 	popupVerdict       popupVerdict
 	popupRead          *popupRead
 	ownMarkedContext   *contextMark
@@ -198,6 +200,7 @@ type guard struct {
 	retiredCalls          map[callKey]time.Time
 	nextID                int64
 	marked                map[string]map[string]bool
+	attachSealReads       int
 	sealedRequests        map[requestKey]bool
 	sealedFull            bool
 	sealedAcks            map[callKey]bool
@@ -1115,6 +1118,7 @@ func (g *guard) sessionOwnerLocked(id string) *target {
 }
 
 func (g *guard) record(info targetInfo) (*target, [][]byte) {
+	var send [][]byte
 	t, ok := g.targets[info.TargetID]
 	if !ok {
 		t = &target{id: info.TargetID}
@@ -1124,6 +1128,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		nt.revision++
 	}
 	if t.url != info.URL {
+		send = g.changedAttachSealLocked(t, info)
 		if !chromeErrorDocument(info.URL) {
 			t.sealedURL = ""
 		}
@@ -1146,7 +1151,6 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 	if parent == "" {
 		parent = g.frameParents[info.TargetID]
 	}
-	var send [][]byte
 	if parent != "" {
 		part := g.noteFrameParentLocked(info.TargetID, parent)
 		send = append(send, part...)
@@ -1187,6 +1191,9 @@ func (g *guard) observeLocked(info targetInfo) [][]byte {
 	v := g.targetVerdictLocked(t)
 	g.noteSetupProtectedFromTargetLocked(g.navTargets[t.id], t, v)
 	if nt := g.navTargets[t.id]; !prev && navTypes[t.typ] && nt != nil && !nt.failed && !g.sealedLocked(t.id) && (v.loaded() || wasSealed && t.url != prevURL) {
+		if v.loaded() {
+			nt.keepBlockedURL(t.url)
+		}
 		nt.historyLocked = nt.historyLocked || v.loaded()
 		g.beginConfirmLocked(nt)
 		nt.confirm.targetHint = true
@@ -1333,6 +1340,9 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 		}
 	}()
 	if t := g.targets[id]; t != nil {
+		if t.attachSeal != nil {
+			g.contextSettleSend = append(g.contextSettleSend, g.finishAttachSealLocked(t, t.attachSeal)...)
+		}
 		g.invalidatePopupReadLocked(t)
 	}
 	g.pruneDocConfirmTargetLocked(id)

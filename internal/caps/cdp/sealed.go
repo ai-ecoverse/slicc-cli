@@ -28,6 +28,7 @@ func (g *guard) observeSealedLocked(t *target, nt *navTarget, f confirmFrame) {
 		t.sealedURL = ""
 		return
 	}
+	nt.blockedSealed = nt.blockedHistoryURL != "" && nt.blockedHistoryURL == f.UnreachableURL
 	t.sealedURL = f.UnreachableURL
 	t.executingProtected = false
 	t.ownMarked = false
