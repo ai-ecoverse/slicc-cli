@@ -68,7 +68,7 @@ func (g *guard) historyLockedOwnerPageLocked(info targetInfo, parentSession stri
 	if nt == nil {
 		return "", nil
 	}
-	if historyRestoreRequireHistoryLocked() && !nt.historyLocked {
+	if historyRestoreRequireHistoryLocked() && !g.historyLockActive(nt) {
 		return "", nil
 	}
 	return page.id, nt
@@ -79,7 +79,7 @@ func (g *guard) streamHasHistoryConcernLocked() bool {
 		if cand == nil || cand.failed {
 			continue
 		}
-		if cand.historyLocked {
+		if g.historyLockActive(cand) {
 			return true
 		}
 		if !historyRestoreUnresolvedNeedsLockedStream() && !cand.done {
@@ -97,7 +97,7 @@ func (g *guard) streamHistoryConcernPageLocked() (pageID string, nt *navTarget) 
 		if cand == nil || cand.failed {
 			continue
 		}
-		if cand.historyLocked {
+		if g.historyLockActive(cand) {
 			return id, cand
 		}
 		if !historyRestoreUnresolvedNeedsLockedStream() && !cand.done {
@@ -287,7 +287,7 @@ func (g *guard) childBelongsToPageLocked(child, page string) bool {
 func (g *guard) historyUnresolvedAttachEligibleLocked(info targetInfo, parentSession string) (pageID string, nt *navTarget, hold bool) {
 	anyID, anyNT := g.historyOwnerPageAnyLocked(info, parentSession)
 	if anyID != "" && anyNT != nil {
-		if anyNT.done && !anyNT.historyLocked {
+		if anyNT.done && !g.historyLockActive(anyNT) {
 			return "", nil, false
 		}
 		if !anyNT.done {
@@ -323,7 +323,7 @@ func (g *guard) historyHoldAttachLocked(m *message, pSession string, waiting boo
 	pageID, nt := g.historyLockedOwnerPageLocked(info, m.SessionID)
 	unresolved := pageID == "" || nt == nil
 	if unresolved {
-		if anyID, anyNT := g.historyOwnerPageAnyLocked(info, m.SessionID); anyID != "" && anyNT != nil && anyNT.historyLocked && anyNT.done {
+		if anyID, anyNT := g.historyOwnerPageAnyLocked(info, m.SessionID); anyID != "" && anyNT != nil && g.historyLockActive(anyNT) && anyNT.done {
 			pageID, nt, unresolved = anyID, anyNT, false
 		} else {
 			var hold bool
@@ -376,7 +376,7 @@ func (g *guard) resolveHistoryOwnerPageLocked(t *target, parentSession string) (
 	}
 	if p := g.iframePageLocked(t); p != nil {
 		nt = g.navTargets[p.id]
-		if nt != nil && (!historyRestoreRequireHistoryLocked() || nt.historyLocked) {
+		if nt != nil && (!historyRestoreRequireHistoryLocked() || g.historyLockActive(nt)) {
 			return p.id, nt
 		}
 	}
@@ -389,7 +389,7 @@ func (g *guard) resolveHistoryOwnerPageLocked(t *target, parentSession string) (
 				}
 			}
 			nt = g.navTargets[cand.id]
-			if nt != nil && (!historyRestoreRequireHistoryLocked() || nt.historyLocked) {
+			if nt != nil && (!historyRestoreRequireHistoryLocked() || g.historyLockActive(nt)) {
 				return cand.id, nt
 			}
 		}
@@ -584,7 +584,7 @@ func (g *guard) tryResolveUnresolvedHistoryHoldLocked(h *heldSession) browserVer
 		g.logf("cdp: unresolved-owner child awaiting owner decision kind=%s session=%s waitedMs=%d", h.typ, h.id, waited)
 		return browserVerdict{}
 	}
-	if nt.historyLocked {
+	if g.historyLockActive(nt) {
 		if !historyRestoreUnresolvedToLocked() {
 			return browserVerdict{}
 		}

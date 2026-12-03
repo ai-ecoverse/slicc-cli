@@ -183,6 +183,7 @@ func (g *guard) frameObservationOwnerLocked(session string) string {
 }
 
 func (g *guard) frameEventLocked(m *message) [][]byte {
+	g.historyWindowEventLocked(m)
 	if m.Method != "Page.frameAttached" && m.Method != "Page.frameDetached" && m.Method != "Page.frameNavigated" && m.Method != "Page.documentOpened" {
 		return nil
 	}

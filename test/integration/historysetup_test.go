@@ -474,15 +474,15 @@ func hsMutations() []hsMutation {
 		},
 		{
 			name:    "probe-latch-writer-skips-history-lock",
-			from:    "\t\tif nt == nil || !nt.historyLocked || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
+			from:    "\t\tif !g.historyLockActive(nt) || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
 			to:      "\t\tif nt == nil || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
 			run:     "^TestHistorySetupProbeLatchRequiresHistoryLock$",
 			failing: "TestHistorySetupProbeLatchRequiresHistoryLock",
 		},
 		{
 			name:    "probe-latch-writer-switch-forced-off",
-			from:    "\t\tif nt == nil || !nt.historyLocked || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
-			to:      "\t\tif nt == nil || !nt.historyLocked || true || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
+			from:    "\t\tif !g.historyLockActive(nt) || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
+			to:      "\t\tif !g.historyLockActive(nt) || true || !historySetupProbeParams(c.params) {\n\t\t\treturn\n\t\t}\n",
 			run:     "^TestHistorySetupProbeAdmittedOnLockedTab$",
 			failing: "TestHistorySetupProbeAdmittedOnLockedTab",
 		},

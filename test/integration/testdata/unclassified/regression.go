@@ -1554,12 +1554,13 @@ func TestUnclassifiedOrdinary(t *testing.T) {
 	t.Run("verified-context-with-history", func(t *testing.T) {
 		c := ucNew(t)
 		c.history[ucPage] = []map[string]any{{"id": 1, "url": ucSeven}, {"id": 2, "url": ucOrdinary}}
+		c.frames[ucPage] = ucFrame(ucPage, "", ucOrdinary, ucOrigin, "")
 		c.page(ucOrdinary)
-		c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": ucFrame(ucPage, "", ucOrdinary, ucOrigin, "")}))
+		c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": c.frames[ucPage]}))
 		ctx := map[string]any{"context": map[string]any{"id": 32, "uniqueId": "U-PAGE", "origin": ucOrigin, "auxData": map[string]any{"isDefault": true, "frameId": ucPage}}}
 		c.feed(ucEvent(ucNav(ucPage), "Runtime.executionContextCreated", ctx))
 		c.feed(ucEvent(ucClient, "Runtime.executionContextCreated", ctx))
-		if !c.g.navTargets[ucPage].historyLocked {
+		if !c.g.historyLockActive(c.g.navTargets[ucPage]) {
 			t.Fatal("history control was not active")
 		}
 		c.forwarded(ucClient, "Runtime.evaluate", map[string]any{"uniqueContextId": "U-PAGE", "expression": "1"})

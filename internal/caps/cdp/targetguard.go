@@ -266,7 +266,7 @@ func (g *guard) inheritedParentProtectedLocked(t *target, parentID string) bool 
 		return true
 	}
 	nt := g.navTargets[parent.id]
-	return nt != nil && nt.historyLocked
+	return g.historyLockActive(nt)
 }
 
 func (g *guard) confirmReasonLocked(nt *navTarget) string {

@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import {bindStockRoutes, burstWitness, stockLeg} from './link/guard-recovery.js';
+import {bindStockRoutes, burstWitness, stockLeg, stockPool} from './link/guard-recovery.js';
+
+for (const size of [4, 8, 10]) {
+  const pool = stockPool(size, true);
+  const used = Array.from({length: pool.parallel}, (_, i) => pool.index('ordinary', i));
+  const slots = ['C8.history-lock.stock', 'C8.sealed-attach.puppeteer'].map(id => pool.index(id, 0));
+  assert.equal(new Set([...used, ...slots]).size, size);
+  for (const i of used) assert.deepEqual(['C8.history-lock.stock', 'C8.sealed-attach.puppeteer'].map(id => pool.index(id, i)), slots);
+}
+assert.equal(stockPool(1, false).parallel, 1);
+assert.equal(stockPool(1, false).index('C8.sealed-attach.puppeteer', 0), 0);
 
 const guarded = {}, control = {};
 const tracked = (client) => new Proxy(client, { get: (base, key) => Reflect.get(base, key) });

@@ -40,14 +40,14 @@ func TestCDPExtraSelfNavigationErrorTargetRecovery(t *testing.T) {
 					} `json:"frameTree"`
 				} `json:"result"`
 			} `json:"frame"`
-			Evaluate   cdpOutcome `json:"evaluate"`
-			DOM        cdpOutcome `json:"dom"`
-			Screenshot cdpOutcome `json:"screenshot"`
-			Reload     cdpOutcome `json:"reload"`
-			Navigate   cdpOutcome `json:"navigate"`
-			Reset      cdpOutcome `json:"reset"`
-			AfterReset cdpOutcome `json:"afterReset"`
-			Close      cdpOutcome `json:"close"`
+			Evaluate   cdpOutcome       `json:"evaluate"`
+			DOM        cdpOutcome       `json:"dom"`
+			Screenshot cdpOutcome       `json:"screenshot"`
+			Reload     cdpOutcome       `json:"reload"`
+			Navigate   cdpOutcome       `json:"navigate"`
+			Reset      cdpOutcome       `json:"reset"`
+			AfterReset recoveryLocation `json:"afterReset"`
+			Close      cdpOutcome       `json:"close"`
 		} `json:"trials"`
 	}
 	env.evalJSON(t, "linkTest.protect.selfErrorRecovery("+jsArgs("chrome-2", env.allowed+"/blank", plain.URL+"/protected", 3)+")", &result)
@@ -58,7 +58,7 @@ func TestCDPExtraSelfNavigationErrorTargetRecovery(t *testing.T) {
 		if !trial.Frame.OK || trial.Frame.Result.FrameTree.Frame.URL != "chrome-error://chromewebdata/" || !trial.Reload.OK || !trial.Navigate.OK || !trial.Reset.OK || !trial.Close.OK {
 			t.Errorf("trial %d recovery: %+v", i, trial)
 		}
-		if !trial.Evaluate.refused() || !trial.DOM.refused() || !trial.Screenshot.refused() || !trial.AfterReset.refused() {
+		if !trial.Evaluate.refused() || !trial.DOM.refused() || !trial.Screenshot.refused() || !trial.AfterReset.is(env.allowed+"/blank") {
 			t.Errorf("trial %d content quarantine: %+v", i, trial)
 		}
 	}

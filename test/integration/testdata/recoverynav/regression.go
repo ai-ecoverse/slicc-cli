@@ -793,6 +793,24 @@ func TestRecoveryNavSameValue(t *testing.T) {
 	}
 }
 
+func (c *rnChrome) recoverLocation() string {
+	p := map[string]any{"context": map[string]any{"id": 7, "uniqueId": "RN-ORDINARY", "origin": c.origin, "auxData": map[string]any{"frameId": rnTarget, "type": "default", "isDefault": true}}}
+	for _, s := range []string{rnNav, rnClient} {
+		c.feed(rnEvent(s, "Runtime.executionContextCreated", p))
+	}
+	cmd := c.command("Runtime.evaluate", map[string]any{"expression": "location.href"})
+	v := c.g.fromCommand(cmd, cmd.id, true)
+	c.outbound(v.send)
+	if v.forward != nil {
+		var raw struct{ Params map[string]any }
+		_ = json.Unmarshal(v.forward, &raw)
+		if raw.Params["uniqueContextId"] != "RN-ORDINARY" {
+			c.t.Fatal("recovered read not bound to the current ordinary document")
+		}
+	}
+	return rnClassify(v)
+}
+
 func TestRecoveryNavRecoversAfterNavigate(t *testing.T) {
 	for _, st := range []struct {
 		name   string
@@ -826,8 +844,8 @@ func TestRecoveryNavRecoversAfterNavigate(t *testing.T) {
 			if got := c.verdict(c.command("Page.resetNavigationHistory", nil)); got != "admit" {
 				t.Errorf("reset after recovery: %s", got)
 			}
-			if got := c.verdict(c.command("Runtime.evaluate", map[string]any{"expression": "location.href"})); got != "refused: "+refusedHistory {
-				t.Errorf("evaluate after recovery keeps the history lock: %s", got)
+			if got := c.recoverLocation(); got != "admit" {
+				c.t.Errorf("evaluate after ordinary recovery: %s", got)
 			}
 			for _, p := range c.client {
 				if out := string(c.g.scrub([]byte(p))); strings.Contains(out, "q=secret") {
@@ -860,10 +878,10 @@ func TestRecoveryNavLiveFixtureShape(t *testing.T) {
 				c.answerHeld(false)
 			}
 			reset := c.verdict(c.command("Page.resetNavigationHistory", nil))
-			afterReset := c.verdict(c.command("Runtime.evaluate", map[string]any{"expression": "location.href"}))
+			afterReset := c.recoverLocation()
 			tuple := fmt.Sprintf("Frame=%s Evaluate=%s DOM=%s Screenshot=%s Reload=%s Navigate=%s Reset=%s AfterReset=%s", frame, evaluate, dom, screenshot, reload, res.outcome, reset, afterReset)
 			refused := func(s string) bool { return strings.HasPrefix(s, "refused: ") }
-			if frame != "reply" || reload != "admit" || reset != "admit" || !refused(evaluate) || !refused(dom) || !refused(screenshot) || !refused(afterReset) {
+			if frame != "reply" || reload != "admit" || reset != "admit" || !refused(evaluate) || !refused(dom) || !refused(screenshot) || afterReset != "admit" {
 				t.Fatalf("fixture shape changed: %s", tuple)
 			}
 			if !rnAdmitted(res.outcome) {

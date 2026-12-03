@@ -1,5 +1,19 @@
 const routeKey = Symbol('stock route');
 
+export function stockPool(size, dedicated) {
+  const shared = dedicated && size >= 3 ? size - 2 : size;
+  return {
+    parallel: shared,
+    index(id, slot) {
+      if (shared !== size) {
+        if (id === 'C8.history-lock.stock') return shared;
+        if (id === 'C8.sealed-attach.puppeteer') return shared + 1;
+      }
+      return slot % shared;
+    },
+  };
+}
+
 export function bindStockRoutes(guarded, control, open) {
   guarded[routeKey] = { leg: 'guarded' };
   control[routeKey] = { leg: 'control', open };

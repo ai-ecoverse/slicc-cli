@@ -103,6 +103,7 @@ type navTarget struct {
 	iframe             bool
 	shared             bool
 	historyLocked      bool
+	window             historyWindow
 	blockedHistoryURL  string
 	blockedSealed      bool
 	blockConfirmed     bool
@@ -358,6 +359,7 @@ func (nt *navTarget) keepBlockedURL(url string) {
 	}
 }
 func (nt *navTarget) blockHistory(url string) {
+	nt.window.close()
 	nt.keepBlockedURL(url)
 	if !nt.historyLocked {
 		nt.blockedHistoryURL = url
@@ -483,20 +485,13 @@ func (g *guard) navCheckLocked(sessionID string) string {
 }
 
 type navCommitParams struct {
-	FrameID        string `json:"frameId"`
-	LoaderID       string `json:"loaderId"`
-	RequestID      string `json:"requestId"`
-	NavigationType string `json:"navigationType"`
-	Type           string `json:"type"`
-	URL            string `json:"url"`
-	Frame          struct {
-		ID             string `json:"id"`
-		ParentID       string `json:"parentId"`
-		LoaderID       string `json:"loaderId"`
-		URL            string `json:"url"`
-		SecurityOrigin string `json:"securityOrigin"`
-		UnreachableURL string `json:"unreachableUrl"`
-	} `json:"frame"`
+	FrameID        string       `json:"frameId"`
+	LoaderID       string       `json:"loaderId"`
+	RequestID      string       `json:"requestId"`
+	NavigationType string       `json:"navigationType"`
+	Type           string       `json:"type"`
+	URL            string       `json:"url"`
+	Frame          confirmFrame `json:"frame"`
 }
 
 func (nt *navTarget) commitLocked(m *message) {
@@ -672,6 +667,7 @@ func errorPageEvent(method string) bool {
 }
 
 type commitMark struct {
+	historyEpoch    uint64
 	preload         *sealedPreloadDocument
 	sealedSensitive bool
 	nt              *navTarget
@@ -719,7 +715,7 @@ func (g *guard) noteCommitLocked(k callKey, c *command) {
 		return
 	}
 	if nt, ok := g.navTargets[s.target]; ok {
-		mark := commitMark{nt: nt, commits: nt.commits, historyLocked: nt.historyLocked, sealedSensitive: !protect.SealedCommandAllowed(c.method)}
+		mark := commitMark{nt: nt, commits: nt.commits, historyLocked: g.historyLockActive(nt), historyEpoch: nt.window.epoch, sealedSensitive: !protect.SealedCommandAllowed(c.method)}
 		if g.sealedAcks[k] && protect.SealedPreload(c.method, c.params) && g.sealedSessionLocked(c.session) != nil {
 			doc := g.sealedPreloadDocumentLocked(c.session)
 			mark.preload = &doc
@@ -731,5 +727,5 @@ func (g *guard) noteCommitLocked(k callKey, c *command) {
 func (g *guard) outlivedLocked(k callKey) bool {
 	mk, ok := g.commitMarks[k]
 	delete(g.commitMarks, k)
-	return ok && (g.sealChangedLocked(k.session, mk) || mk.nt.failCommit > mk.commits || (mk.nt.historyLocked && !mk.historyLocked) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
+	return ok && (g.sealChangedLocked(k.session, mk) || mk.nt.failCommit > mk.commits || mk.historyEpoch != mk.nt.window.epoch || (!mk.historyLocked && g.historyLockActive(mk.nt)) || (mk.nt.confirm != nil && (!mk.nt.confirm.done || mk.nt.confirm.failed)))
 }

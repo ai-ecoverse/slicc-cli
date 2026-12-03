@@ -707,6 +707,277 @@ func TestCreatorLockSubscriptions(t *testing.T) {
 	}
 }
 
+func transitionSeed(t *testing.T) (*ucChrome, string) {
+	t.Helper()
+	c := ucNew(t)
+	const seed = "data:text/html,ordinary"
+	dest := ucSeven + "history"
+	c.history[ucPage] = []map[string]any{{"id": 1, "url": dest, "userTypedURL": dest}, {"id": 2, "url": seed}}
+	c.frames[ucPage] = ucFrame(ucPage, "", seed, "://", "")
+	c.page(seed)
+	c.refused(ucClient, "Runtime.evaluate", refusedHistory)
+	for _, m := range []string{"Page", "Network", "Runtime", "DOM"} {
+		c.forwarded(ucClient, m+".enable", nil)
+	}
+	return c, dest
+}
+
+func transitionContext(c *ucChrome, sid string, id int64, uid string, ordinary bool, name string) {
+	c.feed(ucEvent(sid, "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": id, "uniqueId": uid, "origin": ucOrigin, "name": name, "auxData": map[string]any{"frameId": ucPage, "type": map[bool]string{true: "default", false: "isolated"}[ordinary], "isDefault": ordinary}}}))
+}
+func transitionRead(c *ucChrome, sid, method, uid string, params map[string]any) {
+	c.t.Helper()
+	cmd := c.command(sid, method, params)
+	v := c.g.fromCommand(cmd, cmd.id, true)
+	_, m, s, p := ucFields(v.forward)
+	if m != method || s != sid || p["uniqueContextId"] != uid || p["executionContextId"] != nil || p["contextId"] != nil || v.reply != nil {
+		c.t.Fatalf("%s did not address the verified current document: %s %s", method, v.forward, v.reply)
+	}
+}
+
+func TestCreatorTransitionBack(t *testing.T) {
+	for _, order := range []string{"client-first", "private-first"} {
+		t.Run(order, func(t *testing.T) {
+			c, dest := transitionSeed(t)
+			nav := ucNav(ucPage)
+			restored := false
+			var methods []string
+			capture := func(raw []byte) {
+				for _, b := range c.feed(raw) {
+					_, m, s, _ := ucFields([]byte(b))
+					if s == ucClient && (strings.HasPrefix(m, "Page.") || strings.HasPrefix(m, "Network.")) && (restored || strings.Contains(b, ucSevenOrig)) {
+						methods = append(methods, m)
+					}
+				}
+			}
+			control := c.feed(ucEvent(ucClient, "Network.requestWillBeSent", map[string]any{"requestId": "CONTROL", "frameId": ucPage, "type": "Document", "request": map[string]any{"url": ucOrdinary}}))
+			if !recoverySaw(control, ucClient, "Network.requestWillBeSent") {
+				t.Fatal("ordinary document request metadata lost")
+			}
+			start := map[string]any{"url": dest, "frameId": ucPage, "loaderId": "BACK", "navigationType": "historyDifferentDocument"}
+			sids := []string{ucClient, nav}
+			if order == "private-first" {
+				slices.Reverse(sids)
+			}
+			for _, s := range sids {
+				capture(ucEvent(s, "Page.frameStartedNavigating", start))
+			}
+			req := map[string]any{"requestId": "BACK", "loaderId": "BACK", "frameId": ucPage, "type": "Document", "request": map[string]any{"url": dest}}
+			for _, s := range sids {
+				capture(ucEvent(s, "Network.requestWillBeSent", req))
+			}
+			capture(ucEvent(ucClient, "Network.responseReceived", map[string]any{"requestId": "BACK", "loaderId": "BACK", "frameId": ucPage, "type": "Document", "response": map[string]any{"url": dest}}))
+			f := ucFrame(ucPage, "", dest, ucSevenOrig, "")
+			f["loaderId"] = "BACK"
+			c.frames[ucPage] = f
+			for _, s := range sids {
+				capture(ucEvent(s, "Page.frameNavigated", map[string]any{"type": "BackForwardCacheRestore", "frame": f}))
+			}
+			restored = true
+			capture(ucEvent(ucClient, "Page.frameStoppedLoading", map[string]any{"frameId": ucPage}))
+			capture(ucEvent(ucClient, "Network.loadingFinished", map[string]any{"requestId": "BACK"}))
+			if len(c.feed(ucEvent(ucClient, "DOM.documentUpdated", map[string]any{}))) != 0 {
+				t.Error("revoked content event published")
+			}
+			c.target(ucPage, "page", dest, nil)
+			c.refused(ucClient, "Runtime.evaluate", refusedTarget)
+			_, decision := c.send("", "Target.attachToTarget", map[string]any{"targetId": ucPage, "flatten": true})
+			if !strings.Contains(decision, refusedTarget) {
+				t.Errorf("fresh attach not refused: %s", decision)
+			}
+			mid, decision := c.send("", "Target.getTargetInfo", map[string]any{"targetId": ucPage})
+			if strings.HasPrefix(decision, "forward") {
+				out := c.feed(ucReply(mid, "", map[string]any{"targetInfo": c.infos[ucPage]}))
+				if len(out) != 1 {
+					t.Fatal("no metadata reply")
+				}
+				x, _ := decodeObject([]byte(out[0]))
+				r, _ := x["result"].(map[string]any)
+				info, _ := r["targetInfo"].(map[string]any)
+				if info == nil || info["url"] != ucSevenOrig || info["title"] != ucSevenOrig {
+					t.Error("restored metadata not neutral")
+				}
+			} else if !strings.Contains(decision, "refused") {
+				t.Fatalf("unexpected metadata decision: %s", decision)
+			}
+			if len(methods) > 0 {
+				t.Errorf("published protected transition methods: %v", methods)
+			}
+		})
+	}
+}
+
+func TestCreatorTransitionUnlock(t *testing.T) {
+	for _, first := range []string{"client", "private"} {
+		t.Run(first, func(t *testing.T) {
+			for _, notice := range []string{"requested", "started", "reload"} {
+				t.Run(notice, func(t *testing.T) {
+					c, dest := transitionSeed(t)
+					g := c.g
+					nav := ucNav(ucPage)
+					nt := g.navTargets[ucPage]
+					order := []string{ucClient, nav}
+					if first == "private" {
+						slices.Reverse(order)
+					}
+					ordinary := ucOrdinary + "/unlock"
+					id, v := c.send(ucClient, "Page.navigate", map[string]any{"url": ordinary})
+					if !strings.HasPrefix(v, "forward") {
+						t.Fatal("ordinary navigation refused")
+					}
+					reply := c.feed(ucReply(id, ucClient, map[string]any{"frameId": ucPage, "loaderId": "ORD"}))
+					if len(reply) != 1 || strings.Contains(reply[0], "error") {
+						t.Fatal("ordinary navigation reply failed")
+					}
+					emit := func(s, m string, params map[string]any) { c.feed(ucEvent(s, m, params)) }
+					f := ucFrame(ucPage, "", ordinary, ucOrigin, "")
+					f["loaderId"] = "ORD"
+					c.frames[ucPage] = f
+					start := func(s string) {
+						emit(s, "Page.frameStartedNavigating", map[string]any{"frameId": ucPage, "loaderId": "ORD", "url": ordinary, "navigationType": "differentDocument"})
+					}
+					for _, s := range order {
+						if first == "private" && s == ucClient {
+							continue
+						}
+						start(s)
+						if !g.historyLockActive(nt) {
+							t.Fatal("URL hint unlocked the seed")
+						}
+					}
+					c.target(ucPage, "page", ordinary, nil)
+					for _, s := range order {
+						if first == "private" && s == ucClient {
+							start(s)
+						}
+						emit(s, "Page.frameNavigated", map[string]any{"frame": f})
+						if first == "client" && s == ucClient && !g.historyLockActive(nt) {
+							t.Fatal("client-only loader lifted history")
+						}
+					}
+					if g.historyLockActive(nt) || len(nt.protectedHistory) == 0 {
+						t.Fatal("new ordinary loader did not lift document lock with protected Back entry retained")
+					}
+					for _, s := range order {
+						transitionContext(c, s, 7, "DEFAULT", true, "")
+					}
+					mark := len(c.client)
+					for _, s := range order {
+						transitionContext(c, s, 8, "WORLD", false, "ordinary-witness")
+					}
+					for _, s := range order {
+						emit(s, "Page.documentOpened", map[string]any{"frame": f})
+					}
+					emit(ucClient, "Runtime.consoleAPICalled", map[string]any{"type": "log", "executionContextId": 7, "args": []any{map[string]any{"type": "string", "value": "ordinary-witness"}}})
+					emit(ucClient, "DOM.documentUpdated", map[string]any{})
+					for _, m := range []string{"Runtime.executionContextCreated", "Runtime.consoleAPICalled", "DOM.documentUpdated"} {
+						if !recoverySaw(c.client[mark:], ucClient, m) {
+							t.Errorf("missing ordinary %s", m)
+						}
+					}
+					transitionRead(c, ucClient, "Runtime.evaluate", "DEFAULT", map[string]any{"expression": "document.title", "returnByValue": true})
+					id, v = c.send(ucClient, "Runtime.evaluate", map[string]any{"expression": "document.title"})
+					if !strings.HasPrefix(v, "forward") {
+						t.Fatal(v)
+					}
+					m := "Page.frameStartedNavigating"
+					p := map[string]any{"frameId": ucPage, "url": dest, "navigationType": "historyDifferentDocument", "loaderId": "BACK"}
+					if notice == "requested" {
+						m = "Page.frameRequestedNavigation"
+						delete(p, "loaderId")
+						delete(p, "navigationType")
+						p["reason"] = "scriptInitiated"
+					} else if notice == "reload" {
+						p["navigationType"] = "reload"
+						p["url"] = ordinary
+					}
+					emit(order[0], m, p)
+					c.refused(ucClient, "Runtime.evaluate", refusedHistory)
+					_, v = c.send(ucClient, "Runtime.evaluate", map[string]any{"uniqueContextId": "DEFAULT", "expression": "document.title"})
+					if !strings.Contains(v, refusedHistory) {
+						t.Error("previous unique context admitted in traversal")
+					}
+					if got := c.feed(ucEvent(ucClient, "DOM.documentUpdated", map[string]any{})); len(got) != 0 {
+						t.Fatal("content sent during traversal")
+					}
+					reply = c.feed(ucReply(id, ucClient, map[string]any{"result": map[string]any{"type": "string", "value": "queued"}}))
+					if len(reply) != 1 || strings.Contains(reply[0], "queued") || !strings.Contains(reply[0], "refused") {
+						t.Fatalf("in-flight read crossed traversal: %v", reply)
+					}
+					emit(order[1], m, p)
+					emit(order[1], "Page.frameNavigated", map[string]any{"frame": f})
+					if !g.historyLockActive(nt) {
+						t.Fatal("old loader unlocked during traversal")
+					}
+					if notice == "reload" {
+						f = ucFrame(ucPage, "", ordinary, ucOrigin, "")
+						f["loaderId"] = "BACK"
+						c.frames[ucPage] = f
+						for _, s := range order {
+							emit(s, "Page.frameNavigated", map[string]any{"frame": f})
+						}
+						for _, s := range order {
+							transitionContext(c, s, 9, "RELOAD", true, "")
+						}
+						transitionRead(c, ucClient, "Runtime.evaluate", "RELOAD", map[string]any{"expression": "document.title"})
+						return
+					}
+					f = ucFrame(ucPage, "", dest, ucSevenOrig, "")
+					f["loaderId"] = "BACK"
+					c.frames[ucPage] = f
+					for _, s := range order {
+						emit(s, "Page.frameNavigated", map[string]any{"type": "BackForwardCacheRestore", "frame": f})
+					}
+					if !g.historyLockActive(nt) || !g.sessionRefusedLocked(ucClient) {
+						t.Fatal("protected restore was not contained")
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestCreatorTransitionReject(t *testing.T) {
+	for _, mode := range []string{"same-loader", "missing-loader", "missing-origin", "opaque", "wrong-frame", "failed-load", "client-only", "old-private"} {
+		t.Run(mode, func(t *testing.T) {
+			c, _ := transitionSeed(t)
+			nt := c.g.navTargets[ucPage]
+			nav := ucNav(ucPage)
+			f := ucFrame(ucPage, "", ucOrdinary, ucOrigin, "")
+			f["loaderId"] = "NEW"
+			s := nav
+			switch mode {
+			case "same-loader":
+				f["loaderId"] = nt.window.baseline
+			case "missing-loader":
+				delete(f, "loaderId")
+			case "missing-origin":
+				delete(f, "securityOrigin")
+			case "opaque":
+				f["securityOrigin"] = "://"
+			case "wrong-frame":
+				f["id"] = "CHILD"
+				f["parentId"] = ucPage
+			case "failed-load":
+				f["unreachableUrl"] = ucSeven
+			case "client-only":
+				s = ucClient
+			case "old-private":
+				c.feed(ucEvent(ucClient, "Page.frameStartedNavigating", map[string]any{"frameId": ucPage, "loaderId": "FUTURE", "url": ucSeven, "navigationType": "historyDifferentDocument"}))
+			}
+			c.frames[ucPage] = f
+			c.feed(ucEvent(s, "Page.frameNavigated", map[string]any{"frame": f}))
+			if !c.g.historyLockActive(nt) {
+				t.Fatal("unproven document opened history lock")
+			}
+			_, decision := c.send(ucClient, "Runtime.evaluate", map[string]any{"expression": "document.title"})
+			if strings.HasPrefix(decision, "forward") {
+				t.Fatal("unproven document admitted read")
+			}
+		})
+	}
+}
+
 func TestCreatorHostedAttach(t *testing.T) {
 	for _, mode := range []string{"executing", "origin", "wrong-url", "failed-read", "timeout", "stale", "matching"} {
 		t.Run(mode, func(t *testing.T) {
@@ -955,8 +1226,10 @@ func TestCreatorSealedTabTransport(t *testing.T) {
 			if g.sealedLocked(ucPage) {
 				t.Fatal("ordinary page still sealed after stock recovery")
 			}
-			c.refused("STOCK", "Runtime.evaluate", refusedHistory)
-			c.refused("STOCK", "Runtime.callFunctionOn", refusedHistory)
+			transitionContext(c, ucNav(ucPage), 7, "STOCK-ORD", true, "")
+			transitionContext(c, "STOCK", 7, "STOCK-ORD", true, "")
+			transitionRead(c, "STOCK", "Runtime.evaluate", "STOCK-ORD", map[string]any{"expression": "document.title"})
+			transitionRead(c, "STOCK", "Runtime.callFunctionOn", "STOCK-ORD", map[string]any{"executionContextId": 7, "functionDeclaration": "function(){return true}"})
 			gone := c.feed(ucEvent("", "Target.detachedFromTarget", map[string]any{"sessionId": sid}))
 			if g.sealedTabs[sid] != nil || !recoverySaw(gone, "", "Target.detachedFromTarget") {
 				t.Fatalf("missing carrier teardown: %v", gone)
@@ -973,7 +1246,7 @@ func TestCreatorSealedTabTransport(t *testing.T) {
 }
 
 func TestCreatorRecoveredBurst(t *testing.T) {
-	for _, mode := range []string{"with-history", "failed-block", "ordinary-before-block", "real-commit"} {
+	for _, mode := range []string{"with-history", "failed-block", "ordinary-before-block", "real-commit", "event-only-recovery"} {
 		t.Run(mode, func(t *testing.T) {
 			c := ucNew(t)
 			if mode == "with-history" {
@@ -1014,17 +1287,23 @@ func TestCreatorRecoveredBurst(t *testing.T) {
 			}
 			ord := ucOrdinary + "/recover"
 			c.frames[ucPage] = ucFrame(ucPage, "", ord, ucOrigin, "")
-			c.frames[ucPage]["loaderId"] = "L-ordinary"
+			if mode != "event-only-recovery" {
+				c.frames[ucPage]["loaderId"] = "L-ordinary"
+			}
 			c.feed(ucEvent(nav, "Page.frameNavigated", map[string]any{"frame": c.frames[ucPage]}))
 			c.target(ucPage, "page", ord, nil)
 			c.feed(ucEvent("B", "Page.frameNavigated", map[string]any{"frame": c.frames[ucPage]}))
 			out := c.feed(ev)
-			if (len(out) == 1) != (mode == "ordinary-before-block") {
+			if len(out) != 1 || !recoverySaw(out, "B", "Log.entryAdded") {
 				t.Fatalf("recovery event %s: %v", mode, out)
 			}
-			if mode != "real-commit" {
+			if mode == "event-only-recovery" {
 				c.refused("B", "Runtime.evaluate", refusedHistory)
+				return
 			}
+			transitionContext(c, nav, 11, "ORD-B", true, "")
+			transitionContext(c, "B", 11, "ORD-B", true, "")
+			transitionRead(c, "B", "Runtime.evaluate", "ORD-B", map[string]any{"expression": "document.title"})
 		})
 	}
 }
@@ -1114,7 +1393,7 @@ func TestCreatorRecoveryDiscovery(t *testing.T) {
 					t.Error("missing ordinary recovery witness " + m)
 				}
 			}
-			c.refused(sid, "Runtime.evaluate", refusedHistory)
+			transitionRead(c, sid, "Runtime.evaluate", "ORD99", map[string]any{"expression": "document.title"})
 		})
 	}
 }
@@ -1302,7 +1581,7 @@ func TestCreatorSubscriptionOrders(t *testing.T) {
 					t.Errorf("ordinary %s: got %d, want one", m, out[m])
 				}
 			}
-			c.refused(client, "Runtime.evaluate", refusedHistory)
+			transitionRead(c, client, "Runtime.evaluate", "ordinary", map[string]any{"expression": "document.title"})
 		})
 	}
 }

@@ -16,11 +16,11 @@ func (g *guard) lockedContentEventsLocked(sid string) bool {
 		return false
 	}
 	nt := g.navTargets[t.id]
-	return nt != nil && (nt.historyLocked && !g.blockedRecoveryEventsLocked(t, nt) || nt.documentsOnly) || g.errorPageSessionLocked(sid) || g.framesProtectedLocked(t.id)
+	return nt != nil && (g.historyLockActive(nt) && !g.blockedRecoveryEventsLocked(t, nt) || nt.documentsOnly) || g.errorPageSessionLocked(sid) || g.framesProtectedLocked(t.id)
 }
 
 func (g *guard) blockedRecoveryEventsLocked(t *target, nt *navTarget) bool {
-	return nt.blockedSealed && nt.blockConfirmed && nt.blockedHistoryURL != "" && !nt.failed && !t.protected && !g.targetUnconfirmedLocked(t.id) && g.verifiedOwnOrdinaryLocked(t)
+	return nt.blockedSealed && !nt.window.traversal && nt.blockConfirmed && nt.blockedHistoryURL != "" && !nt.failed && !t.protected && !g.targetUnconfirmedLocked(t.id) && g.verifiedOwnOrdinaryLocked(t)
 }
 
 func stockHistorySubscription(c *command) bool {
@@ -182,6 +182,10 @@ func (g *guard) scrubSealedEvent(m map[string]any) (changed, drop bool) {
 	sid, _ := m["sessionId"].(string)
 	p, _ := m["params"].(map[string]any)
 	g.mu.Lock()
+	if g.protectedRestoreEventLocked(sid, method, p) {
+		g.mu.Unlock()
+		return false, true
+	}
 	sealed := g.errorPageSessionLocked(sid) || iframeOriginRestricted(g.sessionTargetLocked(sid))
 	locked := content && g.recoveryEventLocked(sid, method)
 	rid, _ := p["requestId"].(string)

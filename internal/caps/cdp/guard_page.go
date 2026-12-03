@@ -178,6 +178,9 @@ func (g *guard) attachReadyLocked(c *command) (pageVerdict, bool) {
 }
 
 func (g *guard) admitLocked(c *command) pageVerdict {
+	if reason := g.bindHistoryCommandLocked(c); reason != "" {
+		return pageVerdict{reply: refusal(c.id, c.session, reason)}
+	}
 	g.narrowBindingLocked(c)
 	g.stripIsolatedWorldLocked(c)
 	if c.method == "Page.removeScriptToEvaluateOnNewDocument" {

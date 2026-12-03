@@ -25,7 +25,7 @@ func (g *guard) conformanceLocked(c *command) string {
 		return ""
 	}
 	nt := g.navTargets[s.target]
-	if nt == nil || !nt.historyLocked {
+	if !g.historyLockActive(nt) {
 		return ""
 	}
 	if stockHistorySubscription(c) || g.sealedSessionLocked(c.session) != nil && (sealedSetup(c) || c.method == "Page.handleJavaScriptDialog") {
@@ -38,7 +38,7 @@ func (g *guard) conformanceLocked(c *command) string {
 	if continueOK[c.method] || (errorPageDomains[domain] && (verb == "enable" || verb == "disable")) {
 		return ""
 	}
-	if g.historySetupLocked(c, s, nt) || g.currentOrdinaryContextLocked(c, nt) {
+	if g.historySetupLocked(c, s, nt) && (!nt.window.waiting || c.method != "DOM.getDocument") || !nt.window.waiting && g.currentOrdinaryContextLocked(c, nt) {
 		return ""
 	}
 	return refusedHistory
@@ -82,6 +82,9 @@ func (g *guard) noteSetupProtectedFromTargetLocked(nt *navTarget, t *target, v u
 
 func (g *guard) confirmSetupCommitLocked(nt *navTarget, m *message, before int) {
 	if nt.commits == before || m.SessionID != nt.session || !nt.historyLocked || !nt.setupProtectedSeen || nt.errorURL != "" {
+		return
+	}
+	if g.ordinaryHistoryDocumentLocked(nt) {
 		return
 	}
 	if t := g.targets[nt.target]; t != nil && !t.protected && t.ordinaryDocument.target == nt && t.ordinaryDocument.commits == nt.commits {
@@ -269,7 +272,7 @@ func (g *guard) noteHistorySetupProbeLocked(c *command) {
 			return
 		}
 		nt := g.navTargets[s.target]
-		if nt == nil || !nt.historyLocked || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {
+		if !g.historyLockActive(nt) || !historySetupProbeAdmitEnabled() || !historySetupProbeParams(c.params) {
 			return
 		}
 		if g.historySetupProbe == nil {
@@ -477,6 +480,7 @@ func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist histor
 	if f, ok := parseInitialFrame(frame); ok && nt.blankAnnounced && f.id == nt.target && chromeErrorDocument(f.url) {
 		g.noteErrorPageSnapshotLocked(nt, f.url, f.origin, f.unreachable)
 	}
+	g.snapshotHistoryBaselineLocked(nt, frame, issued)
 	chromeErrFresh := g.chromeErrorFrameMessage(frame) && (nt.historyLocked || hist == historyClean)
 	status := g.initialFrameStatus(frame, nt.target)
 	switch status {

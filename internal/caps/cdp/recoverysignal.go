@@ -65,7 +65,7 @@ func (g *guard) recoverySignalCandidate(t *target, nt *navTarget) bool {
 	if t == nil || t.typ != "page" || t.gone || t.protected || t.executingProtected || t.contextMark != nil {
 		return false
 	}
-	if nt == nil || nt.failed || !nt.done || nt.documentsOnly || !nt.historyLocked || !nt.blockConfirmed || !nt.blockedSealed || nt.blockedHistoryURL == "" || nt.errorURL != "" || nt.confirm != nil && nt.confirm.done && nt.confirm.failed {
+	if nt == nil || nt.failed || !nt.done || nt.documentsOnly || nt.window.traversal || !nt.historyLocked || !nt.blockConfirmed || !nt.blockedSealed || nt.blockedHistoryURL == "" || nt.errorURL != "" || nt.confirm != nil && nt.confirm.done && nt.confirm.failed {
 		return false
 	}
 	return (t.url == nt.documentURL || t.url == nt.blockedHistoryURL) && t.ordinaryDocument.committed(nt) && !g.framesProtectedLocked(t.id) && !g.frameUnderProtectedLocked(t.id)

@@ -927,14 +927,14 @@ export function protectTest(getLink, describe) {
         const committed = await loaded;
         const committedAt = c.events.indexOf(committed);
         await c.waitEvent((e) => e.method === 'Page.loadEventFired' && e.sessionId === sessionId && c.events.indexOf(e) > committedAt, 10000);
-        const locked = await outcome(c.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId));
+        const recovered = await outcome(c.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId));
         const reset = await outcome(c.send('Page.resetNavigationHistory', {}, sessionId));
         const afterReset = await outcome(c.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId));
         const fresh = await c.attachTo(finish);
         const newTab = await outcome(c.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, fresh.sessionId));
         await c.send('Target.closeTarget', { targetId });
         await c.send('Target.closeTarget', { targetId: fresh.targetId });
-        return { navigate, locked, historyReset: reset, afterReset, newTab };
+        return { navigate, recovered, historyReset: reset, afterReset, newTab };
       }),
     historyConformance: (browser, targetId) =>
       run(browser, async (c) => {

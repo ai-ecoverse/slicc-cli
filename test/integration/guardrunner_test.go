@@ -640,7 +640,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	chromes := make([]*chromeProc, n)
 	for i := range chromes {
 		chromes[i] = launchExtensionBrowser(t, ext, rules, "--remote-allow-origins="+srv.URL, secure, spki, "--ignore-certificate-errors")
-		if i == n-1 && run.only == "" && !run.errorPageVault {
+		if n >= 3 && i >= n-2 && run.only == "" && !run.errorPageVault {
 			chromes[i].openPage(t, "about:blank")
 		}
 	}
@@ -688,7 +688,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		"capabilities":   guardCapabilities(),
 		"variants":       []string{run.variant},
 		"parallel":       n,
-		"dedicatedStock": run.only == "" && !run.errorPageVault && n > 1,
+		"dedicatedStock": run.only == "" && !run.errorPageVault && n >= 3,
 		"log":            "http://127.0.0.1:" + strconv.Itoa(fix.log),
 		"sha":            sha,
 		"rowTimeoutMs":   run.rowTimeout.Milliseconds(),
