@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -149,8 +150,7 @@ func childDocChromePierceRow(t *testing.T, row childDocChromeRow) {
 		t.Fatalf("step=confirm-ordinary: err=%v href=%q", err, hrefOut.Result.Value)
 	}
 
-	frameEvents := 0
-	frameNavs := 0
+	var frameEvents, frameNavs atomic.Int64
 	sub := b.client.Subscribe()
 	defer sub.Close()
 	go func() {
@@ -167,9 +167,9 @@ func childDocChromePierceRow(t *testing.T, row childDocChromeRow) {
 				}
 				switch ev.Method {
 				case "Page.frameAttached":
-					frameEvents++
+					frameEvents.Add(1)
 				case "Page.frameNavigated":
-					frameNavs++
+					frameNavs.Add(1)
 				}
 			}
 		}
@@ -226,7 +226,7 @@ func childDocChromePierceRow(t *testing.T, row childDocChromeRow) {
 	rawMarkerPresent := rawErr == nil && strings.Contains(rawBlob, marker)
 	rawContentDocs := strings.Count(rawBlob, `"contentDocument"`)
 	t.Logf("ci-proof variant=%s sameProcess=%t runtimeEnable=%t rawMarkerPresent=%t rawContentDocuments=%d frameAttached=%d frameNavigated=%d",
-		row.name, row.sameProcess, row.runtimeEnable, rawMarkerPresent, rawContentDocs, frameEvents, frameNavs)
+		row.name, row.sameProcess, row.runtimeEnable, rawMarkerPresent, rawContentDocs, frameEvents.Load(), frameNavs.Load())
 
 	lines := guardLines(env.a)
 	framesProt, iframeProt, measureRefused, worlds, protFrames, navFrames, reason, measureOK := childDocParseMeasure(lines)
