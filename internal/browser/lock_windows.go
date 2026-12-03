@@ -42,7 +42,14 @@ type rmProcessInfo struct {
 	Restartable int32
 }
 
-func lockOwner(dir string) int {
+func lockOwner(dir string) (int, bool) {
+	return restartManagerOwner(dir), true
+}
+
+func restartManagerOwner(dir string) int {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	name, err := windows.UTF16PtrFromString(filepath.Join(dir, "lockfile"))
 	if err != nil || rmStartSession.Find() != nil {
 		return 0

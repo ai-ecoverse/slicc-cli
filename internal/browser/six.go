@@ -309,7 +309,34 @@ func (m sixMatcher) holds(dir string) bool {
 }
 
 func (m sixMatcher) unsafeToPrepare(dir string) bool {
-	return m.within(dir) || m.holds(filepath.Join(dir, "Default"))
+	def := filepath.Join(dir, "Default")
+	return m.within(dir) || m.within(def) || m.holds(def)
+}
+
+func localOwner(dir string, hits []procHit) int {
+	pid, local := lockOwner(dir)
+	if pid <= 0 || local {
+		return pid
+	}
+	for _, h := range hits {
+		if h.pid == pid && SameDir(h.dir, dir) {
+			return pid
+		}
+	}
+	return 0
+}
+
+func (m sixMatcher) owners(hits []procHit) map[int]string {
+	out := map[int]string{}
+	if !m.on || len(hits) == 0 {
+		return out
+	}
+	for _, d := range m.live {
+		if pid := localOwner(d, hits); pid > 0 {
+			out[pid] = d
+		}
+	}
+	return out
 }
 
 func SameDir(a, b string) bool {
@@ -349,14 +376,15 @@ func ProbeSix(ctx context.Context, o Options, dir string) (*Endpoint, error) {
 	if !lockHeld(dir) {
 		return nil, nil
 	}
-	owner := lockOwner(dir)
+	d := discoveryFor(o)
+	o = o.withDefaults()
+	hits := processHits(ctx, o, d)
+	owner := localOwner(dir, hits)
 	if owner <= 0 {
 		return nil, ErrSixBusy
 	}
-	d := discoveryFor(o)
-	o = o.withDefaults()
 	client := o.httpClient()
-	for _, c := range sixCandidates(processHits(ctx, o, d), dir) {
+	for _, c := range sixCandidates(hits, dir, owner) {
 		ep, err := probeCandidate(ctx, client, c, o)
 		if err != nil || ep.WSOnly || browserPID(ctx, o, ep.WebSocketURL) != owner {
 			continue
@@ -392,7 +420,7 @@ func browserPID(ctx context.Context, o Options, wsURL string) int {
 	return 0
 }
 
-func sixCandidates(hits []procHit, dir string) []candidate {
+func sixCandidates(hits []procHit, dir string, owner int) []candidate {
 	var out []candidate
 	seen := map[string]bool{}
 	add := func(c candidate) {
@@ -408,7 +436,7 @@ func sixCandidates(hits []procHit, dir string) []candidate {
 		add(candidate{base: "http://127.0.0.1:" + strconv.Itoa(port), wsPath: ws, source: SourceActivePort})
 	}
 	for _, h := range hits {
-		if h.port > 0 && SameDir(h.dir, dir) {
+		if h.port > 0 && (h.pid == owner || SameDir(h.dir, dir)) {
 			add(candidate{base: "http://127.0.0.1:" + strconv.Itoa(h.port), source: SourceProcess})
 		}
 	}

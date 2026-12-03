@@ -767,6 +767,65 @@ func TestSixWithAStaleActivePortAttachesThroughItsProcess(t *testing.T) {
 	requireSameTree(t, "after the probes", before, snapshotTree(t, dir))
 }
 
+func TestSixLockOwnersPortIsSixsWhateverItsCommandLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the process table here is ps output, and the lock a symlink")
+	}
+	h := newFakeHome(t)
+	dir := filepath.Join(sixRootIn(h), "browser-coding-agent-chrome")
+	makeSixTree(t, dir, staleActivePort(t))
+	pid := os.Getppid()
+	holdSixLock(t, dir, pid)
+	fake := newFakeCDP(t, "Chrome/156.0.8078.48", sevenPages())
+	fake.answerAsBrowser(pid)
+	chrome := "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+	ps := func(line string) func(context.Context) ([]byte, error) {
+		return func(context.Context) ([]byte, error) { return []byte(line + "\n"), nil }
+	}
+	sliccstart := fmt.Sprintf("%d %s --remote-debugging-port=%d --user-data-dir=%s https://www.sliccy.ai/", pid, chrome, fake.port, dir)
+	exact := fmt.Sprintf("%d %s --remote-debugging-port=%d --user-data-dir=%s --no-first-run", pid, chrome, fake.port, dir)
+	ctx := context.Background()
+	o := h.options()
+	o.Processes = ps(sliccstart)
+	if ep, err := browser.ProbeSix(ctx, o, dir); err != nil || ep == nil || ep.CDP != fake.URL {
+		t.Fatalf("Sliccstart's launch line, start URL after the profile: %+v %v", ep, err)
+	}
+	eps, errs := browser.DiscoverEndpoints(ctx, o)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	found := false
+	for _, ep := range eps {
+		if browser.EndpointKey(ep.CDP) == browser.EndpointKey(fake.URL) {
+			found = true
+			if !ep.Six || ep.Conflict {
+				t.Fatalf("the lock owner's port in discovery: %+v", ep)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("discovery lost %s: %+v", fake.URL, eps)
+	}
+
+	lock := filepath.Join(dir, "SingletonLock")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(fmt.Sprintf("old-name-of-this-host-%d", pid), lock); err != nil {
+		t.Fatal(err)
+	}
+	o.Processes = ps(exact)
+	if ep, err := browser.ProbeSix(ctx, o, dir); err != nil || ep == nil || ep.CDP != fake.URL {
+		t.Fatalf("a lock from before a host rename, with the owner's command line naming the profile: %+v %v", ep, err)
+	}
+	for _, line := range []string{sliccstart, fmt.Sprintf("4251 %s --remote-debugging-port=%d --user-data-dir=%s", chrome, fake.port, dir)} {
+		o.Processes = ps(line)
+		if ep, err := browser.ProbeSix(ctx, o, dir); ep != nil || !errors.Is(err, browser.ErrSixBusy) {
+			t.Fatalf("a lock from another host name without a command line of its owner that names the profile: %s: %+v %v", line, ep, err)
+		}
+	}
+}
+
 func TestBrowsersListsSixsChromeLastAndOnlyProfileSixUsesIt(t *testing.T) {
 	h := newFakeHome(t)
 	six := newFakeCDP(t, "Chrome/154.0.8037.98", sevenPages())
@@ -1030,6 +1089,24 @@ func TestASevenProfileThatResolvesToSixsIsNeverPrepared(t *testing.T) {
 	if _, err := browser.Launch(context.Background(), in, browser.LaunchOptions{Options: o, Profile: "work", Headless: true}); !errors.Is(err, browser.ErrSixDir) {
 		t.Fatalf("six's profile where the launch writes: %v", err)
 	}
+}
+
+func TestASevenProfileWhoseDefaultIsInSixsIsNeverPrepared(t *testing.T) {
+	h := newFakeHome(t)
+	work := filepath.Join(h.profilesDir(), "work")
+	saved := filepath.Join(work, "saved-six")
+	makeSixTree(t, saved, "")
+	symlinkOrSkip(t, filepath.Join(saved, "Default"), filepath.Join(work, "Default"))
+	o := h.options()
+	m := envMap(h.env)
+	m["SLICC_USER_DATA_DIR"] = saved
+	o.Getenv = func(k string) string { return m[k] }
+	before := snapshotTree(t, saved)
+	in := browser.Installed{ID: "chrome", Name: "Google Chrome", Engine: browser.EngineChromium, Path: "/nonexistent/chrome", Executable: "/nonexistent/chrome"}
+	if _, err := browser.Launch(context.Background(), in, browser.LaunchOptions{Options: o, Profile: "work", Headless: true}); !errors.Is(err, browser.ErrSixDir) {
+		t.Fatalf("a SLICC profile whose Default is six's Default: %v", err)
+	}
+	requireSameTree(t, "six's profile", before, snapshotTree(t, saved))
 }
 
 func TestSixWithTheSameBrowserTwiceHasNoExtra(t *testing.T) {

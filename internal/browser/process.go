@@ -312,8 +312,12 @@ func processHits(ctx context.Context, o Options, d discovery) []procHit {
 
 func candidatesFrom(hits []procHit, six sixMatcher) []candidate {
 	var cands []candidate
+	owners := six.owners(hits)
 	for _, h := range hits {
 		isSix := six.is(h.dir)
+		if d, ok := owners[h.pid]; ok && !isSix {
+			h.dir, isSix = d, true
+		}
 		app := ""
 		if h.exe != "" {
 			app = processApp(h.exe)
