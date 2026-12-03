@@ -391,9 +391,13 @@ func TestCDPRefusedNewLeavesTargetListUnchanged(t *testing.T) {
 	}
 	before := listIDs(t)
 	for _, target := range []string{"https://vault.sliccy.ai/", "about:srcdoc", "about:blank#x"} {
+		opens := s.state().Opens
 		a := cdpHTTP(t, http.MethodPut, c.url+"/json/new?"+url.QueryEscape(target), nil)
 		if a.status != 500 || !strings.Contains(a.body, "slicc: refused:") {
 			t.Fatalf("PUT /json/new?%s: %d %q", target, a.status, a.body)
+		}
+		if st := s.state(); st.Opens != opens {
+			t.Fatalf("a locally refused /json/new?%s opened a link stream: opens %d → %d, methods %v", target, opens, st.Opens, st.Methods)
 		}
 		after := listIDs(t)
 		if !slices.Equal(before, after) {
