@@ -27,6 +27,9 @@ flags:
   --steer               if seven is busy, steer the running turn with it
                         (default: queue it as a follow-up)
   --reject              if seven is busy, don't send it; exit 1
+  --cone <id|name>      send it to this cone, not the one seven's tab shows
+                        (slicc agents --cones lists them); the target is
+                        reported on stderr, or as {"t":"cone"} with --json
   --thinking            also show the agent's thinking, on stderr
   --json                print the raw NDJSON events on stdout instead
   --plain               no styling, even on a terminal
@@ -63,12 +66,15 @@ func runPrompt(ctx context.Context, f agentFlags, aio agentIO) int {
 		fmt.Fprintf(aio.stderr, "slicc prompt: %s\n", noControlMessage)
 		return exitNoControl
 	}
+	if code := resolveCone(ctx, &f, aio, l); code >= 0 {
+		return code
+	}
 	if f.settle {
-		if code := probeBusy(ctx, aio, l); code >= 0 {
+		if code := probeBusy(ctx, aio, l, f.coneID); code >= 0 {
 			return code
 		}
 	}
-	opts := agentctl.PromptOptions{Text: text, WhenBusy: agentctl.FollowUp, Thinking: f.thinking}
+	opts := agentctl.PromptOptions{Text: text, WhenBusy: agentctl.FollowUp, Thinking: f.thinking, Cone: f.coneID}
 	switch {
 	case f.steer:
 		opts.WhenBusy = agentctl.Steer
@@ -90,8 +96,8 @@ func runPrompt(ctx context.Context, f agentFlags, aio agentIO) int {
 	return settlePrompt(ctx, f, aio, r, l, tracker)
 }
 
-func probeBusy(ctx context.Context, aio agentIO, l agentctl.Link) int {
-	st, err := agentctl.Watch(ctx, l, agentctl.WatchOptions{Busy: true})
+func probeBusy(ctx context.Context, aio agentIO, l agentctl.Link, cone string) int {
+	st, err := agentctl.Watch(ctx, l, agentctl.WatchOptions{Busy: true, Cone: cone})
 	switch {
 	case ctx.Err() != nil:
 		return exitInterrupted
@@ -107,10 +113,12 @@ func probeBusy(ctx context.Context, aio agentIO, l agentctl.Link) int {
 
 func settlePrompt(ctx context.Context, f agentFlags, aio agentIO, r *agentctl.Renderer, l agentctl.Link, tracker *agentctl.Tracker) int {
 	tracker.Reconnected()
-	st, err := agentctl.Watch(ctx, l, agentctl.WatchOptions{Since: tracker.Since(), Thinking: f.thinking, Busy: true})
+	st, err := agentctl.Watch(ctx, l, agentctl.WatchOptions{Since: tracker.Since(), Thinking: f.thinking, Busy: true, Cone: f.coneID})
 	switch {
 	case ctx.Err() != nil:
 		return interruptPrompt(f, aio, l)
+	case coneFailed(err):
+		return agentFail(aio, "prompt", err)
 	case err != nil:
 		fmt.Fprint(aio.stderr, "slicc prompt: lost the link to seven; the run goes on there\n")
 		return 1
@@ -151,7 +159,7 @@ func settlePrompt(ctx context.Context, f agentFlags, aio agentIO, r *agentctl.Re
 func interruptPrompt(f agentFlags, aio agentIO, l agentctl.Link) int {
 	if f.abortOnInterrupt {
 		actx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, err := agentctl.Abort(actx, l)
+		_, err := agentctl.Abort(actx, l, f.coneID)
 		cancel()
 		if err != nil {
 			fmt.Fprintf(aio.stderr, "slicc prompt: could not abort the run: %v\n", err)

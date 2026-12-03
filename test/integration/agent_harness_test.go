@@ -82,6 +82,13 @@ type agentOpen struct {
 	ID         string `json:"id"`
 	Answer     string `json:"answer"`
 	Reason     string `json:"reason"`
+	Cone       string `json:"cone"`
+}
+
+type conePrompt struct {
+	Cone     string `json:"cone"`
+	Text     string `json:"text"`
+	WhenBusy string `json:"whenBusy"`
 }
 
 type agentDecision struct {
@@ -102,6 +109,10 @@ type agentState struct {
 	Log         int             `json:"log"`
 	Inventories int             `json:"inventories"`
 	Decisions   []agentDecision `json:"decisions"`
+	Shown       string          `json:"shown"`
+	ConePrompts []conePrompt    `json:"conePrompts"`
+	ConeAborts  []string        `json:"coneAborts"`
+	ConeWatches int             `json:"coneWatches"`
 }
 
 func (p *page) agent() agentState {

@@ -10,7 +10,8 @@ import (
 
 const exitTimedOut = 124
 
-const waitUsage = `usage: slicc <join-url> wait [--allsettled <quiet>] [--timeout <limit>] [--json]
+const waitUsage = `usage: slicc <join-url> wait [--allsettled <quiet>] [--timeout <limit>]
+                             [--cone <id|name>] [--json]
 ` + waitSynopsis + `
 Wait until seven's agent has nothing left to do: no run or queued input on
 the cone or on the scoops it started, and no result still to be delivered to
@@ -21,6 +22,7 @@ flags:
   --allsettled <quiet>  also wait until nothing has come from seven for this
                         long, like 2m (default 0s)
   --timeout <limit>     give up after this long, like 30m (default: no limit)
+  --cone <id|name>      wait for this cone, not the one seven's tab shows
   --json                print the raw NDJSON events on stdout, then
                         {"t":"settled"}
 ` + waitFlags + `
@@ -57,7 +59,16 @@ func runWait(ctx context.Context, f agentFlags, aio agentIO) int {
 		fmt.Fprintf(aio.stderr, "slicc wait: %s\n", noControlMessage)
 		return exitNoControl
 	}
-	st, err := agentctl.Watch(tctx, l, agentctl.WatchOptions{Busy: true})
+	if code := resolveCone(tctx, &f, aio, l); code >= 0 {
+		switch {
+		case ctx.Err() != nil:
+			return exitInterrupted
+		case tctx.Err() != nil:
+			return timedOut()
+		}
+		return code
+	}
+	st, err := agentctl.Watch(tctx, l, agentctl.WatchOptions{Busy: true, Cone: f.coneID})
 	switch {
 	case ctx.Err() != nil:
 		return exitInterrupted

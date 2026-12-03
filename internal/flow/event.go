@@ -41,6 +41,7 @@ const (
 	Inventory Kind = "inventory"
 	Approvals Kind = "approvals"
 	Decided   Kind = "decided"
+	Cones     Kind = "cones"
 
 	Listening Kind = "listening"
 	Clients   Kind = "clients"
@@ -58,7 +59,7 @@ var Loopback = map[Kind]bool{Mode: true, Pairing: true}
 
 var Lifecycle = map[Kind]bool{Connecting: true, Reconnecting: true}
 
-var Agents = map[Kind]bool{Inventory: true, Approvals: true, Decided: true}
+var Agents = map[Kind]bool{Inventory: true, Approvals: true, Decided: true, Cones: true}
 
 var Endpoint = map[Kind]bool{Listening: true, Clients: true}
 

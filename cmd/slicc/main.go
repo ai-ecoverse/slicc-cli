@@ -35,8 +35,9 @@ usage:
   slicc <join-url> abort    abort the agent's run
   slicc <join-url> agents [--watch]
                             list seven's agents, their status and model
-                            (prompt, watch, wait, abort and agents also take
-                            --cdp <url> instead of a join URL)
+                            (--cones: its cones by id and name, for --cone
+                            on prompt, watch, wait and abort; these also
+                            take --cdp <url> instead of a join URL)
   slicc <join-url> cdp [--port <n>]
                             serve seven's browser as a CDP endpoint on this
                             machine, for Playwright and Puppeteer

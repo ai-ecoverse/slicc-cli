@@ -97,6 +97,7 @@
       "browser-slow",
       "clients",
       "closed",
+      "cones",
       "connecting",
       "credential",
       "decided",
@@ -136,7 +137,8 @@
     "own": [
       "settled",
       "opened",
-      "reconnecting"
+      "reconnecting",
+      "cone"
     ],
     "ops": [
       "prompt",
@@ -144,7 +146,8 @@
       "abort",
       "inventory",
       "approvals",
-      "decide"
+      "decide",
+      "cones"
     ]
   },
   "screen": {

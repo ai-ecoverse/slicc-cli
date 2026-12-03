@@ -42,12 +42,14 @@ type PromptOptions struct {
 	Text     string
 	WhenBusy WhenBusy
 	Thinking bool
+	Cone     string
 }
 
 type WatchOptions struct {
 	Since    string
 	Thinking bool
 	Busy     bool
+	Cone     string
 }
 
 type promptOpen struct {
@@ -57,6 +59,7 @@ type promptOpen struct {
 	Length   *int     `json:"length,omitempty"`
 	WhenBusy WhenBusy `json:"whenBusy"`
 	Thinking bool     `json:"thinking,omitempty"`
+	Cone     string   `json:"cone,omitempty"`
 }
 
 type watchOpen struct {
@@ -65,11 +68,13 @@ type watchOpen struct {
 	Since    string `json:"since,omitempty"`
 	Thinking bool   `json:"thinking,omitempty"`
 	Busy     bool   `json:"busy,omitempty"`
+	Cone     string `json:"cone,omitempty"`
 }
 
 type opOpen struct {
 	Kind string `json:"kind"`
 	Op   string `json:"op"`
+	Cone string `json:"cone,omitempty"`
 }
 
 type Stream struct {
@@ -94,8 +99,8 @@ func CheckPrompt(text string) error {
 }
 
 func promptOpening(opts PromptOptions) (promptOpen, bool) {
-	open := promptOpen{Kind: Kind, Op: "prompt", WhenBusy: opts.WhenBusy, Thinking: opts.Thinking}
-	if len(opts.Text) <= InlinePrompt {
+	open := promptOpen{Kind: Kind, Op: "prompt", WhenBusy: opts.WhenBusy, Thinking: opts.Thinking, Cone: opts.Cone}
+	if opts.Cone == "" && len(opts.Text) <= InlinePrompt {
 		open.Text = &opts.Text
 		if b, err := json.Marshal(open); err == nil && len(b) <= maxOpen {
 			return open, true
@@ -120,7 +125,11 @@ func Prompt(ctx context.Context, l Link, opts PromptOptions) (*Stream, error) {
 	open, inline := promptOpening(opts)
 	s, err := l.Open(ctx, open)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, coneErr(err, opts.Cone)
+	}
+	if !confirmed(s.Opened(), opts.Cone) {
+		_ = s.Reset("ECANCELED")
+		return nil, ErrUntargeted
 	}
 	st := newStream(s)
 	var opened struct {
@@ -144,9 +153,13 @@ func Watch(ctx context.Context, l Link, opts WatchOptions) (*Stream, error) {
 	if !l.Allowed() {
 		return nil, ErrNotAllowed
 	}
-	s, err := l.Open(ctx, watchOpen{Kind: Kind, Op: "watch", Since: opts.Since, Thinking: opts.Thinking, Busy: opts.Busy})
+	s, err := l.Open(ctx, watchOpen{Kind: Kind, Op: "watch", Since: opts.Since, Thinking: opts.Thinking, Busy: opts.Busy, Cone: opts.Cone})
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, coneErr(err, opts.Cone)
+	}
+	if !confirmed(s.Opened(), opts.Cone) {
+		_ = s.Reset("ECANCELED")
+		return nil, ErrUntargeted
 	}
 	st := newStream(s)
 	var opened struct {
@@ -160,13 +173,13 @@ func Watch(ctx context.Context, l Link, opts WatchOptions) (*Stream, error) {
 	return st, nil
 }
 
-func Abort(ctx context.Context, l Link) (bool, error) {
+func Abort(ctx context.Context, l Link, cone string) (bool, error) {
 	if !l.Allowed() {
 		return false, ErrNotAllowed
 	}
-	s, err := l.Open(ctx, opOpen{Kind: Kind, Op: "abort"})
+	s, err := l.Open(ctx, opOpen{Kind: Kind, Op: "abort", Cone: cone})
 	if err != nil {
-		return false, mapErr(err)
+		return false, coneErr(err, cone)
 	}
 	var opened struct {
 		Aborted bool `json:"aborted"`

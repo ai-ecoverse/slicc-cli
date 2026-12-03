@@ -76,7 +76,7 @@ var commandTable = map[string]commandInfo{
 
 var launchEvents = []string{"launched", "attached", "browser-slow", "error", "exited", "detached", "closed"}
 
-var agentOwn = []string{agentSettled, agentOpened, agentReconnecting}
+var agentOwn = []string{agentSettled, agentOpened, agentReconnecting, agentCone}
 
 type capabilities struct {
 	Schema   int                    `json:"schema"`

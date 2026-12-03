@@ -40,7 +40,7 @@ const (
 
 var Events = []string{EventUser, EventText, EventThinking, EventTool, EventToolResult, EventRun, EventNotice, EventError, EventEnd, EventDelivered, EventBusy, EventInventory, EventApprovals}
 
-var Ops = []string{"prompt", "watch", "abort", "inventory", "approvals", "decide"}
+var Ops = []string{"prompt", "watch", "abort", "inventory", "approvals", "decide", "cones"}
 
 const (
 	EndStop    = "stop"
