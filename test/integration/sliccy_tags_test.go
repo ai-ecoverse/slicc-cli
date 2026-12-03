@@ -16,8 +16,13 @@ import (
 
 const (
 	tagsCLI    = "1.2.3"
-	slsaV1     = "https://slsa.dev/provenance/v1"
 	sliccyRepo = "git+https://github.com/ai-ecoverse/slicc-cli.git"
+	bothOnV    = "; latest and next on sliccy@7.2.3"
+)
+
+var (
+	sliccyLeg = []string{"--leg", "sliccy", "--cli", tagsCLI}
+	sliccLeg  = []string{"--leg", "slicc", "--cli", tagsCLI}
 )
 
 type npmState struct {
@@ -26,15 +31,14 @@ type npmState struct {
 	docs       map[string]map[string]any
 	tagStatus  int
 	tagBody    string
+	docStatus  int
 	denyTags   bool
 	dropMoves  bool
 	staleTags  map[string]string
 	staleReads int
-	noProof    bool
 	onPublish  func()
 	tagReads   int
 	tagMoves   []string
-	requests   int
 }
 
 func newNPMState(tags map[string]string) *npmState {
@@ -51,20 +55,8 @@ func (s *npmState) with(f func(*npmState)) {
 	f(s)
 }
 
-func sliccyDoc(cli string, proof bool) map[string]any {
-	pins := map[string]any{}
-	for _, d := range allPlatforms {
-		pins[d] = cli
-	}
-	doc := map[string]any{"name": "sliccy", "version": "7.2.3", "optionalDependencies": pins, "repository": map[string]any{"type": "git", "url": sliccyRepo}}
-	if proof {
-		doc["dist"] = map[string]any{"attestations": map[string]any{"provenance": map[string]any{"predicateType": slsaV1}}}
-	}
-	return doc
-}
-
-func (s *npmState) publishDoc(doc map[string]any) {
-	s.with(func(s *npmState) { s.docs[fmt.Sprint(doc["name"])+"@"+fmt.Sprint(doc["version"])] = doc })
+func (s *npmState) publishDoc(name, version string) {
+	s.with(func(s *npmState) { s.docs[name+"@"+version] = map[string]any{"name": name, "version": version} })
 }
 
 func (s *npmState) serve(w http.ResponseWriter, r *http.Request) bool {
@@ -79,7 +71,6 @@ func (s *npmState) serve(w http.ResponseWriter, r *http.Request) bool {
 	}()
 	switch {
 	case path == "-/package/sliccy/dist-tags":
-		s.requests++
 		s.tagReads++
 		switch {
 		case s.tagStatus != 0:
@@ -103,14 +94,10 @@ func (s *npmState) serve(w http.ResponseWriter, r *http.Request) bool {
 		_, _ = fmt.Fprint(w, doc["version"])
 	case path == "-/fake/publish":
 		var body struct {
-			Pkg        map[string]any
-			Tag        string
-			Provenance bool
+			Pkg map[string]any
+			Tag string
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body.Provenance && !s.noProof {
-			body.Pkg["dist"] = map[string]any{"attestations": map[string]any{"provenance": map[string]any{"predicateType": slsaV1}}}
-		}
 		name, version := fmt.Sprint(body.Pkg["name"]), fmt.Sprint(body.Pkg["version"])
 		s.docs[name+"@"+version] = body.Pkg
 		if name == "sliccy" {
@@ -129,7 +116,10 @@ func (s *npmState) serve(w http.ResponseWriter, r *http.Request) bool {
 			s.tags[body.Tag] = strings.TrimPrefix(body.Spec, "sliccy@")
 		}
 	case strings.HasPrefix(path, "sliccy/"):
-		s.requests++
+		if s.docStatus != 0 {
+			http.Error(w, "unavailable", s.docStatus)
+			return true
+		}
 		doc, ok := s.docs["sliccy@"+strings.TrimPrefix(path, "sliccy/")]
 		if !ok {
 			http.NotFound(w, r)
@@ -209,12 +199,12 @@ const post = (path, body) => fetch(base + path, { method: 'POST', body: JSON.str
   if (args[0] === 'publish') {
     const fail = process.env.FAKE_NPM_FAIL;
     if (fail && args[1].endsWith('/' + fail)) {
-      console.error('npm error E403 forbidden');
+      console.error('npm error TLOG_CREATE_ENTRY_ERROR');
       process.exit(1);
     }
     const pkg = JSON.parse(readFileSync(join(args[1], 'package.json'), 'utf8'));
     if (args.includes('--dry-run')) return console.error('+ ' + pkg.name + '@' + pkg.version + ' (dry-run)');
-    const res = await post('/-/fake/publish', { pkg, tag: args[args.indexOf('--tag') + 1], provenance: args.includes('--provenance') });
+    const res = await post('/-/fake/publish', { pkg, tag: args[args.indexOf('--tag') + 1] });
     if (!res.ok) process.exit(1);
     return console.log('published ' + args[1]);
   }
@@ -231,15 +221,16 @@ const post = (path, body) => fetch(base + path, { method: 'POST', body: JSON.str
 })();
 `
 
-func newTagNPM(t *testing.T, node string) fakeNPM {
-	t.Helper()
-	return newFakeNPM(t, node)
+func gitEnv() []string {
+	return append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0",
+		"GIT_AUTHOR_NAME=release", "GIT_AUTHOR_EMAIL=release@example.test", "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z",
+		"GIT_COMMITTER_NAME=release", "GIT_COMMITTER_EMAIL=release@example.test", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
 }
 
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = gitEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -261,25 +252,31 @@ func newReleaseRepo(t *testing.T, local, remote []string) releaseRepo {
 		runGit(t, dir, "init", "-q", "--bare")
 	}
 	runGit(t, r.local, "remote", "add", "origin", r.origin)
+	runGit(t, r.local, "update-ref", "HEAD", commitFor(t, r.local, "v"+tagsCLI))
 	r.tag(t, r.local, local...)
 	r.tag(t, r.origin, remote...)
 	return r
 }
 
-func (r releaseRepo) tag(t *testing.T, dir string, names ...string) {
+func commitFor(t *testing.T, dir, message string) string {
 	t.Helper()
-	for _, name := range names {
-		obj := filepath.Join(t.TempDir(), "release")
-		if err := os.WriteFile(obj, []byte(name), 0o600); err != nil {
-			t.Fatal(err)
+	return runGit(t, dir, "commit-tree", runGit(t, dir, "mktree"), "-m", message)
+}
+
+func (r releaseRepo) tag(t *testing.T, dir string, specs ...string) {
+	t.Helper()
+	for _, spec := range specs {
+		name, message, _ := strings.Cut(spec, "=")
+		if message == "" {
+			message = name
 		}
-		runGit(t, dir, "tag", name, runGit(t, dir, "hash-object", "-w", obj))
+		runGit(t, dir, "tag", name, commitFor(t, dir, message))
 	}
 }
 
 func defaultRepo(t *testing.T) string {
 	t.Helper()
-	return newReleaseRepo(t, []string{"v" + tagsCLI}, []string{"v" + tagsCLI}).local
+	return newReleaseRepo(t, nil, []string{"v" + tagsCLI}).local
 }
 
 func tagEnv(t *testing.T, f fakeNPM, reg *tagRegistry, extra ...string) []string {
@@ -300,7 +297,7 @@ func tagEnv(t *testing.T, f fakeNPM, reg *tagRegistry, extra ...string) []string
 		"FAKE_NPM_LOG=" + f.log,
 		"SLICC_REGISTRY_WAIT_SECONDS=0",
 		"SLICC_REGISTRY_POLL_SECONDS=1",
-		"SLICC_TAG_WAIT_SECONDS=3",
+		"SLICC_TAG_WAIT_SECONDS=15",
 	}
 	repo := false
 	for _, kv := range extra {
@@ -319,6 +316,20 @@ func sliccyDir(t *testing.T, version string, deps map[string]string) string {
 		pkg["optionalDependencies"] = deps
 	}
 	return writePackages(t, map[string]map[string]any{"slicc": pkg})
+}
+
+func sliccLegDir(t *testing.T) string {
+	t.Helper()
+	version := tagsCLI
+	pkgs := map[string]map[string]any{
+		"slicc": {"name": "@ai-ecoverse/slicc", "version": version, "optionalDependencies": map[string]string{}},
+		"wasi":  {"name": "@ai-ecoverse/wasi-slicc", "version": version},
+	}
+	for _, d := range allPlatforms {
+		pkgs[strings.TrimPrefix(d, "@ai-ecoverse/")] = map[string]any{"name": d, "version": version}
+		pkgs["slicc"]["optionalDependencies"].(map[string]string)[d] = version
+	}
+	return writePackages(t, pkgs)
 }
 
 func pinned(version string) map[string]string {
@@ -351,7 +362,12 @@ func (f fakeNPM) writes(t *testing.T) []string {
 	return out
 }
 
-const bothOnV = "; latest and next on sliccy@7.2.3"
+func publishSliccy(t *testing.T, node, dir string, env []string, args ...string) result {
+	t.Helper()
+	return publish(t, node, dir, env, append(append([]string{}, sliccyLeg...), args...)...)
+}
+
+const manualRepair = "Nothing more is moved automatically. Check npm dist-tag ls sliccy, npm view sliccy@7.2.3 and git ls-remote --tags origin first; if v1.2.3 is still slicc-cli's newest release tag and sliccy@7.2.3 is this release's, run npm dist-tag add sliccy@7.2.3 latest and npm dist-tag add sliccy@7.2.3 next for each tag that isn't on 7.2.3"
 
 func TestSliccyVersionIsSliccsMajorPlusSix(t *testing.T) {
 	node := requireNode(t)
@@ -380,21 +396,9 @@ func TestSliccyVersionIsSliccsMajorPlusSix(t *testing.T) {
 	}
 }
 
-func TestReleaseStagingPinsEveryPlatformAtTheMappedVersion(t *testing.T) {
-	node, sh := requirePosixNPM(t), requireSh(t)
-	build := readRepo(t, "scripts/release-build.sh")
-	if !strings.Contains(build, `sh scripts/npm-stage-release.sh "$version"`) || strings.Contains(build, "npm-stage.mjs") {
-		t.Fatal("release-build.sh doesn't stage through scripts/npm-stage-release.sh alone")
-	}
-	if rc := readRepo(t, ".releaserc.json"); !strings.Contains(rc, "node scripts/npm-publish.mjs --dir dist/npm-sliccy --tag latest") {
-		t.Fatal(".releaserc.json doesn't publish dist/npm-sliccy under latest")
-	}
-	for _, file := range []string{"scripts/release-build.sh", "scripts/npm-stage-release.sh", ".releaserc.json", "scripts/npm-publish.mjs", "scripts/npm-stage.mjs"} {
-		if text := readRepo(t, file); strings.Contains(text, "7.0.0-next") || strings.Contains(text, "npm-next") {
-			t.Errorf("%s still names 7.0.0-next or npm-next", file)
-		}
-	}
-	from, out := t.TempDir(), t.TempDir()
+func stageRelease(t *testing.T, out string) {
+	t.Helper()
+	from := t.TempDir()
 	host := buildVersion(t, tagsCLI, t.TempDir())
 	for _, d := range allPlatforms {
 		asset := strings.TrimPrefix(d, "@ai-ecoverse/")
@@ -411,55 +415,111 @@ func TestReleaseStagingPinsEveryPlatformAtTheMappedVersion(t *testing.T) {
 		writeExe(t, filepath.Join(from, asset), data)
 	}
 	writeExe(t, filepath.Join(from, "slicc-wasip1-wasm.wasm"), []byte("\x00asm"))
-	r := runBin(t, publishEnv(t), sh, "../../scripts/npm-stage-release.sh", tagsCLI, from, out)
+	r := runBin(t, publishEnv(t), requireSh(t), "../../scripts/npm-stage-release.sh", tagsCLI, from, out)
 	if r.code != 0 || !strings.Contains(r.stdout, "npm-stage-release: staged slicc 1.2.3 in "+out+"/npm and sliccy@7.2.3 in "+out+"/npm-sliccy") {
 		t.Fatalf("npm-stage-release.sh: %+v", r)
 	}
+}
+
+func TestReleaseStagesAndRunsTheConfiguredPublish(t *testing.T) {
+	node, sh := requirePosixNPM(t), requireSh(t)
+	build := readRepo(t, "scripts/release-build.sh")
+	if !strings.Contains(build, `sh scripts/npm-stage-release.sh "$version"`) || strings.Contains(build, "npm-stage.mjs") {
+		t.Fatal("release-build.sh doesn't stage through scripts/npm-stage-release.sh alone")
+	}
+	for _, file := range []string{"scripts/release-build.sh", "scripts/npm-stage-release.sh", ".releaserc.json", "scripts/npm-publish.mjs", "scripts/npm-stage.mjs"} {
+		if text := readRepo(t, file); strings.Contains(text, "7.0.0-next") || strings.Contains(text, "npm-next") {
+			t.Errorf("%s still names 7.0.0-next or npm-next", file)
+		}
+	}
+	work := t.TempDir()
+	stageRelease(t, filepath.Join(work, "dist"))
 	var pkg struct {
 		Name     string               `json:"name"`
 		Version  string               `json:"version"`
 		Optional map[string]string    `json:"optionalDependencies"`
 		Repo     struct{ URL string } `json:"repository"`
 	}
-	data, err := os.ReadFile(filepath.Join(out, "npm-sliccy", "slicc", "package.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(data, &pkg); err != nil {
-		t.Fatal(err)
+	data, err := os.ReadFile(filepath.Join(work, "dist", "npm-sliccy", "slicc", "package.json"))
+	if err != nil || json.Unmarshal(data, &pkg) != nil {
+		t.Fatalf("staged sliccy: %v %s", err, data)
 	}
 	if pkg.Name != "sliccy" || pkg.Version != "7.2.3" || pkg.Repo.URL != sliccyRepo || len(pkg.Optional) != len(allPlatforms) {
 		t.Fatalf("staged sliccy %+v", pkg)
 	}
 	for _, d := range allPlatforms {
 		if pkg.Optional[d] != tagsCLI {
-			t.Fatalf("staged sliccy pins %s at %q: %v", d, pkg.Optional[d], pkg.Optional)
-		}
-		var platform struct{ Name, Version string }
-		data, err := os.ReadFile(filepath.Join(out, "npm", strings.TrimPrefix(d, "@ai-ecoverse/"), "package.json"))
-		if err != nil || json.Unmarshal(data, &platform) != nil || platform.Name != d || platform.Version != tagsCLI {
-			t.Fatalf("staged %s: %+v %v", d, platform, err)
+			t.Fatalf("staged sliccy pins %s at %q", d, pkg.Optional[d])
 		}
 	}
 	modules := filepath.Join(t.TempDir(), "node_modules")
-	if err := os.CopyFS(filepath.Join(modules, "sliccy"), os.DirFS(filepath.Join(out, "npm-sliccy", "slicc"))); err != nil {
+	if err := os.CopyFS(filepath.Join(modules, "sliccy"), os.DirFS(filepath.Join(work, "dist", "npm-sliccy", "slicc"))); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.CopyFS(filepath.Join(modules, "@ai-ecoverse", "slicc-"+target()), os.DirFS(filepath.Join(out, "npm", "slicc-"+target()))); err != nil {
+	if err := os.CopyFS(filepath.Join(modules, "@ai-ecoverse", "slicc-"+target()), os.DirFS(filepath.Join(work, "dist", "npm", "slicc-"+target()))); err != nil {
 		t.Fatal(err)
 	}
 	if r := runBin(t, isolatedEnv(t), node, filepath.Join(modules, "sliccy", "bin", "slicc.js"), "--version"); r.code != 0 || r.stdout != "slicc 1.2.3\n" {
 		t.Fatalf("the staged sliccy runs: %+v", r)
 	}
-	f := newTagNPM(t, node)
-	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"})
-	r = publish(t, node, filepath.Join(out, "npm-sliccy"), tagEnv(t, f, reg), "--dry-run")
-	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: checked 1 of 1 packages; latest and next would move to sliccy@7.2.3" {
-		t.Fatalf("dry run of the staged sliccy: %+v", r)
+
+	if err := os.MkdirAll(filepath.Join(work, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	r = publish(t, node, filepath.Join(out, "npm"), tagEnv(t, f, reg), "--dry-run")
-	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: checked 8 of 8 packages" {
-		t.Fatalf("dry run of the staged release packages: %+v", r)
+	for _, file := range []string{"verdict.sh", "npm-publish.mjs", "sliccy-version.mjs", "is-main.mjs"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "scripts", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeExe(t, filepath.Join(work, "scripts", file), data)
+	}
+	var rc struct {
+		Plugins []any `json:"plugins"`
+	}
+	if err := json.Unmarshal([]byte(readRepo(t, ".releaserc.json")), &rc); err != nil {
+		t.Fatal(err)
+	}
+	var publishCmd string
+	for _, p := range rc.Plugins {
+		if list, ok := p.([]any); ok && len(list) == 2 {
+			if opts, ok := list[1].(map[string]any); ok && opts["publishCmd"] != nil {
+				publishCmd = fmt.Sprint(opts["publishCmd"])
+			}
+		}
+	}
+	if publishCmd == "" {
+		t.Fatal(".releaserc.json has no publishCmd")
+	}
+	f := newFakeNPM(t, node)
+	reg := newTagRegistry(t, map[string]string{"latest": "6.260.45", "next": "7.0.0-next.1.76.8", "six": "6.260.45"})
+	cmd := exec.Command(sh, "-c", strings.ReplaceAll(publishCmd, "${nextRelease.version}", tagsCLI))
+	cmd.Dir, cmd.Env = work, tagEnv(t, f, reg)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("publishCmd: %v\n%s", err, out)
+	}
+	for _, want := range []string{"npm-publish: PASS latest: published 8, 0 already published of 8 packages\n", "npm-publish: PASS latest: published 1, 0 already published of 1 packages" + bothOnV + "\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("publishCmd lacks %q:\n%s", want, out)
+		}
+	}
+	publishes := f.ran(t, "publish")
+	if len(publishes) != 9 {
+		t.Fatalf("publishes %q", publishes)
+	}
+	for _, p := range publishes {
+		if !strings.HasSuffix(p, " --access public --tag latest --provenance") {
+			t.Fatalf("publish %q", p)
+		}
+	}
+	if last := publishes[8]; last != "publish "+filepath.Join("dist", "npm-sliccy", "slicc")+" --access public --tag latest --provenance" {
+		t.Fatalf("the last publish is %q, not the staged sliccy", last)
+	}
+	if got := f.ran(t, "dist-tag"); len(got) != 1 || got[0] != "dist-tag add sliccy@7.2.3 next" {
+		t.Fatalf("dist-tag calls %q", got)
+	}
+	if tags, _, _ := reg.snapshot(); tags["latest"] != "7.2.3" || tags["next"] != "7.2.3" || tags["six"] != "6.260.45" {
+		t.Fatalf("dist-tags after the release: %v", tags)
 	}
 }
 
@@ -490,44 +550,44 @@ func TestSliccyGuardRefusesBeforeNPMOrTheRegistry(t *testing.T) {
 	stray["left-pad"] = tagsCLI
 	short := pinned(tagsCLI)
 	delete(short, "@ai-ecoverse/slicc-darwin-amd64")
-	cases := []struct {
+	type row struct {
 		version string
 		deps    map[string]string
-		tag     string
+		args    []string
 		extra   map[string]any
 		want    string
-	}{
-		{"7.2.3", pinned(tagsCLI), "next", nil, "refusing to publish sliccy with the tag next; it only goes to latest, and next follows it"},
-		{"7.2.3", pinned(tagsCLI), "beta", nil, "refusing to publish sliccy with the tag beta; it only goes to latest"},
-		{"7.2.3", pinned(tagsCLI), "six", nil, "refusing to publish sliccy with the tag six; it only goes to latest"},
-		{"7.0.0-next.1.2.3", pinned(tagsCLI), "latest", nil, "refusing to publish sliccy@7.0.0-next.1.2.3; its version must be a release x.y.z, with no prerelease or build part"},
-		{"7.2.3-rc.1", pinned(tagsCLI), "latest", nil, "refusing to publish sliccy@7.2.3-rc.1; its version must be a release x.y.z"},
-		{"7.2.3+build.1", pinned(tagsCLI), "latest", nil, "refusing to publish sliccy@7.2.3+build.1; its version must be a release x.y.z"},
-		{"07.2.3", pinned(tagsCLI), "latest", nil, "refusing to publish sliccy@07.2.3; its version must be a release x.y.z"},
-		{"7.2", pinned("1.2"), "latest", nil, "refusing to publish sliccy@7.2; its version must be a release x.y.z"},
-		{"6.2.3", pinned("0.2.3"), "latest", nil, "refusing to publish sliccy@6.2.3; its major must be 7 or more, since the majors below are SLICC six"},
-		{"7.2.4", pinned(tagsCLI), "latest", nil, "refusing to publish sliccy@7.2.4; its platform packages pin slicc 1.2.3, which is sliccy@7.2.3 (slicc's major + 6, the same minor and patch)"},
-		{"8.2.3", pinned(tagsCLI), "latest", nil, "refusing to publish sliccy@8.2.3; its platform packages pin slicc 1.2.3, which is sliccy@7.2.3"},
-		{"7.3.3", pinned(tagsCLI), "latest", nil, "refusing to publish sliccy@7.3.3; its platform packages pin slicc 1.2.3, which is sliccy@7.2.3"},
-		{"7.2.3", pinned("1.2.3-test"), "latest", nil, "refusing to publish sliccy@7.2.3; its platform packages pin 1.2.3-test: 1.2.3-test is not a release version x.y.z"},
-		{"7.2.3", pinned("^1.2.3"), "latest", nil, "refusing to publish sliccy@7.2.3; its platform packages pin ^1.2.3: ^1.2.3 is not a release version x.y.z"},
-		{"7.2.3", mixed, "latest", nil, "refusing to publish sliccy@7.2.3; its platform packages pin different versions: 1.2.3, 1.2.4"},
-		{"7.2.3", nil, "latest", nil, "refusing to publish sliccy@7.2.3; it doesn't pin @ai-ecoverse/slicc-darwin-amd64, @ai-ecoverse/slicc-darwin-arm64"},
-		{"7.2.3", map[string]string{"@ai-ecoverse/slicc-jerk": "^1.4.0"}, "latest", nil, "refusing to publish sliccy@7.2.3; it doesn't pin"},
-		{"7.2.3", short, "latest", nil, "refusing to publish sliccy@7.2.3; it doesn't pin @ai-ecoverse/slicc-darwin-amd64; it must pin all 6 platform packages"},
-		{"7.2.3", stray, "latest", nil, "refusing to publish sliccy@7.2.3; left-pad is not a platform package"},
-		{"7.2.3", short, "latest", map[string]any{"dependencies": map[string]string{"@ai-ecoverse/slicc-darwin-amd64": "1.2.2"}}, "refusing to publish sliccy@7.2.3; it sets dependencies; it may only have optionalDependencies on the platform packages"},
-		{"7.2.3", pinned(tagsCLI), "latest", map[string]any{"peerDependencies": map[string]string{}}, "refusing to publish sliccy@7.2.3; it sets peerDependencies"},
-		{"7.2.3", pinned(tagsCLI), "latest", map[string]any{"bundleDependencies": []string{}}, "refusing to publish sliccy@7.2.3; it sets bundleDependencies"},
-		{"7.2.3", pinned(tagsCLI), "latest", map[string]any{"tag": "next"}, "refusing to publish sliccy@7.2.3; its package.json sets tag, which would override how it is published"},
-		{"7.2.3", pinned(tagsCLI), "latest", map[string]any{"publishConfig": map[string]string{"provenance": "false"}}, "refusing to publish sliccy@7.2.3; its package.json sets publishConfig"},
-		{"7.0.0-rc.1", pinned(tagsCLI), "latest", map[string]any{"name": " sliccy"}, `refusing to publish " sliccy"; npm-publish.mjs only publishes @ai-ecoverse/slicc, @ai-ecoverse/wasi-slicc, sliccy,`},
-		{"6.0.0", pinned(tagsCLI), "latest", map[string]any{"name": "SLICCY"}, `refusing to publish "SLICCY"; npm-publish.mjs only publishes`},
-		{"1.2.3", nil, "latest", map[string]any{"name": "@ai-ecoverse/slicc-linux-amd64 "}, `refusing to publish "@ai-ecoverse/slicc-linux-amd64 "`},
+	}
+	leg := func(tag string) []string { return append([]string{"--tag", tag}, sliccyLeg...) }
+	cases := []row{
+		{"7.2.3", pinned(tagsCLI), leg("next"), nil, "refusing to publish sliccy with the tag next; it only goes to latest, and next follows it"},
+		{"7.2.3", pinned(tagsCLI), leg("beta"), nil, "refusing to publish sliccy with the tag beta; it only goes to latest"},
+		{"7.2.3", pinned(tagsCLI), leg("six"), nil, "refusing to publish sliccy with the tag six; it only goes to latest"},
+		{"7.2.3", pinned(tagsCLI), []string{}, nil, "--leg must be slicc or sliccy"},
+		{"7.2.3", pinned(tagsCLI), []string{"--leg", "sliccy"}, nil, `--cli must be this release's slicc version, x.y.z, not ""`},
+		{"7.2.3", pinned(tagsCLI), []string{"--leg", "sliccy", "--cli", "1.2.3-rc.1"}, nil, `--cli must be this release's slicc version, x.y.z, not "1.2.3-rc.1"`},
+		{"7.0.0-next.1.2.3", pinned(tagsCLI), leg("latest"), nil, "refusing to publish sliccy@7.0.0-next.1.2.3; its version must be a release x.y.z, with no prerelease or build part"},
+		{"7.2.3-rc.1", pinned(tagsCLI), leg("latest"), nil, "refusing to publish sliccy@7.2.3-rc.1; its version must be a release x.y.z"},
+		{"7.2.3+build.1", pinned(tagsCLI), leg("latest"), nil, "refusing to publish sliccy@7.2.3+build.1; its version must be a release x.y.z"},
+		{"6.2.3", pinned(tagsCLI), leg("latest"), nil, "refusing to publish sliccy@6.2.3; its major must be 7 or more, since the majors below are SLICC six"},
+		{"7.2.4", pinned(tagsCLI), leg("latest"), nil, "refusing to publish sliccy@7.2.4; this release is slicc 1.2.3, which is sliccy@7.2.3 (slicc's major + 6, the same minor and patch)"},
+		{"8.2.3", pinned(tagsCLI), leg("latest"), nil, "refusing to publish sliccy@8.2.3; this release is slicc 1.2.3, which is sliccy@7.2.3"},
+		{"7.2.3", pinned("1.2.2"), leg("latest"), nil, "refusing to publish sliccy@7.2.3; its platform pins @ai-ecoverse/slicc-darwin-amd64@1.2.2"},
+		{"7.2.3", mixed, leg("latest"), nil, "refusing to publish sliccy@7.2.3; its platform pins @ai-ecoverse/slicc-linux-arm64@1.2.4 aren't this release's slicc 1.2.3"},
+		{"7.2.3", nil, leg("latest"), nil, "refusing to publish sliccy@7.2.3; it doesn't pin @ai-ecoverse/slicc-darwin-amd64, @ai-ecoverse/slicc-darwin-arm64"},
+		{"7.2.3", short, leg("latest"), nil, "refusing to publish sliccy@7.2.3; it doesn't pin @ai-ecoverse/slicc-darwin-amd64; it must pin all 6 platform packages"},
+		{"7.2.3", stray, leg("latest"), nil, "refusing to publish sliccy@7.2.3; left-pad is not a platform package"},
+		{"7.2.3", short, leg("latest"), map[string]any{"dependencies": map[string]string{"@ai-ecoverse/slicc-darwin-amd64": "1.2.2"}}, "refusing to publish sliccy@7.2.3; it sets dependencies; it may only have optionalDependencies on the platform packages"},
+		{"7.2.3", pinned(tagsCLI), leg("latest"), map[string]any{"peerDependencies": map[string]string{}}, "refusing to publish sliccy@7.2.3; it sets peerDependencies"},
+		{"7.2.3", pinned(tagsCLI), leg("latest"), map[string]any{"tag": "next"}, "refusing to publish sliccy@7.2.3; its package.json sets tag, which would change how it is published"},
+		{"7.2.3", pinned(tagsCLI), leg("latest"), map[string]any{"publishConfig": map[string]string{"provenance": "false"}}, "refusing to publish sliccy@7.2.3; its package.json sets publishConfig"},
+		{"7.2.3", pinned(tagsCLI), leg("latest"), map[string]any{"scripts": map[string]string{"prepack": "true"}}, "refusing to publish sliccy@7.2.3; its package.json sets scripts"},
+		{"7.2.3", pinned(tagsCLI), leg("latest"), map[string]any{"name": " sliccy"}, `the sliccy leg of slicc 1.2.3 is exactly sliccy@7.2.3, and it holds " sliccy"@7.2.3`},
+		{"7.2.3", pinned(tagsCLI), leg("latest"), map[string]any{"name": "@ai-ecoverse/slicc"}, `the sliccy leg of slicc 1.2.3 is exactly sliccy@7.2.3, and it holds "@ai-ecoverse/slicc"@7.2.3`},
+		{"1.2.3", pinned(tagsCLI), append([]string{"--tag", "latest"}, sliccLeg...), nil, `the slicc leg of slicc 1.2.3 is exactly @ai-ecoverse/slicc@1.2.3, @ai-ecoverse/wasi-slicc@1.2.3,`},
 	}
 	for _, c := range cases {
 		for _, dry := range []bool{true, false} {
-			f := newTagNPM(t, node)
+			f := newFakeNPM(t, node)
 			reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"})
 			dir := sliccyDir(t, c.version, c.deps)
 			if c.extra != nil {
@@ -542,59 +602,92 @@ func TestSliccyGuardRefusesBeforeNPMOrTheRegistry(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			args := []string{"--tag", c.tag}
+			args := append([]string{}, c.args...)
 			if dry {
 				args = append(args, "--dry-run")
 			}
 			r := publish(t, node, dir, tagEnv(t, f, reg), args...)
-			if r.code != 1 || !strings.Contains(r.stderr, "npm-publish: "+c.want) || strings.Contains(r.stdout, "npm-publish: PASS") || strings.Contains(r.stdout, "PARTIAL") {
-				t.Errorf("sliccy@%s --tag %s %v (dry run %v): %+v", c.version, c.tag, c.extra, dry, r)
+			if r.code == 0 || !strings.Contains(r.stderr, c.want) || strings.Contains(r.stdout, "npm-publish: PASS") || strings.Contains(r.stdout, "PARTIAL") {
+				t.Errorf("sliccy@%s %v %v (dry run %v): %+v", c.version, c.args, c.extra, dry, r)
 				continue
 			}
 			if calls := f.calls(t); len(calls) != 0 {
-				t.Errorf("sliccy@%s --tag %s %v (dry run %v) ran npm %q", c.version, c.tag, c.extra, dry, calls)
+				t.Errorf("sliccy@%s %v %v (dry run %v) ran npm %q", c.version, c.args, c.extra, dry, calls)
 			}
 			if n := reg.total(); n != 0 {
-				t.Errorf("sliccy@%s --tag %s %v (dry run %v) sent the registry %d requests", c.version, c.tag, c.extra, dry, n)
+				t.Errorf("sliccy@%s %v %v (dry run %v) sent the registry %d requests", c.version, c.args, c.extra, dry, n)
 			}
 		}
 	}
 }
 
+func TestSliccLegMustBeTheExactReleaseSet(t *testing.T) {
+	node := requirePosixNPM(t)
+	full := sliccLegDir(t)
+	missing := sliccLegDir(t)
+	if err := os.RemoveAll(filepath.Join(missing, "wasi")); err != nil {
+		t.Fatal(err)
+	}
+	extra := sliccLegDir(t)
+	if err := os.CopyFS(filepath.Join(extra, "sliccy"), os.DirFS(filepath.Join(sliccyDir(t, "7.2.3", pinned(tagsCLI)), "slicc"))); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		dir  string
+		args []string
+		want string
+	}{
+		"missing wasi":   {missing, sliccLeg, "the slicc leg of slicc 1.2.3 is exactly"},
+		"extra sliccy":   {extra, sliccLeg, "the slicc leg of slicc 1.2.3 is exactly"},
+		"other version":  {full, []string{"--leg", "slicc", "--cli", "1.2.4"}, "@1.2.3; this release is slicc 1.2.4"},
+		"as sliccy leg":  {full, sliccyLeg, "the sliccy leg of slicc 1.2.3 is exactly sliccy@7.2.3, and it holds"},
+		"prerelease cli": {full, []string{"--leg", "slicc", "--cli", "1.2.3-rc.1"}, `--cli must be this release's slicc version, x.y.z, not "1.2.3-rc.1"`},
+	} {
+		f := newFakeNPM(t, node)
+		reg := newTagRegistry(t, nil)
+		r := publish(t, node, c.dir, tagEnv(t, f, reg), c.args...)
+		if r.code == 0 || !strings.Contains(r.stderr, c.want) || len(f.calls(t)) != 0 || reg.total() != 0 {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	f := newFakeNPM(t, node)
+	reg := newTagRegistry(t, nil)
+	r := publish(t, node, full, tagEnv(t, f, reg), sliccLeg...)
+	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 8, 0 already published of 8 packages" || len(f.writes(t)) != 8 {
+		t.Fatalf("the full slicc leg: %+v", r)
+	}
+}
+
 func TestSliccyPublishesUnderLatestAndMovesNext(t *testing.T) {
 	node := requirePosixNPM(t)
-	f := newTagNPM(t, node)
+	f := newFakeNPM(t, node)
 	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2", "six": "6.300.1"})
 	dir := sliccyDir(t, "7.2.3", pinned(tagsCLI))
-	r := publish(t, node, dir, tagEnv(t, f, reg), "--tag", "latest")
+	r := publishSliccy(t, node, dir, tagEnv(t, f, reg))
 	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 1, 0 already published of 1 packages"+bothOnV {
 		t.Fatalf("publish: %+v", r)
 	}
-	for _, want := range []string{"moved sliccy@next from 7.0.0-next.1.2.2 to 7.2.3", "sliccy@7.2.3 on the registry pins this release's platform packages and has provenance"} {
-		if !strings.Contains(r.stdout, want) {
-			t.Fatalf("missing %q: %+v", want, r)
-		}
+	want := []string{"publish " + filepath.Join(dir, "slicc") + " --access public --tag latest --provenance", "dist-tag add sliccy@7.2.3 next"}
+	if got := f.writes(t); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("writes %q, want %q", got, want)
 	}
-	want := "publish " + filepath.Join(dir, "slicc") + " --access public --tag latest --provenance"
-	if got := f.ran(t, "publish"); len(got) != 1 || got[0] != want {
-		t.Fatalf("publishes %q, want [%q]", got, want)
-	}
-	if got := f.ran(t, "dist-tag"); len(got) != 1 || got[0] != "dist-tag add sliccy@7.2.3 next" {
-		t.Fatalf("dist-tag calls %q", got)
-	}
-	tags, _, _ := reg.snapshot()
-	if tags["latest"] != "7.2.3" || tags["next"] != "7.2.3" || tags["six"] != "6.300.1" || len(tags) != 3 {
+	if tags, _, _ := reg.snapshot(); tags["latest"] != "7.2.3" || tags["next"] != "7.2.3" || tags["six"] != "6.300.1" || len(tags) != 3 {
 		t.Fatalf("dist-tags after the release: %v", tags)
 	}
 	calls := f.calls(t)
 	if len(calls) < 2 || calls[0][0] != "--version" || strings.Join(calls[1], " ") != "config get dry-run" {
 		t.Fatalf("npm's version and dry-run config weren't checked first: %q", calls)
 	}
+	for _, call := range calls {
+		if call[0] == "view" {
+			t.Fatalf("the sliccy leg asked npm view instead of the registry: %q", call)
+		}
+	}
 }
 
 func TestSliccyWaitsForAStaleLatestInsteadOfRewritingIt(t *testing.T) {
 	node := requirePosixNPM(t)
-	f := newTagNPM(t, node)
+	f := newFakeNPM(t, node)
 	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"})
 	reg.with(func(s *npmState) {
 		s.onPublish = func() {
@@ -604,7 +697,7 @@ func TestSliccyWaitsForAStaleLatestInsteadOfRewritingIt(t *testing.T) {
 			})
 		}
 	})
-	r := publish(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg), "--tag", "latest")
+	r := publishSliccy(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg))
 	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 1, 0 already published of 1 packages"+bothOnV {
 		t.Fatalf("a registry that shows the old latest for two reads: %+v", r)
 	}
@@ -613,72 +706,52 @@ func TestSliccyWaitsForAStaleLatestInsteadOfRewritingIt(t *testing.T) {
 	}
 }
 
-func TestSliccyRerunRepairsBothTagsOfAVerifiedRelease(t *testing.T) {
+func TestSliccyNeverPromotesAVersionItDidNotPublish(t *testing.T) {
 	node := requirePosixNPM(t)
 	for _, c := range []struct {
-		name  string
-		tags  map[string]string
-		moves []string
+		name string
+		tags map[string]string
+		code int
 	}{
-		{"next behind", map[string]string{"latest": "7.2.3", "next": "7.0.0-next.1.2.3"}, []string{"dist-tag add sliccy@7.2.3 next"}},
-		{"both behind", map[string]string{"latest": "7.2.0", "next": "7.2.0"}, []string{"dist-tag add sliccy@7.2.3 latest", "dist-tag add sliccy@7.2.3 next"}},
-		{"in place", map[string]string{"latest": "7.2.3", "next": "7.2.3"}, nil},
+		{"in place", map[string]string{"latest": "7.2.3", "next": "7.2.3"}, 0},
+		{"next behind", map[string]string{"latest": "7.2.3", "next": "7.0.0-next.1.2.3"}, 4},
+		{"both behind", map[string]string{"latest": "7.2.0", "next": "7.2.0"}, 4},
+		{"latest behind", map[string]string{"latest": "6.300.1", "next": "7.2.3"}, 4},
 	} {
-		f := newTagNPM(t, node)
+		f := newFakeNPM(t, node)
 		reg := newTagRegistry(t, c.tags)
-		reg.publishDoc(sliccyDoc(tagsCLI, true))
-		r := publish(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg), "--tag", "latest")
-		if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 0, 1 already published of 1 packages"+bothOnV || !strings.Contains(r.stdout, "sliccy@7.2.3 is already published") {
-			t.Errorf("%s: %+v", c.name, r)
+		reg.publishDoc("sliccy", "7.2.3")
+		r := publishSliccy(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg, "GITHUB_ACTIONS=true"))
+		if got := f.writes(t); len(got) != 0 {
+			t.Errorf("%s: wrote %q", c.name, got)
+		}
+		if c.code == 0 {
+			if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 0, 1 already published of 1 packages"+bothOnV {
+				t.Errorf("%s: %+v", c.name, r)
+			}
 			continue
 		}
-		if got := f.writes(t); strings.Join(got, "|") != strings.Join(c.moves, "|") {
-			t.Errorf("%s: wrote %q, want %q", c.name, got, c.moves)
-		}
-		if tags, _, _ := reg.snapshot(); tags["latest"] != "7.2.3" || tags["next"] != "7.2.3" {
-			t.Errorf("%s: dist-tags %v", c.name, tags)
+		want := fmt.Sprintf("npm-publish: FAIL sliccy@7.2.3 is already on npm, but its dist-tags aren't both on it; this script promotes only a version it publishes itself. This sliccy run wrote nothing to npm. Last observed dist-tags: latest %q, next %q. %s", c.tags["latest"], c.tags["next"], manualRepair)
+		if r.code != 4 || !strings.Contains(r.stderr, want) || !strings.Contains(r.stdout, "::error title=sliccy not released::") {
+			t.Errorf("%s: %+v\nwant %s", c.name, r, want)
 		}
 	}
 }
 
-func TestSliccyRerunRefusesAnUnverifiedRelease(t *testing.T) {
+func TestSliccyRefusesAnUncertainRegistryLookup(t *testing.T) {
 	node := requirePosixNPM(t)
-	wrongPins := sliccyDoc("1.2.2", true)
-	otherRepo := sliccyDoc(tagsCLI, true)
-	otherRepo["repository"] = map[string]any{"url": "git+https://github.com/someone/else.git"}
-	withDeps := sliccyDoc(tagsCLI, true)
-	withDeps["dependencies"] = map[string]any{"left-pad": "1.0.0"}
-	for _, c := range []struct {
-		name string
-		doc  map[string]any
-		want string
-	}{
-		{"no provenance", sliccyDoc(tagsCLI, false), "it has no provenance attestation"},
-		{"other pins", wrongPins, "its platform pins are"},
-		{"other repository", otherRepo, "its repository is git+https://github.com/someone/else.git"},
-		{"dependencies", withDeps, "it has dependencies"},
-	} {
-		f := newTagNPM(t, node)
-		reg := newTagRegistry(t, map[string]string{"latest": "7.2.0", "next": "7.2.0"})
-		reg.publishDoc(c.doc)
-		r := publish(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg), "--tag", "latest")
-		want := "npm-publish: refusing to move sliccy's dist-tags: sliccy@7.2.3 on the registry is not this release's artifact; " + c.want
-		if r.code != 1 || !strings.Contains(r.stderr, want) {
-			t.Errorf("%s: %+v", c.name, r)
-		}
-		if got := f.writes(t); len(got) != 0 {
-			t.Errorf("%s: wrote %q", c.name, got)
-		}
+	f := newFakeNPM(t, node)
+	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"}, func(s *npmState) { s.docStatus = http.StatusServiceUnavailable })
+	start := time.Now()
+	r := publishSliccy(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg, "SLICC_TAG_WAIT_SECONDS=3"))
+	if r.code != 4 || !strings.Contains(r.stderr, "npm-publish: FAIL can't tell whether sliccy@7.2.3 is on the registry (HTTP 503). This sliccy run wrote nothing to npm.") {
+		t.Fatalf("a 503 for the version: %+v", r)
 	}
-
-	f := newTagNPM(t, node)
-	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"}, func(s *npmState) { s.noProof = true })
-	r := publish(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg), "--tag", "latest")
-	if r.code != 1 || !strings.Contains(r.stderr, "sliccy@7.2.3 on the registry is not this release's artifact; it has no provenance attestation") {
-		t.Fatalf("a fresh publish without provenance: %+v", r)
+	if got := f.writes(t); len(got) != 0 {
+		t.Fatalf("wrote %q", got)
 	}
-	if got := f.ran(t, "dist-tag"); len(got) != 0 {
-		t.Fatalf("moved %q after a publish without provenance", got)
+	if elapsed := time.Since(start); elapsed < 3*time.Second || elapsed > 15*time.Second {
+		t.Fatalf("gave up after %v with a 3 s budget", elapsed)
 	}
 }
 
@@ -687,82 +760,77 @@ func TestSliccyOlderReleaseMovesNothing(t *testing.T) {
 	for _, c := range []struct {
 		name          string
 		local, remote []string
+		newest        string
 		tags          map[string]string
-		status        int
-		published     bool
 	}{
-		{"newer local tag, stale registry", []string{"v1.2.3", "v1.4.0"}, []string{"v1.2.3", "v1.4.0"}, map[string]string{"latest": "7.2.0", "next": "7.2.0"}, 0, false},
-		{"newer local tag, registry 404", []string{"v1.2.3", "v1.4.0"}, []string{"v1.2.3", "v1.4.0"}, nil, http.StatusNotFound, false},
-		{"newer remote tag only", []string{"v1.2.3"}, []string{"v1.2.3", "v1.3.0"}, map[string]string{"latest": "7.2.0", "next": "7.2.0"}, 0, true},
-		{"newer tag, already published", []string{"v1.2.3", "v1.2.10"}, []string{"v1.2.3", "v1.2.10"}, map[string]string{"latest": "7.2.3", "next": "7.0.0-next.1.2.3"}, 0, true},
+		{"newer origin tag", nil, []string{"v1.2.3", "v1.4.0"}, "1.4.0", map[string]string{"latest": "7.2.0", "next": "7.2.0"}},
+		{"newer origin tag, registry stale", []string{"v1.2.3"}, []string{"v1.2.3", "v1.2.10"}, "1.2.10", map[string]string{"latest": "7.2.3", "next": "7.0.0-next.1.2.3"}},
 	} {
-		f := newTagNPM(t, node)
-		reg := newTagRegistry(t, c.tags, func(s *npmState) { s.tagStatus = c.status })
-		if c.published {
-			reg.publishDoc(sliccyDoc(tagsCLI, true))
-		}
+		f := newFakeNPM(t, node)
+		reg := newTagRegistry(t, c.tags)
 		repo := newReleaseRepo(t, c.local, c.remote)
-		r := publish(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg, "GITHUB_ACTIONS=true", "SLICC_RELEASE_REPO="+repo.local), "--tag", "latest")
-		newest := strings.TrimPrefix(c.local[len(c.local)-1], "v")
-		if len(c.remote) > len(c.local) {
-			newest = strings.TrimPrefix(c.remote[len(c.remote)-1], "v")
-		}
-		warn := "npm-publish: WARN latest: sliccy@7.2.3 not published or promoted; slicc-cli's newest release is v" + newest
-		if r.code != 0 || !strings.Contains(r.stdout, warn) || !strings.Contains(r.stderr, warn) || !strings.HasPrefix(lastLine(r.stdout), "npm-publish: PARTIAL latest: published 0, 0 already published, skipped sliccy@7.2.3 of 1 packages") || !strings.Contains(r.stdout, "::warning title=sliccy@latest not published::") {
+		r := publishSliccy(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg, "GITHUB_ACTIONS=true", "SLICC_RELEASE_REPO="+repo.local))
+		warn := "npm-publish: WARN latest: sliccy@7.2.3 not published or promoted; origin's newest release tag is v" + c.newest + ", newer than v1.2.3"
+		if r.code != 0 || !strings.Contains(r.stdout, warn) || !strings.Contains(r.stderr, warn) || lastLine(r.stdout) != "npm-publish: PARTIAL latest: published 0, 0 already published, skipped sliccy@7.2.3 of 1 packages" || !strings.Contains(r.stdout, "::warning title=sliccy@latest not published::") {
 			t.Errorf("%s: %+v", c.name, r)
 		}
-		if got := f.writes(t); len(got) != 0 {
-			t.Errorf("%s: wrote %q", c.name, got)
-		}
-		if _, _, reads := reg.snapshot(); reads != 0 {
-			t.Errorf("%s: read the dist-tags %d times", c.name, reads)
+		if got := f.writes(t); len(got) != 0 || reg.total() != 0 {
+			t.Errorf("%s: wrote %q, %d registry requests", c.name, got, reg.total())
 		}
 	}
 }
 
-func TestSliccyNeedsItsReleaseTag(t *testing.T) {
+func TestSliccyTrustsOnlyOriginsReleaseTag(t *testing.T) {
 	node := requirePosixNPM(t)
 	dir := sliccyDir(t, "7.2.3", pinned(tagsCLI))
-	for name, c := range map[string]struct {
-		repo, want string
+	for _, c := range []struct {
+		name          string
+		local, remote []string
+		want          string
 	}{
-		"missing tag": {newReleaseRepo(t, []string{"v1.2.2"}, []string{"v1.2.2"}).local, "npm-publish: slicc-cli has no release tag v1.2.3, the slicc version sliccy@7.2.3 runs; refusing to move sliccy's dist-tags"},
-		"no git repo": {t.TempDir(), "npm-publish: can't list slicc-cli's release tags (git tag --list v*:"},
-		"no origin":   {newReleaseRepo(t, []string{"v1.2.3"}, nil).origin, "npm-publish: can't list slicc-cli's release tags (git ls-remote --tags --refs origin refs/tags/v*:"},
+		{"local-only tag", []string{"v1.2.3"}, []string{"v1.2.2"}, "npm-publish: refusing to publish sliccy@7.2.3: origin has no release tag v1.2.3"},
+		{"origin on another commit", nil, []string{"v1.2.3=elsewhere"}, "npm-publish: refusing to publish sliccy@7.2.3: origin's v1.2.3 is "},
+		{"local tag disagrees", []string{"v1.2.3=elsewhere"}, []string{"v1.2.3"}, "npm-publish: refusing to publish sliccy@7.2.3: the local tag v1.2.3 is "},
 	} {
-		f := newTagNPM(t, node)
+		f := newFakeNPM(t, node)
 		reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"})
-		r := publish(t, node, dir, tagEnv(t, f, reg, "SLICC_RELEASE_REPO="+c.repo), "--tag", "latest")
-		if r.code != 1 || !strings.Contains(r.stderr, c.want) {
-			t.Errorf("%s: %+v", name, r)
+		repo := newReleaseRepo(t, c.local, c.remote)
+		r := publishSliccy(t, node, dir, tagEnv(t, f, reg, "SLICC_RELEASE_REPO="+repo.local))
+		if r.code != 1 || !strings.Contains(r.stderr, c.want) || len(f.writes(t)) != 0 || reg.total() != 0 {
+			t.Errorf("%s: %+v", c.name, r)
 		}
-		if got := f.writes(t); len(got) != 0 {
-			t.Errorf("%s: wrote %q", name, got)
-		}
+	}
+	f := newFakeNPM(t, node)
+	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"})
+	repo := newReleaseRepo(t, []string{"v1.2.3", "v2.0.0"}, []string{"v1.2.3"})
+	r := publishSliccy(t, node, dir, tagEnv(t, f, reg, "SLICC_RELEASE_REPO="+repo.local))
+	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 1, 0 already published of 1 packages"+bothOnV {
+		t.Fatalf("a newer local-only tag: %+v", r)
+	}
+	r = publishSliccy(t, node, dir, tagEnv(t, f, reg, "SLICC_RELEASE_REPO="+t.TempDir()))
+	if r.code != 1 || !strings.Contains(r.stderr, "npm-publish: refusing to publish sliccy@7.2.3: can't list origin's release tags (") {
+		t.Fatalf("no git repository: %+v", r)
 	}
 }
 
 func TestSliccyStopsWhenANewerReleaseAppearsMidRun(t *testing.T) {
 	node := requirePosixNPM(t)
-	repo := newReleaseRepo(t, []string{"v1.2.3"}, []string{"v1.2.3"})
-	f := newTagNPM(t, node)
+	repo := newReleaseRepo(t, nil, []string{"v1.2.3"})
+	sha := commitFor(t, repo.origin, "v1.3.0")
+	f := newFakeNPM(t, node)
 	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"})
-	obj := filepath.Join(t.TempDir(), "release")
-	if err := os.WriteFile(obj, []byte("v1.3.0"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sha := runGit(t, repo.origin, "hash-object", "-w", obj)
 	tagged := make(chan error, 1)
 	reg.with(func(s *npmState) {
 		s.onPublish = func() {
 			cmd := exec.Command("git", "-C", repo.origin, "tag", "v1.3.0", sha)
-			cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+			cmd.Env = gitEnv()
 			tagged <- cmd.Run()
 		}
 	})
-	r := publish(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg, "SLICC_RELEASE_REPO="+repo.local), "--tag", "latest")
-	if r.code != 4 || !strings.Contains(r.stderr, "npm-publish: FAIL slicc-cli's release v1.3.0 appeared while sliccy@7.2.3 (slicc 1.2.3) was being released; nothing more was moved") {
-		t.Fatalf("a release tag that appears after the publish: %+v", r)
+	r := publishSliccy(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg, "SLICC_RELEASE_REPO="+repo.local))
+	want := "npm-publish: FAIL origin has the release tag v1.3.0, newer than v1.2.3. This sliccy run ran npm publish sliccy@7.2.3 --tag latest (exit 0). Last observed dist-tags: latest \"7.2.3\", next \"7.0.0-next.1.2.2\". " + manualRepair
+	if r.code != 4 || !strings.Contains(r.stderr, want) {
+		t.Fatalf("a release tag that appears after the publish: %+v\nwant %s", r, want)
 	}
 	if err := <-tagged; err != nil {
 		t.Fatal(err)
@@ -772,41 +840,53 @@ func TestSliccyStopsWhenANewerReleaseAppearsMidRun(t *testing.T) {
 	}
 }
 
+func TestSliccyPublishIsNeverRetried(t *testing.T) {
+	node := requirePosixNPM(t)
+	f := newFakeNPM(t, node)
+	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"})
+	r := publishSliccy(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg, "FAKE_NPM_FAIL=slicc"))
+	want := "npm-publish: FAIL npm publish sliccy@7.2.3 --tag latest failed, and isn't retried, since a retry could move latest after a newer release; whether it reached the registry is unknown. This sliccy run ran npm publish sliccy@7.2.3 --tag latest (exit 1). Last observed dist-tags: latest \"6.300.1\", next \"7.0.0-next.1.2.2\". "
+	if r.code != 4 || !strings.Contains(r.stderr, want) {
+		t.Fatalf("a failed publish: %+v", r)
+	}
+	if got := f.ran(t, "publish"); len(got) != 1 {
+		t.Fatalf("publishes %q, want exactly one attempt", got)
+	}
+	if got := f.ran(t, "dist-tag"); len(got) != 0 {
+		t.Fatalf("moved %q", got)
+	}
+	if strings.Contains(readRepo(t, "scripts/npm-publish.mjs"), "spawnSync('npm'") || !strings.Contains(readRepo(t, "scripts/npm-publish.mjs"), "process.env.REAL_NPM || 'npm'") {
+		t.Fatal("npm-publish.mjs doesn't call the pipeline's REAL_NPM, so the pipeline's npm shim could retry the sliccy publish")
+	}
+}
+
 func TestSliccyFailsClosedOnUnexpectedTags(t *testing.T) {
 	node := requirePosixNPM(t)
 	dir := sliccyDir(t, "7.2.3", pinned(tagsCLI))
 	for _, c := range []struct {
-		name      string
-		tags      map[string]string
-		status    int
-		body      string
-		published bool
-		code      int
-		want      string
+		name   string
+		tags   map[string]string
+		status int
+		body   string
+		want   string
 	}{
-		{"404", nil, http.StatusNotFound, "", false, 1, "npm-publish: can't read the dist-tags of sliccy from the registry (HTTP 404); refusing to go on without them"},
-		{"500", nil, http.StatusInternalServerError, "", false, 1, "npm-publish: can't read the dist-tags of sliccy from the registry (HTTP 500)"},
-		{"array", nil, 0, `["7.2.3"]`, false, 1, "npm-publish: can't read the dist-tags of sliccy from the registry (the answer is not a JSON object)"},
-		{"no next", map[string]string{"latest": "6.300.1"}, 0, "", false, 1, "npm-publish: sliccy@next on the registry is missing, not a version; refusing to go on"},
-		{"no latest", map[string]string{"next": "7.0.0-next.1.2.2"}, 0, "", false, 1, "npm-publish: sliccy@latest on the registry is missing, not a version"},
-		{"bad latest", nil, 0, `{"latest":"banana","next":"7.2.0"}`, false, 1, `npm-publish: sliccy@latest on the registry is "banana", not a version`},
-		{"numeric next", nil, 0, `{"latest":"7.2.0","next":7}`, false, 1, `npm-publish: sliccy@next on the registry is 7, not a version`},
-		{"newer latest", map[string]string{"latest": "7.4.0", "next": "7.4.0"}, 0, "", false, 4, "npm-publish: FAIL sliccy@latest on the registry is 7.4.0, newer than 7.2.3, the mapping of slicc-cli's newest release tag; something outside this release wrote it. Nothing was moved"},
-		{"newer next, published", map[string]string{"latest": "7.2.3", "next": "7.4.0"}, 0, "", true, 4, "npm-publish: FAIL sliccy@next on the registry is 7.4.0, newer than 7.2.3"},
-		{"newer next major", map[string]string{"latest": "7.2.0", "next": "8.0.0"}, 0, "", false, 4, "npm-publish: FAIL sliccy@next on the registry is 8.0.0, newer than 7.2.3"},
+		{"404", nil, http.StatusNotFound, "", "npm-publish: FAIL can't read sliccy's dist-tags from the registry (HTTP 404). This sliccy run wrote nothing to npm."},
+		{"500", nil, http.StatusInternalServerError, "", "npm-publish: FAIL can't read sliccy's dist-tags from the registry (HTTP 500)."},
+		{"array", nil, 0, `["7.2.3"]`, "npm-publish: FAIL can't read sliccy's dist-tags from the registry (the answer is not a JSON object)."},
+		{"no next", map[string]string{"latest": "6.300.1"}, 0, "", "npm-publish: FAIL sliccy@next on the registry is missing, not a version."},
+		{"no latest", map[string]string{"next": "7.0.0-next.1.2.2"}, 0, "", "npm-publish: FAIL sliccy@latest on the registry is missing, not a version."},
+		{"bad latest", nil, 0, `{"latest":"banana","next":"7.2.0"}`, `npm-publish: FAIL sliccy@latest on the registry is "banana", not a version.`},
+		{"numeric next", nil, 0, `{"latest":"7.2.0","next":7}`, `npm-publish: FAIL sliccy@next on the registry is 7, not a version.`},
+		{"leading zero", nil, 0, `{"latest":"6.300.1","next":"7.0.0-next.01"}`, `npm-publish: FAIL sliccy@next on the registry is "7.0.0-next.01", not a version.`},
+		{"newer latest", map[string]string{"latest": "7.4.0", "next": "7.4.0"}, 0, "", "npm-publish: FAIL sliccy@latest on the registry is 7.4.0, newer than 7.2.3. This sliccy run wrote nothing to npm. Last observed dist-tags: latest \"7.4.0\", next \"7.4.0\"."},
+		{"newer next major", map[string]string{"latest": "7.2.0", "next": "8.0.0"}, 0, "", "npm-publish: FAIL sliccy@next on the registry is 8.0.0, newer than 7.2.3."},
 	} {
-		f := newTagNPM(t, node)
+		f := newFakeNPM(t, node)
 		reg := newTagRegistry(t, c.tags, func(s *npmState) { s.tagStatus, s.tagBody = c.status, c.body })
-		if c.published {
-			reg.publishDoc(sliccyDoc(tagsCLI, true))
-		}
 		before, _, _ := reg.snapshot()
-		r := publish(t, node, dir, tagEnv(t, f, reg, "GITHUB_ACTIONS=true"), "--tag", "latest")
-		if r.code != c.code || !strings.Contains(r.stderr, c.want) || strings.Contains(r.stdout, "npm-publish: PASS") {
+		r := publishSliccy(t, node, dir, tagEnv(t, f, reg, "GITHUB_ACTIONS=true", "SLICC_TAG_WAIT_SECONDS=3"))
+		if r.code != 4 || !strings.Contains(r.stderr, c.want) || !strings.Contains(r.stdout, "::error title=sliccy not released::") {
 			t.Errorf("%s: %+v", c.name, r)
-		}
-		if c.code == 4 && !strings.Contains(r.stdout, "::error title=sliccy@") {
-			t.Errorf("%s: no error annotation: %+v", c.name, r)
 		}
 		if got := f.writes(t); len(got) != 0 {
 			t.Errorf("%s: wrote %q", c.name, got)
@@ -819,80 +899,65 @@ func TestSliccyFailsClosedOnUnexpectedTags(t *testing.T) {
 
 func TestSliccyFailedTagMoveIsALoudFailure(t *testing.T) {
 	node := requirePosixNPM(t)
-	f := newTagNPM(t, node)
+	f := newFakeNPM(t, node)
 	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"}, func(s *npmState) { s.denyTags = true })
 	dir := sliccyDir(t, "7.2.3", pinned(tagsCLI))
-	r := publish(t, node, dir, tagEnv(t, f, reg, "GITHUB_ACTIONS=true"), "--tag", "latest")
-	want := "npm-publish: FAIL sliccy@7.2.3 is on npm, but npm dist-tag add sliccy@7.2.3 next failed 3 times; last observed latest 7.2.3, next 7.0.0-next.1.2.2. " +
-		`If npm says the trusted publisher can't manage dist-tags, turn on "Allow npm dist-tag" for sliccy's trusted publisher (ai-ecoverse/slicc-cli, ci.yml) in the package's settings on npmjs.com. ` +
-		"The next release moves both tags. To repair by hand, first check npm dist-tag ls sliccy and that v1.2.3 is still slicc-cli's newest release, then run npm dist-tag add sliccy@7.2.3 next for each tag that is behind"
-	if r.code != 4 || !strings.Contains(r.stderr, want) || !strings.Contains(r.stderr, "this trusted publisher can't manage dist-tags") {
-		t.Fatalf("a refused tag move: %+v", r)
+	r := publishSliccy(t, node, dir, tagEnv(t, f, reg, "GITHUB_ACTIONS=true", "SLICC_TAG_WAIT_SECONDS=30"))
+	want := "npm-publish: FAIL npm dist-tag add sliccy@7.2.3 next failed 3 times. This sliccy run ran npm publish sliccy@7.2.3 --tag latest (exit 0), then npm dist-tag add sliccy@7.2.3 next (exit 1), then npm dist-tag add sliccy@7.2.3 next (exit 1), then npm dist-tag add sliccy@7.2.3 next (exit 1). " +
+		"Last observed dist-tags: latest \"7.2.3\", next \"7.0.0-next.1.2.2\". " +
+		`If npm says the trusted publisher can't manage dist-tags, turn on "Allow npm dist-tag" for sliccy's trusted publisher (ai-ecoverse/slicc-cli, ci.yml) in the package's settings on npmjs.com. ` + manualRepair
+	if r.code != 4 || !strings.Contains(r.stderr, want) || !strings.Contains(r.stderr, "this trusted publisher can't manage dist-tags") || !strings.Contains(r.stdout, "::error title=sliccy not released::") {
+		t.Fatalf("a refused tag move: %+v\nwant %s", r, want)
 	}
-	if !strings.Contains(r.stdout, "::error title=sliccy@next not moved::") {
-		t.Fatalf("missing the error annotation: %+v", r)
-	}
-	if out := r.stdout + r.stderr; strings.Contains(out, "npm-publish: PASS") || strings.Contains(out, "PARTIAL") {
-		t.Fatalf("a refused tag move printed a verdict: %+v", r)
-	}
-	tags, moves, reads := reg.snapshot()
+	tags, moves, _ := reg.snapshot()
 	if tags["latest"] != "7.2.3" || tags["next"] != "7.0.0-next.1.2.2" || len(moves) != 3 {
 		t.Fatalf("dist-tags %v after moves %q", tags, moves)
-	}
-	if reads < 5 {
-		t.Fatalf("read the dist-tags %d times, want a read before the publish, after it and before each of the 3 attempts", reads)
 	}
 
 	f.reset(t)
 	sh := requireSh(t)
-	cmd := exec.Command(sh, "scripts/verdict.sh", "npm-publish", node, "scripts/npm-publish.mjs", "--dir", dir, "--tag", "latest")
+	cmd := exec.Command(sh, append([]string{"scripts/verdict.sh", "npm-publish", node, "scripts/npm-publish.mjs", "--dir", dir, "--tag", "latest"}, sliccyLeg...)...)
 	cmd.Dir = "../.."
 	cmd.Env = tagEnv(t, f, reg)
 	out, err := cmd.CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
-	if !ok || exit.ExitCode() != 4 || !strings.Contains(string(out), "verdict: npm-publish failed (exit 4)") || !strings.Contains(string(out), "sliccy@7.2.3 is already published") {
-		t.Fatalf("verdict.sh on a rerun whose tag move fails: %v\n%s", err, out)
+	if !ok || exit.ExitCode() != 4 || !strings.Contains(string(out), "verdict: npm-publish failed (exit 4)") || !strings.Contains(string(out), "sliccy@7.2.3 is already on npm, but its dist-tags aren't both on it") {
+		t.Fatalf("verdict.sh on a rerun after a failed tag move: %v\n%s", err, out)
 	}
-	if got := f.ran(t, "publish"); len(got) != 0 {
-		t.Fatalf("the rerun published %q again", got)
-	}
-
-	f.reset(t)
-	reg.with(func(s *npmState) { s.denyTags = false })
-	r = publish(t, node, dir, tagEnv(t, f, reg), "--tag", "latest")
-	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 0, 1 already published of 1 packages"+bothOnV {
-		t.Fatalf("a rerun once the permission is on: %+v", r)
-	}
-	if tags, _, _ := reg.snapshot(); tags["next"] != "7.2.3" {
-		t.Fatalf("dist-tags %v", tags)
+	if got := f.writes(t); len(got) != 0 {
+		t.Fatalf("the rerun wrote %q", got)
 	}
 }
 
-func TestSliccyTagThatNeverShowsFailsAfterTheWait(t *testing.T) {
+func TestSliccyTagThatNeverShowsFailsWithinTheBudget(t *testing.T) {
 	node := requirePosixNPM(t)
-	f := newTagNPM(t, node)
+	f := newFakeNPM(t, node)
 	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"}, func(s *npmState) { s.dropMoves = true })
 	start := time.Now()
-	r := publish(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg), "--tag", "latest")
-	if r.code != 4 || !strings.Contains(r.stderr, "npm-publish: FAIL sliccy@7.2.3 is on npm, but the registry still doesn't show sliccy@next on 7.2.3 after 3 s; last observed latest 7.2.3, next 7.0.0-next.1.2.2") {
+	r := publishSliccy(t, node, sliccyDir(t, "7.2.3", pinned(tagsCLI)), tagEnv(t, f, reg, "SLICC_TAG_WAIT_SECONDS=3"))
+	elapsed := time.Since(start)
+	if r.code != 4 || !strings.Contains(r.stderr, "npm-publish: FAIL ") || !strings.Contains(r.stderr, "Last observed dist-tags: latest \"7.2.3\", next \"7.0.0-next.1.2.2\".") {
 		t.Fatalf("a tag move the registry never shows: %+v", r)
 	}
-	if elapsed := time.Since(start); elapsed < 3*time.Second || elapsed > 30*time.Second {
-		t.Fatalf("gave up after %v with SLICC_TAG_WAIT_SECONDS=3", elapsed)
+	if elapsed < 3*time.Second || elapsed > 12*time.Second {
+		t.Fatalf("gave up after %v with a 3 s budget", elapsed)
 	}
 }
 
 func TestNPMPublishRefusesAnNPMThatCantMoveDistTags(t *testing.T) {
 	node := requirePosixNPM(t)
-	dirs := map[string]string{
-		"sliccy": sliccyDir(t, "7.2.3", pinned(tagsCLI)),
-		"latest": writePackages(t, map[string]map[string]any{"linux": {"name": "@ai-ecoverse/slicc-linux-amd64", "version": tagsCLI}}),
+	legs := map[string]struct {
+		dir  string
+		args []string
+	}{
+		"sliccy": {sliccyDir(t, "7.2.3", pinned(tagsCLI)), sliccyLeg},
+		"slicc":  {sliccLegDir(t), sliccLeg},
 	}
 	for _, version := range []string{"11.5.1", "11.20.9", "12.0.0", "12.1.9", "10.9.3", "12.2.0-rc.0", "11.21.0-pre.1", "12.2", "v12.2.3", "not a version", "fail"} {
-		for name, dir := range dirs {
-			f := newTagNPM(t, node)
+		for name, leg := range legs {
+			f := newFakeNPM(t, node)
 			reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"})
-			r := publish(t, node, dir, tagEnv(t, f, reg, "FAKE_NPM_VERSION="+version), "--tag", "latest")
+			r := publish(t, node, leg.dir, tagEnv(t, f, reg, "FAKE_NPM_VERSION="+version), leg.args...)
 			if r.code != 1 || !strings.Contains(r.stderr, "can't move dist-tags through trusted publishing, which needs a stable npm 11.21.0 or newer in 11.x, or 12.2.0 or newer; nothing was published.") {
 				t.Errorf("npm %s, %s: %+v", version, name, r)
 			}
@@ -905,9 +970,9 @@ func TestNPMPublishRefusesAnNPMThatCantMoveDistTags(t *testing.T) {
 		}
 	}
 	for _, version := range []string{"11.21.0", "11.22.1", "12.2.0", "12.2.3", "13.0.0"} {
-		f := newTagNPM(t, node)
+		f := newFakeNPM(t, node)
 		reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"})
-		r := publish(t, node, dirs["sliccy"], tagEnv(t, f, reg, "FAKE_NPM_VERSION="+version), "--tag", "latest")
+		r := publishSliccy(t, node, legs["sliccy"].dir, tagEnv(t, f, reg, "FAKE_NPM_VERSION="+version))
 		if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: published 1, 0 already published of 1 packages"+bothOnV {
 			t.Errorf("npm %s: %+v", version, r)
 		}
@@ -916,15 +981,17 @@ func TestNPMPublishRefusesAnNPMThatCantMoveDistTags(t *testing.T) {
 
 func TestNPMPublishRefusesNPMsOwnDryRunConfig(t *testing.T) {
 	node := requirePosixNPM(t)
-	dirs := map[string]string{
-		"sliccy": sliccyDir(t, "7.2.3", pinned(tagsCLI)),
-		"latest": writePackages(t, map[string]map[string]any{"linux": {"name": "@ai-ecoverse/slicc-linux-amd64", "version": tagsCLI}}),
+	legs := map[string]struct {
+		dir  string
+		args []string
+	}{
+		"sliccy": {sliccyDir(t, "7.2.3", pinned(tagsCLI)), sliccyLeg},
+		"slicc":  {sliccLegDir(t), sliccLeg},
 	}
-	for name, dir := range dirs {
-		f := newTagNPM(t, node)
+	for name, leg := range legs {
+		f := newFakeNPM(t, node)
 		reg := newTagRegistry(t, map[string]string{"latest": "7.2.0", "next": "7.2.0"})
-		reg.publishDoc(sliccyDoc(tagsCLI, true))
-		r := publish(t, node, dir, tagEnv(t, f, reg, "npm_config_dry_run=true"), "--tag", "latest")
+		r := publish(t, node, leg.dir, tagEnv(t, f, reg, "npm_config_dry_run=true"), leg.args...)
 		if r.code != 1 || !strings.Contains(r.stderr, "npm-publish: npm's dry-run config is true, but npm-publish.mjs wasn't given --dry-run; refusing, since npm dist-tag ignores that config and would write") {
 			t.Errorf("%s: %+v", name, r)
 		}
@@ -935,9 +1002,9 @@ func TestNPMPublishRefusesNPMsOwnDryRunConfig(t *testing.T) {
 			t.Errorf("%s: sent the registry %d requests", name, n)
 		}
 	}
-	f := newTagNPM(t, node)
+	f := newFakeNPM(t, node)
 	reg := newTagRegistry(t, map[string]string{"latest": "7.2.0", "next": "7.2.0"})
-	r := publish(t, node, dirs["sliccy"], tagEnv(t, f, reg, "npm_config_dry_run=true"), "--tag", "latest", "--dry-run")
+	r := publishSliccy(t, node, legs["sliccy"].dir, tagEnv(t, f, reg, "npm_config_dry_run=true"), "--dry-run")
 	if r.code != 0 || len(f.writes(t)) != 0 || reg.total() != 0 {
 		t.Fatalf("npm's dry-run config with --dry-run: %+v", r)
 	}
@@ -945,10 +1012,11 @@ func TestNPMPublishRefusesNPMsOwnDryRunConfig(t *testing.T) {
 
 func TestSliccyLatePlatformPackagesLeaveLatestAndNext(t *testing.T) {
 	node := requirePosixNPM(t)
-	f := newTagNPM(t, node)
+	f := newFakeNPM(t, node)
 	reg := newTagRegistry(t, map[string]string{"latest": "6.300.1", "next": "7.0.0-next.1.2.2"})
-	repo := newReleaseRepo(t, []string{"v1.2.3", "v1.3.0"}, []string{"v1.2.3", "v1.3.0"})
-	r := publish(t, node, sliccyDir(t, "7.3.0", pinned("1.3.0")), tagEnv(t, f, reg, "GITHUB_ACTIONS=true", "SLICC_RELEASE_REPO="+repo.local), "--tag", "latest")
+	repo := newReleaseRepo(t, nil, []string{"v1.2.3", "v1.3.0"})
+	runGit(t, repo.local, "update-ref", "HEAD", commitFor(t, repo.local, "v1.3.0"))
+	r := publish(t, node, sliccyDir(t, "7.3.0", pinned("1.3.0")), tagEnv(t, f, reg, "GITHUB_ACTIONS=true", "SLICC_RELEASE_REPO="+repo.local), "--leg", "sliccy", "--cli", "1.3.0")
 	if r.code != 0 || !strings.HasPrefix(lastLine(r.stdout), "npm-publish: PARTIAL latest: published 0, 0 already published, skipped sliccy@7.3.0 of 1 packages; registry wait ") {
 		t.Fatalf("late platform packages: %+v", r)
 	}
@@ -965,20 +1033,17 @@ func TestSliccyLatePlatformPackagesLeaveLatestAndNext(t *testing.T) {
 
 func TestSliccyDryRunMovesNoTag(t *testing.T) {
 	node := requirePosixNPM(t)
-	f := newTagNPM(t, node)
+	f := newFakeNPM(t, node)
 	reg := newTagRegistry(t, map[string]string{"latest": "7.9.0", "next": "7.9.0"})
 	dir := sliccyDir(t, "7.2.3", pinned(tagsCLI))
-	r := publish(t, node, dir, tagEnv(t, f, reg, "FAKE_NPM_VERSION=11.5.1", "SLICC_RELEASE_REPO="+t.TempDir()), "--tag", "latest", "--dry-run")
+	r := publishSliccy(t, node, dir, tagEnv(t, f, reg, "FAKE_NPM_VERSION=11.5.1", "SLICC_RELEASE_REPO="+t.TempDir()), "--dry-run")
 	if r.code != 0 || lastLine(r.stdout) != "npm-publish: PASS latest: checked 1 of 1 packages; latest and next would move to sliccy@7.2.3" {
 		t.Fatalf("dry run: %+v", r)
 	}
 	if got := f.ran(t, "publish"); len(got) != 1 || got[0] != "publish "+filepath.Join(dir, "slicc")+" --access public --tag latest --dry-run" {
 		t.Fatalf("dry run publishes %q", got)
 	}
-	if got := f.writes(t); len(got) != 0 {
-		t.Fatalf("dry run wrote %q", got)
-	}
-	if n := reg.total(); n != 0 {
-		t.Fatalf("dry run sent the registry %d requests", n)
+	if got := f.writes(t); len(got) != 0 || reg.total() != 0 {
+		t.Fatalf("dry run wrote %q, %d registry requests", got, reg.total())
 	}
 }

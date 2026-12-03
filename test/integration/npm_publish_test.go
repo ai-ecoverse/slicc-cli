@@ -37,11 +37,11 @@ func TestNPMPublishRecoversTransparencyLogConflicts(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
 			pkgDir := filepath.Join(dir, "packages", "wrapper")
-			if err := os.MkdirAll(pkgDir, 0o755); err != nil {
-				t.Fatal(err)
+			for name, pkg := range map[string]string{"wrapper": "@ai-ecoverse/slicc", "wasi": "@ai-ecoverse/wasi-slicc"} {
+				writeFile(t, filepath.Join(dir, "packages", name, "package.json"), `{"name":"`+pkg+`","version":"1.58.1"}`)
 			}
-			if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(`{"name":"@ai-ecoverse/slicc","version":"1.58.1"}`), 0o600); err != nil {
-				t.Fatal(err)
+			for _, d := range allPlatforms {
+				writeFile(t, filepath.Join(dir, "packages", strings.TrimPrefix(d, "@ai-ecoverse/"), "package.json"), `{"name":"`+d+`","version":"1.58.1"}`)
 			}
 			message, _ := json.Marshal(c.message)
 			visible, _ := json.Marshal(c.visible)
@@ -54,12 +54,14 @@ const state = log + '.state';
 const attempts = existsSync(state) ? Number(readFileSync(state, 'utf8')) : 0;
 if (args[0] === '--version') console.log('12.2.3');
 else if (args[0] === 'config' && args[2] === 'dry-run') console.log('false');
+else if (args[0] === 'view' && args[1] !== '@ai-ecoverse/slicc@1.58.1') console.log('1.58.1');
 else if (args[0] === 'view') {
   const visible = ` + string(visible) + `;
   if (visible === 'always' || (attempts > 0 && visible === 'after') || (attempts > 1 && visible === 'afterRetry')) console.log('1.58.1');
   else if (visible === 'wrong') console.log('1.57.2');
   else process.exit(1);
-} else if (args[0] === 'publish') {
+} else if (args[0] === 'publish' && !args[1].endsWith('/wrapper')) console.log('published fixture');
+else if (args[0] === 'publish') {
   writeFileSync(state, String(attempts + 1));
   if (attempts < ` + strconv.Itoa(c.failures) + `) {
     console.error(attempts > 0 && ` + string(visible) + ` === 'afterRetry' ? 'npm error E403 EPUBLISHCONFLICT You cannot publish over the previously published versions' : ` + string(message) + `);
@@ -78,7 +80,7 @@ else if (args[0] === 'view') {
 					env[i] = "PATH=" + dir + string(os.PathListSeparator) + strings.TrimPrefix(kv, "PATH=")
 				}
 			}
-			var args []string
+			args := []string{"--leg", "slicc", "--cli", "1.58.1"}
 			if c.dryRun {
 				args = append(args, "--dry-run")
 			}
@@ -95,6 +97,9 @@ else if (args[0] === 'view') {
 				var call []string
 				if err := json.Unmarshal([]byte(line), &call); err != nil {
 					t.Fatal(err)
+				}
+				if len(call) > 1 && call[1] != pkgDir && call[1] != "@ai-ecoverse/slicc@1.58.1" {
+					continue
 				}
 				switch call[0] {
 				case "publish":

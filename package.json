@@ -34,8 +34,8 @@
     "test:unit": "go test -race -cover ./cmd/... ./internal/...",
     "build": "go build -trimpath -ldflags \"-s -w\" -o bin/slicc ./cmd/slicc",
     "dist": "SLICC_SIGN=0 scripts/package.sh 0.0.0-dev",
-    "npm:stage": "node scripts/npm-stage.mjs --version 0.0.0-dev",
-    "npm:check": "node scripts/npm-publish.mjs --dry-run",
+    "npm:stage": "node scripts/npm-stage.mjs --version 0.0.0-dev --wasi",
+    "npm:check": "node scripts/npm-publish.mjs --dry-run --leg slicc --cli 0.0.0-dev",
     "trust": "npx fledgling sync -y --skip-publish",
     "trust:dry": "npx fledgling sync --dry-run -y --skip-publish",
     "release": "semantic-release"

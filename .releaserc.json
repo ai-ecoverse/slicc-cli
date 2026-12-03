@@ -23,7 +23,7 @@
     [
       "@semantic-release/exec",
       {
-        "publishCmd": "sh scripts/verdict.sh npm-publish node scripts/npm-publish.mjs && sh scripts/verdict.sh npm-publish node scripts/npm-publish.mjs --dir dist/npm-sliccy --tag latest"
+        "publishCmd": "sh scripts/verdict.sh npm-publish node scripts/npm-publish.mjs --leg slicc --cli '${nextRelease.version}' && sh scripts/verdict.sh npm-publish node scripts/npm-publish.mjs --dir dist/npm-sliccy --tag latest --leg sliccy --cli '${nextRelease.version}'"
       }
     ]
   ]
