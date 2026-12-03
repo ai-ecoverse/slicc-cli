@@ -1307,24 +1307,39 @@ func TestScreenLateFrameStalledWriterKeepsReplacement(t *testing.T) {
 
 type lateFrameWatch struct {
 	frameSink
-	until    func() bool
-	admitted chan struct{}
-	sent     atomic.Int32
-	commits  atomic.Int32
-	late     atomic.Int32
-	once     sync.Once
+	until     func() bool
+	expire    func()
+	drain     func() bool
+	admitted  chan struct{}
+	sent      atomic.Int32
+	commits   atomic.Int32
+	late      atomic.Int32
+	tried     atomic.Int32
+	undrained atomic.Bool
+	once      sync.Once
 }
 
 func (w *lateFrameWatch) TryWriteCommit(p []byte, commit func() error) (bool, error) {
+	if w.drain != nil && w.commits.Load() > 0 && !w.drain() {
+		w.undrained.Store(true)
+	}
 	ok, e := w.frameSink.TryWriteCommit(p, func() error {
 		after := w.until()
 		e := commit()
+		if after {
+			w.tried.Add(1)
+		}
 		if e == nil {
 			w.commits.Add(1)
 			if after {
 				w.late.Add(1)
 			}
-			w.once.Do(func() { close(w.admitted) })
+			w.once.Do(func() {
+				if w.expire != nil {
+					w.expire()
+				}
+				close(w.admitted)
+			})
 		}
 		return e
 	})
@@ -1395,14 +1410,15 @@ func (h *lateFrameHeldLink) engage(t *testing.T) {
 	}
 }
 
-func (h *lateFrameHeldLink) watch(t *testing.T, until func() bool, deadline time.Duration) *lateFrameWatch {
+func (h *lateFrameHeldLink) watch(t *testing.T, until func() bool, expire func(*frameConn)) *lateFrameWatch {
 	t.Helper()
 	w := &lateFrameWatch{until: until, admitted: make(chan struct{})}
 	f := func(conn *frameConn) {
 		w.frameSink = conn.s
 		conn.s = w
-		if deadline > 0 {
-			conn.deadline = time.Now().Add(deadline)
+		if native, ok := w.frameSink.(*link.Stream); ok && expire != nil {
+			w.expire = func() { expire(conn) }
+			w.drain = func() bool { return lateFrameCredited(native, h.s) }
 		}
 	}
 	h.hook.Store(&f)
@@ -1418,6 +1434,17 @@ func (h *lateFrameHeldLink) watch(t *testing.T, until func() bool, deadline time
 		t.Fatal("the admitted chunk was not held below slicc by the SCTP lock")
 	}
 	return w
+}
+
+func lateFrameCredited(native, sub *link.Stream) bool {
+	until := time.Now().Add(3 * time.Second)
+	for native.LateFrameOutstanding() != sub.LateFrameBuffered() {
+		if time.Now().After(until) {
+			return false
+		}
+		<-time.After(time.Millisecond)
+	}
+	return true
 }
 
 func lateFrameTail(t *testing.T, s *link.Stream) (int, string) {
@@ -1442,7 +1469,7 @@ func TestScreenLateFrameSCTPLockRevokeAdmitsNothing(t *testing.T) {
 	h := lateFrameHeldSetup(t)
 	h.engage(t)
 	returned := make(chan struct{})
-	w := h.watch(t, func() bool { return lateFrameClosed(returned) }, 0)
+	w := h.watch(t, func() bool { return lateFrameClosed(returned) }, nil)
 	done := make(chan time.Duration, 1)
 	start := time.Now()
 	go func() {
@@ -1476,17 +1503,20 @@ func TestScreenLateFrameSCTPLockRevokeAdmitsNothing(t *testing.T) {
 func TestScreenLateFrameSCTPLockPastDeadlineNotAdmitted(t *testing.T) {
 	h := lateFrameHeldSetup(t)
 	h.engage(t)
-	var due atomic.Int64
-	due.Store(time.Now().Add(time.Hour).UnixNano())
-	w := h.watch(t, func() bool { return time.Now().UnixNano() > due.Load() }, 300*time.Millisecond)
-	due.Store(time.Now().Add(250 * time.Millisecond).UnixNano())
-	<-time.After(700 * time.Millisecond)
+	var deadline time.Time
+	w := h.watch(t, func() bool { return !deadline.IsZero() && time.Now().After(deadline) }, func(conn *frameConn) {
+		deadline = time.Now()
+		conn.deadline = deadline
+	})
 	h.hold.Release()
 	if !lateFrameSettled(h.c, h.a, 3) {
 		t.Fatal("image reader did not continue after the stalled record")
 	}
-	if w.late.Load() != 0 || w.commits.Load() != 1 {
-		t.Fatalf("admitted %d chunks after the send deadline, %d in all; want 0 and 1", w.late.Load(), w.commits.Load())
+	if w.undrained.Load() {
+		t.Fatal("credit for the second frame was never applied after the SCTP lock was released")
+	}
+	if w.late.Load() != 0 || w.commits.Load() != 1 || w.tried.Load() != 1 {
+		t.Fatalf("admitted %d of %d chunks tried after the send deadline, %d in all; want 0 of 1 and 1", w.late.Load(), w.tried.Load(), w.commits.Load())
 	}
 	if n, code := lateFrameTail(t, h.s); n > 4 || code != "ETIMEDOUT" {
 		h.c.broker.mu.Lock()

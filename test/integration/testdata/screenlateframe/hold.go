@@ -10,3 +10,9 @@ func (s *Stream) LateFrameBuffered() int {
 	defer s.mu.Unlock()
 	return s.rlen
 }
+
+func (s *Stream) LateFrameOutstanding() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.outstanding
+}
