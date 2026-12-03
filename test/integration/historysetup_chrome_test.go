@@ -72,6 +72,10 @@ type hsChromeSetupProbe struct {
 	AutoAttachOK          bool   `json:"autoAttachOk"`
 	AutoAttachError       string `json:"autoAttachError"`
 	EvaluateRefused       bool   `json:"evaluateRefused"`
+	OrdinaryHref          string `json:"ordinaryHref"`
+	ShallowDocumentURL    string `json:"shallowDocumentURL"`
+	EvaluateError         string `json:"evaluateError"`
+	ShallowError          string `json:"shallowError"`
 	GetDocumentOK         bool   `json:"getDocumentOk"`
 	GetDocumentError      string `json:"getDocumentError"`
 	GetDocumentReplyClean bool   `json:"getDocumentReplyClean"`
@@ -127,7 +131,8 @@ func historySetupChromeLockedOrdinaryAuto(t *testing.T, stock bool) (*hrChromeLo
 		"--host-resolver-rules=MAP *.test 127.0.0.1",
 	)
 	step := historyRestoreChromeStep(t)
-	host, err := b.tryOpenPage(t, seven+"/seven-host")
+	orderURL := seven + "/seven-host?restore-order"
+	host, err := b.tryOpenPage(t, orderURL)
 	step("open-protected-host", err)
 	linkHost, err := b.tryOpenPage(t, seven+"/seven-host")
 	step("open-seven-link-host", err)
@@ -248,7 +253,7 @@ func historySetupChromeLockedOrdinaryAuto(t *testing.T, stock bool) (*hrChromeLo
 			watchWG.Wait()
 			t.Fatalf("step=guarded-attach-host: refused even on ordinary before seven err=%q", open.HostAttachError)
 		}
-		step("navigate-seven-after-pre-attach", host.session.Call(ctx, "Page.navigate", map[string]any{"url": seven + "/seven-host"}, nil))
+		step("navigate-seven-after-pre-attach", host.session.Call(ctx, "Page.navigate", map[string]any{"url": orderURL}, nil))
 		time.Sleep(500 * time.Millisecond)
 		step("navigate-ordinary-after-seven", host.session.Call(ctx, "Page.navigate", map[string]any{"url": ordinary + "/ordinary"}, nil))
 	}
@@ -470,9 +475,14 @@ func TestCDPHistorySetupChromeOrdinaryIframeAutoAttach(t *testing.T) {
 
 func historySetupChromeProbeSetup(t *testing.T, r *hrChromeLockedOrdinaryResult) hsChromeSetupProbe {
 	t.Helper()
+	return historySetupChromeProbeDocument(t, r, "")
+}
+
+func historySetupChromeProbeDocument(t *testing.T, r *hrChromeLockedOrdinaryResult, ordinaryURL string) hsChromeSetupProbe {
+	t.Helper()
 	var setupRaw rawJSON
 	r.env.p.evalWithin("linkTest.historySetupLockedOrdinarySetup("+jsArgs(map[string]any{
-		"browser": r.browser, "framePrefix": r.frameHost, "lockSettleMs": 200, "callTimeoutMs": 15000,
+		"browser": r.browser, "framePrefix": r.frameHost, "lockSettleMs": 200, "callTimeoutMs": 15000, "ordinaryURL": ordinaryURL,
 	})+")", &setupRaw, 30*time.Second)
 	var setup hsChromeSetupProbe
 	if err := json.Unmarshal(setupRaw, &setup); err != nil {
@@ -501,13 +511,13 @@ func historySetupChromeHrefClass(href, seven, ordinary string) string {
 	}
 }
 
-func historySetupChromeRequireOrdinarySetup(t *testing.T, setup hsChromeSetupProbe) {
+func historySetupChromeRequireOrdinarySetup(t *testing.T, setup hsChromeSetupProbe, ordinary string) {
 	t.Helper()
 	if !setup.BypassOK || !setup.AutoAttachOK {
 		t.Fatalf("ordinary setup after a blocked start: bypass=%q autoAttach=%q", setup.BypassError, setup.AutoAttachError)
 	}
-	if !setup.EvaluateRefused || !setup.WrongDepthRefused {
-		t.Fatal("ordinary setup also admitted unscoped content")
+	if setup.OrdinaryHref != ordinary || setup.ShallowDocumentURL != ordinary {
+		t.Fatalf("recovered ordinary loader: location and shallow document must both identify %s", ordinary)
 	}
 }
 
@@ -603,8 +613,9 @@ func historySetupChromeLatchBlockedStart(t *testing.T, r *hrChromeLockedOrdinary
 	}
 	t.Logf("step=unguarded-blocked-protected-start ok hrefClass=%s hrefLen=%d", historySetupChromeHrefClass(hrefOut.Result.Value, r.seven, r.ordinary), len(hrefOut.Result.Value))
 	historySetupChromeNavigateOrdinaryAfterBlocked(t, r)
-	setup := historySetupChromeProbeSetup(t, r)
-	historySetupChromeRequireOrdinarySetup(t, setup)
+	ordinary := r.ordinary + "/ordinary"
+	setup := historySetupChromeProbeDocument(t, r, ordinary)
+	historySetupChromeRequireOrdinarySetup(t, setup, ordinary)
 }
 
 func historySetupChromeRestoreRefusesSetup(t *testing.T, r *hrChromeLockedOrdinaryResult) {
@@ -614,6 +625,8 @@ func historySetupChromeRestoreRefusesSetup(t *testing.T, r *hrChromeLockedOrdina
 	}
 	step := historyRestoreChromeStep(t)
 	t.Logf("step=restore-navigateToHistoryEntry entryId=%d", r.sevenEntry)
+	sub := historyOrderSubscribe(t, r)
+	defer sub.Close()
 	step("navigateToHistoryEntry", r.host.session.Call(r.ctx, "Page.navigateToHistoryEntry", map[string]any{"entryId": r.sevenEntry}, nil))
 	deadline := time.Now().Add(5 * time.Second)
 	var hrefOut struct {
@@ -632,7 +645,11 @@ func historySetupChromeRestoreRefusesSetup(t *testing.T, r *hrChromeLockedOrdina
 		t.Fatalf("step=bfcache-restore: Chrome did not produce the protected restore; href=%q", hrefOut.Result.Value)
 	}
 	t.Logf("step=unguarded-bfcache-restore-protected ok hrefLen=%d", len(hrefOut.Result.Value))
+	t.Run("protected-bfcache-start-before-content", func(t *testing.T) { historyCheckRestoreOrder(t, r, sub) })
 	setup := historySetupChromeProbeSetup(t, r)
+	if !strings.Contains(setup.EvaluateError, "slicc: refused") || !strings.Contains(setup.ShallowError, "slicc: refused") {
+		t.Fatalf("restored protected document: expected both evaluation and shallow DOM refusals, got %q / %q", setup.EvaluateError, setup.ShallowError)
+	}
 	if setup.BypassOK || setup.AutoAttachOK {
 		t.Fatalf("step=bfcache-restore-setup: want refused; bypassOK=%t autoOK=%t", setup.BypassOK, setup.AutoAttachOK)
 	}

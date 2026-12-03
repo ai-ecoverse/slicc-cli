@@ -759,13 +759,33 @@ func TestCreatorTransitionBack(t *testing.T) {
 			if order == "private-first" {
 				slices.Reverse(sids)
 			}
+			checkNetwork := func(method string, p map[string]any, want bool) {
+				t.Helper()
+				if got := recoverySaw(c.feed(ucEvent(ucClient, method, p)), ucClient, method); got != want {
+					t.Errorf("%s for %v: published=%t, want %t", method, p["requestId"], got, want)
+				}
+			}
+			extra := func(id string) map[string]any {
+				host := strings.TrimPrefix(ucSevenOrig, "https://")
+				return map[string]any{"requestId": id, "headers": map[string]any{"Host": host, ":authority": host}}
+			}
+			capture(ucEvent(sids[0], "Page.frameRequestedNavigation", map[string]any{"frameId": ucPage, "url": dest}))
+			checkNetwork("Network.requestWillBeSentExtraInfo", extra("BACK"), false)
 			for _, s := range sids {
 				capture(ucEvent(s, "Page.frameStartedNavigating", start))
 			}
+			checkNetwork("Network.requestWillBeSentExtraInfo", extra("BACK"), false)
 			req := map[string]any{"requestId": "BACK", "loaderId": "BACK", "frameId": ucPage, "type": "Document", "request": map[string]any{"url": dest}}
 			for _, s := range sids {
 				capture(ucEvent(s, "Network.requestWillBeSent", req))
 			}
+			checkNetwork("Network.requestWillBeSent", map[string]any{"requestId": "UNTYPED", "frameId": ucPage, "request": map[string]any{"url": dest}}, false)
+			for _, id := range []string{"BACK", "UNTYPED"} {
+				for _, method := range []string{"Network.requestWillBeSentExtraInfo", "Network.responseReceivedExtraInfo", "Network.dataReceived", "Network.loadingFailed", "Network.loadingFinished"} {
+					checkNetwork(method, extra(id), false)
+				}
+			}
+			checkNetwork("Network.loadingFinished", map[string]any{"requestId": "CONTROL"}, true)
 			capture(ucEvent(ucClient, "Network.responseReceived", map[string]any{"requestId": "BACK", "loaderId": "BACK", "frameId": ucPage, "type": "Document", "response": map[string]any{"url": dest}}))
 			f := ucFrame(ucPage, "", dest, ucSevenOrig, "")
 			f["loaderId"] = "BACK"
@@ -937,8 +957,45 @@ func TestCreatorTransitionUnlock(t *testing.T) {
 	}
 }
 
+func TestCreatorTransitionSameDocument(t *testing.T) {
+	c, _ := transitionSeed(t)
+	nav := ucNav(ucPage)
+	nt := c.g.navTargets[ucPage]
+	f := ucFrame(ucPage, "", ucOrdinary, ucOrigin, "")
+	f["loaderId"] = "ORD"
+	c.frames[ucPage] = f
+	c.target(ucPage, "page", ucOrdinary, nil)
+	for _, sid := range []string{nav, ucClient} {
+		c.feed(ucEvent(sid, "Page.frameNavigated", map[string]any{"frame": f}))
+		transitionContext(c, sid, 7, "SAME", true, "")
+	}
+	transitionRead(c, ucClient, "Runtime.evaluate", "SAME", map[string]any{"expression": "1"})
+	epoch := nt.window.epoch
+	for _, sid := range []string{ucClient, nav} {
+		c.feed(ucEvent(sid, "Page.frameStartedNavigating", map[string]any{"frameId": ucPage, "url": ucOrdinary + "#next", "loaderId": "ORD", "navigationType": "historySameDocument"}))
+		c.feed(ucEvent(sid, "Page.navigatedWithinDocument", map[string]any{"frameId": ucPage, "url": ucOrdinary + "#next", "navigationType": "fragment"}))
+	}
+	c.target(ucPage, "page", ucOrdinary+"#next", nil)
+	if c.g.historyLockActive(nt) || epoch != nt.window.epoch {
+		t.Fatal("same-document traversal invalidated the current loader")
+	}
+	transitionRead(c, ucClient, "Runtime.evaluate", "SAME", map[string]any{"expression": "1"})
+	next := ucOrdinary + "/state"
+	c.target(ucPage, "page", next, nil)
+	if !c.g.historyLockActive(nt) {
+		t.Fatal("target hint alone replaced ordinary evidence")
+	}
+	p := map[string]any{"frameId": ucPage, "url": next, "navigationType": "historyApi"}
+	c.feed(ucEvent(ucClient, "Page.navigatedWithinDocument", p))
+	if !c.g.historyLockActive(nt) {
+		t.Fatal("client-only same-document event proved changed URL")
+	}
+	c.feed(ucEvent(nav, "Page.navigatedWithinDocument", p))
+	transitionRead(c, ucClient, "Runtime.evaluate", "SAME", map[string]any{"expression": "1"})
+}
+
 func TestCreatorTransitionReject(t *testing.T) {
-	for _, mode := range []string{"same-loader", "missing-loader", "missing-origin", "opaque", "wrong-frame", "failed-load", "client-only", "old-private"} {
+	for _, mode := range []string{"same-loader", "missing-loader", "missing-origin", "opaque", "wrong-frame", "failed-load", "client-only", "old-private", "protected-child"} {
 		t.Run(mode, func(t *testing.T) {
 			c, _ := transitionSeed(t)
 			nt := c.g.navTargets[ucPage]
@@ -967,6 +1024,23 @@ func TestCreatorTransitionReject(t *testing.T) {
 			}
 			c.frames[ucPage] = f
 			c.feed(ucEvent(s, "Page.frameNavigated", map[string]any{"frame": f}))
+			if mode == "protected-child" {
+				c.target(ucPage, "page", ucOrdinary, nil)
+				transitionContext(c, nav, 7, "ROOT", true, "")
+				transitionContext(c, ucClient, 7, "ROOT", true, "")
+				transitionRead(c, ucClient, "Runtime.evaluate", "ROOT", map[string]any{"expression": "1"})
+				c.feed(ucEvent(ucClient, "Page.frameAttached", map[string]any{"frameId": "CHILD", "parentFrameId": ucPage}))
+				c.feed(ucEvent(ucClient, "Page.frameNavigated", map[string]any{"frame": ucFrame("CHILD", ucPage, ucSeven, ucSevenOrig, "")}))
+				if !c.g.framesProtectedLocked(ucPage) {
+					t.Fatal("protected child not observed")
+				}
+				next := ucOrdinary + "#child"
+				c.target(ucPage, "page", next, nil)
+				c.feed(ucEvent(nav, "Page.navigatedWithinDocument", map[string]any{"frameId": ucPage, "url": next}))
+				if !c.g.framesProtectedLocked(ucPage) {
+					t.Fatal("same-document URL change forgot the protected child")
+				}
+			}
 			if !c.g.historyLockActive(nt) {
 				t.Fatal("unproven document opened history lock")
 			}

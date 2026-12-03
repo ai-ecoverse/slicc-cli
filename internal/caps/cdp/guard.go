@@ -1135,6 +1135,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		nt.revision++
 	}
 	if t.url != info.URL {
+		keepFrames := g.keepHistoryFramesLocked(t, info)
 		send = g.changedAttachSealLocked(t, info)
 		if !chromeErrorDocument(info.URL) {
 			t.sealedURL = ""
@@ -1149,7 +1150,9 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		t.frameOwner = nil
 		delete(g.frameProbeAttempts, t.id)
 		delete(g.frameProbed, t.id)
-		delete(g.frames, t.id)
+		if !keepFrames {
+			delete(g.frames, t.id)
+		}
 	}
 	parent := parentFrameOf(info)
 	if parent == "" {

@@ -232,7 +232,9 @@ export async function measureHistorySetupLockedOrdinarySetup(opts) {
   noteStep('guarded-setAutoAttach', auto);
   const evaluate = await outcome(c.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, pageSession));
   const evaluateHistory = !evaluate.ok && typeof evaluate.error === 'string' && evaluate.error.includes('history may restore a protected document');
-  steps.push({
+  const ordinaryHref = evaluate.ok ? evaluate.result?.result?.value : '';
+  if (opts.ordinaryURL) noteStep('guarded-recovered-location', {ok: ordinaryHref === opts.ordinaryURL, error: evaluate.error || 'wrong ordinary URL'});
+  else steps.push({
     name: 'guarded-evaluate-history-refused',
     at: at(),
     ok: evaluateHistory,
@@ -270,7 +272,9 @@ export async function measureHistorySetupLockedOrdinarySetup(opts) {
     !wrongDepth.ok &&
     typeof wrongDepth.error === 'string' &&
     wrongDepth.error.includes('history may restore a protected document');
-  steps.push({
+  const shallowDocumentURL = wrongDepth.ok && wrongDepth.result?.root?.nodeType === 9 ? wrongDepth.result.root.documentURL : '';
+  if (opts.ordinaryURL) noteStep('guarded-recovered-shallow-document', {ok: shallowDocumentURL === opts.ordinaryURL, error: wrongDepth.error || 'wrong ordinary document'});
+  else steps.push({
     name: 'guarded-getDocument-wrong-depth-refused',
     at: at(),
     ok: wrongDepthRefused,
@@ -289,6 +293,10 @@ export async function measureHistorySetupLockedOrdinarySetup(opts) {
     autoAttachOk: auto.ok,
     autoAttachError: auto.ok ? '' : auto.error,
     evaluateRefused: evaluateHistory,
+    ordinaryHref,
+    shallowDocumentURL,
+    evaluateError: evaluate.error || '',
+    shallowError: wrongDepth.error || '',
     getDocumentOk,
     getDocumentError: getDocumentOk ? '' : getDocument.error || '',
     getDocumentReplyClean: getDocumentOk && replyClean,

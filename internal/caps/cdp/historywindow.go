@@ -24,11 +24,15 @@ type historyWindow struct {
 	epoch                         uint64
 	unique                        string
 	context                       int64
+	restores                      map[string]bool
+	restoreFull                   bool
+	displaced                     documentStamp
 }
 
 func (h *historyWindow) close() {
 	h.loader, h.url, h.origin, h.unique = "", "", "", ""
 	h.context = 0
+	h.displaced = documentStamp{}
 	h.epoch++
 }
 
@@ -81,10 +85,20 @@ func (g *guard) historyWindowEventLocked(m *message) {
 			nt.trackHistoryContext(g.targets[nt.target], m)
 		}
 		return
-	case "Page.frameStartedNavigating", "Page.frameRequestedNavigation", "Page.frameNavigated", "Page.documentOpened":
-	default:
+	case "Page.navigatedWithinDocument":
+		if nt := g.navSessions[m.SessionID]; nt != nil && g.navTargets[nt.target] == nt && nt.session == m.SessionID {
+			g.historySameDocumentLocked(nt, m)
+		}
 		return
+	case "Network.requestWillBeSent", "Network.responseReceived":
+		g.observeRestoreRequestLocked(m)
+		return
+	case "Page.frameStartedNavigating", "Page.frameRequestedNavigation", "Page.frameNavigated", "Page.documentOpened":
+		g.historyPageEventLocked(m)
 	}
+}
+
+func (g *guard) historyPageEventLocked(m *message) {
 	id := g.frameObservationOwnerLocked(m.SessionID)
 	nt := g.navTargets[id]
 	if nt == nil || id == "" {
@@ -99,13 +113,16 @@ func (g *guard) historyWindowEventLocked(m *message) {
 		return
 	}
 	if m.Method == "Page.frameRequestedNavigation" || m.Method == "Page.frameStartedNavigating" {
-		if nt.historyLocked && p.FrameID == id && p.NavigationType != "sameDocument" {
+		if nt.historyLocked && p.FrameID == id && !sameDocument[p.NavigationType] {
 			private := m.SessionID == nt.session
 			traversal := m.Method == "Page.frameRequestedNavigation" || p.NavigationType != "differentDocument"
 			if !private && !traversal && h.loader != "" && p.LoaderID == h.loader && p.URL == h.url {
 				return
 			}
 			h.start(p.URL, p.LoaderID, traversal, private)
+			if traversal && g.o.Loaded(p.URL) {
+				h.rememberRestore(p.LoaderID)
+			}
 		}
 		return
 	}
