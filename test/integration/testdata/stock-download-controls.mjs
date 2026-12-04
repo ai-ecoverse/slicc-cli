@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import puppeteer from 'puppeteer-core';
+
+const [endpoint, url, which] = process.argv.slice(2);
+
+async function visit(page) {
+  await page.goto(url);
+  assert.equal(await page.title(), 'cdp endpoint fixture');
+  await page.close();
+}
+
+async function playwright(connectOptions, contextOptions) {
+  const browser = await chromium.connectOverCDP(endpoint, connectOptions);
+  const context = contextOptions ? await browser.newContext(contextOptions) : browser.contexts()[0];
+  await visit(await context.newPage());
+  if (contextOptions) {
+    await context.close();
+  }
+}
+
+async function puppeteerControl(ownContext) {
+  const browser = await puppeteer.connect({ browserURL: endpoint, defaultViewport: null });
+  try {
+    const context = ownContext ? await browser.createBrowserContext() : browser.defaultBrowserContext();
+    await visit(await context.newPage());
+    if (ownContext) {
+      await context.close();
+    }
+  } finally {
+    await browser.disconnect();
+  }
+}
+
+const controls = {
+  'playwright-connect': () => playwright(undefined, undefined),
+  'playwright-connect-no-defaults': () => playwright({ noDefaults: true }, undefined),
+  'playwright-new-context': () => playwright(undefined, {}),
+  'playwright-new-context-no-downloads': () => playwright(undefined, { acceptDownloads: false }),
+  'puppeteer-connect': () => puppeteerControl(false),
+  'puppeteer-browser-context': () => puppeteerControl(true),
+};
+
+await controls[which]();
+console.log(`${which} ok`);
+process.exit(0);

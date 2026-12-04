@@ -220,9 +220,6 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	g.noteCommitLocked(k, c)
 	g.noteDebuggerLocked(k, c)
 	g.noteDocIdentityAdmitLocked(c)
-	if c.method == "Target.disposeBrowserContext" {
-		delete(g.ownContexts, c.str("browserContextId"))
-	}
 	if c.session != "" {
 		g.noteCastLocked(c)
 		g.noteDomainEnableLocked(c)
@@ -515,32 +512,9 @@ func (g *guard) earlyRefuseLocked(c *command) string {
 }
 
 var surfaceMethods = map[string]bool{
-	"Network.clearBrowserCache": true,
-	"Page.setDownloadBehavior":  true,
-}
-
-var downloadBehaviorKeys = map[string]bool{"behavior": true, "browserContextId": true, "eventsEnabled": true}
-
-func (g *guard) downloadBehaviorRule(c *command) string {
-	if reason := g.browserCallerRule(c); reason != "" {
-		return reason
-	}
-	for k, v := range c.params {
-		if !downloadBehaviorKeys[k] {
-			return protect.SurfaceReason()
-		}
-		if k == "eventsEnabled" {
-			if b, ok := v.(bool); !ok || b {
-				return protect.SurfaceReason()
-			}
-		}
-	}
-	behavior, _ := c.params["behavior"].(string)
-	ctx, _ := c.params["browserContextId"].(string)
-	if behavior != "deny" && behavior != "default" || ctx == "" || !g.ownContexts[ctx] {
-		return protect.SurfaceReason()
-	}
-	return ""
+	"Network.clearBrowserCache":   true,
+	"Page.setDownloadBehavior":    true,
+	"Browser.setDownloadBehavior": true,
 }
 
 func (g *guard) checkLocked(c *command) string {
@@ -653,7 +627,6 @@ var methodRules = map[string]func(g *guard, c *command) string{
 		return protect.SurfaceReason()
 	},
 	"Target.attachToBrowserTarget": (*guard).browserCallerRule,
-	"Browser.setDownloadBehavior":  (*guard).downloadBehaviorRule,
 	"Target.attachToTarget": func(g *guard, c *command) string {
 		if c.session == "" || g.browserSessions[c.session] {
 			return ""
