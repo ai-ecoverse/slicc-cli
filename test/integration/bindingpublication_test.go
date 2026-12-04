@@ -47,7 +47,7 @@ func TestCDPBindingPublication(t *testing.T) {
 		{"DropSameDocumentChildStamps", "binding.go", "			child.root = to", "			_ = to", "history-same-document-child"},
 		{"CarryAnyReceipt", "binding.go", "if place.root == from {", "if place.root.target != nil {", "history-same-document-stale"},
 		{"CarryFragmentsOnly", "historysame.go", "g.carryBindingsLocked(t, from)", `var kind struct{ NavigationType string }; _ = json.Unmarshal(m.Params, &kind); if kind.NavigationType == "fragment" { g.carryBindingsLocked(t, from) }`, "history-api-two-clients-RN-PAGE"},
-		{"CarryFirstSessionOnly", "binding.go", "c.bindings[sid] = place", "c.bindings[sid] = place; break", "history-api-two-clients-LOCAL"},
+		{"CarryFirstSessionOnly", "binding.go", "place.root = to\n\t\t\t\tc.bindings[sid] = place", "place.root = to; c.bindings[sid] = place; break", "history-api-two-clients-LOCAL"},
 		{"ForgetDisplacedPlacement", "historysame.go", "from.url = h.displaced.url", "_ = prior", "history-api-two-clients-RN-PAGE"},
 		{"ForgetWriteGate", "sealedpayload.go", `if method == "Runtime.bindingCalled" {`, "if false {", "write-after-navigation"},
 	} {
