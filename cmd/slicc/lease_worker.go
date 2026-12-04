@@ -31,6 +31,7 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/ctl"
 	"github.com/ai-ecoverse/slicc-cli/internal/lease"
 	"github.com/coder/websocket"
+	"github.com/muesli/cancelreader"
 	"golang.org/x/term"
 )
 
@@ -65,16 +66,23 @@ func workerConfirm(ctx context.Context, out io.Writer, word string) bool {
 	return workerWord(ctx, out, fmt.Sprintf("Type %s to continue (Enter cancels): ", word)) == word
 }
 func workerWord(ctx context.Context, out io.Writer, prompt string) string {
+	reader, e := cancelreader.NewReader(os.Stdin)
+	if e != nil {
+		return ""
+	}
+	defer func() { _ = reader.Close() }()
+	finished := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { reader.Cancel(); close(finished) })
 	flushLeaseInput(int(os.Stdin.Fd()))
 	fmt.Fprint(out, prompt)
-	read := make(chan string, 1)
-	go func() { read <- line(bufio.NewReader(os.Stdin), io.Discard, "") }()
-	select {
-	case <-ctx.Done():
-		return ""
-	case got := <-read:
-		return got
+	word := line(bufio.NewReader(reader), io.Discard, "")
+	if !stop() {
+		<-finished
 	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	return word
 }
 func dialWorker(ctx context.Context, u *url.URL, cert tls.Certificate) (*tls.Conn, error) {
 	if u.Scheme == "https" {

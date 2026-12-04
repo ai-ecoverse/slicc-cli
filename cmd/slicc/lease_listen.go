@@ -67,20 +67,25 @@ func listenWorker(args []string, out io.Writer) error {
 		return e
 	}
 	defer ch.Close()
-	release, e := trustDecision(setup, out, requesterPin{u.Scheme + "://" + u.Host, *thread, fp, *label})
+	trust, endTrust := context.WithCancel(setup)
+	defer endTrust()
+	unhook := context.AfterFunc(ch.Context(), endTrust)
+	defer unhook()
+	release, e := trustDecision(trust, out, requesterPin{u.Scheme + "://" + u.Host, *thread, fp, *label})
 	if e != nil {
 		return e
 	}
 	defer release()
-	return waitWorkerJobs(ch.Context(), ch, u, cert, *thread, fp, *browser, out)
+	return waitWorkerJobs(ctx, ch, u, cert, *thread, fp, *browser, out)
 }
-func waitWorkerJobs(ctx context.Context, ch *lease.RequesterChannel, u *url.URL, cert tls.Certificate, thread, fp, browser string, out io.Writer) error {
+func waitWorkerJobs(parent context.Context, ch *lease.RequesterChannel, u *url.URL, cert tls.Certificate, thread, fp, browser string, out io.Writer) error {
+	ctx := ch.Context()
 	profile := browser
 	for {
 		fmt.Fprintf(out, "Waiting for requests from %s / %s (%s). No automatic approval. Ctrl-C disconnects.\n", u.Host, thread, fp)
 		job, jkt, e := ch.Next()
 		if e != nil {
-			if ctx.Err() != nil {
+			if parent.Err() != nil {
 				return nil
 			}
 			return errors.New("requester disconnected, idle deadline reached, or invalid signed notice; not reconnecting")

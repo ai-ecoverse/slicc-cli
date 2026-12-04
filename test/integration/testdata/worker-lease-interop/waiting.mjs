@@ -28,8 +28,6 @@ export async function waitingJourney({
 	const cli = (thread, ...args) => call(thread, "/cone", args);
 	const list = () =>
 		execFileSync(native, ["lease", "trust", "list"], { env, encoding: "utf8" });
-	for (const name of ["bin/slicc.wasm", "host/slicc-host.mjs", "package.json"])
-		await req("b", "/put?f=" + name, await readFile(join(pkg, name)));
 	async function open(thread, choice, rotate = false) {
 		const info = await call(thread, "/listen", { thread, rotate });
 		assert.equal(info.waiting, false);
@@ -37,7 +35,7 @@ export async function waitingJourney({
 			"python3",
 			[
 				"-c",
-				"import pty,sys;pty.spawn(sys.argv[1:])",
+				"import os,pty,sys;sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
 				native,
 				"lease",
 				"listen",
@@ -56,6 +54,7 @@ export async function waitingJourney({
 			owner.stdin.end();
 			owner.kill();
 		});
+		const exit = new Promise((resolve) => owner.once("exit", resolve));
 		const see = watch(owner),
 			[, pin] = await see(/Broker fingerprint: ([a-f0-9]{64})/);
 		assert.equal(await call(thread, "/listener-pin", pin), true);
@@ -70,13 +69,15 @@ export async function waitingJourney({
 			const [, fp] = await see(/Ed25519 fingerprint \(JKT\): ([\w-]{43})/);
 			assert.equal(fp, info.fingerprint);
 			await see(/Type ONCE or REMEMBER/);
+			if (choice === "REMEMBER")
+				await new Promise((resolve) => setTimeout(resolve, 21000));
 			owner.stdin.write(choice + "\n");
 		}
 		await until(
 			async () => (await call(thread, "/listener-state", {})).waiting,
 			"listener did not become trusted",
 		);
-		return { owner, see, info };
+		return { owner, see, info, exit };
 	}
 	const a = await open("a", "REMEMBER");
 	assert.ok(list().includes(a.info.fingerprint));
@@ -113,15 +114,31 @@ export async function waitingJourney({
 		(await action("a", h, "snapshot")).stdout,
 		/Synthetic invoice 1042/,
 	);
+	for (const name of ["bin/slicc.wasm", "host/slicc-host.mjs", "package.json"])
+		await req("b", "/put?f=" + name, await readFile(join(pkg, name)));
 	const b = await open("b", "ONCE");
 	assert.notEqual(b.info.fingerprint, a.info.fingerprint);
 	assert.ok(!list().includes(b.info.fingerprint));
 	assert.match((await action("b", h, "snapshot")).stderr, /E_REVOKED/);
 	const bh = await start("b", "10m");
-	await b.see(/Type APPROVE/);
+	const [, withdrawn] = await b.see(/Type (APPROVE [\w-]{6}) to continue/);
 	assert.match((await action("b", bh, "snapshot")).stderr, /E_PENDING/);
+	assert.equal((await cli("b", "stop")).status, 0);
+	await until(
+		async () => (await call("b", "/listener-state", {})).waiting,
+		"withdrawn job left its reader running",
+	);
+	await start("b", "1m");
+	await b.see(
+		new RegExp(
+			"Type APPROVE (?!" + withdrawn.slice(8) + ")[\\w-]{6} to continue",
+		),
+	);
 	b.owner.stdin.write("\n");
-	await b.see(/Request not approved/);
+	await until(
+		async () => (await call("b", "/listener-state", {})).waiting,
+		"new decision was consumed by withdrawn prompt",
+	);
 	assert.match(
 		(await action("a", h, "snapshot")).stdout,
 		/Synthetic invoice 1042/,
@@ -142,6 +159,11 @@ export async function waitingJourney({
 	await a.see(/Request not approved/);
 	const next = await open("a", "known");
 	assert.equal(next.info.fingerprint, a.info.fingerprint);
+	assert.equal(
+		await a.exit,
+		1,
+		"lost notice channel must not exit successfully",
+	);
 	const afterRestart = await start("a", "10m");
 	await next.see(/Type APPROVE/);
 	assert.match(
