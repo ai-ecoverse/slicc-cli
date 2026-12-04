@@ -12,7 +12,7 @@ import (
 
 const cacheRootURL = "https://example.test/page"
 
-func cacheFixture(t *testing.T) (*rnChrome, json.RawMessage) {
+func ordinaryCacheFixture(t *testing.T) *rnChrome {
 	t.Helper()
 	c := rnNewChrome(t)
 	c.attach()
@@ -22,6 +22,12 @@ func cacheFixture(t *testing.T) (*rnChrome, json.RawMessage) {
 	c.infoChanged(cacheRootURL, "ordinary")
 	c.stopped()
 	c.answerHeld(false)
+	return c
+}
+
+func cacheFixture(t *testing.T) (*rnChrome, json.RawMessage) {
+	t.Helper()
+	c := ordinaryCacheFixture(t)
 	f := map[string]any{"id": "CACHE-CHILD", "parentId": rnTarget, "loaderId": "C1", "url": rnVault, "securityOrigin": "https://vault.sliccy.ai"}
 	c.feed(rnEvent(rnNav, "Page.frameNavigated", map[string]any{"frame": f, "type": "Navigation"}))
 	if !c.g.framesProtectedLocked(rnTarget) || c.g.sessionRefusedLocked(rnClient) {
@@ -55,7 +61,43 @@ func cacheAnswer(t *testing.T, c *rnChrome, cmd *command, result json.RawMessage
 	return answer
 }
 
+func cacheNamesOrdinaryRows(t *testing.T) {
+	const origin = "https://example.test"
+	for name, params := range map[string]map[string]any{
+		"plain-origin": {"securityOrigin": origin}, "plain-key": {"storageKey": origin + "/"},
+		"plain-partition": {"storageKey": origin + "/^0https://ordinary.test"},
+		"plain-bucket":    {"storageBucket": map[string]any{"storageKey": origin + "/", "name": "images"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := ordinaryCacheFixture(t)
+			other := &target{id: "OTHER-PAGE", typ: "page", url: origin + "/other", ctx: "OTHER-CTX"}
+			c.g.targets[other.id] = other
+			c.g.targets["OTHER-IFRAME"] = &target{id: "OTHER-IFRAME", typ: "iframe", ctx: other.ctx, parentFrame: other.id}
+			c.g.sessions["OTHER-IFRAME-SID"] = &session{id: "OTHER-IFRAME-SID", typ: "iframe", target: "OTHER-IFRAME"}
+			tree := encode(map[string]any{"frameTree": c.frameParams()})
+			cmd := cacheIssue(t, c, rnClient, 77, params, tree)
+			if c.g.cacheNamesCalls[callKey{rnClient, 77}].stamp.mixed {
+				t.Fatal("control page is mixed")
+			}
+			c.feed(rnEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": map[string]any{"targetId": other.id, "type": "page", "url": other.url, "browserContextId": other.ctx}}))
+			c.feed(rnEvent("OTHER-IFRAME-SID", "Page.frameStartedNavigating", map[string]any{"frameId": "OTHER-IFRAME", "url": other.url}))
+			entry := map[string]any{"cacheId": "c1", "cacheName": "assets", "storageKey": origin + "/", "securityOrigin": origin, "extra": "retained"}
+			if key, ok := params["storageKey"]; ok {
+				entry["storageKey"] = key
+			}
+			if bucket, ok := params["storageBucket"]; ok {
+				entry["storageBucket"] = bucket
+			}
+			raw := encode(message{ID: &cmd.id, SessionID: cmd.session, Result: encode(map[string]any{"caches": []any{entry}, "extra": "retained"})})
+			if got := c.g.scrub(c.g.fromBrowser(raw).forward); string(got) != string(raw) {
+				t.Fatalf("ordinary reply changed:\n got %s\nwant %s", got, raw)
+			}
+		})
+	}
+}
+
 func TestCacheNamesPublication(t *testing.T) {
+	cacheNamesOrdinaryRows(t)
 	var set struct{ Rows []json.RawMessage }
 	if err := json.Unmarshal(browsers.EngineVectorsJSON(), &set); err != nil {
 		t.Fatal(err)
@@ -104,7 +146,7 @@ func TestCacheNamesPublication(t *testing.T) {
 	if n != 10 {
 		t.Fatalf("ran %d published cache name rows, want 10", n)
 	}
-	for _, mode := range []string{"missing-caches", "stale-root", "stale-child", "missing-pin", "backend-error", "contradictory-proof", "cross-session-id", "immutable-scope", "invalid-selector", "rebound-during-read", "detached", "wrong-private-root", "duplicate-frame", "new-layout-during-read"} {
+	for _, mode := range []string{"missing-caches", "stale-root", "stale-child", "missing-pin", "backend-error", "contradictory-proof", "cross-session-id", "immutable-scope", "invalid-selector", "rebound-during-read", "detached", "wrong-private-root", "wrong-private-loader", "wrong-private-url", "wrong-child-parent", "duplicate-frame", "new-layout-during-read", "own-iframe-changed"} {
 		t.Run(mode, func(t *testing.T) {
 			c, tree := cacheFixture(t)
 			params := map[string]any{"securityOrigin": "https://example.test"}
@@ -112,7 +154,7 @@ func TestCacheNamesPublication(t *testing.T) {
 				params["extra"] = true
 			}
 			switch mode {
-			case "invalid-selector", "contradictory-proof", "wrong-private-root", "duplicate-frame", "rebound-during-read", "new-layout-during-read":
+			case "invalid-selector", "contradictory-proof", "wrong-private-root", "wrong-private-loader", "wrong-private-url", "wrong-child-parent", "duplicate-frame", "rebound-during-read", "new-layout-during-read":
 				cmd := c.command(protect.CacheNamesMethod, params)
 				r := c.g.fromCommand(cmd, cmd.id, true).cacheNames
 				if r == nil {
@@ -121,8 +163,30 @@ func TestCacheNamesPublication(t *testing.T) {
 				switch mode {
 				case "contradictory-proof":
 					tree = encode(map[string]any{"frameTree": map[string]any{"frame": c.frameParams()["frame"]}})
-				case "wrong-private-root":
-					tree = json.RawMessage(strings.Replace(string(tree), rnTarget, "UNRELATED", 1))
+				case "wrong-private-root", "wrong-private-loader", "wrong-private-url", "wrong-child-parent":
+					var snap struct {
+						FrameTree struct {
+							Frame    map[string]any `json:"frame"`
+							Children []struct {
+								Frame map[string]any `json:"frame"`
+							} `json:"childFrames"`
+						} `json:"frameTree"`
+					}
+					if err := json.Unmarshal(tree, &snap); err != nil {
+						t.Fatal(err)
+					}
+					switch mode {
+					case "wrong-private-root":
+						snap.FrameTree.Frame["id"] = "UNRELATED"
+						snap.FrameTree.Children[0].Frame["parentId"] = "UNRELATED"
+					case "wrong-private-loader":
+						snap.FrameTree.Frame["loaderId"] = "OLD"
+					case "wrong-private-url":
+						snap.FrameTree.Frame["url"] = "https://example.test/other"
+					case "wrong-child-parent":
+						snap.FrameTree.Children[0].Frame["parentId"] = "UNRELATED"
+					}
+					tree = encode(snap)
 				case "duplicate-frame":
 					tree = json.RawMessage(strings.Replace(string(tree), "CACHE-CHILD", rnTarget, 1))
 				case "rebound-during-read":
@@ -145,6 +209,9 @@ func TestCacheNamesPublication(t *testing.T) {
 				c.started(rnAway, "OTHER")
 			case "stale-child":
 				c.feed(rnEvent(rnNav, "Page.frameDetached", map[string]any{"frameId": "CACHE-CHILD", "reason": "remove"}))
+			case "own-iframe-changed":
+				tg := c.g.targets[rnTarget]
+				c.feed(rnEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": map[string]any{"targetId": "AN-IFRAME", "type": "iframe", "url": rnAway, "parentFrameId": rnTarget, "browserContextId": tg.ctx}}))
 			case "missing-pin":
 				delete(c.g.cacheNamesCalls, callKey{cmd.session, cmd.id})
 			case "detached":

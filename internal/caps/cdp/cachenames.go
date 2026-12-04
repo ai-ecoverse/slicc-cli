@@ -65,17 +65,46 @@ func (g *guard) cacheNamesStampLocked(sid string) cacheNamesStamp {
 }
 
 func (g *guard) cacheLayoutChangedLocked(t *target) {
-	if t == nil || t.typ == "iframe" {
-		g.cacheNamesEpoch++
-	} else {
+	for depth := 0; t != nil && depth < maxFrameAncestors; depth++ {
 		t.cacheLayout++
+		if t.typ != "iframe" {
+			return
+		}
+		t = g.frameOwnerLocked(t.parentFrame, t.ctx)
 	}
+	g.cacheNamesEpoch++
+}
+
+func (g *guard) cacheTargetEventLocked(m *message) {
+	var p struct {
+		TargetInfo          targetInfo
+		TargetID, SessionID string
+	}
+	if json.Unmarshal(m.Params, &p) != nil {
+		g.cacheNamesEpoch++
+		return
+	}
+	if info := p.TargetInfo; info.TargetID != "" {
+		t := g.targets[info.TargetID]
+		if t != nil {
+			g.cacheLayoutChangedLocked(t)
+		}
+		if info.Type == "iframe" {
+			g.cacheLayoutChangedLocked(g.frameOwnerLocked(parentFrameOf(info), info.BrowserContextID))
+		}
+		return
+	}
+	t := g.targets[p.TargetID]
+	if t == nil && p.SessionID != "" {
+		t = g.sessionOwnerLocked(p.SessionID)
+	}
+	g.cacheLayoutChangedLocked(t)
 }
 
 func (g *guard) noteCacheNamesEventLocked(m *message) {
 	switch m.Method {
 	case "Target.targetCreated", "Target.targetInfoChanged", "Target.targetDestroyed", "Target.attachedToTarget", "Target.detachedFromTarget", "Target.targetCrashed":
-		g.cacheNamesEpoch++
+		g.cacheTargetEventLocked(m)
 	case "Page.frameAttached", "Page.frameDetached", "Page.frameStartedNavigating", "Page.frameNavigated", "Page.documentOpened", "Page.navigatedWithinDocument", "Runtime.executionContextCreated", "Runtime.executionContextsCleared", "Runtime.executionContextDestroyed", "Inspector.targetCrashed":
 		t := g.sessionTargetLocked(m.SessionID)
 		if nt := g.navSessions[m.SessionID]; nt != nil {

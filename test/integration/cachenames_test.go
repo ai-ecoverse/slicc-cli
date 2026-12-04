@@ -18,6 +18,12 @@ func TestCDPCacheNamesPublication(t *testing.T) {
 		{"IgnoreMixedWitness", "internal/protect/cachenames.go", " || requireMixed && !placed.Mixed", "", "contradictory-proof"},
 		{"AdmitUnscopedCommand", "internal/protect/cachenames.go", "err != nil || verdict.Action != \"allow\" || verdict.ReplyFilter != filter", "err != nil && verdict.Action != \"allow\" && verdict.ReplyFilter != filter", "invalid-selector"},
 		{"RebindScopeDuringRead", "internal/caps/cdp/cachenames.go", "!bytes.Equal(r.params, encode(c.params))", "false && !bytes.Equal(r.params, encode(c.params))", "rebound-during-read"},
+		{"IgnorePrivateRoot", "internal/caps/cdp/cachenames.go", "f.ID != s.target.id || ", "", "wrong-private-root"},
+		{"IgnorePrivateLoader", "internal/caps/cdp/cachenames.go", ` || (s.loader != "" && f.LoaderID != s.loader)`, "", "wrong-private-loader"},
+		{"IgnorePrivateURL", "internal/caps/cdp/cachenames.go", ` || (s.url != "" && f.URL != s.url)`, "", "wrong-private-url"},
+		{"RefuseOrdinaryPage", "internal/caps/cdp/cachenames.go", "if call == nil || ", "if call == nil || !call.stamp.mixed || ", "plain-origin"},
+		{"IgnoreNewIframeParent", "internal/caps/cdp/cachenames.go", "g.cacheLayoutChangedLocked(g.frameOwnerLocked(parentFrameOf(info), info.BrowserContextID))", "", "own-iframe-changed"},
+		{"InvalidateOtherPage", "internal/caps/cdp/cachenames.go", "g.cacheTargetEventLocked(m)", "g.cacheNamesEpoch++", "plain-key"},
 		{"IgnoreRevision", "internal/caps/cdp/cachenames.go", " || g.cacheNamesStampLocked(m.SessionID) != call.stamp", "", "stale-child"},
 	} {
 		t.Run(m.name, func(t *testing.T) {
