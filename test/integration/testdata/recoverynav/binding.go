@@ -56,6 +56,9 @@ func bindingEvidenceRows(t *testing.T) {
 				}
 			case "default-opaque":
 				c.feed(rnEvent(rnClient, "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 61, "uniqueId": "OPAQUE", "origin": "://", "name": "", "auxData": map[string]any{"frameId": rnTarget, "isDefault": true}}}))
+				if g.bindingPublishableLocked(rnClient, 61) {
+					t.Fatal("opaque default has ordinary placement")
+				}
 				c.bindingDelivery(rnClient, false)
 			default:
 				c.bindingRealm(rnClient, rnTarget)
@@ -88,7 +91,23 @@ func (c *rnChrome) bindingRealm(sid, frame string) {
 	c.feed(rnEvent(sid, "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 61, "uniqueId": "ORDER-61", "origin": "https://ordinary.test", "name": "utility", "auxData": map[string]any{"isDefault": false, "frameId": frame}}}))
 }
 
+func (c *rnChrome) assumeInstalled(sid string) {
+	g := c.g
+	s := g.shown[rnTarget]
+	if s == nil || s.contexts[61] == nil {
+		return
+	}
+	sc := s.contexts[61]
+	owner := bindingOwner{sid, "ordinaryBinding"}
+	if sc.installed == nil {
+		sc.installed = map[bindingOwner]*bindingInstall{}
+	}
+	sc.isolated = !sc.defaultWorld
+	sc.installed[owner] = &bindingInstall{owner: owner, session: g.sessions[sid], id: 61, context: sc, unique: sc.unique, place: sc.bindings[sid], ack: true}
+}
+
 func (c *rnChrome) bindingDelivery(sid string, want bool) {
+	c.assumeInstalled(sid)
 	c.t.Helper()
 	raw := rnEvent(sid, "Runtime.bindingCalled", map[string]any{"executionContextId": 61, "name": "ordinaryBinding", "payload": "test-value"})
 	v := c.g.fromBrowser(raw)
@@ -417,6 +436,7 @@ func TestBindingPublication(t *testing.T) {
 					t.Fatal("fixture: root not sealed")
 				}
 			}
+			c.assumeInstalled(rnClient)
 			raw := rnEvent(rnClient, "Runtime.bindingCalled", map[string]any{"executionContextId": ctx, "name": "ordinaryBinding", "payload": "test-value"})
 			v := c.g.fromBrowser(raw)
 			want := mode == "ordinary" || mode == "ordinary-child" || mode == "ordinary-grandchild"

@@ -1,0 +1,309 @@
+package cdp
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const biName = "ordinaryBinding"
+const biWorld = "puppeteer:isolated_world:test"
+
+type biWire struct {
+	*rnChrome
+	replyID int64
+}
+
+func biNew(t *testing.T) *biWire {
+	c := rnNewChrome(t)
+	c.attach()
+	c.guardCommit()
+	c.clientCommit()
+	c.stopped()
+	c.answerHeld(false)
+	t.Cleanup(c.g.releaseAllocations)
+	return &biWire{rnChrome: c}
+}
+func (c *biWire) realm(sid string, id int64, unique, frame, world string, def bool) browserVerdict {
+	return c.g.fromBrowser(rnEvent(sid, "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": id, "uniqueId": unique, "origin": "https://ordinary.test", "name": world, "auxData": map[string]any{"type": "isolated", "frameId": frame, "isDefault": def}}}))
+}
+func (c *biWire) register(params map[string]any) pageVerdict {
+	cmd := c.command("Runtime.addBinding", params)
+	c.replyID = cmd.id
+	return c.g.fromCommand(cmd, cmd.id, true)
+}
+func biNamed() map[string]any { return map[string]any{"name": biName, "executionContextName": biWorld} }
+func (c *biWire) answer(wire []byte, result map[string]any) browserVerdict {
+	id, _, sid := rnOutbound(wire)
+	return c.g.fromBrowser(encode(map[string]any{"id": id, "sessionId": sid, "result": result}))
+}
+func biBool(v bool) map[string]any {
+	return map[string]any{"result": map[string]any{"type": "boolean", "value": v}}
+}
+func (c *biWire) checkWire(send [][]byte, method string, params map[string]any) []byte {
+	c.t.Helper()
+	if len(send) != 1 {
+		c.t.Fatalf("want one private %s, got %s", method, send)
+	}
+	var m message
+	if json.Unmarshal(send[0], &m) != nil || m.Method != method || m.ID == nil || *m.ID < relayIDBase || m.SessionID != rnClient {
+		c.t.Fatalf("unexpected wire %s", send[0])
+	}
+	if params != nil {
+		p, ok := decodeObject(m.Params)
+		if !ok || !reflect.DeepEqual(p, params) {
+			c.t.Fatalf("%s params: %s, want %+v", method, m.Params, params)
+		}
+	}
+	return send[0]
+}
+func (c *biWire) tree(msg []byte, child bool) browserVerdict {
+	id, _, sid := rnOutbound(msg)
+	if !child {
+		return c.g.fromBrowser(c.frameTreeAnswer(id, sid))
+	}
+	frame := confirmFrame{ID: "LOCAL", ParentID: rnTarget, LoaderID: "CL", URL: "https://ordinary.test/child", SecurityOrigin: "https://ordinary.test"}
+	return c.answer(msg, map[string]any{"frameTree": map[string]any{"frame": c.frameParams()["frame"], "childFrames": []any{map[string]any{"frame": frame}}}})
+}
+func (c *biWire) checkProbe(send [][]byte, unique, expr string) []byte {
+	c.t.Helper()
+	return c.checkWire(send, "Runtime.evaluate", map[string]any{"uniqueContextId": unique, "expression": expr, "returnByValue": true, "throwOnSideEffect": true, "disableBreaks": true, "silent": true})
+}
+func (c *biWire) delivered(sid string, id int64, name string, want bool) {
+	c.t.Helper()
+	e := rnEvent(sid, "Runtime.bindingCalled", map[string]any{"executionContextId": id, "name": name, "payload": "test"})
+	v := c.g.fromBrowser(e)
+	w := c.g.scrub(e)
+	if len(v.page) != 0 || want && (!bytes.Equal(e, v.forward) || !bytes.Equal(e, w)) || !want && (len(v.forward) != 0 || len(w) != 0) {
+		c.t.Fatalf("callback %s/%d/%s: want %t, received %s, written %s", sid, id, name, want, v.forward, w)
+	}
+}
+func (c *biWire) finishInstall(send [][]byte, id int64, unique string, child bool, mode string) browserVerdict {
+	c.t.Helper()
+	step := func(v browserVerdict) [][]byte {
+		c.t.Helper()
+		if len(v.forward) != 0 || len(v.page) != 0 {
+			c.t.Fatalf("early client answer: %s %s", v.forward, v.page)
+		}
+		return v.send
+	}
+	tree := c.checkWire(send, "Page.getFrameTree", nil)
+	if mode == "wrong-pre-loader" {
+		c.loader = "OLD"
+		return c.tree(tree, child)
+	}
+	name := c.checkProbe(step(c.tree(tree, child)), unique, `!("ordinaryBinding" in this)`)
+	switch mode {
+	case "occupied":
+		return c.answer(name, biBool(false))
+	case "pending-before-install":
+		c.started(rnProtected, "P")
+		return c.answer(name, biBool(true))
+	case "removed-before-install":
+		c.remove()
+		return c.answer(name, biBool(true))
+	}
+	bind := c.checkWire(step(c.answer(name, biBool(true))), "Runtime.addBinding", map[string]any{"executionContextId": json.Number(fmt.Sprint(id)), "name": biName})
+	c.delivered(rnClient, id, biName, false)
+	switch mode {
+	case "error":
+		n, _, s := rnOutbound(bind)
+		return c.g.fromBrowser(encode(map[string]any{"id": n, "sessionId": s, "error": map[string]any{"message": "gone"}}))
+	case "malformed-ack":
+		return c.answer(bind, map[string]any{"ignored": true})
+	case "reuse":
+		c.realm(rnClient, id, "REPLACEMENT", rnTarget, "other", false)
+		return c.answer(bind, map[string]any{})
+	case "same-loader-restore":
+		p := c.frameParams()
+		p["type"] = "BackForwardCacheRestore"
+		c.feed(rnEvent(rnNav, "Page.frameNavigated", p))
+		return c.answer(bind, map[string]any{})
+	}
+	live := c.checkProbe(step(c.answer(bind, map[string]any{})), unique, `typeof this["ordinaryBinding"] === 'function'`)
+	c.delivered(rnClient, id, biName, false)
+	if mode == "realm-missing" {
+		return c.answer(live, biBool(false))
+	}
+	tree = c.checkWire(step(c.answer(live, biBool(true))), "Page.getFrameTree", nil)
+	c.delivered(rnClient, id, biName, false)
+	switch mode {
+	case "wrong-post-loader":
+		c.loader = "WRONG"
+	case "wrong-child":
+		return c.tree(tree, false)
+	case "sealed-after-ack":
+		c.failLoad(rnProtected)
+	}
+	return c.tree(tree, child)
+}
+func (c *biWire) remove() {
+	cmd := c.command("Runtime.removeBinding", map[string]any{"name": biName})
+	v := c.g.fromCommand(cmd, cmd.id, true)
+	if v.forward == nil {
+		c.t.Fatalf("remove not sent: %s", v.reply)
+	}
+}
+func (c *biWire) checkedReply(reply []byte, ok bool) {
+	c.t.Helper()
+	var m message
+	if json.Unmarshal(reply, &m) != nil || m.ID == nil || *m.ID != c.replyID || m.SessionID != rnClient || ok && (string(m.Result) != "{}" || m.Error != nil) || !ok && !strings.Contains(string(m.Error), "slicc: refused:") {
+		c.t.Fatalf("want success=%t id=%d: %s", ok, c.replyID, reply)
+	}
+}
+
+func TestBindingInstallScope(t *testing.T) {
+	for _, mode := range []string{"unscoped", "empty", "main-id", "unclassified-id", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
+		t.Run(mode, func(t *testing.T) {
+			c := biNew(t)
+			params := map[string]any{"name": biName}
+			switch mode {
+			case "empty":
+				params["executionContextName"] = ""
+			case "unclassified-id":
+				c.feed(rnEvent(rnClient, "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 61, "uniqueId": "UNTYPED", "name": biWorld, "auxData": map[string]any{"frameId": rnTarget}}}))
+				params["executionContextId"] = 61
+			case "main-id":
+				c.realm(rnClient, 61, "MAIN", rnTarget, "", true)
+				params["executionContextId"] = 61
+			case "both", "empty-and-id":
+				c.realm(rnClient, 61, "U", rnTarget, biWorld, false)
+				params = biNamed()
+				if mode == "empty-and-id" {
+					params["executionContextName"] = ""
+				}
+				params["executionContextId"] = 61
+			case "reserved":
+				params = biNamed()
+				params["name"] = "AbortController"
+			case "unknown", "private-only":
+				params["executionContextId"] = 61
+				if mode == "private-only" {
+					c.realm(rnNav, 61, "U", rnTarget, biWorld, false)
+				}
+			case "pending":
+				c.started(rnProtected, "P")
+				params = biNamed()
+			}
+			v := c.register(params)
+			if v.forward != nil || len(v.send) != 0 {
+				t.Fatalf("reached wire: %s %s", v.forward, v.send)
+			}
+			c.checkedReply(v.reply, false)
+		})
+	}
+}
+
+func TestBindingInstallReceipt(t *testing.T) {
+	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-child", "sealed-after-ack"} {
+		t.Run(mode, func(t *testing.T) {
+			c := biNew(t)
+			child := mode == "wrong-child"
+			frame := rnTarget
+			if child {
+				frame = "LOCAL"
+				c.feed(rnEvent(rnNav, "Page.frameNavigated", map[string]any{"frame": confirmFrame{ID: frame, ParentID: rnTarget, LoaderID: "CL", URL: "https://ordinary.test/child", SecurityOrigin: "https://ordinary.test"}}))
+			}
+			c.realm(rnClient, 61, "U", frame, biWorld, false)
+			p := biNamed()
+			if mode == "placed-id" {
+				p = map[string]any{"name": biName, "executionContextId": 61}
+			}
+			v := c.register(p)
+			if v.reply != nil || v.forward != nil {
+				t.Fatalf("raw or early: %s %s", v.reply, v.forward)
+			}
+			last := c.finishInstall(v.send, 61, "U", child, mode)
+			if len(last.page) != 1 || last.forward != nil || len(last.send) != 0 {
+				t.Fatalf("unexpected terminal verdict: %+v", last)
+			}
+			ok := mode == "current" || mode == "placed-id"
+			c.checkedReply(last.page[0], ok)
+			c.delivered(rnClient, 61, biName, ok)
+			c.delivered(rnClient, 61, "otherBinding", false)
+			if ok {
+				c.remove()
+				c.delivered(rnClient, 61, biName, false)
+				if v := c.realm(rnClient, 62, "U2", rnTarget, biWorld, false); len(v.send) != 0 {
+					t.Fatalf("removed registration reapplied: %s", v.send)
+				}
+			}
+		})
+	}
+}
+
+func TestBindingInstallFuture(t *testing.T) {
+	for _, mode := range []string{"ordinary", "child-client-first", "pending", "protected-forward", "protected-back", "protected-cache", "sealed", "private-only", "wrong-world", "default", "missing-frame"} {
+		t.Run(mode, func(t *testing.T) {
+			c := biNew(t)
+			v := c.register(biNamed())
+			if v.forward != nil || len(v.send) != 0 {
+				t.Fatalf("raw registration: %s %s", v.forward, v.send)
+			}
+			c.checkedReply(v.reply, true)
+			sid, frame, world, def := rnClient, rnTarget, biWorld, false
+			switch mode {
+			case "ordinary":
+				c.started(rnAway+"/next", "L1")
+				c.commitDocument(rnAway+"/next", "https://ordinary.test", "L1")
+				c.guardCommit()
+				c.clientCommit()
+				c.stopped()
+			case "pending":
+				c.started(rnProtected, "L1")
+			case "sealed":
+				c.failLoad(rnProtected)
+			case "protected-forward", "protected-back", "protected-cache":
+				c.started(rnProtected, "LP")
+				c.commitDocument(rnProtected, "https://seven.sliccy.ai", "LP")
+				p := c.frameParams()
+				if mode == "protected-cache" {
+					p["type"] = "BackForwardCacheRestore"
+				} else if mode == "protected-back" {
+					c.feed(rnEvent(rnNav, "Page.frameStartedNavigating", map[string]any{"frameId": rnTarget, "loaderId": "LP", "url": rnProtected, "navigationType": "historyDifferentDocument"}))
+				}
+				c.feed(rnEvent(rnNav, "Page.frameNavigated", p))
+			case "child-client-first":
+				frame = "LOCAL"
+				c.feed(rnEvent(rnClient, "Page.frameNavigated", map[string]any{"frame": confirmFrame{ID: frame, ParentID: rnTarget, LoaderID: "CL", URL: "https://ordinary.test/child", SecurityOrigin: "https://ordinary.test"}}))
+			case "private-only":
+				sid = rnNav
+			case "wrong-world":
+				world = "other"
+			case "default":
+				def = true
+			case "missing-frame":
+				frame = ""
+			}
+			announced := c.realm(sid, 62, "NEW", frame, world, def)
+			child := mode == "child-client-first"
+			if child {
+				if len(announced.send) != 0 {
+					t.Fatal("installed before corroboration")
+				}
+				announced = c.g.fromBrowser(rnEvent(rnNav, "Page.frameNavigated", map[string]any{"frame": confirmFrame{ID: frame, ParentID: rnTarget, LoaderID: "CL", URL: "https://ordinary.test/child", SecurityOrigin: "https://ordinary.test"}}))
+			}
+			if mode != "ordinary" && !child {
+				for _, out := range announced.send {
+					_, m, _ := rnOutbound(out)
+					if m == "Runtime.addBinding" || m == "Runtime.evaluate" || m == "Page.getFrameTree" {
+						t.Fatalf("install in %s: %s", mode, out)
+					}
+				}
+				c.delivered(rnClient, 62, biName, false)
+				return
+			}
+			last := c.finishInstall(announced.send, 62, "NEW", child, "ok")
+			if last.forward != nil || len(last.page) != 0 || len(last.send) != 0 {
+				t.Fatalf("redundant client reply: %+v", last)
+			}
+			c.delivered(rnClient, 62, biName, true)
+			if again := c.realm(sid, 62, "NEW", frame, world, false); len(again.send) != 0 {
+				t.Fatalf("duplicate install: %s", again.send)
+			}
+		})
+	}
+}

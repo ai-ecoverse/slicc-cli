@@ -186,7 +186,8 @@ func (g *guard) scrubSealedEvent(m map[string]any) (changed, drop bool) {
 	if method == "Runtime.bindingCalled" {
 		n, _ := p["executionContextId"].(json.Number)
 		id, err := n.Int64()
-		if err != nil || !g.bindingPublishableLocked(sid, id) {
+		name, _ := p["name"].(string)
+		if err != nil || !g.installedBindingLocked(sid, id, name) {
 			g.mu.Unlock()
 			return false, true
 		}

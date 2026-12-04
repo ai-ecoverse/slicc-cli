@@ -70,6 +70,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	frameSend := g.frameEventLocked(&m)
 	frameSend = append(frameSend, g.observeWorkerOriginLocked(&m)...)
 	defer func() {
+		verdict.send = append(verdict.send, g.futureBindingsLocked(&m)...)
 		verdict.send = append(verdict.send, g.recheckDebuggersLocked()...)
 		recheck := m.ID != nil
 		switch m.Method {

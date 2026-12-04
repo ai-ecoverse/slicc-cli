@@ -1706,8 +1706,12 @@ func TestChildDocRuntimeBindingCalledByteIdentical(t *testing.T) {
 	origin := "https://ordinary.test"
 	g.observeOwnOrigin(tg, nt, ownOriginReport{ID: tg.id, URL: cdOrdinary, LoaderID: nt.loaderID, Origin: &origin})
 	c := execContext{ID: 5, UniqueID: "ordinary", Origin: origin}
+	c.AuxData.Type = "isolated"
 	c.AuxData.FrameID = tg.id
 	g.showContextLocked(tg.id, "S", c)
+	sc := g.shown[tg.id].contexts[c.ID]
+	owner := bindingOwner{"S", "slicc"}
+	sc.installed = map[bindingOwner]*bindingInstall{owner: {owner: owner, session: g.sessions["S"], id: c.ID, context: sc, unique: c.UniqueID, place: sc.bindings["S"], ack: true}}
 	msg := map[string]any{
 		"method": "Runtime.bindingCalled", "sessionId": "S",
 		"params": map[string]any{

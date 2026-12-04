@@ -1,0 +1,360 @@
+package cdp
+
+import (
+	"encoding/json"
+	"time"
+)
+
+const maxBindingText = 1024
+const maxBindings = 128
+
+const refusedBinding = "can't verify the binding in its ordinary isolated world"
+
+type bindingWorld struct{ world, name string }
+type bindingOwner struct{ sid, name string }
+
+type bindingRequest struct {
+	key     callKey
+	world   bindingWorld
+	session *session
+	waiting int
+	failed  bool
+	copies  []*bindingInstall
+}
+
+type bindingInstall struct {
+	owner   bindingOwner
+	session *session
+	context *worldCtx
+	id      int64
+	unique  string
+	place   bindingPlace
+	rule    *bindingRequest
+	waiters []*bindingRequest
+	ack     bool
+	call    callKey
+	timer   *time.Timer
+}
+
+func (g *guard) addBindingLocked(c *command) pageVerdict {
+	sid := c.session
+	t := g.sessionTargetLocked(sid)
+	if len(g.bindingRequests) >= maxBindings || t == nil || !g.bindingRootReadyLocked(t) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) {
+		return pageVerdict{reply: refusal(c.id, sid, refusedBinding)}
+	}
+	r := &bindingRequest{key: callKey{sid, c.id}, session: g.sessions[sid], world: bindingWorld{c.str("executionContextName"), c.str("name")}}
+	var id int64
+	if r.world.world == "" {
+		n, _ := c.params["executionContextId"].(json.Number)
+		id, _ = n.Int64()
+		if !g.bindingPublishableLocked(sid, id) {
+			return pageVerdict{reply: refusal(c.id, sid, refusedBinding)}
+		}
+	} else {
+		if r.session.bindingWorlds[r.world] == nil {
+			if len(r.session.bindingWorlds) >= maxBindings {
+				return pageVerdict{reply: refusal(c.id, sid, refusedBinding)}
+			}
+			if r.session.bindingWorlds == nil {
+				r.session.bindingWorlds = map[bindingWorld]*bindingRequest{}
+			}
+			r.session.bindingWorlds[r.world] = r
+		}
+	}
+	var send [][]byte
+	if s := g.shown[t.id]; s != nil {
+		for cid, sc := range s.contexts {
+			if id != 0 && cid != id || id == 0 && sc.name != r.world.world || sc.defaultWorld || !sc.isolated || !g.bindingPublishableLocked(sid, cid) {
+				continue
+			}
+			msg := g.startBindingLocked(sid, cid, sc, r.world.name, r.session.bindingWorlds[r.world], r)
+			if msg != nil {
+				send = append(send, msg)
+			}
+		}
+	}
+	if r.waiting == 0 {
+		return pageVerdict{reply: r.reply(g)}
+	}
+	if g.bindingRequests == nil {
+		g.bindingRequests = map[callKey]*bindingRequest{}
+	}
+	g.bindingRequests[r.key] = r
+	return pageVerdict{send: send}
+}
+
+func (r *bindingRequest) reply(g *guard) []byte {
+	delete(g.bindingRequests, r.key)
+	for _, i := range r.copies {
+		if !i.ack || !i.current(g) {
+			r.failed = true
+		}
+	}
+	r.copies = nil
+	if r.failed {
+		if r.session.bindingWorlds[r.world] == r {
+			delete(r.session.bindingWorlds, r.world)
+		}
+		return refusal(r.key.id, r.key.session, refusedBinding)
+	}
+	return acknowledgement(r.key.id, r.key.session)
+}
+
+func (g *guard) startBindingLocked(sid string, id int64, sc *worldCtx, name string, rule, request *bindingRequest) []byte {
+	owner := bindingOwner{sid, name}
+	prior := sc.installed[owner]
+	if prior != nil && prior.current(g) {
+		if request != nil {
+			if g.bindingPending[prior] {
+				request.waiting++
+				prior.waiters = append(prior.waiters, request)
+			} else if !prior.ack {
+				request.failed = true
+			}
+			request.copies = append(request.copies, prior)
+		}
+		return nil
+	}
+	if len(g.bindingPending) >= maxBindings || prior == nil && len(sc.installed) >= maxBindings {
+		if request != nil {
+			request.failed = true
+		}
+		return nil
+	}
+	i := &bindingInstall{owner: owner, session: g.sessions[sid], id: id, context: sc, unique: sc.unique, place: sc.bindings[sid], rule: rule}
+	if sc.installed == nil {
+		sc.installed = map[bindingOwner]*bindingInstall{}
+	}
+	sc.installed[owner] = i
+	if request != nil {
+		i.waiters = append(i.waiters, request)
+		request.waiting++
+		request.copies = append(request.copies, i)
+	}
+	if g.bindingPending == nil {
+		g.bindingPending = map[*bindingInstall]bool{}
+	}
+	g.bindingPending[i] = true
+	i.timer = time.AfterFunc(HistoryTimeout, func() { g.expireBinding(i) })
+	return i.readDocument(g, func(g *guard, _ message) []byte {
+		return i.check(g, "!("+string(encode(name))+" in this)", i.install)
+	})
+}
+
+func (i *bindingInstall) current(g *guard) bool {
+	s := i.session
+	sid := i.owner.sid
+	if g.sessions[sid] != s || !g.bindingPublishableLocked(sid, i.id) || i.rule != nil && (s.bindingWorlds[i.rule.world] != i.rule || i.context.name != i.rule.world.world) {
+		return false
+	}
+	sc := g.shown[s.target].contexts[i.id]
+	if sc != i.context || sc.defaultWorld || !sc.isolated || sc.unique != i.unique || sc.installed[i.owner] != i {
+		return false
+	}
+	p := sc.bindings[sid]
+	if i.ack {
+		p.root.url = i.place.root.url
+	}
+	return p == i.place
+}
+
+func (g *guard) installedBindingLocked(sid string, id int64, name string) bool {
+	if !g.bindingPublishableLocked(sid, id) {
+		return false
+	}
+	i := g.shown[g.sessions[sid].target].contexts[id].installed[bindingOwner{sid, name}]
+	return i != nil && i.ack && i.current(g)
+}
+
+type bindingStep func(*guard, message) []byte
+
+func (i *bindingInstall) probe(g *guard, method string, params any, next bindingStep) []byte {
+	msg := g.callbackLocked(i.owner.sid, method, params, func(m message) [][]byte {
+		if m.Error == nil && i.current(g) {
+			if out := next(g, m); out != nil {
+				return [][]byte{out}
+			}
+		}
+		g.pendingPage = append(g.pendingPage, i.finish(g)...)
+		return nil
+	})
+	i.call = callKey{i.owner.sid, g.nextID}
+	return msg
+}
+
+func (i *bindingInstall) check(g *guard, expr string, next bindingStep) []byte {
+	return i.probe(g, "Runtime.evaluate", map[string]any{"uniqueContextId": i.unique, "expression": expr, "returnByValue": true, "throwOnSideEffect": true, "disableBreaks": true, "silent": true}, func(g *guard, m message) []byte {
+		var out struct {
+			Result struct {
+				Type  string
+				Value bool
+			}
+			ExceptionDetails json.RawMessage
+		}
+		if json.Unmarshal(m.Result, &out) != nil || out.ExceptionDetails != nil || out.Result.Type != "boolean" || !out.Result.Value {
+			return nil
+		}
+		return next(g, m)
+	})
+}
+
+func (i *bindingInstall) install(g *guard, _ message) []byte {
+	return i.probe(g, "Runtime.addBinding", map[string]any{"executionContextId": i.id, "name": i.owner.name}, func(g *guard, m message) []byte {
+		obj, ok := decodeObject(m.Result)
+		if !ok || len(obj) != 0 {
+			return nil
+		}
+		return i.check(g, "typeof this["+string(encode(i.owner.name))+"] === 'function'", func(g *guard, _ message) []byte {
+			return i.readDocument(g, func(_ *guard, _ message) []byte { i.ack = true; return nil })
+		})
+	})
+}
+
+type bindingTree struct {
+	Frame       confirmFrame
+	ChildFrames []bindingTree
+}
+
+func (i *bindingInstall) readDocument(g *guard, next bindingStep) []byte {
+	return i.probe(g, "Page.getFrameTree", nil, func(g *guard, m message) []byte {
+		var out struct{ FrameTree bindingTree }
+		if json.Unmarshal(m.Result, &out) != nil {
+			return nil
+		}
+		root := out.FrameTree.Frame
+		if root.ID != i.session.target || root.ParentID != g.frameParentOfLocked(root.ID) || root.LoaderID != i.place.root.loader || root.URL != i.place.root.url || root.UnreachableURL != "" || !g.ordinaryOwnOrigin(root.SecurityOrigin) || root.SecurityOrigin != i.place.root.target.securityOrigin {
+			return nil
+		}
+		node := &out.FrameTree
+		if child := i.place.child; child != nil {
+			children := g.targets[root.ID].bindingChildren
+			var path []*bindingChild
+			for c := child; c != nil && len(path) < maxFrameAncestors; c = children[c.frame.ParentID] {
+				path = append(path, c)
+				if c.frame.ParentID == root.ID {
+					break
+				}
+			}
+			for j := len(path) - 1; j >= 0; j-- {
+				node = node.child(path[j].frame)
+				if node == nil {
+					return nil
+				}
+			}
+		}
+		if node.Frame.ID != i.context.frame {
+			return nil
+		}
+		return next(g, m)
+	})
+}
+
+func (n *bindingTree) child(frame confirmFrame) *bindingTree {
+	for j := range n.ChildFrames {
+		if n.ChildFrames[j].Frame == frame && frame.ParentID == n.Frame.ID {
+			return &n.ChildFrames[j]
+		}
+	}
+	return nil
+}
+
+func (i *bindingInstall) cancel(g *guard) {
+	delete(g.bindingPending, i)
+	delete(g.relayCalls, i.call)
+	i.timer.Stop()
+}
+
+func (i *bindingInstall) finish(g *guard) [][]byte {
+	i.cancel(g)
+	var replies [][]byte
+	for _, r := range i.waiters {
+		if !i.ack {
+			r.failed = true
+		}
+		r.waiting--
+		if r.waiting == 0 && g.sessions[i.owner.sid] == i.session {
+			replies = append(replies, r.reply(g))
+		}
+	}
+	i.waiters = nil
+	return replies
+}
+
+func (g *guard) expireBinding(i *bindingInstall) {
+	g.mu.Lock()
+	var replies [][]byte
+	if g.bindingPending[i] {
+		replies = i.finish(g)
+	}
+	flush := g.flushAsync
+	g.mu.Unlock()
+	if flush != nil && len(replies) != 0 {
+		flush(nil, replies)
+	}
+}
+
+func (g *guard) cancelBindingSessionLocked(sid string) {
+	for i := range g.bindingPending {
+		if i.owner.sid == sid {
+			i.cancel(g)
+		}
+	}
+	for k := range g.bindingRequests {
+		if k.session == sid {
+			delete(g.bindingRequests, k)
+		}
+	}
+}
+
+func (g *guard) removeBindingLocked(sid, name string) {
+	s := g.sessions[sid]
+	if s == nil {
+		return
+	}
+	for w := range s.bindingWorlds {
+		if w.name == name {
+			delete(s.bindingWorlds, w)
+		}
+	}
+	if shown := g.shown[s.target]; shown != nil {
+		for _, sc := range shown.contexts {
+			delete(sc.installed, bindingOwner{sid, name})
+		}
+	}
+}
+
+func (g *guard) futureBindingsLocked(m *message) [][]byte {
+	switch m.Method {
+	case "Runtime.executionContextCreated", "Page.frameNavigated", "Page.frameStoppedLoading":
+	default:
+		return nil
+	}
+	target := g.worldTargetLocked(m.SessionID)
+	if nt := g.navSessions[m.SessionID]; nt != nil {
+		target = nt.target
+	}
+	shown := g.shown[target]
+	if shown == nil || shown.full {
+		return nil
+	}
+	var send [][]byte
+	for sid, s := range g.sessions {
+		if s.target != target || len(s.bindingWorlds) == 0 {
+			continue
+		}
+		for id, sc := range shown.contexts {
+			if sc.defaultWorld || !sc.isolated || sc.name == "" || !g.bindingPublishableLocked(sid, id) {
+				continue
+			}
+			for w, r := range s.bindingWorlds {
+				if w.world != sc.name {
+					continue
+				}
+				if msg := g.startBindingLocked(sid, id, sc, w.name, r, nil); msg != nil {
+					send = append(send, msg)
+				}
+			}
+		}
+	}
+	return send
+}
