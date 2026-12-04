@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,8 +17,14 @@ import (
 
 const fencedMessage = "slicc never shares this path"
 
+type fenceEntry struct {
+	path  string
+	fold  string
+	depth int
+}
+
 type fenceSet struct {
-	keys []string
+	keys []fenceEntry
 }
 
 var fixedFence = sync.OnceValue(func() *fenceSet { return newFence(fence.Paths()) })
@@ -31,7 +38,7 @@ var (
 		sync.Mutex
 		at      time.Time
 		learned map[string]bool
-		keys    []string
+		keys    []fenceEntry
 	}
 )
 
@@ -49,8 +56,8 @@ func refresh() {
 	}
 	grown := false
 	for _, k := range newFence(found).keys {
-		if !scan.learned[k] {
-			scan.learned[k] = true
+		if !scan.learned[k.path] {
+			scan.learned[k.path] = true
 			scan.keys = append(scan.keys, k)
 			grown = true
 		}
@@ -91,7 +98,7 @@ func newFence(paths []string) *fenceSet {
 		for _, q := range []string{p, realOf(p)} {
 			if k := fenceKey(q); k != "" && !seen[k] {
 				seen[k] = true
-				f.keys = append(f.keys, k)
+				f.keys = append(f.keys, fenceEntry{path: k, fold: foldName(k), depth: depthOf(k)})
 			}
 		}
 	}
@@ -129,23 +136,95 @@ func fenceKey(p string) string {
 		}
 	}
 	p = filepath.Clean(p)
-	switch runtime.GOOS {
-	case "darwin":
-		p = norm.NFD.String(cases.Fold().String(norm.NFD.String(p)))
-	case "windows":
+	if runtime.GOOS == "windows" {
 		p = strings.ToLower(p)
 	}
 	return p
 }
 
+func foldName(p string) string {
+	if runtime.GOOS != "darwin" {
+		return p
+	}
+	ascii := true
+	for i := 0; i < len(p) && ascii; i++ {
+		ascii = p[i] < 0x80
+	}
+	if ascii {
+		return strings.ToLower(p)
+	}
+	return decompose(cases.Fold().String(decompose(p)))
+}
+
+func decompose(s string) string {
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		for _, d := range norm.NFD.String(string(r)) {
+			out = append(out, d)
+			for i := len(out) - 1; i > 0; i-- {
+				c := combining(out[i])
+				if c == 0 || combining(out[i-1]) <= c {
+					break
+				}
+				out[i], out[i-1] = out[i-1], out[i]
+			}
+		}
+	}
+	return string(out)
+}
+
+func combining(r rune) uint8 {
+	return norm.NFD.PropertiesString(string(r)).CCC()
+}
+
+func depthOf(p string) int {
+	return len(strings.Split(strings.TrimRight(p, string(filepath.Separator)), string(filepath.Separator)))
+}
+
+func leading(p string, n int) string {
+	return strings.Join(strings.Split(p, string(filepath.Separator))[:n], string(filepath.Separator))
+}
+
+func under(p, root string) bool {
+	if p == root {
+		return true
+	}
+	prefix := root
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+	return strings.HasPrefix(p, prefix)
+}
+
+func sameEntry(a, b string) bool {
+	fa, err := os.Lstat(a)
+	if err != nil {
+		return true
+	}
+	fb, err := os.Lstat(b)
+	if err != nil {
+		return true
+	}
+	return os.SameFile(fa, fb)
+}
+
 func (f *fenceSet) covers(p string) bool {
 	k := fenceKey(p)
+	if k == "" {
+		return false
+	}
+	folded := ""
 	for _, fk := range f.keys {
-		prefix := fk
-		if !strings.HasSuffix(prefix, string(filepath.Separator)) {
-			prefix += string(filepath.Separator)
+		if under(k, fk.path) {
+			return true
 		}
-		if k == fk || strings.HasPrefix(k, prefix) {
+		if runtime.GOOS != "darwin" {
+			continue
+		}
+		if folded == "" {
+			folded = foldName(k)
+		}
+		if under(folded, fk.fold) && sameEntry(leading(k, fk.depth), fk.path) {
 			return true
 		}
 	}
@@ -153,9 +232,19 @@ func (f *fenceSet) covers(p string) bool {
 }
 
 func (f *fenceSet) guards(p string) bool {
-	k := strings.TrimRight(fenceKey(p), string(filepath.Separator)) + string(filepath.Separator)
+	k := strings.TrimRight(fenceKey(p), string(filepath.Separator))
+	folded := ""
 	for _, fk := range f.keys {
-		if strings.HasPrefix(fk, k) {
+		if strings.HasPrefix(fk.path, k+string(filepath.Separator)) {
+			return true
+		}
+		if runtime.GOOS != "darwin" {
+			continue
+		}
+		if folded == "" {
+			folded = foldName(k)
+		}
+		if strings.HasPrefix(fk.fold, folded+string(filepath.Separator)) && sameEntry(k, leading(fk.path, depthOf(k))) {
 			return true
 		}
 	}
