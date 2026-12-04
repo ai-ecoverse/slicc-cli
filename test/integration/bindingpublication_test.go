@@ -43,6 +43,9 @@ func TestCDPBindingPublication(t *testing.T) {
 		{"IgnorePendingConfirm", "binding.go", " || g.targetUnconfirmedLocked(t.id)", "", "pending-confirm-receipt"},
 		{"IgnoreMissingSetup", "binding.go", " || !nt.done", "", "root-not-ready"},
 		{"IgnoreFailedGuard", "binding.go", " || nt.failed", "", "guard-failed"},
+		{"DropSameDocumentReceipts", "historysame.go", "g.carryBindingsLocked(t, from)", "_ = from", "history-same-document-root"},
+		{"DropSameDocumentChildStamps", "binding.go", "			child.root = to", "			_ = to", "history-same-document-child"},
+		{"CarryAnyReceipt", "binding.go", "if place.root == from {", "if place.root.target != nil {", "history-same-document-stale"},
 		{"ForgetWriteGate", "sealedpayload.go", `if method == "Runtime.bindingCalled" {`, "if false {", "write-after-navigation"},
 	} {
 		t.Run(m.name, func(t *testing.T) {

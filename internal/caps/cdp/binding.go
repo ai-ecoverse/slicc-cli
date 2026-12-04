@@ -144,3 +144,24 @@ func (g *guard) bindingPublishableLocked(sid string, id int64) bool {
 	bound, ok := c.bindings[sid]
 	return ok && bound == g.bindingPlaceLocked(t, c.frame)
 }
+
+func (g *guard) carryBindingsLocked(t *target, from bindingDocument) {
+	to := t.bindingDocument()
+	for _, child := range t.bindingChildren {
+		if child.root == from {
+			child.root = to
+		}
+	}
+	s := g.shown[t.id]
+	if s == nil {
+		return
+	}
+	for _, c := range s.contexts {
+		for sid, place := range c.bindings {
+			if place.root == from {
+				place.root = to
+				c.bindings[sid] = place
+			}
+		}
+	}
+}

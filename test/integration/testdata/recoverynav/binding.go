@@ -113,6 +113,90 @@ func (c *rnChrome) secondBindingSession() string {
 	return sid
 }
 
+func (c *rnChrome) historySuccessor(loader string) {
+	c.t.Helper()
+	nt := c.g.navTargets[rnTarget]
+	nt.blockHistory(rnProtected)
+	c.started(rnAway, loader)
+	c.commitDocument(rnAway, "https://ordinary.test", loader)
+	c.guardCommit()
+	c.clientCommit()
+	if c.info != rnAway {
+		c.infoChanged(rnAway, "away")
+	}
+	c.stopped()
+	c.answerHeld(false)
+	if !nt.historyLocked || c.g.historyLockActive(nt) || nt.window.loader != loader {
+		c.t.Fatal("fixture: history-locked successor not verified")
+	}
+}
+
+func (c *rnChrome) sameDocument(url string, sessions ...string) {
+	for _, sid := range sessions {
+		c.feed(rnEvent(sid, "Page.frameStartedNavigating", map[string]any{"frameId": rnTarget, "loaderId": c.loader, "url": url, "navigationType": "sameDocument"}))
+		c.feed(rnEvent(sid, "Page.navigatedWithinDocument", map[string]any{"frameId": rnTarget, "url": url, "navigationType": "fragment"}))
+	}
+}
+
+func bindingHistoryRows(t *testing.T) {
+	for _, mode := range []string{"history-same-document-root", "history-same-document-child", "history-same-document-hint-first", "history-same-document-client-only", "history-same-document-stale"} {
+		t.Run(mode, func(t *testing.T) {
+			c := rnNewChrome(t)
+			c.attach()
+			c.guardCommit()
+			c.clientCommit()
+			c.stopped()
+			c.answerHeld(false)
+			c.historySuccessor("L1")
+			nt := c.g.navTargets[rnTarget]
+			frame := rnTarget
+			if mode == "history-same-document-child" {
+				frame = "LOCAL"
+				c.localCommit(rnNav, frame, rnTarget, "CL")
+			}
+			c.bindingRealm(rnClient, frame)
+			c.bindingDelivery(rnClient, true)
+			switch mode {
+			case "history-same-document-hint-first":
+				c.infoChanged(rnAway+"#next", "away")
+				c.bindingDelivery(rnClient, false)
+				c.sameDocument(rnAway+"#next", rnNav, rnClient)
+			case "history-same-document-client-only":
+				c.sameDocument(rnAway+"#next", rnClient)
+				if nt.documentURL != rnAway {
+					t.Fatal("client-only same-document event moved the ordinary document")
+				}
+				c.bindingDelivery(rnClient, true)
+				c.infoChanged(rnAway+"#next", "away")
+				c.bindingDelivery(rnClient, false)
+				return
+			case "history-same-document-stale":
+				c.historySuccessor("L2")
+				c.bindingDelivery(rnClient, false)
+				c.sameDocument(rnAway+"#next", rnNav, rnClient)
+				c.infoChanged(rnAway+"#next", "away")
+				if nt.documentURL != rnAway+"#next" {
+					t.Fatal("fixture: same-document change not verified")
+				}
+				c.bindingDelivery(rnClient, false)
+				return
+			default:
+				c.sameDocument(rnAway+"#next", rnNav, rnClient)
+				c.infoChanged(rnAway+"#next", "away")
+			}
+			if nt.documentURL != rnAway+"#next" || c.g.historyLockActive(nt) {
+				t.Fatal("fixture: same-document change not verified")
+			}
+			c.bindingDelivery(rnClient, true)
+			c.sameDocument(rnAway+"/state", rnClient, rnNav)
+			c.infoChanged(rnAway+"/state", "away")
+			c.bindingDelivery(rnClient, true)
+			c.historySuccessor("L2")
+			c.bindingDelivery(rnClient, false)
+		})
+	}
+}
+
 func bindingOrderRows(t *testing.T) {
 	for _, order := range []string{"root-client-first", "two-clients", "same-loader-restore", "root-url-roundtrip", "child-client-first", "child-client-contradicts", "same-document-start", "child-start-and-corroborate", "pending-context-needs-new-announcement", "child-opened-needs-new-announcement"} {
 		t.Run(order, func(t *testing.T) {
@@ -213,6 +297,7 @@ func bindingOrderRows(t *testing.T) {
 func TestBindingPublication(t *testing.T) {
 	bindingOrderRows(t)
 	bindingEvidenceRows(t)
+	bindingHistoryRows(t)
 	const origin = "https://ordinary.test"
 	const ctx = 61
 	for _, mode := range []string{"ordinary", "unknown-context", "destroyed-context", "hidden-extension", "unplaced-frame", "missing-frame", "other-session-only", "pending-navigation", "pending-confirm", "sealed", "same-url-new-loader", "ordinary-child", "client-only-child", "child-navigation", "child-detached", "child-new-loader", "ancestor-replaced", "ordinary-grandchild", "write-after-navigation"} {
