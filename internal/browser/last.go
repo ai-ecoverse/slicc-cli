@@ -40,6 +40,9 @@ func SaveLast(o Options, l Last) error {
 	if p == "" || l.ID == "" {
 		return nil
 	}
+	if d := o.withDefaults(); newSixMatcher(d.platform(runtime.GOOS), true).within(filepath.Dir(p)) {
+		return nil
+	}
 	b, err := json.Marshal(l)
 	if err != nil {
 		return err

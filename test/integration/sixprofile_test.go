@@ -521,6 +521,66 @@ func TestSixLaunchLeavesTheProfileAsItWas(t *testing.T) {
 	}
 }
 
+func TestSixLaunchRemembersNothingInSixsProfile(t *testing.T) {
+	h := newFakeHome(t)
+	dir := filepath.Dir(h.profilesDir())
+	makeSixTree(t, dir, "")
+	o := envOptions(h, map[string]string{"SLICC_USER_DATA_DIR": dir})
+	chromeOwn := []string{"DevToolsActivePort", "SingletonLock", "lockfile"}
+	before := snapshotTree(t, dir, chromeOwn...)
+	in := buildFakeChrome(t)
+	sel, err := flow.ResolveSix(o, 0, []browser.Entry{{ID: in.ID, Kind: browser.KindInstalled, Name: in.Name, Installed: &in}}, nil)
+	if err != nil || len(sel) != 1 || sel[0].Six == nil || sel[0].Six.Dir != dir {
+		t.Fatalf("six's profile at the SLICC config folder: %+v %v", sel, err)
+	}
+	events := make(chan flow.Event, 256)
+	cfg := flow.Config{Browser: o, Headless: true, Name: "it-six-last", Version: "test", Emit: func(e flow.Event) {
+		select {
+		case events <- e:
+		default:
+		}
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- flow.Go(ctx, cfg, sel) }()
+	launched := flow.Event{}
+	timeout := time.After(30 * time.Second)
+	for launched.Event != flow.Launched {
+		select {
+		case e := <-events:
+			if e.Event == flow.Error {
+				t.Fatalf("error before the launch: %s", e.Message)
+			}
+			if e.Event == flow.Launched {
+				launched = e
+			}
+		case <-timeout:
+			t.Fatal("no launched event")
+		}
+	}
+	if launched.ProfileDir != dir {
+		t.Fatalf("launched %+v", launched)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Logf("flow.Go: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("flow.Go did not return")
+	}
+	for _, name := range []string{"last-launch.json", "last-launch.json.tmp"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("slicc wrote %s into six's profile: %v", name, err)
+		}
+	}
+	if got := browser.LoadLast(o); got != (browser.Last{}) {
+		t.Fatalf("remembered %+v", got)
+	}
+	requireSameTree(t, "after the launch and exit", before, snapshotTree(t, dir, chromeOwn...))
+}
+
 func TestSixAttachOpensSevenAndLeavesTheProfileAsItWas(t *testing.T) {
 	h, dir, b := launchSixChrome(t)
 	pageURL := pageServer(t).URL + "/"
