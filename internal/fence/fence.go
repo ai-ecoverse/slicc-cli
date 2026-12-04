@@ -65,14 +65,15 @@ func Paths() []string {
 	return out
 }
 
-func Linked() []string {
+func Linked() ([]string, bool) {
+	found, complete := browser.SixLinkedTargets(browser.Options{})
 	var out []string
-	for _, p := range browser.SixLinkedTargets(browser.Options{}) {
+	for _, p := range found {
 		if p != "" && filepath.IsAbs(p) {
 			out = append(out, filepath.Clean(p))
 		}
 	}
-	return out
+	return out, complete
 }
 
 func cacheDir() (string, error) {

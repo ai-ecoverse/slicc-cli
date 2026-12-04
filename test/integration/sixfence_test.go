@@ -3,6 +3,7 @@ package integration
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -33,8 +34,8 @@ func TestSixLinkChainsAreFollowedHopByHop(t *testing.T) {
 			t.Errorf("the deny set leaves out where the chain ends, %s", filepath.Join(ext, "final"))
 		}
 		for _, d := range dirs {
-			if rel, err := filepath.Rel(d, ext); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-				t.Errorf("the deny set holds %s, above the chain", d)
+			if rel, err := filepath.Rel(d, ext); err == nil && !strings.HasPrefix(rel, "..") {
+				t.Errorf("the deny set holds %s, which is or holds the folder the chain runs through", d)
 			}
 		}
 	})
@@ -117,5 +118,41 @@ func TestSixLinkFenceFollowsLaterChanges(t *testing.T) {
 	})
 	if hostfs.Fenced(filepath.Join(ext, "elsewhere")) {
 		t.Errorf("%s, next to six's linked profiles, is fenced", filepath.Join(ext, "elsewhere"))
+	}
+}
+
+func TestSixLinkFenceKeepsWhatItLearnedWhenAScanFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user can't read")
+	}
+	h := newFakeHome(t)
+	for k, v := range envMap(h.env) {
+		switch k {
+		case "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_STATE_HOME", "XDG_CONFIG_HOME":
+			t.Setenv(k, v)
+		}
+	}
+	root := sixRootIn(h)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hostfs.Fenced(root)
+	ext := physicalTempDir(t)
+	makeSixTree(t, filepath.Join(ext, "data"), "")
+	symlinkOrSkip(t, filepath.Join(ext, "data"), filepath.Join(root, "browser-coding-agent-chrome"))
+	prefs := filepath.Join(ext, "data", "Default", "Preferences")
+	for deadline := time.Now().Add(5 * time.Second); !hostfs.Fenced(prefs); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is still shared", prefs)
+		}
+	}
+	if err := os.Chmod(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if !hostfs.Fenced(prefs) {
+			t.Fatalf("a scan that couldn't read six's profiles folder dropped %s from the fence", prefs)
+		}
 	}
 }

@@ -23,15 +23,26 @@ const linkedRefresh = 200 * time.Millisecond
 
 var current struct {
 	sync.Mutex
-	at  time.Time
-	set *fenceSet
+	at     time.Time
+	linked []string
+	set    *fenceSet
 }
 
 func fenced() *fenceSet {
 	current.Lock()
 	defer current.Unlock()
 	if current.set == nil || time.Since(current.at) >= linkedRefresh {
-		current.set = &fenceSet{keys: slices.Concat(fixedFence().keys, newFence(fence.Linked()).keys)}
+		found, complete := fence.Linked()
+		linked := newFence(found).keys
+		if !complete {
+			for _, k := range current.linked {
+				if !slices.Contains(linked, k) {
+					linked = append(linked, k)
+				}
+			}
+		}
+		current.linked = linked
+		current.set = &fenceSet{keys: slices.Concat(fixedFence().keys, linked)}
 		current.at = time.Now()
 	}
 	return current.set
