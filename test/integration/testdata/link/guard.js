@@ -479,7 +479,10 @@ export function guardStart(getLink, opts) {
   const callTimeout = CALL_TIMEOUT_MS * (opts.settleScale ?? 1);
   (async () => {
     const set = await (await fetch('/vendor/slicc-browsers/guard-vectors.json')).json();
-    if (opts.only) set.vectors = set.vectors.filter((v) => v.id === opts.only);
+    if (opts.only === 'binding-scope') {
+      const ids = ['E7.binding', 'E7.binding-main', 'E7.binding-main-ctx', 'E7.binding-protected'];
+      set.vectors = set.vectors.filter((v) => ids.includes(v.id));
+    } else if (opts.only) set.vectors = set.vectors.filter((v) => v.id === opts.only);
     if (opts.errorPageVault) {
       set.vectors = set.vectors.filter((v) => v.trigger?.some((s) => s.errorPage));
       for (const v of set.vectors) {
