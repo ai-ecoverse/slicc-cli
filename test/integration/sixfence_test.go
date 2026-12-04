@@ -181,7 +181,7 @@ func TestSixLinkFenceKeepsWhatItLearnedPastTheHopLimit(t *testing.T) {
 			t.Fatalf("%s is still shared", prefs)
 		}
 	}
-	const links = 60
+	const links = 400
 	for i := 1; i <= links; i++ {
 		next := "six-data"
 		if i < links {
