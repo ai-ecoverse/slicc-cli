@@ -255,7 +255,7 @@ A profile that doesn't exist is an error (`SLICC six's Chrome profile doesn't ex
 
 **Output.** `slicc --profile six` skips the picker and prints plain lines (or NDJSON with `--json`). When it attaches, the `foreign-browser` notice and event follow `attached`, with `profile` `six` (or `six:<port>`): `slicc: using Chrome (profile six) at http://127.0.0.1:9222, which slicc didn't launch; opened a new seven tab. …`. A launch reports `launched` with `browser` `six`, `profile` `six` and `profileDir`. `slicc launch --profile six` prints `attached` and `detached` events when it attaches (see [`slicc launch`](#slicc-launch---browser-id---profile-name---url-url---headless---no-seven-flags---json)). Errors about six's profile go to telemetry as fixed messages, never with a path.
 
-**In the picker** a `six` row (`six:<port>` for a port variant) appears under `SLICC six profiles` when that profile exists, after the other sections; the section header says it might lose data. Unlike other rows, a six row that was the last launch doesn't move to the top for that (it keeps its `last launched` label). It is never the best match and never preselected: Enter on it needs the cursor moved there, or the row selected with space. Picking it does the same as `--profile six`. A six endpoint in that profile is shown only through its row. The one exception is the `six` row of [Moving six into seven in place](#moving-six-into-seven-in-place).
+**In the picker** a `six` row (`six:<port>` for a port variant) appears under `SLICC six profiles` when that profile exists, after the other sections; the section header says it might lose data. Unlike other rows, a six row that was the last launch doesn't move to the top for that (it keeps its `last launched` label). It is never the best match and never preselected: Enter on it needs the cursor moved there, or the row selected with space. Picking it does the same as `--profile six`. A six endpoint in that profile is shown only through its row. An endpoint marked `conflict` (see [Browsers](#browsers)) that isn't in one of six's profiles is left out of the picker, and a restart after `u` doesn't link it again; `slicc browsers --json` and the `discovered` event still list it. One in six's profile shows through its row, which checks ownership as `--profile six` does. The one exception is the `six` row of [Moving six into seven in place](#moving-six-into-seven-in-place).
 
 ### Moving six into seven in place
 
@@ -269,6 +269,8 @@ A profile that doesn't exist is an error (`SLICC six's Chrome profile doesn't ex
   - it is, is inside or holds a SLICC profiles folder (`seven-profiles`, a snap's, or the old `profiles`, unless that is six's own profiles folder, as on macOS);
   - six's profiles folder can't be listed, or lists more than one folder named like the default (as on a case-sensitive volume), or none that is the profile found;
   - discovery found an endpoint marked `conflict` (see [Browsers](#browsers)).
+
+  It says so also when a SLICC profile or a running browser hosts seven anyway.
 
 Then it does what `--profile six` does: it attaches to six's Chrome when that runs with a debugging port it can reach and the browser behind the port owns the profile (see *Live and debuggable* above), stops with exit 1 (`six's Chrome is using this profile, and slicc can't reach its debugging port; …`) otherwise while six's Chrome runs, and launches the browser six used when it doesn't. seven opens on `https://www.sliccy.ai/7/`, where slicc-bios offers the move.
 
