@@ -626,6 +626,7 @@ var methodRules = map[string]func(g *guard, c *command) string{
 		return protect.SurfaceReason()
 	},
 	"Target.attachToBrowserTarget": (*guard).browserCallerRule,
+	"Browser.setDownloadBehavior":  (*guard).browserCallerRule,
 	"Browser.cancelDownload":       (*guard).browserCallerRule,
 	"Target.attachToTarget": func(g *guard, c *command) string {
 		if c.session == "" || g.browserSessions[c.session] {
