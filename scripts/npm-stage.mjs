@@ -177,6 +177,8 @@ function stageWasi() {
     keywords: ['slicc', 'wasm', 'wasi'],
     files: ['README.md', 'LICENSE', 'bin', 'host', 'cloudflare'],
     engines: { 'slicc-kernel': WASI_KERNEL },
+    peerDependencies: { '@ai-ecoverse/slicc-kernel': '>=1.203.0' },
+    peerDependenciesMeta: { '@ai-ecoverse/slicc-kernel': { optional: true } },
     slicc: { abi: 'wasi', commands: { slicc: { wasm: 'bin/slicc.wasm', imports: 'host/slicc-host.mjs' } } },
   });
   return WASI_NAME;

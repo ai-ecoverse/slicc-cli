@@ -6,14 +6,17 @@ import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { unstable_dev } from "wrangler";
 
 const {
 	SLICC_LEASE_NATIVE: native,
 	SLICC_LEASE_WASI_DIR: pkg,
 	CHROME_PATH: chrome,
 } = process.env;
-const kernel = process.env.SLICC_LEASE_KERNEL_SOURCE;
+const modules = fileURLToPath(
+	new URL("../../../../node_modules/", import.meta.url),
+);
 async function until(f, label) {
 	const deadline = Date.now() + 20000;
 	for (;;) {
@@ -125,17 +128,15 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 		/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/,
 	);
 	await until(() => signedIn, "synthetic sign-in");
-	const { startDev } = await import(
-		pathToFileURL(
-			join(kernel, "test/integration/cf/cloudflare-fixture/dev.mjs"),
-		)
-	);
 	const cfg = JSON.parse(
 		await readFile(new URL("./wrangler.json", import.meta.url)),
 	);
-	const tlsDir = join(kernel, "node_modules/@ai-ecoverse/wasm-tls-engine/dist");
+	const tlsDir = join(modules, "@ai-ecoverse/wasm-tls-engine/dist");
 	cfg.alias = {
-		"@ai-ecoverse/slicc-kernel/cloudflare": join(kernel, "dist/cloudflare.js"),
+		"@ai-ecoverse/slicc-kernel/cloudflare": join(
+			modules,
+			"@ai-ecoverse/slicc-kernel/dist/cloudflare.js",
+		),
 		"@ai-ecoverse/wasm-tls-engine": join(tlsDir, "slicc-tls-engine.mjs"),
 		"@ai-ecoverse/wasm-tls-engine/slicc-tls-engine.wasm": join(
 			tlsDir,
@@ -156,9 +157,24 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 		new URL("./worker.js", import.meta.url),
 		join(dir, "worker.js"),
 	);
-	const dev = await startDev(config, { plainKey: true });
-	assert.ok(!dev.skip, dev.skip);
-	t.after(() => dev.stop());
+	const keyForFixture = crypto.randomUUID();
+	const server = await unstable_dev(join(dir, "worker.js"), {
+		config,
+		local: true,
+		ip: "127.0.0.1",
+		port: 0,
+		inspectorPort: 0,
+		persist: false,
+		logLevel: "error",
+		vars: { KEY: keyForFixture },
+		experimental: {
+			disableExperimentalWarning: true,
+			disableDevRegistry: true,
+			watch: false,
+		},
+	});
+	t.after(() => server.stop());
+	const dev = { url: "http://127.0.0.1:" + server.port, key: keyForFixture };
 	const post = async (path, body) => {
 		const r = await fetch(dev.url + path, {
 			method: "POST",
@@ -215,8 +231,22 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 	}
 	const { owner, see } = terminal(jkt);
 	const [, broker] = await see(/slicc lease pair ([a-f0-9]{64})/);
-	const paired = await cli("pair", broker);
-	assert.equal(paired.status, 0, paired.stderr);
+	const pending = await post("/job", "{}");
+	assert.equal(pending.jkt, jkt.slice(4));
+	assert.equal(
+		pending.command,
+		"slicc lease worker --endpoint " + dev.url + "/owner --to " + jkt,
+	);
+	assert.ok(!("handle" in pending));
+	assert.deepEqual(pending.scope, { kind: "origin", url: origin });
+	assert.equal(pending.ttlSeconds, 120);
+	const pair = async (jkt, pin) =>
+		(await post("/pair", JSON.stringify({ jkt, pin }))).ok;
+	assert.equal((await cli("pair", broker)).status, 3);
+	assert.equal(await pair("different-holder", broker), false);
+	assert.equal(await pair(pending.jkt, broker), true);
+	assert.equal(await pair(pending.jkt, broker), false);
+	assert.equal((await post("/job", "{}")).paired, true);
 	await see(/Type CONNECT/);
 	owner.stdin.write("CONNECT\n");
 	const [, decision] = await see(/Type (APPROVE [\w-]{6}) to continue/);
@@ -247,17 +277,30 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 	const snap = await act("snapshot");
 	assert.equal(snap.status, 0, snap.stderr);
 	assert.match(snap.stdout, /Synthetic invoice 1042/);
+	assert.ok((await post("/job", "{}")).expires > Date.now());
+	for (const stage of ["request", "result", "throw", "timeout"]) {
+		await post("/block", JSON.stringify(stage));
+		const r = await act("snapshot");
+		assert.equal(r.status, 3);
+		assert.equal(r.stdout, "");
+	}
+	await post("/block", "null");
 	assert.match(
 		(await act("goto", "https://other.example.test:" + port + "/private"))
 			.stderr,
 		/E_SCOPE/,
 	);
 	assert.equal(offsite, 0);
+	assert.deepEqual(await post("/events", "{}"), ["pending", "active"]);
 	execFileSync(native, ["lease", "revoke", id], { env, stdio: "pipe" });
 	await see(/Lease ended/);
 	assert.match((await act("snapshot")).stderr, /E_REVOKED/);
 	for (const mode of ["wrong broker", "wrong holder", "deny", "expire"]) {
 		assert.equal((await cli("stop")).status, 0);
+		const reused = await cli("start", "--allow", origin, "--for", "2m");
+		assert.match(reused.stderr, /E_REVOKED/);
+		assert.equal((await post("/events", "{}")).at(-1), "ended");
+		await post("/enroll", "{}");
 		const next = await cli(
 			"start",
 			"--allow",
@@ -275,9 +318,8 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 		);
 		const [, pin] = await screen(/slicc lease pair ([a-f0-9]{64})/);
 		assert.equal(
-			(await cli("pair", mode === "wrong broker" ? "0".repeat(64) : pin))
-				.status,
-			0,
+			await pair(jkt.slice(4), mode === "wrong broker" ? "0".repeat(64) : pin),
+			true,
 		);
 		await screen(/Type CONNECT/);
 		p.stdin.write("CONNECT\n");
@@ -291,7 +333,7 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 				p.stdin.write("\n");
 				await screen(/not approved/);
 			} else {
-				p.stdin.write(word+"\n");
+				p.stdin.write(word + "\n");
 				await screen(/slicc lease revoke/);
 				await screen(/Lease ended/);
 			}

@@ -71,6 +71,7 @@ function stop(j, reason) {
 	j.action = void 0;
 	j.raw?.close();
 	j.raw = void 0;
+	j.notify();
 }
 function deadline(j, ms, why) {
 	clearTimeout(j.timer);
@@ -154,6 +155,7 @@ async function exchange(j, wire) {
 	j.exp = expires;
 	j.phase = "active";
 	deadline(j, expires - Date.now(), "E_EXPIRED");
+	j.notify();
 	for (;;) {
 		const m = await wire.read();
 		const a = j.action;
@@ -210,7 +212,11 @@ async function action(j, o, signal) {
 			args: o.op === "goto" ? { url: o.url } : {},
 		});
 		const reply = await result;
-		if (reply.status === 0 && (j.phase !== "active" || Date.now() >= j.exp || signal.aborted)) return refused(j.phase === "ended" ? j.reason : "E_EXPIRED");
+		if (
+			reply.status === 0 &&
+			(j.phase !== "active" || Date.now() >= j.exp || signal.aborted)
+		)
+			return refused(j.phase === "ended" ? j.reason : "E_EXPIRED");
 		return reply;
 	} catch {
 		stop(j, "E_OUTCOME_UNKNOWN");
@@ -277,7 +283,65 @@ function facade(call) {
 	};
 	return conn;
 }
+function bindBroker(job, fingerprint) {
+	if (typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint))
+		return { ok: false, reason: "E_INVALID" };
+	if (!job || job.phase !== "pending")
+		return { ok: false, reason: "E_REVOKED" };
+	if (job.pin) return { ok: false, reason: "E_BUSY" };
+	job.pin = fingerprint;
+	return { ok: true };
+}
+const gateOps = new Set([
+	"start",
+	"pair",
+	"status",
+	"stop",
+	"goto",
+	"snapshot",
+]);
+function policyGate(check) {
+	let pending = 0;
+	return async (stamp, op, stage, signal) => {
+		if (signal.aborted || pending >= 8) return false;
+		if (!check) return true;
+		pending++;
+		const cut = new AbortController();
+		const abort = () => cut.abort();
+		signal.addEventListener("abort", abort, { once: true });
+		const timer = setTimeout(abort, 5000);
+		try {
+			const interrupted = new Promise((resolve) =>
+				cut.signal.addEventListener("abort", () => resolve(false), {
+					once: true,
+				}),
+			);
+			const result = Promise.resolve()
+				.then(() => check(stamp, { op, stage, signal: cut.signal }))
+				.then(
+					(v) => v === true,
+					() => false,
+				)
+				.finally(() => {
+					pending--;
+				});
+			return await Promise.race([interrupted, result]);
+		} finally {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", abort);
+		}
+	};
+}
 export function createWorkerLeaseRequester(opts) {
+	const { guestPair = true, once = false, onJob, check } = opts;
+	if (check !== undefined && typeof check !== "function")
+		throw Error("invalid Worker lease eligibility check");
+	if (
+		typeof guestPair !== "boolean" ||
+		typeof once !== "boolean" ||
+		(onJob !== undefined && typeof onJob !== "function")
+	)
+		throw Error("invalid Worker lease enrollment options");
 	const url = new URL(opts.endpoint);
 	if (
 		(url.protocol !== "https:" &&
@@ -289,8 +353,26 @@ export function createWorkerLeaseRequester(opts) {
 		throw Error("invalid Worker lease endpoint or policy");
 	let job;
 	let attempts = 0;
+	let closed = false,
+		used = false;
+	function view(j) {
+		if (!j || j.phase === "starting") return null;
+		return {
+			phase: j.phase,
+			jkt: j.jkt ?? null,
+			command: j.jkt
+				? `slicc lease worker --endpoint ${url.href} --to jkt:${j.jkt}`
+				: null,
+			scope: { ...j.rule },
+			ttlSeconds: j.ttl,
+			paired: Boolean(j.pin),
+			...(j.phase === "active" ? { expires: j.exp } : {}),
+			...(j.phase === "ended" ? { reason: j.reason } : {}),
+		};
+	}
 	async function start(s, o, signal) {
 		if (job && job.phase !== "ended") return refused("E_BUSY");
+		if (closed || (once && used)) return refused("E_REVOKED");
 		const scope = rule(o.allow),
 			ttl = duration(o.for);
 		if (new URL(scope.url).origin === url.origin) return refused("E_SCOPE");
@@ -302,30 +384,53 @@ export function createWorkerLeaseRequester(opts) {
 			phase: "starting",
 			reason: "E_REVOKED",
 			seq: 0,
+			notify: () => {
+				try {
+					onJob?.(view(j));
+				} catch {
+					stop(j, "E_UNAVAILABLE");
+				}
+			},
 			timer: setTimeout(() => stop(j, "E_EXPIRED"), 3e5),
 		};
+		used = true;
 		job = j;
 		try {
 			await identify(j);
 			signal.throwIfAborted();
+			j.notify();
+			if (j.phase !== "pending") return refused(j.reason);
 		} catch {
 			stop(j, "E_UNAVAILABLE");
 			return refused(j.reason);
 		}
 		return ok(
 			`Lease: ${j.handle}
-slicc lease worker --endpoint ${opts.endpoint} --to jkt:${j.jkt}
+slicc lease worker --endpoint ${url.href} --to jkt:${j.jkt}
 `,
 		);
 	}
+	const fresh = policyGate(check);
+	const local = (s) =>
+		!closed &&
+		s.users === "enforce" &&
+		Number.isSafeInteger(s.uid) &&
+		s.uid >= 0 &&
+		opts.authorize(s) === true;
+	async function allowed(s, op, stage, signal, expected) {
+		return (
+			local(s) &&
+			(await fresh(s, op, stage, signal)) &&
+			job === expected &&
+			!signal.aborted &&
+			local(s)
+		);
+	}
 	async function call(s, o, signal) {
-		if (
-			s.users !== "enforce" ||
-			!Number.isSafeInteger(s.uid) ||
-			s.uid < 0 ||
-			opts.authorize(s) !== true
-		)
-			return denied();
+		const initial = job;
+		if (!gateOps.has(o.op)) throw Error("EINVAL");
+		if (!(await allowed(s, o.op, "request", signal, initial))) return denied();
+		if (o.op === "pair" && !guestPair) return denied();
 		if (o.op === "start" && keys(o, "kind", "op", "allow", "for"))
 			return start(s, o, signal);
 		const j = job;
@@ -345,7 +450,7 @@ slicc lease worker --endpoint ${opts.endpoint} --to jkt:${j.jkt}
 		if (j.uid !== s.uid) return denied();
 		if (o.op === "stop" && keys(o, "kind", "op")) {
 			stop(j, "E_REVOKED");
-			job = void 0;
+			if (!once) job = void 0;
 			return ok();
 		}
 		if (
@@ -354,8 +459,8 @@ slicc lease worker --endpoint ${opts.endpoint} --to jkt:${j.jkt}
 			typeof o.broker === "string" &&
 			/^[a-f0-9]{64}$/.test(o.broker)
 		) {
-			if (j.pin || j.phase !== "pending") return refused("E_BUSY");
-			j.pin = o.broker;
+			const pin = bindBroker(j, o.broker);
+			if (!pin.ok) return refused(pin.reason);
 			return ok(
 				"Worker broker pinned; finish the review on the owner\u2019s machine.\n",
 			);
@@ -363,7 +468,13 @@ slicc lease worker --endpoint ${opts.endpoint} --to jkt:${j.jkt}
 		if (o.op === "goto" && keys(o, "kind", "op", "handle", "url")) rule(o.url);
 		else if (o.op !== "snapshot" || !keys(o, "kind", "op", "handle"))
 			throw Error("EINVAL");
-		return action(j, o, signal);
+		const reply = await action(j, o, signal);
+		if (reply.status === 0) {
+			if (!(await allowed(s, o.op, "result", signal, j))) return denied();
+			if (j.phase !== "active" || Date.now() >= j.exp)
+				return refused(j.phase === "ended" ? j.reason : "E_EXPIRED");
+		}
+		return reply;
 	}
 	async function fetchBroker(req) {
 		const no = () => new Response(null, { status: 403 });
@@ -429,9 +540,19 @@ slicc lease worker --endpoint ${opts.endpoint} --to jkt:${j.jkt}
 	return {
 		facades,
 		fetchBroker,
+		job: () => view(job),
+		pair(fingerprint, expectedJkt) {
+			if (
+				guestPair ||
+				closed ||
+				(expectedJkt !== undefined && job?.jkt !== expectedJkt)
+			)
+				return { ok: false, reason: "E_DENIED" };
+			return bindBroker(job, fingerprint);
+		},
 		close() {
+			closed = true;
 			if (job) stop(job, "E_REVOKED");
-			job = void 0;
 		},
 	};
 }

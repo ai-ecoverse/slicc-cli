@@ -8,16 +8,41 @@ import factory from "@ai-ecoverse/wasm-tls-engine";
 import wasm from "./engine.wasm";
 
 export class LeaseFixture extends DurableObject {
-	async init(origin) {
+	enroll(origin) {
+		this.requester?.close();
+		this.events = [];
+		this.block = null;
 		this.requester = createWorkerLeaseRequester({
 			endpoint: origin + "/owner",
+			guestPair: false,
+			once: true,
+			onJob: (view) => this.events.push(view.phase),
+			check: async (s, { op, stage, signal }) => {
+				await Promise.resolve();
+				if (op === "snapshot" && stage === "result") {
+					if (this.block === "throw") throw Error("unavailable");
+					if (this.block === "timeout")
+						await new Promise((resolve) =>
+							signal.addEventListener("abort", resolve, { once: true }),
+						);
+				}
+				return !(op === "snapshot" && stage === this.block);
+			},
 			authorize: (s) => s.user === "cone",
 			tlsEngine: compiledTlsEngine(factory, wasm),
 		});
+	}
+	async init(origin) {
+		this.enroll(origin);
 		const kernel = await createCloudflareKernel({
 			loader: this.env.LOADER,
 			users: "enforce",
-			facades: this.requester.facades,
+			facades: {
+				link: {
+					port: 7400,
+					hook: (s, info) => this.requester.facades.link.hook(s, info),
+				},
+			},
 		});
 		await kernel.users.add({ name: "cone" });
 		await kernel.users.add({ name: "other" });
@@ -32,6 +57,20 @@ export class LeaseFixture extends DurableObject {
 			req.method !== "POST"
 		)
 			return new Response(null, { status: 403 });
+		if (u.pathname === "/job") return Response.json(this.requester.job());
+		if (u.pathname === "/events") return Response.json(this.events);
+		if (u.pathname === "/enroll") {
+			this.enroll(u.origin);
+			return Response.json(true);
+		}
+		if (u.pathname === "/block") {
+			this.block = await req.json();
+			return Response.json(true);
+		}
+		if (u.pathname === "/pair") {
+			const { jkt, pin } = await req.json();
+			return Response.json(this.requester.pair(pin, jkt));
+		}
 		if (u.pathname === "/put") {
 			const f = u.searchParams.get("f");
 			if (
