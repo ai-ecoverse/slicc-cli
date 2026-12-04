@@ -162,9 +162,9 @@ func workerReview(args []string, out io.Writer) error {
 	if !workerConfirm(pair, out, "CONNECT") {
 		return errNotApproved
 	}
-	return serveWorkerJob(ctx, u, cert, *browser, profile, jkt, out)
+	return serveWorkerJob(ctx, u, cert, *browser, profile, jkt, out, nil)
 }
-func serveWorkerJob(parent context.Context, u *url.URL, cert tls.Certificate, browser, profile, jkt string, out io.Writer) error {
+func serveWorkerJob(parent context.Context, u *url.URL, cert tls.Certificate, browser, profile, jkt string, out io.Writer, l *workerListener) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	origin := u.Scheme + "://" + u.Host
@@ -188,6 +188,9 @@ func serveWorkerJob(parent context.Context, u *url.URL, cert tls.Certificate, br
 	case p = <-pCh:
 	case <-ctx.Done():
 		return errors.New("requester disconnected or failed holder verification")
+	}
+	if l != nil && l.reviews != nil {
+		return l.reviews.grant(ctx, ended, b, p, l)
 	}
 	if e := confirmWorkerGrant(ctx, out, b, p, origin, jkt, profile); e != nil {
 		return e

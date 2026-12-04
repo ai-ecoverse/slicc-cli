@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
+	"syscall"
 	"time"
 
 	guarded "github.com/ai-ecoverse/slicc-cli/internal/caps/cdp"
@@ -19,7 +21,15 @@ import (
 	"golang.org/x/term"
 )
 
-const listenUsage = "slicc lease listen --endpoint <https://worker/path> --thread <opaque-id> [--label <local-name>] [--browser <loopback-http-origin>]"
+const listenUsage = "slicc lease listen [--headless [--no-notify]] --endpoint <https://worker/path> --thread <opaque-id> [--label <local-name>] [--browser <loopback-http-origin>]"
+
+type workerListener struct {
+	endpoint *url.URL
+	identity requesterPin
+	browser  string
+	out      io.Writer
+	reviews  *listenerDesk
+}
 
 func listenWorker(args []string, out io.Writer) error {
 	if len(args) == 1 && args[0] == "--help" {
@@ -32,74 +42,112 @@ func listenWorker(args []string, out io.Writer) error {
 	thread := fs.String("thread", "", "")
 	label := fs.String("label", "Thread requester", "")
 	browser := fs.String("browser", "", "")
-	if fs.Parse(args) != nil || fs.NArg() != 0 || !safeThread.MatchString(*thread) || !safeLabel.MatchString(*label) {
+	headless := fs.Bool("headless", false, "")
+	quiet := fs.Bool("no-notify", false, "")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || !safeThread.MatchString(*thread) || !safeLabel.MatchString(*label) || (*quiet && !*headless) {
 		return errors.New(listenUsage)
 	}
 	u, e := workerEndpoint(*endpoint)
 	if e != nil || u.String() != *endpoint {
 		return errors.New(listenUsage)
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return errors.New("requester trust and approval require an owner terminal")
+	if !*headless && !term.IsTerminal(int(os.Stdin.Fd())) {
+		return errors.New("requester trust and approval require an owner terminal (or use --headless for separate review)")
 	}
 	if *browser != "" && !guarded.LocalEndpoint(*browser) {
 		return errors.New("choose a loopback HTTP browser endpoint")
 	}
+	l := workerListener{endpoint: u, identity: requesterPin{Origin: u.Scheme + "://" + u.Host, Thread: *thread, Label: *label}, browser: *browser, out: out}
+	if *headless {
+		if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+			return errors.New("headless review requires Linux or macOS local peer credentials")
+		}
+		l.reviews = &listenerDesk{out: out, quiet: *quiet}
+		srv, e := l.reviews.serve()
+		if e != nil {
+			return e
+		}
+		defer srv.Close()
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	return l.run(ctx)
+}
+func (l *workerListener) run(ctx context.Context) error {
 	cert, pin, e := workerCertificate()
 	if e != nil {
 		return e
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
-	fmt.Fprintf(out, "Link this waiting terminal in the staff inbox for %s / %s.\nBroker fingerprint: %s\n", u.Host, *thread, pin)
 	setup, done := context.WithTimeout(ctx, 5*time.Minute)
 	defer done()
-	if !workerConfirm(setup, out, "CONNECT") {
-		return errNotApproved
+	if l.reviews != nil {
+		if _, e = l.reviews.ask(setup, listenerCard{Kind: "connect", Origin: l.identity.Origin, Thread: l.identity.Thread, Label: l.identity.Label, Pin: pin}, nil); e != nil {
+			return e
+		}
+	} else {
+		fmt.Fprintf(l.out, "Link this waiting terminal in the staff inbox for %s / %s.\nBroker fingerprint: %s\n", l.endpoint.Host, l.identity.Thread, pin)
+		if !workerConfirm(setup, l.out, "CONNECT") {
+			return errNotApproved
+		}
 	}
-	route := *u
+	route := *l.endpoint
 	conn, e := dialWorker(ctx, &route, cert)
 	if e != nil {
 		return e
 	}
-	ch, fp, e := lease.AuthenticateRequester(ctx, conn, *endpoint, pin, *thread)
+	ch, fp, e := lease.AuthenticateRequester(ctx, conn, l.endpoint.String(), pin, l.identity.Thread)
 	if e != nil {
 		return e
 	}
 	defer ch.Close()
-	release, e := trustDecision(setup, out, requesterPin{u.Scheme + "://" + u.Host, *thread, fp, *label})
+	l.identity.Fingerprint = fp
+	trust, stop := context.WithCancel(setup)
+	defer stop()
+	unhook := context.AfterFunc(ch.Context(), stop)
+	defer unhook()
+	release, e := trustDecision(trust, l.out, l.identity, l.reviews)
 	if e != nil {
 		return e
 	}
 	defer release()
-	return waitWorkerJobs(ch.Context(), ch, u, cert, *thread, fp, *browser, out)
+	return l.wait(ctx, ch, cert)
 }
-func waitWorkerJobs(ctx context.Context, ch *lease.RequesterChannel, u *url.URL, cert tls.Certificate, thread, fp, browser string, out io.Writer) error {
-	profile := browser
+func (l *workerListener) wait(parent context.Context, ch *lease.RequesterChannel, cert tls.Certificate) error {
+	ctx := ch.Context()
+	profile := l.browser
 	for {
-		fmt.Fprintf(out, "Waiting for requests from %s / %s (%s). No automatic approval. Ctrl-C disconnects.\n", u.Host, thread, fp)
+		fmt.Fprintf(l.out, "Waiting for requests from %s / %s (%s). No automatic approval. Ctrl-C disconnects.\n", l.endpoint.Host, l.identity.Thread, l.identity.Fingerprint)
 		job, jkt, e := ch.Next()
 		if e != nil {
-			if ctx.Err() != nil {
+			if parent.Err() != nil {
 				return nil
 			}
 			return errors.New("requester disconnected, idle deadline reached, or invalid signed notice; not reconnecting")
 		}
-		fmt.Fprintf(out, "Request from verified thread %s / %s\n", u.Host, thread)
-		if browser == "" {
-			browser, profile, e = wizardBrowser(out)
+		if l.reviews == nil {
+			fmt.Fprintf(l.out, "Request from verified thread %s / %s\n", l.endpoint.Host, l.identity.Thread)
+		}
+		if l.browser == "" {
+			if l.reviews != nil {
+				setup, end := context.WithTimeout(ctx, 5*time.Minute)
+				l.browser, e = l.reviews.ask(setup, listenerCard{Kind: "browser", Origin: l.identity.Origin, Thread: l.identity.Thread, Label: l.identity.Label, Requester: l.identity.Fingerprint}, nil)
+				end()
+				profile = l.browser
+			} else {
+				l.browser, profile, e = wizardBrowser(l.out)
+			}
 			if e != nil {
 				return e
 			}
 		}
-		endpoint := *u
+		endpoint := *l.endpoint
 		endpoint.Path += "/job/" + job
-		e = serveWorkerJob(ctx, &endpoint, cert, browser, profile, jkt, out)
+		e = serveWorkerJob(ctx, &endpoint, cert, l.browser, profile, jkt, l.out, l)
 		if e != nil && !errors.Is(e, errNotApproved) {
 			return e
 		}
 		if errors.Is(e, errNotApproved) {
-			fmt.Fprintln(out, "Request not approved.")
+			fmt.Fprintln(l.out, "Request not approved.")
 		}
 		if e = ch.Finished(); e != nil {
 			return e

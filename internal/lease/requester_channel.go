@@ -85,6 +85,7 @@ func AuthenticateRequester(ctx context.Context, conn *tls.Conn, route, pin, thre
 	ok = true
 	live, cancel := context.WithCancel(ctx)
 	ch := &RequesterChannel{ctx: live, stop: cancel, offers: make(chan requesterOffer, 1), conn: conn, identity: pub, binding: sha256.Sum256(signedNotice("identity", nonce, body)), stopped: stop}
+	_ = conn.SetReadDeadline(time.Time{})
 	ch.armed.Store(1)
 	go ch.monitor()
 	return ch, fp, nil

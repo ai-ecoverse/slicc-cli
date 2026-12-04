@@ -94,7 +94,7 @@ func savePin(path string, r requesterPin) error {
 	}
 	return os.Rename(tmp.Name(), path)
 }
-func trustDecision(ctx context.Context, out io.Writer, r requesterPin) (func(), error) {
+func trustDecision(ctx context.Context, out io.Writer, r requesterPin, desk *listenerDesk) (func(), error) {
 	dir, e := trustDir()
 	if e != nil {
 		return nil, e
@@ -124,8 +124,20 @@ func trustDecision(ctx context.Context, out io.Writer, r requesterPin) (func(), 
 		}
 		fmt.Fprintf(out, "Remembered requester: %s (%s / %s)\n", old.Label, r.Origin, r.Thread)
 	case errors.Is(e, os.ErrNotExist):
-		fmt.Fprintf(out, "Requester identity: %s / %s\nLocal label: %s\nEd25519 fingerprint (JKT): %s\nCompare it with the operator inbox. Trust only permits requests, not browser access.\n", r.Origin, r.Thread, r.Label, r.Fingerprint)
-		word := workerWord(ctx, out, "Type ONCE or REMEMBER to trust this requester (Enter rejects): ")
+		word := ""
+		if desk != nil {
+			choice, err := desk.ask(ctx, listenerCard{Kind: "trust", Origin: r.Origin, Thread: r.Thread, Label: r.Label, Requester: r.Fingerprint}, nil)
+			if err != nil {
+				return nil, err
+			}
+			word = strings.ToUpper(choice)
+		} else {
+			fmt.Fprintf(out, "Requester identity: %s / %s\nLocal label: %s\nEd25519 fingerprint (JKT): %s\nCompare it with the operator inbox. Trust only permits requests, not browser access.\n", r.Origin, r.Thread, r.Label, r.Fingerprint)
+			word = workerWord(ctx, out, "Type ONCE or REMEMBER to trust this requester (Enter rejects): ")
+		}
+		if ctx.Err() != nil {
+			return nil, errNotApproved
+		}
 		switch word {
 		case "ONCE":
 		case "REMEMBER":

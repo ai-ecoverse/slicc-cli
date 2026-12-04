@@ -1,4 +1,5 @@
 import { waitingJourney } from "./waiting.mjs";
+import { headlessJourney } from "./headless.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
@@ -365,4 +366,5 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 		until,
 		pkg,
 	});
+	await headlessJourney({ t, dev, native, env, origin, cdpPort, watch, until });
 });
