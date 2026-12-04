@@ -27,6 +27,8 @@ var ErrAlreadyRunning = errors.New("already running")
 
 var ErrLeftRunning = errors.New("left running")
 
+var ErrCloseUnverified = errors.New("closure not verified")
+
 type LaunchOptions struct {
 	Options
 	Profile       string
@@ -261,11 +263,16 @@ func launchElectron(ctx context.Context, in Installed, lo LaunchOptions) (*Brows
 	if err != nil {
 		return nil, err
 	}
-	name, args := spawnCommand(in, ElectronArgs(port, lo.ExtraArgs), "", false)
+	electronArgs := ElectronArgs(port, lo.ExtraArgs)
+	name, args := spawnCommand(in, electronArgs, "", false)
 	b, err := start(in, name, args)
 	if err != nil {
 		return nil, err
 	}
+	if viaOpen(name) {
+		b.mark = electronArgs[0]
+	}
+	b.processes = lo.Processes
 	ctx, cancel := context.WithTimeout(ctx, lo.LaunchTimeout)
 	defer cancel()
 	base := "http://127.0.0.1:" + strconv.Itoa(port)
@@ -273,7 +280,9 @@ func launchElectron(ctx context.Context, in Installed, lo LaunchOptions) (*Brows
 		return nil, b.abortWith(err)
 	}
 	if b.mainPID == 0 {
-		b.mainPID = findProcess(ctx, in.Executable)
+		if pids, err := markedPIDs(b.mark, b.groupPID(), b.processes); err == nil && len(pids) == 1 {
+			b.mainPID = pids[0]
+		}
 	}
 	b.PID = b.mainPID
 	return b, nil
@@ -420,6 +429,14 @@ func (b *Browser) waitVersion(ctx context.Context, lo LaunchOptions, c candidate
 }
 
 func (b *Browser) abort() {
+	select {
+	case <-b.done:
+		if b.mainPID != b.groupPID() {
+			signalTree(0, b.mainPID, true)
+		}
+		return
+	default:
+	}
 	signalTree(b.groupPID(), b.mainPID, true)
 	select {
 	case <-b.done:
@@ -432,8 +449,12 @@ func (b *Browser) abortWith(err error) error {
 	if b.mainPID != 0 {
 		return err
 	}
-	if left := b.killStrays(appSettle, appGiveUp); len(left) > 0 {
+	left, terr := b.killStrays(appSettle, appGiveUp)
+	switch {
+	case len(left) > 0:
 		return fmt.Errorf("%w; %w: %s is still running as process %v", err, ErrLeftRunning, b.Installed.Name, left)
+	case terr != nil:
+		return fmt.Errorf("%w; %w: couldn't verify that %s closed (%v)", err, ErrCloseUnverified, b.Installed.Name, terr)
 	}
 	return err
 }
@@ -443,11 +464,15 @@ const (
 	appGiveUp = 15 * time.Second
 )
 
-func (b *Browser) killStrays(settle, giveUp time.Duration) []int {
+func (b *Browser) killStrays(settle, giveUp time.Duration) ([]int, error) {
 	start := time.Now()
 	quiet := start.Add(settle)
+	var failed error
 	for {
-		pids := b.strays()
+		pids, err := markedPIDs(b.mark, b.groupPID(), b.processes)
+		if err != nil {
+			failed = err
+		}
 		for _, pid := range pids {
 			signalTree(0, pid, true)
 		}
@@ -455,27 +480,19 @@ func (b *Browser) killStrays(settle, giveUp time.Duration) []int {
 			quiet = time.Now().Add(settle)
 		}
 		if now := time.Now(); now.After(quiet) || now.Sub(start) > giveUp {
-			return b.strays()
+			left, err := markedPIDs(b.mark, b.groupPID(), b.processes)
+			if err != nil {
+				failed = err
+			}
+			return left, failed
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 }
 
-func (b *Browser) strays() []int {
-	if b.Installed.Engine != EngineElectron {
-		return markedPIDs(b.mark, b.processes)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if pid := findProcess(ctx, b.Installed.Executable); pid > 1 && pid != os.Getpid() {
-		return []int{pid}
-	}
-	return nil
-}
-
-func markedPIDs(mark string, table func(context.Context) ([]byte, error)) []int {
+func markedPIDs(mark string, skip int, table func(context.Context) ([]byte, error)) ([]int, error) {
 	if mark == "" {
-		return nil
+		return nil, errors.New("no launch mark to find its processes by")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -484,15 +501,15 @@ func markedPIDs(mark string, table func(context.Context) ([]byte, error)) []int 
 	}
 	out, err := table(ctx)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("process list: %w", err)
 	}
 	var pids []int
 	for _, c := range processCommands(out, runtime.GOOS == "windows", os.Getpid()) {
-		if c.pid > 1 && slices.Contains(strings.Fields(c.cmd), mark) && pidAlive(c.pid) && !slices.Contains(pids, c.pid) {
+		if c.pid > 1 && c.pid != skip && slices.Contains(strings.Fields(c.cmd), mark) && pidAlive(c.pid) && !slices.Contains(pids, c.pid) {
 			pids = append(pids, c.pid)
 		}
 	}
-	return pids
+	return pids, nil
 }
 
 func (b *Browser) groupPID() int {
