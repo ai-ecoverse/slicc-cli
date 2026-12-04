@@ -14,6 +14,10 @@ const (
 	btGuardSession   = "S-BT-GUARD"
 	btBrowserSession = "S-BT-BROWSER"
 	btPageURL        = "https://page.ordinary.test/app"
+	btBrowserTarget  = "BT-BROWSER-TARGET"
+	btGoneTarget     = "BT-GONE"
+	btFrameTarget    = "BT-FRAME"
+	btFrameSession   = "S-BT-FRAME"
 	btFetchRefused   = "slicc: refused: Fetch.enable on the browser intercepts seven's requests too"
 )
 
@@ -40,7 +44,12 @@ func btNew(t *testing.T) *btWire {
 	w.g = newGuard(o, nil)
 	w.g.relaySession = "RELAY"
 	w.g.flushAsync = func(send, page [][]byte) {}
-	infos := []targetInfo{{TargetID: btPage, Type: "page", URL: btPageURL, BrowserContextID: "CTX"}}
+	infos := []targetInfo{
+		{TargetID: btPage, Type: "page", URL: btPageURL, BrowserContextID: "CTX"},
+		{TargetID: btBrowserTarget, Type: "browser"},
+		{TargetID: btGoneTarget, Type: "page", URL: "https://page.ordinary.test/gone", BrowserContextID: "CTX"},
+		{TargetID: btFrameTarget, Type: "iframe", URL: "https://frame.other.test/oopif", ParentFrameID: btPage, BrowserContextID: "CTX"},
+	}
 	for _, c := range btChildren {
 		info := targetInfo{TargetID: c.target, Type: c.typ, URL: c.url, BrowserContextID: "CTX"}
 		if c.typ == "iframe" {
@@ -51,6 +60,7 @@ func btNew(t *testing.T) *btWire {
 	w.g.observeAll(infos)
 	w.g.mu.Lock()
 	w.g.sessions[btPageSession] = &session{id: btPageSession, target: btPage, typ: "page"}
+	w.g.targets[btGoneTarget].gone = true
 	nt := &navTarget{target: btPage, session: btGuardSession, ready: make(chan struct{}), done: true}
 	w.g.navTargets[btPage] = nt
 	w.g.navSessions[btGuardSession] = nt
@@ -211,4 +221,97 @@ func TestBrowserTargetExposeRefusedEverywhere(t *testing.T) {
 	for i, session := range []string{"", btBrowserSession, btPageSession} {
 		w.mustRefuse(30+i, "Target.exposeDevToolsProtocol", session, btSurface(t))
 	}
+}
+
+func btAttach(id int, target, session string) string {
+	n, _ := json.Marshal(id)
+	return `{"id":` + string(n) + `,"method":"Target.attachToTarget","params":{"targetId":"` + target + `","flatten":true}` + btSession(session) + `}`
+}
+
+func (w *btWire) mustRefuseRaw(id int, raw, session, message string) {
+	w.t.Helper()
+	w.reset()
+	w.cmd(raw)
+	if len(w.chrome) != 0 {
+		w.t.Fatalf("%s reached the browser: %q", raw, w.chrome)
+	}
+	if want := btRefusal(id, session, message); len(w.client) != 1 || w.client[0] != want {
+		w.t.Fatalf("%s answered %q, want %s", raw, w.client, want)
+	}
+}
+
+func (w *btWire) mustForwardAttach(id int, target, session string) {
+	w.t.Helper()
+	w.reset()
+	w.cmd(btAttach(id, target, session))
+	if len(w.client) != 0 || len(w.chrome) != 1 {
+		w.t.Fatalf("the attach to %s on %q was not forwarded: chrome=%q client=%q", target, session, w.chrome, w.client)
+	}
+	var m struct {
+		ID        int            `json:"id"`
+		Method    string         `json:"method"`
+		SessionID string         `json:"sessionId"`
+		Params    map[string]any `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(w.chrome[0]), &m); err != nil || m.ID != id || m.Method != "Target.attachToTarget" || m.SessionID != session || m.Params["targetId"] != target {
+		w.t.Fatalf("the browser saw another attach: %s", w.chrome[0])
+	}
+}
+
+func TestBrowserTargetAttachFromChildRefused(t *testing.T) {
+	callers := []string{btPageSession}
+	for _, c := range btChildren {
+		callers = append(callers, c.session)
+	}
+	for i, caller := range callers {
+		for j, target := range []string{btBrowserTarget, btGoneTarget, "BT-UNKNOWN"} {
+			t.Run(caller+"/"+target, func(t *testing.T) {
+				w := btNew(t)
+				id := 100 + 10*i + j
+				w.mustRefuseRaw(id, btAttach(id, target, caller), caller, btSurface(t))
+				w.g.mu.Lock()
+				defer w.g.mu.Unlock()
+				if len(w.g.browserSessions) != 0 {
+					t.Fatalf("a refused attach left browser sessions: %v", w.g.browserSessions)
+				}
+			})
+		}
+	}
+}
+
+func TestBrowserTargetAttachTypeFromRecord(t *testing.T) {
+	w := btNew(t)
+	raw := `{"id":150,"method":"Target.attachToTarget","params":{"targetId":"` + btBrowserTarget + `","flatten":true,"type":"page","targetInfo":{"type":"page"}},"sessionId":"` + btPageSession + `"}`
+	w.mustRefuseRaw(150, raw, btPageSession, btSurface(t))
+}
+
+func TestBrowserTargetOrdinaryAttachForwarded(t *testing.T) {
+	w := btNew(t)
+	w.mustForwardAttach(160, btFrameTarget, btPageSession)
+	w.in(`{"id":160,"result":{"sessionId":"` + btFrameSession + `"},"sessionId":"` + btPageSession + `"}`)
+	w.g.mu.Lock()
+	defer w.g.mu.Unlock()
+	if w.g.browserSessions[btFrameSession] {
+		t.Fatal("an ordinary attach was tracked as a browser session")
+	}
+}
+
+func TestBrowserTargetRootAttachRegistersBrowserSession(t *testing.T) {
+	w := btNew(t)
+	w.mustForwardAttach(170, btBrowserTarget, "")
+	w.g.mu.Lock()
+	before := w.g.browserSessions[btBrowserSession]
+	w.g.mu.Unlock()
+	if before {
+		t.Fatal("the browser session was tracked before the answer")
+	}
+	w.reset()
+	w.in(`{"id":170,"result":{"sessionId":"` + btBrowserSession + `"}}`)
+	w.g.mu.Lock()
+	known := w.g.browserSessions[btBrowserSession]
+	w.g.mu.Unlock()
+	if !known {
+		t.Fatalf("the session from the root's attach to the browser target is not tracked as a browser session; client=%q", w.client)
+	}
+	w.mustRefuse(171, "Fetch.enable", btBrowserSession, btFetchRefused)
 }
