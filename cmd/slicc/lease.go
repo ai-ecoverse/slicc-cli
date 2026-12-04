@@ -38,6 +38,7 @@ usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <dura
        slicc lease pair --link <label> --peer <requester's verified SHA-256 fingerprint>
        slicc lease job --hub <origin> --allow <rule> --for <duration>   (see slicc lease job --help)
        slicc lease exec -- <command> [<arg>...]
+       slicc lease worker --endpoint <https://worker/path> --to jkt:<holder> [--browser <loopback-http-origin>]
 `
 
 type leaseRoute struct {
@@ -99,6 +100,16 @@ func runLease(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "worker":
+		if len(args) == 2 && args[1] == "--help" {
+			fmt.Fprintln(stdout, workerUsage)
+			return 0
+		}
+		if err := workerReview(args[1:], stderr); err != nil {
+			fmt.Fprintln(stderr, "slicc lease:", err)
+			return 1
+		}
+		return 0
 	case "job":
 		return runLeaseJob(args[1:], os.Stdin, stdout, stderr)
 	case "exec":

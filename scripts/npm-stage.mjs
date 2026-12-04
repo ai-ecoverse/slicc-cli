@@ -163,6 +163,10 @@ function stageWasi() {
   copyFileSync(source, join(dir, 'bin', 'slicc.wasm'));
   chmodSync(join(dir, 'bin', 'slicc.wasm'), 0o755);
   copyFileSync(join(root, 'npm', 'wasi-slicc', 'host', 'slicc-host.mjs'), join(dir, 'host', 'slicc-host.mjs'));
+  mkdirSync(join(dir, 'cloudflare'));
+  for (const name of ['browser-lease.mjs', 'lease-channel.mjs']) {
+    copyFileSync(join(root, 'npm', 'wasi-slicc', 'cloudflare', name), join(dir, 'cloudflare', name));
+  }
   copyFileSync(join(root, 'LICENSE'), join(dir, 'LICENSE'));
   write(dir, 'README.md', `# ${WASI_NAME}\n\n\`slicc\` for seven's kernel, built from [ai-ecoverse/slicc-cli](https://github.com/ai-ecoverse/slicc-cli) at the same version.\n\n${insideSeven()}\n`);
   write(dir, 'package.json', {
@@ -171,8 +175,10 @@ function stageWasi() {
     description: "slicc's prompt, watch and abort for seven's kernel: slicc.wasm (WASI preview1) and its host module",
     ...common,
     keywords: ['slicc', 'wasm', 'wasi'],
-    files: ['README.md', 'LICENSE', 'bin', 'host'],
+    files: ['README.md', 'LICENSE', 'bin', 'host', 'cloudflare'],
     engines: { 'slicc-kernel': WASI_KERNEL },
+    peerDependencies: { '@ai-ecoverse/slicc-kernel': '>=1.203.0' },
+    peerDependenciesMeta: { '@ai-ecoverse/slicc-kernel': { optional: true } },
     slicc: { abi: 'wasi', commands: { slicc: { wasm: 'bin/slicc.wasm', imports: 'host/slicc-host.mjs' } } },
   });
   return WASI_NAME;

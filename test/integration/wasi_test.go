@@ -422,7 +422,7 @@ func TestWasiPackage(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Name != "@ai-ecoverse/wasi-slicc" || m.Version != "1.2.3-wasi" || strings.Join(m.Files, ",") != "README.md,LICENSE,bin,host" || m.Engines["slicc-kernel"] == "" {
+	if m.Name != "@ai-ecoverse/wasi-slicc" || m.Version != "1.2.3-wasi" || strings.Join(m.Files, ",") != "README.md,LICENSE,bin,host,cloudflare" || m.Engines["slicc-kernel"] == "" {
 		t.Fatalf("package.json: %s", raw)
 	}
 	var block bytes.Buffer
@@ -438,7 +438,7 @@ func TestWasiPackage(t *testing.T) {
 	if err != nil || !strings.Contains(string(readme), "SLICC_LINK_URL") || strings.Contains(string(readme), "## Inside seven") {
 		t.Fatalf("README: %v\n%s", err, readme)
 	}
-	for _, f := range []string{"LICENSE", "host/slicc-host.mjs"} {
+	for _, f := range []string{"LICENSE", "host/slicc-host.mjs", "cloudflare/browser-lease.mjs", "cloudflare/lease-channel.mjs"} {
 		if _, err := os.Stat(filepath.Join(pkg, f)); err != nil {
 			t.Fatal(err)
 		}
