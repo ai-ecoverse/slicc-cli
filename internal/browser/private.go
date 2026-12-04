@@ -124,7 +124,10 @@ func linkChain(p string) ([]string, bool) {
 			out = append(out, next)
 		}
 		if hops++; hops > maxLinkHops {
-			return out, true
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(cur, target)
+			}
+			return append(out, next, filepath.Clean(target)), false
 		}
 		if tv := filepath.VolumeName(target); filepath.IsAbs(target) {
 			cur = tv + string(filepath.Separator)

@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -154,5 +155,50 @@ func TestSixLinkFenceKeepsWhatItLearnedWhenAScanFails(t *testing.T) {
 		if !hostfs.Fenced(prefs) {
 			t.Fatalf("a scan that couldn't read six's profiles folder dropped %s from the fence", prefs)
 		}
+	}
+}
+
+func TestSixLinkFenceKeepsWhatItLearnedPastTheHopLimit(t *testing.T) {
+	h := newFakeHome(t)
+	for k, v := range envMap(h.env) {
+		switch k {
+		case "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_STATE_HOME", "XDG_CONFIG_HOME":
+			t.Setenv(k, v)
+		}
+	}
+	root := sixRootIn(h)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hostfs.Fenced(root)
+	ext := physicalTempDir(t)
+	makeSixTree(t, filepath.Join(ext, "six-data"), "")
+	entry := filepath.Join(root, "browser-coding-agent-chrome")
+	symlinkOrSkip(t, filepath.Join(ext, "six-data"), entry)
+	prefs := filepath.Join(ext, "six-data", "Default", "Preferences")
+	for deadline := time.Now().Add(5 * time.Second); !hostfs.Fenced(prefs); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is still shared", prefs)
+		}
+	}
+	const links = 60
+	for i := 1; i <= links; i++ {
+		next := "six-data"
+		if i < links {
+			next = fmt.Sprintf("l%d", i+1)
+		}
+		symlinkOrSkip(t, next, filepath.Join(ext, fmt.Sprintf("l%d", i)))
+	}
+	if err := os.Remove(entry); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join(ext, "l1"), entry)
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if !hostfs.Fenced(prefs) {
+			t.Fatalf("a chain longer than the hop limit dropped %s from the fence", prefs)
+		}
+	}
+	if stop := filepath.Join(ext, "l40"); !hostfs.Fenced(stop) {
+		t.Errorf("%s, near where the scan stopped, is still shared", stop)
 	}
 }
