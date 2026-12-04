@@ -130,7 +130,7 @@ func TestTheWindowsWorkflowRunsArgsSixProfileAndInstallerTestsOnPushesToMain(t *
 	for _, want := range []string{
 		"\non:\n  push:\n    branches: [main]\n\npermissions:\n  contents: read\n\njobs:\n",
 		"\n  args:\n    runs-on: windows-latest\n    timeout-minutes: ",
-		"\n      - run: npm ci\n      - run: go test -count=1 -v -run '^TestWindows(Args|SixLock|SixAttach|SixJunction|SixFenceJunction|Installer)$' ./test/integration/\n        env:\n          SLICC_HEADLESS: '1'\n",
+		"\n      - run: npm ci\n      - run: go test -count=1 -v -run '^TestWindows(Args|SixLock|SixAttach|SixJunction|SixFenceJunction|SixFenceUpcase|Installer)$' ./test/integration/\n        env:\n          SLICC_HEADLESS: '1'\n",
 		"\n  installer-arm64:\n    runs-on: windows-11-arm\n    timeout-minutes: ",
 		"\n      - run: go test -count=1 -v -run '^TestWindowsInstaller$' ./test/integration/\n",
 	} {
@@ -139,7 +139,7 @@ func TestTheWindowsWorkflowRunsArgsSixProfileAndInstallerTestsOnPushesToMain(t *
 		}
 	}
 	declared := declaredTests(t)
-	for _, name := range []string{"TestWindowsArgs", "TestWindowsSixLock", "TestWindowsSixAttach", "TestWindowsSixJunction", "TestWindowsSixFenceJunction", "TestWindowsInstaller"} {
+	for _, name := range []string{"TestWindowsArgs", "TestWindowsSixLock", "TestWindowsSixAttach", "TestWindowsSixJunction", "TestWindowsSixFenceJunction", "TestWindowsSixFenceUpcase", "TestWindowsInstaller"} {
 		if !slices.Contains(declared, name) {
 			t.Errorf("windows.yml runs %s, which no test file declares", name)
 		}
