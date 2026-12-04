@@ -1,0 +1,10 @@
+{
+	"name": "local-worker-lease-test",
+	"main": "worker.js",
+	"compatibility_date": "2026-09-01",
+	"durable_objects": {
+		"bindings": [{ "name": "JOBS", "class_name": "LeaseFixture" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["LeaseFixture"] }],
+	"worker_loaders": [{ "binding": "LOADER" }]
+}

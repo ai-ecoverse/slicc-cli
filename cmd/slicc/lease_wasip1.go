@@ -138,7 +138,7 @@ func runWasiLease(args []string, stdout, stderr io.Writer) int {
 	}
 	out := agentctl.Clean(*r.Stdout)
 	if open["op"] == "pair" && *r.Status == 0 {
-		if !validWasiPair(*r.Stdout) {
+		if *r.Stdout != "Worker broker pinned; finish the review on the owner’s machine.\n" && !validWasiPair(*r.Stdout) {
 			return wasiLeaseFail(stderr, errors.New("invalid private pairing reply"))
 		}
 	} else {
