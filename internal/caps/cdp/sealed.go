@@ -215,8 +215,9 @@ type sealedTreeDoc struct {
 }
 
 type sealedTreeCall struct {
-	method string
-	doc    sealedTreeDoc
+	method   string
+	doc      sealedTreeDoc
+	replaced uint64
 }
 
 func (g *guard) sealedTreeDocLocked(sid string) sealedTreeDoc {
@@ -235,7 +236,11 @@ func (g *guard) noteSealedTreeLocked(k callKey, c *command) {
 	if !protect.SealedTreeRead(c.method) || g.sealedSessionLocked(c.session) == nil {
 		return
 	}
-	g.sealedTrees[k] = sealedTreeCall{c.method, g.sealedTreeDocLocked(c.session)}
+	call := sealedTreeCall{method: c.method, doc: g.sealedTreeDocLocked(c.session)}
+	if call.doc.target != nil {
+		call.replaced = call.doc.target.replaced
+	}
+	g.sealedTrees[k] = call
 }
 
 type heldSealedTree struct {
@@ -252,10 +257,14 @@ func treeRootOf(t *target, raw json.RawMessage) (confirmFrame, bool) {
 			Frame confirmFrame `json:"frame"`
 		} `json:"frameTree"`
 	}
-	if t == nil || json.Unmarshal(raw, &tree) != nil || json.Unmarshal(raw, &root) != nil || tree.FrameTree == nil || root.FrameTree == nil || root.FrameTree.Frame.ID != t.id || root.FrameTree.Frame.ParentID != "" {
+	if t == nil || json.Unmarshal(raw, &tree) != nil || json.Unmarshal(raw, &root) != nil || tree.FrameTree == nil || root.FrameTree == nil || root.FrameTree.Frame.ID != t.id {
 		return confirmFrame{}, false
 	}
-	return root.FrameTree.Frame, true
+	f := root.FrameTree.Frame
+	if f.ParentID != "" && (t.typ != "iframe" || f.ParentID != t.parentFrame) {
+		return confirmFrame{}, false
+	}
+	return f, true
 }
 
 func (g *guard) sealedTreeAwaitingLocked(sid string, doc sealedTreeDoc) bool {
@@ -270,6 +279,7 @@ func (g *guard) sealedTreeReplyLocked(m *message, call sealedTreeCall) browserVe
 		g.logf("cdp: refused a sealed %s answer: %s", call.method, why)
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedOutlived))}
 	}
+	now := g.sealedTreeDocLocked(m.SessionID)
 	switch {
 	case t == nil:
 		return refuse("no pinned document")
@@ -280,13 +290,14 @@ func (g *guard) sealedTreeReplyLocked(m *message, call sealedTreeCall) browserVe
 		return browserVerdict{}
 	case g.sealedSessionLocked(m.SessionID) != t:
 		return refuse("no longer sealed")
-	case g.sealedTreeDocLocked(m.SessionID) != doc:
+	case now != doc:
+		g.logf("cdp: sealed tree stamp: target=%s current=%t navChanged=%t loaderChanged=%t documentURLChanged=%t failedURLChanged=%t popupChanged=%t navGen=%d/%d generation=%d/%d replacements=%d/%d", t.id, now.target == t, now.nav != doc.nav, now.loader != doc.loader, now.document != doc.document, now.failed != doc.failed, now.popup != doc.popup, doc.navGen, now.navGen, doc.gen, now.gen, call.replaced, t.replaced)
 		return refuse("document changed")
 	case g.leaseFrameReads || g.frameLockLocked(t.id, false):
 		return refuse("frame lock")
 	}
 	root, ok := treeRootOf(t, m.Result)
-	if !ok {
+	if !ok || root.ParentID != "" {
 		return refuse("unplaceable root")
 	}
 	if protected, _ := g.treeRootVerdictLocked(t, m.Result); protected {

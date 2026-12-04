@@ -427,7 +427,9 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 		})
 	})
 	t.Run("Publication", func(t *testing.T) {
-		runGuardMatrix(t, cache, "^TestPublication", 22, []unclassifiedMutation{
+		runGuardMatrix(t, cache, "^TestPublication", 28, []unclassifiedMutation{
+			{name: "RefusePlacedIframeTree", edits: []unclassifiedEdit{{"internal/caps/cdp/sealed.go", `f.ParentID != "" && (t.typ != "iframe" || f.ParentID != t.parentFrame)`, `f.ParentID != ""`}}, named: []string{"IframeSessionTree/Page.getFrameTree/placed", "IframeSessionTree/Page.getResourceTree/placed"}},
+			{name: "IgnoreIframeTreeParent", edits: []unclassifiedEdit{{"internal/caps/cdp/sealed.go", `t.typ != "iframe" || f.ParentID != t.parentFrame`, `t.typ != "iframe"`}}, named: []string{"IframeSessionTree/Page.getFrameTree/wrong-parent", "IframeSessionTree/Page.getResourceTree/wrong-parent"}},
 			{name: "EraseFailedChildMarker", edits: []unclassifiedEdit{{"internal/caps/cdp/framecarrier.go", `frame["url"] = url`, ""}}, named: []string{"FailedChildMarker/seven", "FailedChildMarker/vault", "FailedChildMarker/vault-x", "FailedChildMarker/preview", "FailedChildMarker/own", "FailedChildMarker/unparseable"}},
 			{name: "PassFailedLeaseTree", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "(failed || g.framesProtectedLocked(t.id))", "(failed && false || g.framesProtectedLocked(t.id))"}}, named: []string{"FailedRead/lease-root-ordinary"}},
 			{name: "ForwardUnpinnedSealedRoot", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "if g.treeRootSealedLocked(t, m.Result) {", "if false {"}}, named: []string{"FailedRead/remote-root-protected"}},

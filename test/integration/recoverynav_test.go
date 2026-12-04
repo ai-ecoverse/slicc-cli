@@ -73,7 +73,7 @@ func rnMutations() []rnMutation {
 		},
 		{
 			name:    "sealed-tree-loader-change-unchecked",
-			edits:   []rnEdit{{"sealed.go", "\tcase g.sealedTreeDocLocked(m.SessionID) != doc:\n\t\treturn refuse(\"document changed\")\n", ""}},
+			edits:   []rnEdit{{"sealed.go", "case now != doc:", "case false:"}},
 			run:     "^TestRecoveryNavSealedTree$/^loader-change$/^old$/^Page.getFrameTree$",
 			failing: "TestRecoveryNavSealedTree/loader-change/old/Page.getFrameTree",
 		},
