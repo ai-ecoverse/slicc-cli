@@ -36,6 +36,7 @@ type resumeBrowser struct {
 	CDP      string `json:"cdp"`
 	Name     string `json:"name,omitempty"`
 	Launched bool   `json:"launched,omitempty"`
+	Instance string `json:"instance,omitempty"`
 }
 
 func takeResume() *resumeState {
@@ -68,8 +69,8 @@ func (r *resumeState) adopt() map[string]bool {
 	}
 	out := map[string]bool{}
 	for _, b := range r.Browsers {
-		if b.Launched {
-			out[browser.EndpointKey(b.CDP)] = true
+		if k := flow.AdoptKey(b.CDP, b.Instance); b.Launched && k != "" {
+			out[k] = true
 		}
 	}
 	return out
@@ -115,6 +116,7 @@ type seenBrowser struct {
 	id       string
 	name     string
 	cdp      string
+	ws       string
 	seven    bool
 	launched bool
 	gone     bool
@@ -132,7 +134,7 @@ func (s *session) see(e flow.Event) {
 	defer s.mu.Unlock()
 	switch e.Event {
 	case flow.Launched, flow.Attached:
-		b := seenBrowser{id: e.Browser, name: e.Name, cdp: e.CDP, seven: e.Role == flow.RoleSeven, launched: e.Launched || e.Event == flow.Launched}
+		b := seenBrowser{id: e.Browser, name: e.Name, cdp: e.CDP, ws: e.WebSocketURL, seven: e.Role == flow.RoleSeven, launched: e.Launched || e.Event == flow.Launched}
 		if i := slices.IndexFunc(s.browsers, func(o seenBrowser) bool { return o.id == e.Browser }); i >= 0 {
 			b.launched = b.launched || s.browsers[i].launched
 			s.browsers[i] = b
@@ -160,7 +162,7 @@ func (s *session) resume(settings tui.Settings) resumeState {
 	for _, seven := range []bool{true, false} {
 		for _, b := range s.browsers {
 			if b.seven == seven && !b.gone && b.cdp != "" {
-				r.Browsers = append(r.Browsers, resumeBrowser{CDP: b.cdp, Name: b.name, Launched: b.launched})
+				r.Browsers = append(r.Browsers, resumeBrowser{CDP: b.cdp, Name: b.name, Launched: b.launched, Instance: flow.InstancePath(b.ws)})
 			}
 		}
 	}

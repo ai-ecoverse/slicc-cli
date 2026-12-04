@@ -269,8 +269,24 @@ func (r *run) setupHost(ctx context.Context, e browser.Entry) error {
 	return nil
 }
 
+func InstancePath(wsURL string) string {
+	u, err := url.Parse(wsURL)
+	if err != nil || !strings.HasPrefix(u.Path, "/devtools/browser/") || len(u.Path) == len("/devtools/browser/") {
+		return ""
+	}
+	return u.Path
+}
+
+func AdoptKey(cdpURL, instance string) string {
+	key := browser.EndpointKey(cdpURL)
+	if key == "" || instance == "" || InstancePath("ws://"+key+instance) != instance {
+		return ""
+	}
+	return key + instance
+}
+
 func (r *run) adopt(id string, br Browser) bool {
-	if !r.cfg.Adopt[browser.EndpointKey(br.CDP)] {
+	if k := AdoptKey(br.CDP, InstancePath(br.WebSocketURL)); k == "" || !r.cfg.Adopt[k] {
 		return false
 	}
 	target := br.WebSocketURL
