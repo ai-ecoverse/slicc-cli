@@ -441,6 +441,8 @@ func TestBrowserTargetDownloadBehaviorRefused(t *testing.T) {
 		{"root-unknown-key", "", `{"behavior":"deny","browserContextId":"BT-CTX","extra":1}`},
 		{"root-events-not-bool", "", `{"behavior":"deny","browserContextId":"BT-CTX","eventsEnabled":"yes"}`},
 		{"root-no-behavior", "", `{"browserContextId":"BT-CTX"}`},
+		{"root-deny-events", "", `{"behavior":"deny","browserContextId":"BT-CTX","eventsEnabled":true}`},
+		{"browser-default-events", btBrowserSession, `{"behavior":"default","browserContextId":"BT-CTX","eventsEnabled":true}`},
 		{"root-context-not-string", "", `{"behavior":"deny","browserContextId":7}`},
 		{"root-no-params", "", ``},
 	}

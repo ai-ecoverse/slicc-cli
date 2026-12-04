@@ -530,7 +530,7 @@ func (g *guard) downloadBehaviorRule(c *command) string {
 			return protect.SurfaceReason()
 		}
 		if k == "eventsEnabled" {
-			if _, ok := v.(bool); !ok {
+			if b, ok := v.(bool); !ok || b {
 				return protect.SurfaceReason()
 			}
 		}
