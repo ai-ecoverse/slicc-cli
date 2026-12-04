@@ -1,6 +1,6 @@
 package integration
 
-const admissionRows = 19
+const admissionRows = 20
 
 func admissionMutations() []unclassifiedMutation {
 	m := func(name, file, anchor, replacement string, rows ...string) unclassifiedMutation {
@@ -8,7 +8,7 @@ func admissionMutations() []unclassifiedMutation {
 	}
 	return []unclassifiedMutation{
 		m("ReplayWithoutLoader", "iframepackets.go", `if (p.loader != "" || p.observing) && len(data)`, "if len(data)", "Unattributed"),
-		m("LoseGrantedEvents", "iframepackets.go", "if t.originWitness == p {", "if false {", "Existing/blank", "Existing/matching-hint", "Replay/retired-witness", "Replay/nested-detach"),
+		m("LoseGrantedEvents", "iframepackets.go", "if t.originWitness == p {", "if false {", "Existing/blank", "Existing/matching-hint", "Replay/retired-witness", "Replay/nested-detach", "Replay/private-first"),
 		m("ReplayAfterSeal", "iframeoriginprobe.go", `g.detachTargetSessionsLocked(t, "sealed-child")`, `nil`, "Reader/lost-context"),
 		m("ReplaceOnMatchingHint", "iframeoriginprobe.go", `sameScope && t.committedFrameURL != "" && info.URL == t.committedFrameURL`, `false`, "Existing/matching-hint"),
 		m("KeepPartialSessionOnReplacement", "iframepackets.go", "if g.sessions[e.session.id] == e.session {", "if false {", "Existing/replaced"),
@@ -25,6 +25,7 @@ func admissionMutations() []unclassifiedMutation {
 		m("NoForgetOnDetach", "guard.go", "g.forgetIframeSubscriberLocked(id)", "_ = id", "Discovery/detach"),
 		m("FlushIgnoresRefused", "iframediscovery.go", " || g.sessionRefusedLocked(sid)", "", "Discovery/refused"),
 		m("KeepSessionOnRetiredWitness", "iframepackets.go", "out.send = append(out.send, g.cutClientSessionLocked(s.id, s.target)...)", "_ = out", "Replay/retired-witness"),
-		m("RecomputeReplayPrior", "iframepackets.go", "g.publishFrameEventLocked(&m, id, e.prior, &v)", "g.publishFrameEventLocked(&m, id, g.frameEventStateLocked(id), &v)", "Replay/nested-detach"),
+		m("RecomputeReplayPrior", "iframepackets.go", "g.publishFrameEventLocked(&m, id, e.prior, &v)", "g.publishFrameEventLocked(&m, id, g.frameEventStateLocked(id), &v)", "Replay/nested-detach", "Replay/private-first"),
+		m("RecomputeArrivalRemoval", "guard_browser.go", "prior: g.removalStateLocked(&m, subject, prior)})", "prior: prior})", "Replay/private-first"),
 	}
 }

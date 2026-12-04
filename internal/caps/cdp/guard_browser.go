@@ -114,7 +114,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		v.send = append(v.send, g.navEventLocked(nt, &m)...)
 		return g.withPendingPageLocked(v)
 	}
-	return g.clientEventLocked(&m, data, iframeWalk{event: childEvent, out: childOut, drop: childDrop, st: childSt, prior: prior})
+	return g.clientEventLocked(&m, data, iframeWalk{event: childEvent, out: childOut, drop: childDrop, st: childSt, prior: g.removalStateLocked(&m, subject, prior)})
 }
 
 func (g *guard) clientEventLocked(m *message, data []byte, walk iframeWalk) browserVerdict {

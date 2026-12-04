@@ -306,28 +306,37 @@ func TestAdmissionReplay(t *testing.T) {
 			t.Fatal("event budget not returned")
 		}
 	})
-	t.Run("nested-detach", func(t *testing.T) {
-		c := zrChild(t)
-		c.feed(ucEvent("SI", "Page.frameAttached", map[string]any{"frameId": "NESTED", "parentFrameId": "IF"}))
-		c.feed(ucEvent("SI", "Page.frameNavigated", map[string]any{"frame": ucFrame("NESTED", "IF", ucOrdinary, ucOrigin, ""), "type": "Navigation"}))
-		if c.g.frameEventStateLocked("NESTED") != frameVisible {
-			t.Fatal("nested frame not published")
-		}
-		c.holdFrame["IF"] = true
-		c.client = nil
-		c.feed(zrCommit(c, "SI", "about:blank", "://"))
-		c.feed(ucEvent("SI", "Page.frameStoppedLoading", map[string]any{"frameId": "NESTED"}))
-		c.feed(ucEvent("SI", "Page.frameDetached", map[string]any{"frameId": "NESTED", "reason": "remove"}))
-		c.feed(zrContext(ucOrigin))
-		if zrNestedDetached(c) {
-			t.Fatal("detach published before the document was read")
-		}
-		c.brSettle(t, "IF", "ordinary")
-		if !zrNestedDetached(c) || slices.Contains(c.detached, "SI") {
-			t.Fatal("held nested frame removal was swallowed")
-		}
-		if c.g.iframePacketCount != 0 || c.g.iframePacketBytes != 0 {
-			t.Fatal("event budget not returned")
-		}
-	})
+	for _, row := range []string{"nested-detach", "private-first"} {
+		t.Run(row, func(t *testing.T) {
+			c := zrChild(t)
+			c.feed(ucEvent("SI", "Page.frameAttached", map[string]any{"frameId": "NESTED", "parentFrameId": "IF"}))
+			c.feed(ucEvent("SI", "Page.frameNavigated", map[string]any{"frame": ucFrame("NESTED", "IF", ucOrdinary, ucOrigin, ""), "type": "Navigation"}))
+			if c.g.frameEventStateLocked("NESTED") != frameVisible {
+				t.Fatal("nested frame not published")
+			}
+			c.holdFrame["IF"] = true
+			c.client = nil
+			c.feed(zrCommit(c, "SI", "about:blank", "://"))
+			c.feed(ucEvent("SI", "Page.frameStoppedLoading", map[string]any{"frameId": "NESTED"}))
+			detach := map[string]any{"frameId": "NESTED", "reason": "remove"}
+			if row == "private-first" {
+				c.feed(ucEvent(ucNav("IF"), "Page.frameDetached", detach))
+				if !c.g.ordinaryRemovals["NESTED"] || c.g.frameEventStateLocked("NESTED") != frameUnsettled {
+					t.Fatal("private removal not recorded first")
+				}
+			}
+			c.feed(ucEvent("SI", "Page.frameDetached", detach))
+			c.feed(zrContext(ucOrigin))
+			if zrNestedDetached(c) {
+				t.Fatal("detach published before the document was read")
+			}
+			c.brSettle(t, "IF", "ordinary")
+			if !zrNestedDetached(c) || slices.Contains(c.detached, "SI") {
+				t.Fatal("held nested frame removal was swallowed")
+			}
+			if c.g.iframePacketCount != 0 || c.g.iframePacketBytes != 0 {
+				t.Fatal("event budget not returned")
+			}
+		})
+	}
 }
