@@ -68,12 +68,7 @@ func TestSignedLeaseGotoCanonicalMutations(t *testing.T) {
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			output, err := leaseGotoRun(t, m.edits, m.run)
-			if err == nil {
-				t.Fatalf("mutation %s must make %s red; got green\n%s", m.name, m.failing, output)
-			}
-			if !strings.Contains(string(output), "--- FAIL: "+m.failing+" ") {
-				t.Fatalf("mutation %s did not fail %s\n%s", m.name, m.failing, output)
-			}
+			requireMutantRed(t, rowRun(m.failing), string(output), err)
 		})
 	}
 }

@@ -206,12 +206,7 @@ func TestCDPFrameLatchMutations(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			overlay := frameLatchOverlay(t, row)
 			output, err := frameLatchRun(t, overlay, row.run)
-			if err == nil {
-				t.Fatalf("mutant %s must fail %s\n%s", row.name, row.failing, output)
-			}
-			if !strings.Contains(string(output), "--- FAIL: "+row.failing+" ") {
-				t.Fatalf("mutant %s did not fail %s\n%s", row.name, row.failing, output)
-			}
+			requireMutantRed(t, rowRun(row.failing), string(output), err)
 			top, _, _ := strings.Cut(row.failing, "/")
 			for _, m := range frameLatchFailLine.FindAllStringSubmatch(string(output), -1) {
 				if m[1] != row.failing && m[1] != top && !strings.HasPrefix(m[1], row.failing+"/") {

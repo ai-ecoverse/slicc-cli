@@ -250,12 +250,7 @@ func TestCDPChildDocMutations(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			overlay := childDocOverlay(t, row)
 			output, err := childDocRun(t, overlay, row.run, false)
-			if err == nil {
-				t.Fatalf("mutant %s must fail %s\n%s", row.name, row.failing, output)
-			}
-			if !strings.Contains(string(output), "--- FAIL: "+row.failing+" ") {
-				t.Fatalf("mutant %s did not fail %s\n%s", row.name, row.failing, output)
-			}
+			requireMutantRed(t, rowRun(row.failing), string(output), err)
 		})
 	}
 }
