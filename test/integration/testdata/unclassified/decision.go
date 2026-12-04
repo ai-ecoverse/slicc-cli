@@ -215,6 +215,32 @@ func TestDecisionPixels(t *testing.T) {
 			t.Fatal("explicit fresh cast stayed cut")
 		}
 	})
+	t.Run("reader-loss", func(t *testing.T) {
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		c.brOrdinaryChild(t, "IF")
+		c.forwarded(ucClient, "Page.startScreencast", nil)
+		w := c.g.targets["IF"].originWitness
+		if w == nil || w.session == "" {
+			t.Fatal("no witness")
+		}
+		v := c.g.fromBrowser(ucEvent("RELAY", "Target.detachedFromTarget", map[string]any{"sessionId": w.session}))
+		stops := 0
+		for _, raw := range v.send {
+			_, method, sid, _ := ucFields(raw)
+			if method == "Page.stopScreencast" && sid == ucClient {
+				stops++
+			}
+		}
+		c.take(v)
+		if !c.g.targets["IF"].originUnreadable || stops != 1 || !c.g.castCut[ucClient] {
+			t.Fatal("reader loss sealed the child without cutting the cast")
+		}
+		c.feed(ucEvent("RELAY", "Target.targetDestroyed", map[string]any{"targetId": "IF"}))
+		if got := c.feed(ucEvent(ucClient, "Page.screencastFrame", map[string]any{"sessionId": 18, "data": "PIXELS"})); len(got) != 0 {
+			t.Fatalf("frame from the sealed interval delivered: %q", got)
+		}
+	})
 }
 
 func TestDecisionCaptureOwner(t *testing.T) {

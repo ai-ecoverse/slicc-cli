@@ -267,3 +267,67 @@ func TestAdmissionDiscovery(t *testing.T) {
 		})
 	}
 }
+
+func zrNestedDetached(c *ucChrome) bool {
+	for _, raw := range c.client {
+		_, m, sid, p := ucFields([]byte(raw))
+		if sid == "SI" && m == "Page.frameDetached" && p["frameId"] == "NESTED" {
+			return true
+		}
+	}
+	return false
+}
+
+func TestAdmissionReplay(t *testing.T) {
+	t.Run("retired-witness", func(t *testing.T) {
+		c := zrChild(t)
+		c.holdFrame["IF"] = true
+		c.client = nil
+		c.feed(zrCommit(c, "SI", "about:blank", "://"))
+		c.feed(zrContext(ucOrigin))
+		tg := c.g.targets["IF"]
+		p := tg.originProbe
+		if p == nil || len(p.events) != 2 || p.loader == "" {
+			t.Fatal("pending document events not held")
+		}
+		tg.document, tg.committedFrameURL, tg.originUnreadable, p.confirming = p.loader, p.url, false, true
+		c.g.finishIframeOriginLocked(tg, true)
+		if tg.originWitness != p || len(c.g.iframeReplay) != 2 {
+			t.Fatal("grant did not stage replay")
+		}
+		c.g.finishIframeOriginLocked(tg, false)
+		var v browserVerdict
+		c.g.completeIframeDeliveryLocked(&message{}, "", frameUnsettled, &v)
+		c.take(v)
+		if !slices.Contains(c.detached, "SI") || len(zrPublished(c)) != 0 {
+			t.Fatal("session kept running without its held events")
+		}
+		if c.g.iframePacketCount != 0 || c.g.iframePacketBytes != 0 {
+			t.Fatal("event budget not returned")
+		}
+	})
+	t.Run("nested-detach", func(t *testing.T) {
+		c := zrChild(t)
+		c.feed(ucEvent("SI", "Page.frameAttached", map[string]any{"frameId": "NESTED", "parentFrameId": "IF"}))
+		c.feed(ucEvent("SI", "Page.frameNavigated", map[string]any{"frame": ucFrame("NESTED", "IF", ucOrdinary, ucOrigin, ""), "type": "Navigation"}))
+		if c.g.frameEventStateLocked("NESTED") != frameVisible {
+			t.Fatal("nested frame not published")
+		}
+		c.holdFrame["IF"] = true
+		c.client = nil
+		c.feed(zrCommit(c, "SI", "about:blank", "://"))
+		c.feed(ucEvent("SI", "Page.frameStoppedLoading", map[string]any{"frameId": "NESTED"}))
+		c.feed(ucEvent("SI", "Page.frameDetached", map[string]any{"frameId": "NESTED", "reason": "remove"}))
+		c.feed(zrContext(ucOrigin))
+		if zrNestedDetached(c) {
+			t.Fatal("detach published before the document was read")
+		}
+		c.brSettle(t, "IF", "ordinary")
+		if !zrNestedDetached(c) || slices.Contains(c.detached, "SI") {
+			t.Fatal("held nested frame removal was swallowed")
+		}
+		if c.g.iframePacketCount != 0 || c.g.iframePacketBytes != 0 {
+			t.Fatal("event budget not returned")
+		}
+	})
+}

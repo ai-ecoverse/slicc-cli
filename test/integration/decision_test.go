@@ -1,6 +1,6 @@
 package integration
 
-const decisionRows = 28
+const decisionRows = 29
 
 func decisionMutations() []unclassifiedMutation {
 	m := func(name, file, anchor, replacement string, rows ...string) unclassifiedMutation {
@@ -17,7 +17,8 @@ func decisionMutations() []unclassifiedMutation {
 		m("ForgetSampleOverlap", "paint.go", "g.paintOverlap[k] || g.paintLockedLocked(target)", "g.paintLockedLocked(target)", "Pixels/Page.captureScreenshot", "Pixels/Page.printToPDF"),
 		m("ForgetDeferredIdentityOverlap", "documentidentity.go", "if h.childOverlap || sealed != nil", "if sealed != nil", "Deferred/identity"),
 		m("ForgetDeferredExtensionOverlap", "iframeoverlap.go", "h.childOverlap = true\n\t\t}\n\t}\n\tfor _, h := range g.docIdentityHolds", "h.childOverlap=false\n}\n}\nfor _, h := range g.docIdentityHolds", "Deferred/extension"),
-		m("SkipCastStop", "paint.go", "(!g.paintLockedLocked(target) && !g.extensionFramesPresentLocked(target))", "(!g.framesProtectedLocked(target) && !g.extensionFramesPresentLocked(target))", "Pixels/cast-cut"),
+		m("SkipCastStop", "paint.go", "(!g.paintLockedLocked(target) && !g.extensionFramesPresentLocked(target))", "(!g.framesProtectedLocked(target) && !g.extensionFramesPresentLocked(target))", "Pixels/cast-cut", "Pixels/reader-loss"),
+		m("KeepCastOnReaderSeal", "iframeoriginprobe.go", "g.contextSettleSend = append(g.contextSettleSend, g.cutFrameCastsLocked()...)", "", "Pixels/reader-loss"),
 		m("AttachForgetsDocument", "guard_browser.go", "send = append(send, g.rereadBlankLocked(g.targets[info.TargetID])...)", "if t:=g.targets[info.TargetID];t!=nil && t.originWitness!=nil {g.finishIframeOriginLocked(t,false)};send=append(send,g.rereadBlankLocked(g.targets[info.TargetID])...)", "Publication/event", "Publication/reply"),
 		m("KeepOnlyDiscoveryCreation", "iframediscovery.go", "created := old.created || m.Method", `if m.Method=="Target.targetInfoChanged"{return};created := old.created || m.Method`, "Publication/subscribers"),
 		m("PublishPriorMetadata", "iframediscovery.go", "e.reader != t.originWitness || len(raw) == 0", "len(raw)==0", "Replacement"),
