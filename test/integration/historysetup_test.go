@@ -541,12 +541,7 @@ func TestCDPHistorySetupHoldMutant(t *testing.T) {
 	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-overlay", overlay, "-run", "^TestHistorySetupAutoAttachHold$", "./internal/caps/cdp")
 	command.Dir = root
 	output, err := command.CombinedOutput()
-	if err == nil {
-		t.Fatalf("hold-removed mutant must fail AutoAttachHold\n%s", output)
-	}
-	if !strings.Contains(string(output), "TestHistorySetupAutoAttachHold") {
-		t.Fatalf("mutant did not fail named row:\n%s", output)
-	}
+	requireMutantRed(t, "^TestHistorySetupAutoAttachHold$", string(output), err)
 }
 
 func TestCDPHistorySetupProbeRemovedMutant(t *testing.T) {

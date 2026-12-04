@@ -39,12 +39,7 @@ func docIdentityReleaseOverlayRun(t *testing.T, replacements map[string]string, 
 	output, err := command.CombinedOutput()
 	out := string(output)
 	if len(failMustContain) > 0 {
-		if err == nil {
-			t.Fatalf("mutant must fail the named row\n%s", out)
-		}
-		if strings.Contains(out, "[build failed]") || strings.Contains(out, "[setup failed]") {
-			t.Fatalf("mutant failed to build or set up, not the named row\n%s", out)
-		}
+		requireMutantRed(t, run, out, err)
 		for _, need := range failMustContain {
 			if !strings.Contains(out, need) {
 				t.Fatalf("mutant output missing %q\n%s", need, out)

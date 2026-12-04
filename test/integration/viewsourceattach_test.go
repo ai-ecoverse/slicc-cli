@@ -40,9 +40,7 @@ func viewSourceAttachOverlayRun(t *testing.T, replacements map[string]string, ru
 	}
 	output, err := command.CombinedOutput()
 	if wantFail {
-		if err == nil {
-			t.Fatalf("mutant %s must fail the named row\n%s", run, output)
-		}
+		requireMutantRed(t, run, string(output), err)
 		return
 	}
 	if err != nil {

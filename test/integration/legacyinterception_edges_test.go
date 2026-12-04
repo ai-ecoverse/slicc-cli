@@ -59,7 +59,8 @@ func TestCDPLegacyInterceptionMutants(t *testing.T) {
 	} {
 		t.Run(m.mutant+m.run, func(t *testing.T) {
 			output, err := legacyInterceptionOverlayRun(t, m.mutant, m.run)
-			if err == nil || !strings.Contains(output, "--- FAIL: TestLegacyInterception") || !strings.Contains(output, m.want) {
+			requireMutantRed(t, m.run, output, err)
+			if !strings.Contains(output, m.want) {
 				t.Fatalf("mutant %s must fail %s with %q\n%s", m.mutant, m.run, m.want, output)
 			}
 		})

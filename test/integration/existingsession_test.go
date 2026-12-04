@@ -3,7 +3,6 @@ package integration
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -438,9 +437,9 @@ func TestCDPExistingSessionIdentityMutations(t *testing.T) {
 			command := exec.CommandContext(ctx, "go", "test", "-count=1", "-v", "-overlay", overlay, "-run", m.run, "./internal/caps/cdp")
 			command.Dir = root
 			output, err := command.CombinedOutput()
-			var exit *exec.ExitError
 			log := string(output)
-			if !errors.As(err, &exit) || exit.ExitCode() != 1 || ctx.Err() != nil || !strings.Contains(log, "--- FAIL: TestExistingSession") || strings.Contains(log, "panic:") || strings.Contains(log, "--- SKIP:") {
+			requireMutantRed(t, m.run, log, err)
+			if ctx.Err() != nil || strings.Contains(log, "panic:") || strings.Contains(log, "--- SKIP:") {
 				t.Fatalf("mutation %s must fail its selected contract rows (-run %s); got %v\n%s", m.name, m.run, err, output)
 			}
 		})

@@ -63,9 +63,7 @@ func leaseWriteOverlayRun(t *testing.T, mutant bool, run string, wantFail bool) 
 	command.Dir = root
 	output, err := command.CombinedOutput()
 	if wantFail {
-		if err == nil || !strings.Contains(string(output), "--- FAIL: Test") {
-			t.Fatalf("restored call context must fail %s: %v\n%s", run, err, output)
-		}
+		requireMutantRed(t, run, string(output), err)
 		return
 	}
 	if err != nil {
