@@ -142,8 +142,13 @@ func darwinRel(root, name string) (string, bool) {
 	if rel, ok := relName(root, name); ok {
 		return rel, true
 	}
-	if len(name) > len(root) && name[len(root)] == '/' && strings.EqualFold(name[:len(root)], root) {
-		return name[len(root)+1:], true
+	head := strings.Split(strings.TrimRight(root, "/"), "/")
+	parts := strings.Split(name, "/")
+	if len(parts) <= len(head) || fenceKey(strings.Join(parts[:len(head)], "/")) != fenceKey(strings.Join(head, "/")) {
+		return "", false
+	}
+	if rel := strings.Join(parts[len(head):], "/"); rel != "" && !strings.HasPrefix(rel, "/") {
+		return rel, true
 	}
 	return "", false
 }
