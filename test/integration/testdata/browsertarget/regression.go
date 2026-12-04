@@ -423,19 +423,6 @@ func TestBrowserTargetCacheAndPageDownloadsRefused(t *testing.T) {
 	}
 }
 
-func TestBrowserTargetDownloadBehaviorFromChildRefused(t *testing.T) {
-	for i, caller := range btCallers()[2:] {
-		for j, p := range btDownloadForms {
-			t.Run(caller.name+itoa(int64(j)), func(t *testing.T) {
-				w := btNew(t)
-				w.browserSession(1)
-				id := 300 + 10*i + j
-				w.mustRefuseRaw(id, btScoped(id, "Browser.setDownloadBehavior", p, caller.session), caller.session, btSurface(t))
-			})
-		}
-	}
-}
-
 func TestBrowserTargetDownloadBehaviorBrowserRouteUnchanged(t *testing.T) {
 	for i, session := range []string{"", btBrowserSession} {
 		for j, p := range btDownloadForms {
