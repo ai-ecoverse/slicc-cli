@@ -220,6 +220,9 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	g.noteCommitLocked(k, c)
 	g.noteDebuggerLocked(k, c)
 	g.noteDocIdentityAdmitLocked(c)
+	if c.method == "Target.disposeBrowserContext" {
+		delete(g.ownContexts, c.str("browserContextId"))
+	}
 	if c.session != "" {
 		g.noteCastLocked(c)
 		g.noteDomainEnableLocked(c)
@@ -505,6 +508,38 @@ func (g *guard) earlyRefuseLocked(c *command) string {
 	if laterDocumentMethods[c.method] {
 		return g.laterDocumentRuleLocked(c)
 	}
+	if surfaceMethods[c.method] {
+		return protect.SurfaceReason()
+	}
+	return ""
+}
+
+var surfaceMethods = map[string]bool{
+	"Network.clearBrowserCache": true,
+	"Page.setDownloadBehavior":  true,
+}
+
+var downloadBehaviorKeys = map[string]bool{"behavior": true, "browserContextId": true, "eventsEnabled": true}
+
+func (g *guard) downloadBehaviorRule(c *command) string {
+	if reason := g.browserCallerRule(c); reason != "" {
+		return reason
+	}
+	for k, v := range c.params {
+		if !downloadBehaviorKeys[k] {
+			return protect.SurfaceReason()
+		}
+		if k == "eventsEnabled" {
+			if _, ok := v.(bool); !ok {
+				return protect.SurfaceReason()
+			}
+		}
+	}
+	behavior, _ := c.params["behavior"].(string)
+	ctx, _ := c.params["browserContextId"].(string)
+	if behavior != "deny" && behavior != "default" || ctx == "" || !g.ownContexts[ctx] {
+		return protect.SurfaceReason()
+	}
 	return ""
 }
 
@@ -617,12 +652,8 @@ var methodRules = map[string]func(g *guard, c *command) string{
 	"Target.exposeDevToolsProtocol": func(*guard, *command) string {
 		return protect.SurfaceReason()
 	},
-	"Target.attachToBrowserTarget": func(g *guard, c *command) string {
-		if c.session == "" || g.browserSessions[c.session] {
-			return ""
-		}
-		return protect.SurfaceReason()
-	},
+	"Target.attachToBrowserTarget": (*guard).browserCallerRule,
+	"Browser.setDownloadBehavior":  (*guard).downloadBehaviorRule,
 	"Target.attachToTarget": func(g *guard, c *command) string {
 		if c.session == "" || g.browserSessions[c.session] {
 			return ""
@@ -693,6 +724,13 @@ func (g *guard) cookieURLsRule(c *command) string {
 		}
 	}
 	return ""
+}
+
+func (g *guard) browserCallerRule(c *command) string {
+	if c.session == "" || g.browserSessions[c.session] {
+		return ""
+	}
+	return protect.SurfaceReason()
 }
 
 func (g *guard) fetchRule(c *command) string {

@@ -385,3 +385,98 @@ func TestBrowserTargetRootAttachRegistersBrowserSession(t *testing.T) {
 	}
 	w.mustRefuse(171, "Fetch.enable", btBrowserSession, btFetchRefused)
 }
+
+func btScoped(id int, method, params, session string) string {
+	return `{"id":` + itoa(int64(id)) + `,"method":"` + method + `"` + params + btSession(session) + `}`
+}
+
+func (w *btWire) ownContext(id int, ctx string) {
+	w.t.Helper()
+	w.mustForward(btScoped(id, "Target.createBrowserContext", "", ""))
+	w.in(`{"id":` + itoa(int64(id)) + `,"result":{"browserContextId":"` + ctx + `"}}`)
+	w.g.mu.Lock()
+	owned := w.g.ownContexts[ctx]
+	w.g.mu.Unlock()
+	if !owned {
+		w.t.Fatalf("the context %s is not owned after its creation", ctx)
+	}
+}
+
+func btCallers() []struct{ name, session string } {
+	callers := []struct{ name, session string }{{"root", ""}, {"browser", btBrowserSession}, {"page", btPageSession}}
+	for _, c := range btChildren {
+		callers = append(callers, struct{ name, session string }{c.name, c.session})
+	}
+	return callers
+}
+
+func TestBrowserTargetCacheAndPageDownloadsRefused(t *testing.T) {
+	for i, caller := range btCallers() {
+		for j, f := range []struct{ method, params string }{
+			{"Network.clearBrowserCache", ""},
+			{"Page.setDownloadBehavior", `,"params":{"behavior":"deny"}`},
+			{"Page.setDownloadBehavior", `,"params":{"behavior":"allow","downloadPath":"/tmp/bt"}`},
+		} {
+			t.Run(caller.name+"/"+f.method+itoa(int64(j)), func(t *testing.T) {
+				w := btNew(t)
+				w.browserSession(1)
+				w.ownContext(2, "BT-CTX")
+				id := 200 + 10*i + j
+				w.mustRefuseRaw(id, btScoped(id, f.method, f.params, caller.session), caller.session, btSurface(t))
+			})
+		}
+	}
+}
+
+func TestBrowserTargetDownloadBehaviorRefused(t *testing.T) {
+	cases := []struct{ name, session, params string }{
+		{"page-owned-deny", btPageSession, `{"behavior":"deny","browserContextId":"BT-CTX"}`},
+		{"root-allow", "", `{"behavior":"allow","browserContextId":"BT-CTX","downloadPath":"/tmp/bt"}`},
+		{"root-allow-and-name", "", `{"behavior":"allowAndName","browserContextId":"BT-CTX","downloadPath":"/tmp/bt","eventsEnabled":true}`},
+		{"browser-allow", btBrowserSession, `{"behavior":"allow","browserContextId":"BT-CTX","downloadPath":"/tmp/bt"}`},
+		{"root-deny-no-context", "", `{"behavior":"deny"}`},
+		{"root-default-no-context", "", `{"behavior":"default"}`},
+		{"root-deny-foreign", "", `{"behavior":"deny","browserContextId":"BT-FOREIGN"}`},
+		{"root-deny-path", "", `{"behavior":"deny","browserContextId":"BT-CTX","downloadPath":"/tmp/bt"}`},
+		{"root-unknown-key", "", `{"behavior":"deny","browserContextId":"BT-CTX","extra":1}`},
+		{"root-events-not-bool", "", `{"behavior":"deny","browserContextId":"BT-CTX","eventsEnabled":"yes"}`},
+		{"root-no-behavior", "", `{"browserContextId":"BT-CTX"}`},
+		{"root-context-not-string", "", `{"behavior":"deny","browserContextId":7}`},
+		{"root-no-params", "", ``},
+	}
+	for _, c := range btChildren {
+		cases = append(cases, struct{ name, session, params string }{c.name + "-owned-deny", c.session, `{"behavior":"deny","browserContextId":"BT-CTX"}`})
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := btNew(t)
+			w.browserSession(1)
+			w.ownContext(2, "BT-CTX")
+			params := ""
+			if c.params != "" {
+				params = `,"params":` + c.params
+			}
+			w.mustRefuseRaw(300+i, btScoped(300+i, "Browser.setDownloadBehavior", params, c.session), c.session, btSurface(t))
+		})
+	}
+}
+
+func TestBrowserTargetDownloadBehaviorStaleContext(t *testing.T) {
+	w := btNew(t)
+	w.ownContext(2, "BT-CTX")
+	w.mustForward(btScoped(3, "Target.disposeBrowserContext", `,"params":{"browserContextId":"BT-CTX"}`, ""))
+	w.mustRefuseRaw(4, btScoped(4, "Browser.setDownloadBehavior", `,"params":{"behavior":"deny","browserContextId":"BT-CTX"}`, ""), "", btSurface(t))
+}
+
+func TestBrowserTargetDownloadBehaviorOwned(t *testing.T) {
+	w := btNew(t)
+	w.browserSession(1)
+	w.ownContext(2, "BT-CTX")
+	w.mustForward(btScoped(400, "Browser.setDownloadBehavior", `,"params":{"behavior":"deny","browserContextId":"BT-CTX"}`, ""))
+	w.mustForward(btScoped(401, "Browser.setDownloadBehavior", `,"params":{"behavior":"default","browserContextId":"BT-CTX","eventsEnabled":false}`, btBrowserSession))
+}
+
+func TestBrowserTargetCacheSettingUnchanged(t *testing.T) {
+	w := btNew(t)
+	w.mustRefuseRaw(260, btScoped(260, "Network.setCacheDisabled", `,"params":{"cacheDisabled":true}`, btPageSession), btPageSession, "slicc: refused: "+refusedSessionSettings)
+}
