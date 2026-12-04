@@ -41,6 +41,7 @@ func (i info) attr() Attr {
 
 type target struct {
 	path string
+	lex  string
 	root bool
 }
 
@@ -81,9 +82,13 @@ func (m *Mount) resolve(rel string) (target, error) {
 		return target{}, err
 	}
 	if len(parts) == 0 {
-		return target{path: m.Root, root: true}, nil
+		if current().covers(m.Root) {
+			return target{}, fail("EACCES", fencedMessage)
+		}
+		return target{path: m.Root, lex: m.Root, root: true}, nil
 	}
-	if fenced().covers(filepath.Join(append([]string{m.Root}, parts...)...)) {
+	lex := filepath.Join(append([]string{m.Root}, parts...)...)
+	if current().covers(lex) {
 		return target{}, fail("EACCES", fencedMessage)
 	}
 	parent := m.Root
@@ -98,15 +103,15 @@ func (m *Mount) resolve(rel string) (target, error) {
 			return target{}, err
 		}
 	}
-	t := target{path: filepath.Join(parent, parts[len(parts)-1])}
-	if f := fenced(); f.covers(t.path) || f.covers(longLeaf(t.path)) {
+	t := target{path: filepath.Join(parent, parts[len(parts)-1]), lex: lex}
+	if f := current(); f.covers(t.path) || f.covers(longLeaf(t.path)) {
 		return target{}, fail("EACCES", fencedMessage)
 	}
 	return t, nil
 }
 
 func guard(t target) error {
-	if f := fenced(); f.guards(t.path) || f.guards(longLeaf(t.path)) {
+	if f := current(); f.guards(t.path) || f.guards(longLeaf(t.path)) {
 		return fail("EACCES", fencedMessage)
 	}
 	return nil

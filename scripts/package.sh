@@ -128,7 +128,9 @@ sign_macos() {
 checksums() {
   cp install.sh "$out/install.sh"
   chmod 755 "$out/install.sh"
-  (cd "$out" && sha256 slicc-* install.sh > "$work/SHA256SUMS" && mv "$work/SHA256SUMS" SHA256SUMS)
+  cp install.ps1 "$out/install.ps1"
+  chmod 644 "$out/install.ps1"
+  (cd "$out" && sha256 slicc-* install.sh install.ps1 > "$work/SHA256SUMS" && mv "$work/SHA256SUMS" SHA256SUMS)
   cat "$out/SHA256SUMS"
 }
 

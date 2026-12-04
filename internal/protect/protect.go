@@ -57,6 +57,19 @@ func Refusal() string {
 	return rules.Refusal
 }
 
+var surfaceReason = catalogReason(sliccbrowsers.Default().Refusals["surface.protected"], "protected")
+
+func catalogReason(refusal, fallback string) string {
+	if reason := strings.TrimPrefix(refusal, refusedPrefix); reason != "" && reason != refusal {
+		return reason
+	}
+	return fallback
+}
+
+func SurfaceReason() string {
+	return surfaceReason
+}
+
 func UnparseableRefusal() string {
 	return unparseableRefusal
 }

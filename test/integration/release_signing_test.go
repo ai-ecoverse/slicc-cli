@@ -41,7 +41,7 @@ func signingTree(t *testing.T) string {
 		t.Fatal(err)
 	}
 	tree := t.TempDir()
-	for _, p := range []string{"go.mod", "go.sum", "install.sh", "cmd", "internal", "scripts"} {
+	for _, p := range []string{"go.mod", "go.sum", "install.sh", "install.ps1", "cmd", "internal", "scripts"} {
 		from := filepath.Join(root, p)
 		info, err := os.Stat(from)
 		if err != nil {

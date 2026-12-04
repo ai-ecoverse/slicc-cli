@@ -47,6 +47,9 @@ func pathOp(m *Mount, op string, a args) (any, error) {
 	case "symlink":
 		return symlink(m, a)
 	case "statfs":
+		if current().covers(m.Root) {
+			return nil, fail("EACCES", fencedMessage)
+		}
 		return statfsOf(m.Root)
 	}
 	return nil, fail("EINVAL", "unknown op")
@@ -117,6 +120,7 @@ func rename(m *Mount, a args) (any, error) {
 	if err := guard(to); err != nil {
 		return nil, err
 	}
+	at("rename", from.path)
 	if err := renamePath(from.path, to.path); err != nil {
 		if errors.Is(err, syscall.EEXIST) || errors.Is(err, os.ErrExist) {
 			return nil, fail("ENOTEMPTY")
@@ -215,25 +219,25 @@ func resize(p string, st info, size int64) error {
 	return err
 }
 
-func openFile(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, error) {
+func openTarget(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, target, error) {
 	t, err := m.resolve(rel)
 	if err != nil {
-		return nil, info{}, err
+		return nil, info{}, target{}, err
 	}
 	if leaf, err := lstatInfo(t.path); err == nil {
 		switch leaf.kind {
 		case KindSymlink:
-			return nil, info{}, fail("ELOOP", "is a symlink")
+			return nil, info{}, target{}, fail("ELOOP", "is a symlink")
 		case KindDirectory:
 			if fl.create && fl.exclusive {
-				return nil, info{}, fail("EEXIST", systemMessages["EEXIST"])
+				return nil, info{}, target{}, fail("EEXIST", systemMessages["EEXIST"])
 			}
-			return nil, info{}, fail("EISDIR")
+			return nil, info{}, target{}, fail("EISDIR")
 		}
 	}
 	f, err := openNoFollow(t.path, fl, mode)
 	if err != nil {
-		return nil, info{}, err
+		return nil, info{}, target{}, err
 	}
 	st, err := fstatInfo(f)
 	switch {
@@ -245,9 +249,9 @@ func openFile(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, 
 	}
 	if err != nil {
 		_ = f.Close()
-		return nil, info{}, err
+		return nil, info{}, target{}, err
 	}
-	return f, st, nil
+	return f, st, t, nil
 }
 
 type opened struct {
@@ -271,15 +275,14 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	fl := openFlags{write: writing, create: create, exclusive: create && a.truthy("exclusive"), truncate: a.truthy("truncate")}
 	if writing {
 		s.ns.Lock()
+		defer s.ns.Unlock()
 	} else {
 		s.ns.RLock()
+		defer s.ns.RUnlock()
 	}
-	f, st, err := openFile(m, p, fl, mode)
-	if writing {
-		s.ns.Unlock()
-	} else {
-		s.ns.RUnlock()
-	}
+	gate.RLock()
+	defer gate.RUnlock()
+	f, st, t, err := openTarget(m, p, fl, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -287,10 +290,11 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 		_ = f.Close()
 		f = nil
 	}
+	at("open", t.path)
 	ss, err := s.session(l)
 	var fh uint64
 	if err == nil {
-		fh, err = ss.add(&handle{m: m, path: p, file: f})
+		fh, err = ss.add(&handle{m: m, path: p, full: t.path, lex: t.lex, long: longLeaf(t.path), file: f})
 	}
 	if err != nil {
 		if f != nil {
@@ -309,10 +313,12 @@ func (s *Server) release(l *link.Link, m *Mount, a args) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if h.file == nil {
+	defer h.shut()
+	gate.RLock()
+	defer gate.RUnlock()
+	if h.file == nil || h.fencedBy(current()) {
 		return empty{}, nil
 	}
-	defer func() { _ = h.file.Close() }()
 	st, err := fstatInfo(h.file)
 	if err != nil {
 		return nil, err

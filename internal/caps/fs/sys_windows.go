@@ -158,7 +158,21 @@ func lstatInfo(p string) (info, error) {
 	}, nil
 }
 
-func fstatInfo(f *os.File) (info, error) { return handleInfo(windows.Handle(f.Fd())) }
+func fstatInfo(f *os.File) (info, error) {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return info{}, err
+	}
+	var in info
+	var serr error
+	if err := rc.Control(func(fd uintptr) {
+		at("stat", f.Name())
+		in, serr = handleInfo(windows.Handle(fd))
+	}); err != nil {
+		return info{}, err
+	}
+	return in, serr
+}
 
 func openNoFollow(p string, fl openFlags, mode uint32) (*os.File, error) {
 	access := uint32(windows.GENERIC_READ)
