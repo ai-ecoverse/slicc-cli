@@ -257,9 +257,6 @@ func pageFlagSpawn(t *testing.T, opts pageFlagSpawnOptions, args ...string) page
 	go func() { exited <- cmd.Wait() }()
 	r := pageFlagChildResult{pid: cmd.Process.Pid, first: first, last: last}
 	limit := 2 * time.Minute
-	if opts.untilListening {
-		limit = 30 * time.Second
-	}
 	deadline := time.After(limit)
 	var werr error
 	timedOut := false
