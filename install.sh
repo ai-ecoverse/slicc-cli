@@ -132,7 +132,7 @@ detect_os() {
     Darwin) echo darwin ;;
     Linux) echo linux ;;
     *)
-      die "$(uname -s) isn't supported by this installer; use npm (npm install -g @ai-ecoverse/slicc), or on Windows download slicc-windows-<arch>.exe from https://github.com/$repo/releases/latest"
+      die "$(uname -s) isn't supported by this installer; on Windows run in PowerShell: irm https://get.sliccy.ai/slicc.ps1 | iex; elsewhere use npm (npm install -g @ai-ecoverse/slicc)"
       ;;
   esac
 }

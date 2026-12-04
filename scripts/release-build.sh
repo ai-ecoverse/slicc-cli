@@ -25,6 +25,13 @@ if [ "$got" != "slicc $version" ]; then
   exit 1
 fi
 
+for asset in slicc-darwin-arm64 slicc-darwin-amd64 slicc-linux-arm64 slicc-linux-amd64 slicc-windows-arm64.exe slicc-windows-amd64.exe slicc-wasip1-wasm.wasm install.sh install.ps1; do
+  if [ ! -f "artifacts/release/$asset" ] || ! awk -v a="$asset" '$2 == a { found = 1 } END { exit !found }' artifacts/release/SHA256SUMS; then
+    echo "release-build: FAIL artifacts/release/SHA256SUMS doesn't list $asset" >&2
+    exit 1
+  fi
+done
+
 node scripts/npm-stage.mjs --version "$version" --companions --wasi
 node scripts/npm-stage.mjs --name sliccy --launcher-only --out dist/npm-next \
   --version "7.0.0-next.$version" --deps-version "$version" --companions

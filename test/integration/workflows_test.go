@@ -125,19 +125,21 @@ func TestTheWorkflowHasNoCommentsButRenovateAnnotations(t *testing.T) {
 	}
 }
 
-func TestTheWindowsWorkflowRunsArgsAndSixProfileTestsOnPushesToMain(t *testing.T) {
+func TestTheWindowsWorkflowRunsArgsSixProfileAndInstallerTestsOnPushesToMain(t *testing.T) {
 	yml := readRepo(t, ".github/workflows/windows.yml")
 	for _, want := range []string{
 		"\non:\n  push:\n    branches: [main]\n\npermissions:\n  contents: read\n\njobs:\n",
-		"\n    runs-on: windows-latest\n    timeout-minutes: ",
-		"\n      - run: npm ci\n      - run: go test -count=1 -v -run '^TestWindows(Args|SixLock|SixAttach|SixJunction|SixFenceJunction)$' ./test/integration/\n        env:\n          SLICC_HEADLESS: '1'\n",
+		"\n  args:\n    runs-on: windows-latest\n    timeout-minutes: ",
+		"\n      - run: npm ci\n      - run: go test -count=1 -v -run '^TestWindows(Args|SixLock|SixAttach|SixJunction|SixFenceJunction|Installer)$' ./test/integration/\n        env:\n          SLICC_HEADLESS: '1'\n",
+		"\n  installer-arm64:\n    runs-on: windows-11-arm\n    timeout-minutes: ",
+		"\n      - run: go test -count=1 -v -run '^TestWindowsInstaller$' ./test/integration/\n",
 	} {
 		if !strings.Contains(yml, want) {
 			t.Errorf("windows.yml lacks %q", want)
 		}
 	}
 	declared := declaredTests(t)
-	for _, name := range []string{"TestWindowsArgs", "TestWindowsSixLock", "TestWindowsSixAttach", "TestWindowsSixJunction", "TestWindowsSixFenceJunction"} {
+	for _, name := range []string{"TestWindowsArgs", "TestWindowsSixLock", "TestWindowsSixAttach", "TestWindowsSixJunction", "TestWindowsSixFenceJunction", "TestWindowsInstaller"} {
 		if !slices.Contains(declared, name) {
 			t.Errorf("windows.yml runs %s, which no test file declares", name)
 		}
@@ -192,6 +194,8 @@ func TestSemanticReleasePublishesFromTheTrustedCIWorkflow(t *testing.T) {
 		`"branches": ["main"]`,
 		`"prepareCmd": "sh scripts/verdict.sh release-build bash scripts/release-build.sh '${nextRelease.version}'"`,
 		"sh scripts/verdict.sh npm-publish node scripts/npm-publish.mjs --dir dist/npm-next --tag next",
+		`{ "path": "artifacts/release/install.sh", "label": "install.sh" }`,
+		`{ "path": "artifacts/release/install.ps1", "label": "install.ps1" }`,
 		`{ "path": "artifacts/release/SHA256SUMS", "label": "SHA256SUMS" }`,
 	} {
 		if !strings.Contains(rc, want) {

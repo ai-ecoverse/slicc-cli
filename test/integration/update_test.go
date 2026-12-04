@@ -427,7 +427,7 @@ func TestUpdateNoticeKeepsItsOwnCacheApartFromSixs(t *testing.T) {
 
 func reinstallHint() string {
 	if runtime.GOOS == "windows" {
-		return "reinstall it: download slicc-windows-" + runtime.GOARCH + ".exe from https://github.com/ai-ecoverse/slicc-cli/releases/latest"
+		return "reinstall it in PowerShell with: irm https://github.com/ai-ecoverse/slicc-cli/releases/latest/download/install.ps1 | iex"
 	}
 	return "reinstall it with: curl -fsSL https://github.com/ai-ecoverse/slicc-cli/releases/latest/download/install.sh | sh"
 }
