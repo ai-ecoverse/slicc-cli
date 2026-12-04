@@ -451,3 +451,20 @@ func TestBrowserTargetCacheSettingUnchanged(t *testing.T) {
 	w := btNew(t)
 	w.mustRefuseRaw(260, btScoped(260, "Network.setCacheDisabled", `,"params":{"cacheDisabled":true}`, btPageSession), btPageSession, "slicc: refused: "+refusedSessionSettings)
 }
+
+func TestBrowserTargetCancelDownloadScope(t *testing.T) {
+	params := `,"params":{"guid":"BT-GUID","browserContextId":"CTX"}`
+	for i, caller := range btCallers()[2:] {
+		t.Run(caller.name, func(t *testing.T) {
+			w := btNew(t)
+			w.browserSession(1)
+			id := 500 + i
+			w.mustRefuseRaw(id, btScoped(id, "Browser.cancelDownload", params, caller.session), caller.session, btSurface(t))
+		})
+	}
+	for i, session := range []string{"", btBrowserSession} {
+		w := btNew(t)
+		w.browserSession(1)
+		w.mustForward(btScoped(520+i, "Browser.cancelDownload", params, session))
+	}
+}
