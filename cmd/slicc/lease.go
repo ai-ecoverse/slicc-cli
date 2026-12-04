@@ -38,7 +38,8 @@ usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <dura
        slicc lease pair --link <label> --peer <requester's verified SHA-256 fingerprint>
        slicc lease job --hub <origin> --allow <rule> --for <duration>   (see slicc lease job --help)
        slicc lease exec -- <command> [<arg>...]
-       slicc lease listen --endpoint <https://worker/path> --thread <id> [--label <local-name>]
+       slicc lease review --pending [<ticket>]
+       slicc lease listen [--headless] --endpoint <https://worker/path> --thread <id> [--label <local-name>]
        slicc lease trust list | forget <origin> <thread-id>
        slicc lease worker --endpoint <https://worker/path> --to jkt:<holder> [--browser <loopback-http-origin>]
 `
@@ -61,8 +62,12 @@ func leaseRoutes() ([]leaseRoute, error) {
 		if st == nil || !slices.Equal(st.Offers, []string{lease.Cap}) {
 			continue
 		}
+		required := []string{ctl.OpLeaseList, ctl.OpLeaseApprove, ctl.OpLeaseDeny, ctl.OpLeaseRevoke}
+		if st.Mode == headlessMode {
+			required = []string{ctl.OpLeaseList, ctl.OpLeaseRevoke}
+		}
 		complete := true
-		for _, op := range []string{ctl.OpLeaseList, ctl.OpLeaseApprove, ctl.OpLeaseDeny, ctl.OpLeaseRevoke} {
+		for _, op := range required {
 			complete = complete && slices.Contains(st.Ops, op)
 		}
 		if !complete {
@@ -99,6 +104,13 @@ func ownerRule(raw string) (lease.Rule, error) {
 func runLease(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "--help" {
 		fmt.Fprint(stdout, leaseUsage)
+		return 0
+	}
+	if args[0] == "review" && len(args) > 1 && args[1] == "--pending" {
+		if e := reviewListener(args[2:], stderr); e != nil {
+			fmt.Fprintln(stderr, "slicc lease:", e)
+			return 1
+		}
 		return 0
 	}
 	switch args[0] {

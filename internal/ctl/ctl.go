@@ -31,6 +31,8 @@ const (
 const V = version
 
 const (
+	OpReviewShow   = "lease-listener-review"
+	OpReviewAnswer = "lease-listener-answer"
 	OpLeaseList    = "cdp-lease-list"
 	OpLeaseApprove = "cdp-lease-approve"
 	OpLeaseDeny    = "cdp-lease-deny"
@@ -45,7 +47,7 @@ const (
 	OpSealOn       = "seal-on"
 )
 
-var Ops = []string{OpStatus, OpDetach, OpStop, OpRevoke, OpLeases, OpUnseal, OpSealOff, OpSealOn, OpLeaseList, OpLeaseApprove, OpLeaseDeny, OpLeaseRevoke}
+var Ops = []string{OpStatus, OpDetach, OpStop, OpRevoke, OpLeases, OpUnseal, OpSealOff, OpSealOn, OpLeaseList, OpLeaseApprove, OpLeaseDeny, OpLeaseRevoke, OpReviewShow, OpReviewAnswer}
 
 const (
 	StateWaiting      = "waiting"
@@ -201,6 +203,7 @@ func (h *Holder) handler(op string) func() {
 }
 
 type Request struct {
+	Decision    string `json:"decision,omitempty"`
 	Request     string `json:"request,omitempty"`
 	Lease       string `json:"lease,omitempty"`
 	V           int    `json:"v"`
@@ -537,6 +540,7 @@ func query(ctx context.Context, path string, pid int) (*Status, error) {
 }
 
 type Reply struct {
+	Review  json.RawMessage `json:"review,omitempty"`
 	Lease   string          `json:"lease,omitempty"`
 	Pending json.RawMessage `json:"pending,omitempty"`
 	Active  json.RawMessage `json:"active,omitempty"`
