@@ -153,9 +153,11 @@ func (g *guard) replaceIframeDocumentLocked(m *message, t *target, f confirmFram
 func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFrame) [][]byte {
 	t := g.targets[owner]
 	if t == nil || t.gone || f.ID != owner || f.ParentID != "" && t.typ != "iframe" {
+		g.noteBindingChildLocked(t, m, f)
 		return g.noteObservedFrameLocked(m, owner, f)
 	}
 	var send [][]byte
+	t.noteBindingCommit(m, f)
 	g.replaceIframeDocumentLocked(m, t, f)
 	send = append(send, g.noteObservedFrameLocked(m, owner, f)...)
 	g.observeSealedLocked(t, g.navTargets[t.id], f)

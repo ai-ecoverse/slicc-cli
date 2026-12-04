@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
@@ -182,6 +183,14 @@ func (g *guard) scrubSealedEvent(m map[string]any) (changed, drop bool) {
 	sid, _ := m["sessionId"].(string)
 	p, _ := m["params"].(map[string]any)
 	g.mu.Lock()
+	if method == "Runtime.bindingCalled" {
+		n, _ := p["executionContextId"].(json.Number)
+		id, err := n.Int64()
+		if err != nil || !g.bindingPublishableLocked(sid, id) {
+			g.mu.Unlock()
+			return false, true
+		}
+	}
 	if g.protectedRestoreEventLocked(sid, method, p) {
 		g.mu.Unlock()
 		return false, true

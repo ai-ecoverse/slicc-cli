@@ -27,6 +27,7 @@ type worldCtx struct {
 	unique         string
 	name           string
 	placeSeq       uint64
+	bindings       map[string]bindingPlace
 	seen           map[string]bool
 	scripts        []string
 }
@@ -220,6 +221,7 @@ func (g *guard) showContextLocked(target, session string, c execContext) {
 		g.shown[target] = s
 	}
 	if sc := s.contexts[c.ID]; sc != nil && sc.unique == c.UniqueID {
+		g.noteBindingContextLocked(sc, target, session, c)
 		sc.seen[session] = true
 		sc.defaultWorld = c.AuxData.IsDefault
 		if c.AuxData.FrameID != "" {
@@ -236,6 +238,7 @@ func (g *guard) showContextLocked(target, session string, c execContext) {
 		return
 	}
 	s.contexts[c.ID] = &worldCtx{defaultWorld: c.AuxData.IsDefault, frame: c.AuxData.FrameID, unique: c.UniqueID, placeSeq: g.docPlaceSeq[target], seen: map[string]bool{session: true}}
+	g.noteBindingContextLocked(s.contexts[c.ID], target, session, c)
 	if c.UniqueID != "" {
 		g.shownUniques[c.UniqueID] = target
 	}
@@ -836,11 +839,6 @@ func (g *guard) contextsClearedEvent(m *message, data []byte) browserVerdict {
 	return browserVerdict{forward: data}
 }
 
-func (g *guard) contextShownLocked(target string, id int64) bool {
-	s := g.shown[target]
-	return s != nil && s.contexts[id] != nil
-}
-
 func (g *guard) contextEvent(m *message, data []byte) browserVerdict {
 	var p struct {
 		ID      int64 `json:"executionContextId"`
@@ -853,7 +851,7 @@ func (g *guard) contextEvent(m *message, data []byte) browserVerdict {
 	if g.contextHiddenLocked(target, p.ID) || g.contextHiddenLocked(target, p.Details.ID) {
 		return browserVerdict{}
 	}
-	if m.Method == "Runtime.bindingCalled" && !g.contextShownLocked(target, p.ID) {
+	if m.Method == "Runtime.bindingCalled" && !g.bindingPublishableLocked(m.SessionID, p.ID) {
 		return browserVerdict{}
 	}
 	return browserVerdict{forward: data}
@@ -1117,6 +1115,7 @@ func (g *guard) forgetWorldSessionLocked(id string) {
 	for _, s := range g.shown {
 		for _, sc := range s.contexts {
 			delete(sc.seen, id)
+			delete(sc.bindings, id)
 		}
 	}
 }
