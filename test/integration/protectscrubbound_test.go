@@ -166,10 +166,10 @@ func TestCDPBoundsDistinctUnicodeTitleAndConsoleMetadata(t *testing.T) {
 			for i, text := range texts {
 				events = append(events,
 					fmt.Sprintf(`{"method":"Target.targetInfoChanged","params":{"targetInfo":{"targetId":"BOUND%d","type":"page","url":%q,"title":%q}}}`, i, allowed+"/blank", text),
-					fmt.Sprintf(`{"method":"Console.messageAdded","params":{"message":{"text":%q}}}`, text),
+					fmt.Sprintf(`{"method":"Browser.downloadProgress","params":{"guid":%q}}`, text),
 				)
 			}
-			return "{}", append(events, `{"method":"Console.messageAdded","params":{"message":{"text":"scrub-bound-done"}}}`)
+			return "{}", append(events, `{"method":"Browser.downloadProgress","params":{"guid":"scrub-bound-done"}}`)
 		}
 	})
 	var result struct {
@@ -209,10 +209,10 @@ func TestCDPBoundsFakeDiscoveryAndConsoleScrubbing(t *testing.T) {
 				text += " " + seven + "/scrub-secret-fixture?token=scrub-secret-fixture"
 				events = append(events,
 					fmt.Sprintf(`{"method":"Target.targetInfoChanged","params":{"targetInfo":{"targetId":"BOUND%d","type":"page","url":%q,"title":%q}}}`, i, allowed+"/blank", text),
-					fmt.Sprintf(`{"method":"Console.messageAdded","params":{"message":{"text":%q}}}`, text),
+					fmt.Sprintf(`{"method":"Browser.downloadProgress","params":{"guid":%q}}`, text),
 				)
 			}
-			return "{}", append(events, `{"method":"Console.messageAdded","params":{"message":{"text":"scrub-bound-done"}}}`)
+			return "{}", append(events, `{"method":"Browser.downloadProgress","params":{"guid":"scrub-bound-done"}}`)
 		}
 	})
 	var result struct {

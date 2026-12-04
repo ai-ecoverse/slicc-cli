@@ -416,7 +416,7 @@ func (c *boChrome) requireEventDropped(session string) {
 
 func (c *boChrome) requireEventForwarded(session string) {
 	c.t.Helper()
-	raw := boEvent(session, "Runtime.consoleAPICalled", map[string]any{"type": "log", "args": []any{}, "executionContextId": 1, "timestamp": 1})
+	raw := boEvent(session, "Page.loadEventFired", map[string]any{"timestamp": 1})
 	if got := c.feed(raw); len(got) != 1 || got[0] != string(raw) {
 		c.t.Fatalf("event on %s did not reach the client byte for byte: %q", session, got)
 	}

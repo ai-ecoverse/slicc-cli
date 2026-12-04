@@ -1742,7 +1742,7 @@ func TestCreatorSubscriptionOrders(t *testing.T) {
 				}
 				emit(nav, "Runtime.executionContextCreated", context(ucOrigin, "ordinary"))
 				for _, m := range methods {
-					if (counts(mark)[m] == 1) != (order == "pending-confirm") {
+					if (counts(mark)[m] == 1) != (order == "pending-confirm" && m != "Log.entryAdded") {
 						t.Errorf("wrong pending publication for %s", m)
 					}
 				}

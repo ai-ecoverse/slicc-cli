@@ -441,7 +441,7 @@ func (g *guard) initialTargetInfoLocked(nt *navTarget, info message, state histo
 	}
 	if !nt.historyLocked && state == historyClean && url != "" && !nt.blankAnnounced {
 		nt.settle(false)
-		return nil
+		return g.sampleConsoleTreeLocked(nt)
 	}
 	g.logf("cdp: confirming a target's initial frame while its setup evidence is incomplete")
 	issued := nt.commits
@@ -449,7 +449,9 @@ func (g *guard) initialTargetInfoLocked(nt *navTarget, info message, state histo
 		nt.awaitingFrame, nt.observationAt = true, issued
 		nt.settle(false)
 	}
+	observe := g.consoleTreeObserver(nt)
 	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(frame message) [][]byte {
+		observe(frame)
 		return g.initialFrameTreeLocked(nt, frame, state, issued)
 	})}
 }
@@ -513,6 +515,7 @@ func (g *guard) initialFrameTreeLocked(nt *navTarget, frame message, hist histor
 func (g *guard) observeBlankAfterCommitLocked(nt *navTarget) [][]byte {
 	issued := nt.commits
 	nt.awaitingFrame, nt.observationAt = true, issued
+	observe := g.consoleTreeObserver(nt)
 	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
 		if g.navTargets[nt.target] != nt || !nt.awaitingFrame || nt.observationAt != issued {
 			return nil
@@ -522,6 +525,7 @@ func (g *guard) observeBlankAfterCommitLocked(nt *navTarget) [][]byte {
 		if !ok || f.id != nt.target || nt.commits != issued {
 			return nil
 		}
+		observe(m)
 		if chromeErrorDocument(f.url) && !g.o.Loaded(f.origin) {
 			g.noteErrorPageSnapshotLocked(nt, f.url, f.origin, f.unreachable)
 			return nil

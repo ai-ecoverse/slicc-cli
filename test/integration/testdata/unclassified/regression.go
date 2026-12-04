@@ -1289,7 +1289,7 @@ func TestUnclassifiedOrdinary(t *testing.T) {
 		for _, m := range []string{"Page.enable", "Runtime.enable", "Network.enable"} {
 			c.forwarded(ucClient, m, nil)
 		}
-		if got := c.consoleEvent(ucClient); len(got) != 1 {
+		if got := c.feed(ucEvent(ucClient, "Page.loadEventFired", map[string]any{"timestamp": 1})); len(got) != 1 {
 			t.Fatalf("an event of an ordinary blank page did not reach the client: %q", got)
 		}
 		if _, out := c.send("", "Target.attachToTarget", map[string]any{"targetId": ucPage, "flatten": true}); !strings.HasPrefix(out, "forward ") {
@@ -1347,7 +1347,7 @@ func TestUnclassifiedOrdinary(t *testing.T) {
 		if c.g.commandWait(cmd) != nil {
 			t.Fatal("a browser attach waited for a blank page's setup")
 		}
-		if got := c.consoleEvent(ucClient); len(got) != 1 {
+		if got := c.feed(ucEvent(ucClient, "Page.loadEventFired", map[string]any{"timestamp": 1})); len(got) != 1 {
 			t.Fatalf("an event during a blank page's setup did not reach the client: %q", got)
 		}
 	})

@@ -89,6 +89,7 @@ type target struct {
 	ordinaryDocument   documentStamp
 	bindingChildren    map[string]*bindingChild
 	bindingGeneration  uint64
+	console            consoleFrames
 	ownMarked          bool
 	executingProtected bool
 	sealedURL          string
@@ -1149,6 +1150,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		nt.revision++
 	}
 	if t.url != info.URL {
+		t.console.revision++
 		keepFrames := g.keepHistoryFramesLocked(t, info)
 		send = g.changedAttachSealLocked(t, info)
 		if !chromeErrorDocument(info.URL) {

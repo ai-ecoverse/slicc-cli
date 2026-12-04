@@ -36,7 +36,11 @@ func (g *guard) confirmTargetLocked(nt *navTarget) [][]byte {
 	check.observationAt = nt.commits
 	revision := nt.revision
 	g.noteHistoryHoldConfirmIssuedLocked(nt.target, issued)
+	observe := g.consoleTreeObserver(nt)
 	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
+		if nt.confirm == check && !check.done && nt.revision == revision {
+			observe(m)
+		}
 		return g.confirmedTargetLocked(nt, check, revision, issued, m)
 	})}
 }

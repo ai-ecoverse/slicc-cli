@@ -255,6 +255,9 @@ func (nt *navTarget) stepLocked(g *guard, m message) [][]byte {
 	if nt.pending--; nt.pending == 0 {
 		if nt.worker || (g.targets[nt.target] != nil && g.targets[nt.target].typ == "iframe") {
 			nt.settle(false)
+			if nt.iframe && g.targets[nt.target].originWitness == nil && !protect.Inheriting(g.targets[nt.target].url) {
+				return g.sampleConsoleTreeLocked(nt)
+			}
 			return nil
 		}
 		return g.readFramesLocked(nt, func() [][]byte {

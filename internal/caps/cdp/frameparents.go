@@ -152,6 +152,9 @@ func (g *guard) replaceIframeDocumentLocked(m *message, t *target, f confirmFram
 
 func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFrame) [][]byte {
 	t := g.targets[owner]
+	var kind struct{ Type string }
+	_ = json.Unmarshal(m.Params, &kind)
+	g.consoleDocumentEventLocked(t, m, f, kind.Type)
 	if t == nil || t.gone || f.ID != owner || f.ParentID != "" && t.typ != "iframe" {
 		g.noteBindingChildLocked(t, m, f)
 		return g.noteObservedFrameLocked(m, owner, f)
@@ -241,12 +244,14 @@ func (g *guard) removeIframeDocumentLocked(t *target) {
 }
 
 func (g *guard) frameEventLocked(m *message) [][]byte {
+	g.consoleFrameStartLocked(m)
 	g.historyWindowEventLocked(m)
 	if m.Method != "Page.frameAttached" && m.Method != "Page.frameDetached" && m.Method != "Page.frameNavigated" && m.Method != "Page.documentOpened" {
 		return nil
 	}
 	id := g.frameObservationOwnerLocked(m.SessionID)
-	if id == "" {
+	t := g.targets[id]
+	if t == nil {
 		return nil
 	}
 	var p struct {
@@ -258,6 +263,7 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 	if json.Unmarshal(m.Params, &p) != nil {
 		return nil
 	}
+	t.noteConsoleRevision(p.FrameID, p.Frame.ID)
 	var send [][]byte
 	switch m.Method {
 	case "Page.documentOpened":
@@ -269,6 +275,7 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		if p.FrameID == "" {
 			return nil
 		}
+		g.recordConsoleFrameLocked(t, confirmFrame{ID: p.FrameID, ParentID: p.ParentFrameID, URL: "about:blank"}, g.navSessions[m.SessionID] != nil, false, true)
 		g.rememberFrameLocked(id, p.FrameID)
 		parent := p.ParentFrameID
 		if parent == "" {
@@ -282,6 +289,7 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 			t.frameDocument = ""
 		}
 	case "Page.frameDetached":
+		delete(t.console.frames, p.FrameID)
 		delete(g.frames[id], p.FrameID)
 		g.forgetExtensionFrameURLLocked(id, p.FrameID)
 		if p.Reason == "remove" {
