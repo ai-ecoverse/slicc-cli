@@ -535,10 +535,7 @@ func LaunchSix(ctx context.Context, in Installed, six Six, lo LaunchOptions) (*B
 	if err := b.waitActivePort(ctx, lo); err != nil {
 		return nil, b.abortWith(err)
 	}
-	if pid := profileOwner(dir); pid > 0 {
-		b.mainPID = pid
-	}
-	b.PID = b.mainPID
+	b.claim(profileOwner(dir))
 	return b, nil
 }
 

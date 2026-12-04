@@ -240,11 +240,23 @@ func Launch(ctx context.Context, in Installed, lo LaunchOptions) (*Browser, erro
 	if err := b.waitActivePort(ctx, lo); err != nil {
 		return nil, b.abortWith(err)
 	}
-	if pid := profileOwner(dir); pid > 0 {
-		b.mainPID = pid
+	b.claim(profileOwner(dir))
+	return b, nil
+}
+
+func (b *Browser) claim(owner int) {
+	if b.mark == "" {
+		if owner > 0 {
+			b.mainPID = owner
+		}
+		b.PID = b.mainPID
+		return
+	}
+	pids, err := markedPIDs(b.mark, b.groupPID(), b.processes)
+	if err == nil && len(pids) == 1 && (owner <= 0 || owner == pids[0]) {
+		b.mainPID = pids[0]
 	}
 	b.PID = b.mainPID
-	return b, nil
 }
 
 func launchElectron(ctx context.Context, in Installed, lo LaunchOptions) (*Browser, error) {
@@ -263,15 +275,15 @@ func launchElectron(ctx context.Context, in Installed, lo LaunchOptions) (*Brows
 	if err != nil {
 		return nil, err
 	}
-	electronArgs := ElectronArgs(port, lo.ExtraArgs)
-	name, args := spawnCommand(in, electronArgs, "", false)
+	name, args, mark, err := spawnMarked(in, ElectronArgs(port, lo.ExtraArgs), "", false)
+	if err != nil {
+		return nil, err
+	}
 	b, err := start(in, name, args)
 	if err != nil {
 		return nil, err
 	}
-	if viaOpen(name) {
-		b.mark = electronArgs[0]
-	}
+	b.mark = mark
 	b.processes = lo.Processes
 	ctx, cancel := context.WithTimeout(ctx, lo.LaunchTimeout)
 	defer cancel()
@@ -279,12 +291,7 @@ func launchElectron(ctx context.Context, in Installed, lo LaunchOptions) (*Brows
 	if err := b.waitVersion(ctx, lo, candidate{base: base, source: SourceFlag}); err != nil {
 		return nil, b.abortWith(err)
 	}
-	if b.mainPID == 0 {
-		if pids, err := markedPIDs(b.mark, b.groupPID(), b.processes); err == nil && len(pids) == 1 {
-			b.mainPID = pids[0]
-		}
-	}
-	b.PID = b.mainPID
+	b.claim(0)
 	return b, nil
 }
 
@@ -460,8 +467,9 @@ func (b *Browser) abortWith(err error) error {
 }
 
 const (
-	appSettle = 3 * time.Second
-	appGiveUp = 15 * time.Second
+	appSettle   = 3 * time.Second
+	closeSettle = 500 * time.Millisecond
+	appGiveUp   = 15 * time.Second
 )
 
 func (b *Browser) killStrays(settle, giveUp time.Duration) ([]int, error) {
@@ -531,6 +539,9 @@ func (b *Browser) Close(ctx context.Context) error {
 }
 
 func (b *Browser) shutdown(ctx context.Context) error {
+	if b.mark != "" && b.mainPID == 0 {
+		return b.stopMarked()
+	}
 	if b.exited() {
 		return nil
 	}
@@ -548,6 +559,22 @@ func (b *Browser) shutdown(ctx context.Context) error {
 		return nil
 	}
 	return fmt.Errorf("%s (pid %d) did not exit", b.Installed.Name, b.mainPID)
+}
+
+func (b *Browser) stopMarked() error {
+	select {
+	case <-b.done:
+	default:
+		signalTree(b.groupPID(), 0, true)
+	}
+	left, err := b.killStrays(closeSettle, appGiveUp)
+	switch {
+	case len(left) > 0:
+		return fmt.Errorf("%w: %s is still running as process %v", ErrLeftRunning, b.Installed.Name, left)
+	case err != nil:
+		return fmt.Errorf("%w: couldn't verify that %s closed (%v)", ErrCloseUnverified, b.Installed.Name, err)
+	}
+	return nil
 }
 
 func (b *Browser) Exited() bool {

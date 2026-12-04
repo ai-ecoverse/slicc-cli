@@ -62,12 +62,18 @@ func newOpenChild(t *testing.T, exe, mode string) *openChild {
 	t.Setenv("LAUNCHOPEN_STOP", c.stop)
 	t.Cleanup(func() {
 		_ = os.WriteFile(c.stop, nil, 0o600)
-		pid, err := strconv.Atoi(strings.TrimSpace(readFile(t, c.pidFile)))
-		if err != nil {
-			return
-		}
-		for deadline := time.Now().Add(10 * time.Second); runningAs(pid, exe) && time.Now().Before(deadline); {
-			time.Sleep(50 * time.Millisecond)
+		for _, name := range []string{c.pidFile, c.pidFile + ".1"} {
+			raw, err := os.ReadFile(name)
+			if err != nil {
+				continue
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
+				continue
+			}
+			for deadline := time.Now().Add(10 * time.Second); runningAs(pid, exe) && time.Now().Before(deadline); {
+				time.Sleep(50 * time.Millisecond)
+			}
 		}
 	})
 	return c
@@ -75,7 +81,12 @@ func newOpenChild(t *testing.T, exe, mode string) *openChild {
 
 func (c *openChild) pid(t *testing.T) int {
 	t.Helper()
-	pid, err := strconv.Atoi(strings.TrimSpace(readFile(t, c.pidFile)))
+	return c.pidAt(t, c.pidFile)
+}
+
+func (c *openChild) pidAt(t *testing.T, name string) int {
+	t.Helper()
+	pid, err := strconv.Atoi(strings.TrimSpace(readFile(t, name)))
 	if err != nil || pid <= 1 {
 		t.Fatalf("pid file: %v", err)
 	}
@@ -110,7 +121,7 @@ func TestFailedOpenLaunchStopsOnlyTheBrowserItStarted(t *testing.T) {
 			table := lo.Processes
 			return c, func() (*browser.Browser, error) { return run(t, h, in, lo) }, table
 		}
-		t.Run(name+": a process that appeared meanwhile keeps running", func(t *testing.T) {
+		t.Run(name+": a process with the same switches but not this launch's mark keeps running", func(t *testing.T) {
 			c, launch, table := setup(t, "foreign")
 			b, err := launch()
 			if b != nil || err == nil || strings.Contains(err.Error(), "still running as process") || !strings.Contains(err.Error(), "exited with code 1") {
@@ -153,5 +164,61 @@ func TestFailedOpenLaunchWithoutAProcessListIsNotReportedClosed(t *testing.T) {
 				t.Fatalf("process %d was stopped without a process list to find it in", pid)
 			}
 		})
+	}
+}
+
+func TestOpenLaunchOwnsOnlyTheOneProcessWithItsMark(t *testing.T) {
+	launch := map[string]func(*testing.T, browser.Installed, browser.LaunchOptions) (*browser.Browser, error){
+		"six's profile": func(t *testing.T, in browser.Installed, lo browser.LaunchOptions) (*browser.Browser, error) {
+			six := browser.SixProfileFor(lo.Options, 0)
+			makeSixTree(t, six.Dir, "")
+			return browser.LaunchSix(context.Background(), in, six, lo)
+		},
+		"a SLICC profile": func(t *testing.T, in browser.Installed, lo browser.LaunchOptions) (*browser.Browser, error) {
+			return browser.Launch(context.Background(), in, lo)
+		},
+		"an Electron app": func(t *testing.T, in browser.Installed, lo browser.LaunchOptions) (*browser.Browser, error) {
+			return browser.Launch(context.Background(), in, lo)
+		},
+	}
+	for name, run := range launch {
+		engine := browser.EngineChromium
+		if name == "an Electron app" {
+			engine = browser.EngineElectron
+		}
+		for _, mode := range []string{"serve", "serve-twice", "serve-foreign"} {
+			t.Run(name+", "+mode, func(t *testing.T) {
+				in := buildLaunchOpen(t, engine)
+				h := newFakeHome(t)
+				c := newOpenChild(t, in.Executable, mode)
+				lo := browser.LaunchOptions{Options: h.options(), URL: "about:blank", LaunchTimeout: 20 * time.Second}
+				lo.Processes = processesOf(in.Executable)
+				b, err := run(t, in, lo)
+				if err != nil {
+					t.Fatalf("launch: %v", err)
+				}
+				child := c.pid(t)
+				want := 0
+				if mode == "serve" {
+					want = child
+				}
+				if b.PID != want {
+					t.Fatalf("launched as process %d, want %d (the process with this launch's mark %d)", b.PID, want, child)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				if err := b.Close(ctx); err != nil {
+					t.Fatalf("close: %v", err)
+				}
+				if running := runningAs(child, c.exe); running != (mode == "serve-foreign") {
+					t.Fatalf("after close, process %d running: %v", child, running)
+				}
+				if mode == "serve-twice" {
+					if second := c.pidAt(t, c.pidFile+".1"); runningAs(second, c.exe) {
+						t.Fatalf("after close, process %d, which carries this launch's mark, is still running", second)
+					}
+				}
+			})
+		}
 	}
 }
