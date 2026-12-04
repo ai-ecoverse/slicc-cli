@@ -333,10 +333,10 @@ func runDefault(args []string, stdout, stderr io.Writer) int {
 	cfg := flow.Config{
 		Page: f.chosenPage(), Origins: f.origins, Profile: f.profile, Headless: f.headless, Kernel: caps.kernel, Name: f.name, Version: version,
 		Allow: f.allow, Deny: f.deny, Expose: f.expose, Register: registerCaps(lc, pageOrigins(f.page, f.origins), st, logf), Keep: st.kept, Compute: caps.compute.dashboard(), Logf: logf,
-		Adopt: resume.adopt(),
+		Adopt: resume.Adopt(),
 	}
 	origins, _ := flow.PageOrigins(f.page, f.origins)
-	cfg.Browser = browser.Options{CDPURLs: append(slices.Clone(f.cdp), resume.cdps()...), Origins: origins}
+	cfg.Browser = browser.Options{CDPURLs: append(slices.Clone(f.cdp), resume.CDPs()...), Origins: origins}
 	six := f.sixData(cfg.Browser)
 	if interactive {
 		cfg.Chosen = true
@@ -566,9 +566,9 @@ func runTUI(cfg flow.Config, pair pairFunc, lc *liveCaps, st *stopper, tr tuiRun
 		fc := cfg
 		fc.Profiles = c.Profiles
 		events := make(chan tea.Msg, 4096)
-		sess.pair = len(c.Entries) > 0 && flow.IsPair(c.Entries[0])
+		sess.Pair = len(c.Entries) > 0 && flow.IsPair(c.Entries[0])
 		fc.Emit = func(e flow.Event) {
-			sess.see(e)
+			sess.See(e)
 			events <- tui.EventMsg(e)
 		}
 		started.Add(1)
@@ -600,7 +600,7 @@ func runTUI(cfg flow.Config, pair pairFunc, lc *liveCaps, st *stopper, tr tuiRun
 		if notices := flow.SixNotices(six); len(notices) > 0 {
 			p.Send(tui.WarningMsg(strings.Join(notices, "\n")))
 		}
-		if c, ok := tr.resume.choice(entries); ok {
+		if c, ok := tr.resume.Choice(entries); ok {
 			p.Send(tui.GoMsg(c))
 			return
 		}
@@ -625,13 +625,13 @@ func runTUI(cfg flow.Config, pair pairFunc, lc *liveCaps, st *stopper, tr tuiRun
 
 func afterDetach(sess *session, restarting bool, exe string, args []string, lc *liveCaps, stderr io.Writer) int {
 	if restarting {
-		if err := planRestart(exe, args, sess.resume(lc.settings(true))); err != nil {
+		if err := planRestart(exe, args, sess.State(lc.settings(true))); err != nil {
 			fmt.Fprintf(stderr, "slicc: restarting: %v\n", err)
 			return 1
 		}
 		return 0
 	}
-	if kept := sess.keptIDs(); len(kept) > 0 {
+	if kept := sess.KeptIDs(); len(kept) > 0 {
 		fmt.Fprintf(stderr, "slicc: detached; left %s running; run slicc to link seven there again\n", strings.Join(kept, ", "))
 	} else {
 		fmt.Fprintf(stderr, "slicc: detached\n")

@@ -238,7 +238,7 @@ func (r *run) setupHost(ctx context.Context, e browser.Entry) error {
 		br.CDP, br.WebSocketURL, br.Launched = b.CDP, b.WebSocketURL, true
 	} else {
 		br.CDP, br.WebSocketURL = e.Endpoint.CDP, e.Endpoint.WebSocketURL
-		br.Launched = r.adopt(e.ID, br)
+		br.Launched = r.adopt(e.ID, br, e.Endpoint.WSOnly)
 	}
 	target := br.WebSocketURL
 	if target == "" {
@@ -271,10 +271,23 @@ func (r *run) setupHost(ctx context.Context, e browser.Entry) error {
 
 func InstancePath(wsURL string) string {
 	u, err := url.Parse(wsURL)
-	if err != nil || !strings.HasPrefix(u.Path, "/devtools/browser/") || len(u.Path) == len("/devtools/browser/") {
+	if err != nil || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return ""
+	}
+	id, ok := strings.CutPrefix(u.Path, "/devtools/browser/")
+	if !ok || id == "" || strings.Contains(id, "/") {
 		return ""
 	}
 	return u.Path
+}
+
+func directTarget(cdpURL, wsURL string) bool {
+	u, err := url.Parse(wsURL)
+	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Port() == "" {
+		return false
+	}
+	key := browser.EndpointKey(cdpURL)
+	return key != "" && browser.EndpointKey("http://"+u.Host) == key
 }
 
 func AdoptKey(cdpURL, instance string) string {
@@ -285,16 +298,15 @@ func AdoptKey(cdpURL, instance string) string {
 	return key + instance
 }
 
-func (r *run) adopt(id string, br Browser) bool {
+func (r *run) adopt(id string, br Browser, wsOnly bool) bool {
+	if wsOnly || !directTarget(br.CDP, br.WebSocketURL) {
+		return false
+	}
 	if k := AdoptKey(br.CDP, InstancePath(br.WebSocketURL)); k == "" || !r.cfg.Adopt[k] {
 		return false
 	}
-	target := br.WebSocketURL
-	if target == "" {
-		target = br.CDP
-	}
 	r.mu.Lock()
-	r.adopted = append(r.adopted, adopted{id: id, target: target})
+	r.adopted = append(r.adopted, adopted{id: id, target: br.WebSocketURL})
 	r.mu.Unlock()
 	return true
 }
@@ -380,7 +392,7 @@ func (r *run) setupExtra(ctx context.Context, e browser.Entry) error {
 		br.CDP, br.WebSocketURL, br.Launched = b.CDP, b.WebSocketURL, true
 	} else {
 		br.CDP, br.WebSocketURL = e.Endpoint.CDP, e.Endpoint.WebSocketURL
-		br.Launched = r.adopt(e.ID, br)
+		br.Launched = r.adopt(e.ID, br, e.Endpoint.WSOnly)
 	}
 	r.browsers = append(r.browsers, br)
 	r.emit(Event{Event: Attached, Browser: e.ID, Name: e.Name, Version: e.Version, Role: RoleExtra, Launched: br.Launched, CDP: br.CDP, WebSocketURL: br.WebSocketURL})
