@@ -156,14 +156,17 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 			port = debugPort
 		}
 	}
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline) && port == 0; time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(devToolsBudget(runtime.GOOS)); time.Now().Before(deadline) && port == 0; time.Sleep(100 * time.Millisecond) {
 		b, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort"))
 		if err == nil {
 			port, _ = strconv.Atoi(strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0]))
 		}
 	}
 	if port == 0 {
-		t.Fatalf("Chrome did not write DevToolsActivePort in %s; %s\n%s%s", time.Since(started).Round(time.Millisecond), userDataFiles(dir), chromeOutput(stderr), chromeTree(cmd.Process.Pid))
+		t.Fatalf("Chrome (pid %d, %s) did not write DevToolsActivePort in %s; %s\n%s%s", cmd.Process.Pid, dir, time.Since(started).Round(time.Millisecond), userDataFiles(dir), chromeOutput(stderr), chromeTree(cmd.Process.Pid))
+	}
+	if took := time.Since(started); took > 5*time.Second {
+		t.Logf("Chrome took %s to write DevToolsActivePort", took.Round(time.Millisecond))
 	}
 	b := &chromeProc{endpoint: fmt.Sprintf("http://127.0.0.1:%d", port), port: port, cmd: cmd, life: life, stderr: stderr}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -174,6 +177,13 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 	}
 	t.Cleanup(func() { _ = b.client.Close() })
 	return b
+}
+
+func devToolsBudget(goos string) time.Duration {
+	if goos == "windows" {
+		return 90 * time.Second
+	}
+	return 30 * time.Second
 }
 
 type page struct {
