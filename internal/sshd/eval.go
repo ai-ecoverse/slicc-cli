@@ -31,13 +31,13 @@ type evalEvent struct {
 }
 
 type repl struct {
-	cmd    *exec.Cmd
-	tree   *procTree
-	stdin  io.WriteCloser
-	events chan evalEvent
-	exited chan struct{}
-	status exitStatus
-	spoke  bool
+	cmd     *exec.Cmd
+	tree    *procTree
+	stdin   io.WriteCloser
+	events  chan evalEvent
+	exited  chan struct{}
+	status  exitStatus
+	started bool
 }
 
 func (s *session) evalLoop() {
@@ -203,7 +203,7 @@ func (r *repl) drain(stdout, stderr io.Writer) {
 			if !ok {
 				return
 			}
-			r.spoke = true
+			r.started = true
 			r.forward(ev, stdout, stderr)
 		default:
 			return
@@ -213,7 +213,7 @@ func (r *repl) drain(stdout, stderr io.Writer) {
 
 func (r *repl) collect(ctx context.Context, quiet, start time.Duration, stdout, stderr io.Writer, signals <-chan string) error {
 	wait := quiet
-	if !r.spoke {
+	if !r.started {
 		wait = start
 	}
 	timer := time.NewTimer(wait)
@@ -225,10 +225,11 @@ func (r *repl) collect(ctx context.Context, quiet, start time.Duration, stdout, 
 				<-r.exited
 				return r.deadErr()
 			}
-			r.spoke = true
+			r.started = true
 			r.forward(ev, stdout, stderr)
 			timer.Reset(quiet)
 		case <-timer.C:
+			r.started = true
 			return nil
 		case <-ctx.Done():
 			r.tree.interrupt()

@@ -616,6 +616,16 @@ func TestSSHEvalSilentNewREPLWaitsAtMostTheStartBound(t *testing.T) {
 	}
 }
 
+func TestSSHEvalStartBoundIsSpentOncePerREPL(t *testing.T) {
+	f := startSSHD(t, sshd.Config{Runner: helperRunner(), Eval: helperREPLArgv(), EvalQuiet: 100 * time.Millisecond, EvalStart: 4 * time.Second})
+	if out, errOut, code := evalSession(t, f, "set answer 42\n"); code != 0 || out != "" || errOut != "" {
+		t.Fatalf("first: %q %q %d", out, errOut, code)
+	}
+	if out, errOut, code := evalSession(t, f, "after 2s late\n"); code != 0 || out != "" || errOut != "" {
+		t.Fatalf("second: %q %q %d", out, errOut, code)
+	}
+}
+
 func TestSSHEvalSubsystemWithoutAREPL(t *testing.T) {
 	f := startRunnerSSHD(t)
 	_, errOut, code := evalSession(t, f, "1\n")

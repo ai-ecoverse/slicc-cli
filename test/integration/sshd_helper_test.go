@@ -146,6 +146,10 @@ func helperREPL() int {
 			vars[words[1]] = words[2]
 		case len(words) == 2 && words[0] == "get":
 			fmt.Printf("%s=%s\n", words[1], vars[words[1]])
+		case len(words) == 3 && words[0] == "after":
+			delay, _ := time.ParseDuration(words[1])
+			time.Sleep(delay)
+			fmt.Println(words[2])
 		case len(words) == 1 && words[0] == "quit":
 			return 3
 		case len(words) > 0:
