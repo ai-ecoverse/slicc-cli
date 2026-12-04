@@ -123,7 +123,7 @@ func exactLines(t *testing.T, lines []watchSeen, mount string, count int, want .
 
 func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows keys fold case with ToLower, not the volume's upcase table")
+		t.Skip("TestWindowsSixFenceUpcase holds the Windows rows")
 	}
 	t.Run("fresh lookups in another spelling", func(t *testing.T) {
 		for _, c := range []struct{ fenced, asked string }{
@@ -133,6 +133,8 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 			{"Stra\u00dfe", "STRASSE"},
 			{"\u03bb\u03cc\u03b3\u03bf\u03c2", "\u039b\u038c\u0393\u039f\u03a3"},
 			{"\ufb01le", "FILE"},
+			{"\u03bb\u03cc\u03b3\u03bf\u03c2", "\u03bb\u03cc\u03b3\u03bf\u03c3"},
+			{"\u212aeys", "keys"},
 			{marksBelowLast, marksBelowFirst},
 			{marksBelowFirst, marksBelowLast},
 		} {
