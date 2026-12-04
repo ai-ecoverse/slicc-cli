@@ -1,3 +1,4 @@
+import { waitingJourney } from "./waiting.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
@@ -141,6 +142,10 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 		"@ai-ecoverse/wasm-tls-engine/slicc-tls-engine.wasm": join(
 			tlsDir,
 			"slicc-tls-engine.wasm",
+		),
+		"@ai-ecoverse/wasi-slicc/cloudflare/thread-requester.mjs": join(
+			pkg,
+			"cloudflare/thread-requester.mjs",
 		),
 		"@ai-ecoverse/wasi-slicc/cloudflare/browser-lease.mjs": join(
 			pkg,
@@ -349,4 +354,15 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 		assert.equal(blocked.stdout, "");
 		if (mode === "expire") assert.match(blocked.stderr, /E_EXPIRED/);
 	}
+	await waitingJourney({
+		t,
+		dev,
+		native,
+		env,
+		origin,
+		cdpPort,
+		watch,
+		until,
+		pkg,
+	});
 });

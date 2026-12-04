@@ -360,7 +360,7 @@ export function createWorkerLeaseRequester(opts) {
 		return {
 			phase: j.phase,
 			jkt: j.jkt ?? null,
-			command: j.jkt
+			command: j.jkt && !opts.notifyOnly
 				? `slicc lease worker --endpoint ${url.href} --to jkt:${j.jkt}`
 				: null,
 			scope: { ...j.rule },
@@ -404,6 +404,7 @@ export function createWorkerLeaseRequester(opts) {
 			stop(j, "E_UNAVAILABLE");
 			return refused(j.reason);
 		}
+		if(opts.notifyOnly)return ok(`Lease: ${j.handle}\nWaiting for the operator's approval in the linked terminal.\n`);
 		return ok(
 			`Lease: ${j.handle}
 slicc lease worker --endpoint ${url.href} --to jkt:${j.jkt}

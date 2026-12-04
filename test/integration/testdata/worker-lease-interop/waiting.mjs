@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export async function waitingJourney({
+	t,
+	dev,
+	native,
+	env,
+	origin,
+	cdpPort,
+	watch,
+	until,
+	pkg,
+}) {
+	const req = async (thread, path, body) => {
+		const r = await fetch(dev.url + path, {
+			method: "POST",
+			headers: { "x-slicc-key": dev.key, "x-fixture-thread": thread },
+			body,
+			signal: AbortSignal.timeout(10000),
+		});
+		assert.equal(r.status, 200, await (r.ok ? Promise.resolve("") : r.text()));
+		return r.json();
+	};
+	const call = (thread, path, body) => req(thread, path, JSON.stringify(body));
+	const cli = (thread, ...args) => call(thread, "/cone", args);
+	const list = () =>
+		execFileSync(native, ["lease", "trust", "list"], { env, encoding: "utf8" });
+	for (const name of ["bin/slicc.wasm", "host/slicc-host.mjs", "package.json"])
+		await req("b", "/put?f=" + name, await readFile(join(pkg, name)));
+	async function open(thread, choice, rotate = false) {
+		const info = await call(thread, "/listen", { thread, rotate });
+		assert.equal(info.waiting, false);
+		const owner = spawn(
+			"python3",
+			[
+				"-c",
+				"import pty,sys;pty.spawn(sys.argv[1:])",
+				native,
+				"lease",
+				"listen",
+				"--endpoint",
+				dev.url + "/waiting/" + thread,
+				"--thread",
+				thread,
+				"--label",
+				"Local " + thread,
+				"--browser",
+				"http://127.0.0.1:" + cdpPort,
+			],
+			{ env, stdio: ["pipe", "pipe", "pipe"] },
+		);
+		t.after(() => {
+			owner.stdin.end();
+			owner.kill();
+		});
+		const see = watch(owner),
+			[, pin] = await see(/Broker fingerprint: ([a-f0-9]{64})/);
+		assert.equal(await call(thread, "/listener-pin", pin), true);
+		await see(/Type CONNECT/);
+		owner.stdin.write("CONNECT\n");
+		if (choice === "changed") {
+			await see(/fingerprint CHANGED/);
+			return info;
+		}
+		if (choice === "known") await see(/Remembered requester:/);
+		else {
+			const [, fp] = await see(/Ed25519 fingerprint \(JKT\): ([\w-]{43})/);
+			assert.equal(fp, info.fingerprint);
+			await see(/Type ONCE or REMEMBER/);
+			owner.stdin.write(choice + "\n");
+		}
+		await until(
+			async () => (await call(thread, "/listener-state", {})).waiting,
+			"listener did not become trusted",
+		);
+		return { owner, see, info };
+	}
+	const a = await open("a", "REMEMBER");
+	assert.ok(list().includes(a.info.fingerprint));
+	assert.throws(
+		() =>
+			execFileSync(native, ["lease", "trust", "forget", dev.url, "a"], {
+				env,
+				stdio: "pipe",
+			}),
+		/Command failed/,
+	);
+	assert.deepEqual(JSON.parse((await cli("a", "status")).stdout), {
+		job: "none",
+	});
+	const start = async (thread, ttl) => {
+		const r = await cli(thread, "start", "--allow", origin, "--for", ttl);
+		assert.equal(r.status, 0, r.stderr);
+		assert.doesNotMatch(r.stdout, /slicc lease worker/);
+		return /^Lease: ([\w-]+)/m.exec(r.stdout)[1];
+	};
+	const action = (thread, h, ...op) =>
+		cli(thread, "exec", "playwright-cli", "--lease", h, ...op);
+	let h = await start("a", "10m");
+	const [, word] = await a.see(/Type (APPROVE [\w-]{6}) to continue/);
+	assert.match((await action("a", h, "snapshot")).stderr, /E_PENDING/);
+	a.owner.stdin.write(word + "\n");
+	const [, id] = await a.see(/slicc lease revoke ([\w-]{24})/);
+	await until(
+		async () => JSON.parse((await cli("a", "status")).stdout).active,
+		"first request not active",
+	);
+	assert.equal((await action("a", h, "goto", origin + "/invoice")).status, 0);
+	assert.match(
+		(await action("a", h, "snapshot")).stdout,
+		/Synthetic invoice 1042/,
+	);
+	const b = await open("b", "ONCE");
+	assert.notEqual(b.info.fingerprint, a.info.fingerprint);
+	assert.ok(!list().includes(b.info.fingerprint));
+	assert.match((await action("b", h, "snapshot")).stderr, /E_REVOKED/);
+	const bh = await start("b", "10m");
+	await b.see(/Type APPROVE/);
+	assert.match((await action("b", bh, "snapshot")).stderr, /E_PENDING/);
+	b.owner.stdin.write("\n");
+	await b.see(/Request not approved/);
+	assert.match(
+		(await action("a", h, "snapshot")).stdout,
+		/Synthetic invoice 1042/,
+	);
+	execFileSync(native, ["lease", "revoke", id], { env });
+	await until(
+		async () => (await call("a", "/listener-state", {})).waiting,
+		"listener did not survive revoke",
+	);
+	assert.match((await action("a", h, "snapshot")).stderr, /E_REVOKED/);
+	h = await start("a", "1m");
+	const [, second] = await a.see(
+		new RegExp("Type (APPROVE (?!" + word.slice(8) + ")[\\w-]{6}) to continue"),
+	);
+	assert.notEqual(second, word);
+	assert.match((await action("a", h, "snapshot")).stderr, /E_PENDING/);
+	a.owner.stdin.write("\n");
+	await a.see(/Request not approved/);
+	const next = await open("a", "known");
+	assert.equal(next.info.fingerprint, a.info.fingerprint);
+	const afterRestart = await start("a", "10m");
+	await next.see(/Type APPROVE/);
+	assert.match(
+		(await action("a", afterRestart, "snapshot")).stderr,
+		/E_PENDING/,
+	);
+	next.owner.stdin.write("\n");
+	await next.see(/Request not approved/);
+	const replacement = await open("a", "changed", true);
+	assert.notEqual(replacement.fingerprint, a.info.fingerprint);
+	assert.ok(list().includes(a.info.fingerprint));
+	assert.ok(!list().includes(replacement.fingerprint));
+	execFileSync(native, ["lease", "trust", "forget", dev.url, "a"], { env });
+	assert.equal(list(), "");
+}

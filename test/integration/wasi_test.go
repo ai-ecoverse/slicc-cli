@@ -438,7 +438,7 @@ func TestWasiPackage(t *testing.T) {
 	if err != nil || !strings.Contains(string(readme), "SLICC_LINK_URL") || strings.Contains(string(readme), "## Inside seven") {
 		t.Fatalf("README: %v\n%s", err, readme)
 	}
-	for _, f := range []string{"LICENSE", "host/slicc-host.mjs", "cloudflare/browser-lease.mjs", "cloudflare/lease-channel.mjs"} {
+	for _, f := range []string{"LICENSE", "host/slicc-host.mjs", "cloudflare/browser-lease.mjs", "cloudflare/lease-channel.mjs", "cloudflare/thread-requester.mjs"} {
 		if _, err := os.Stat(filepath.Join(pkg, f)); err != nil {
 			t.Fatal(err)
 		}

@@ -164,7 +164,7 @@ function stageWasi() {
   chmodSync(join(dir, 'bin', 'slicc.wasm'), 0o755);
   copyFileSync(join(root, 'npm', 'wasi-slicc', 'host', 'slicc-host.mjs'), join(dir, 'host', 'slicc-host.mjs'));
   mkdirSync(join(dir, 'cloudflare'));
-  for (const name of ['browser-lease.mjs', 'lease-channel.mjs']) {
+  for (const name of ['browser-lease.mjs', 'lease-channel.mjs', 'thread-requester.mjs']) {
     copyFileSync(join(root, 'npm', 'wasi-slicc', 'cloudflare', name), join(dir, 'cloudflare', name));
   }
   copyFileSync(join(root, 'LICENSE'), join(dir, 'LICENSE'));

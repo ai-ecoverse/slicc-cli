@@ -62,15 +62,18 @@ func workerCertificate() (tls.Certificate, string, error) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}, fmt.Sprintf("%x", sha256.Sum256(der)), e
 }
 func workerConfirm(ctx context.Context, out io.Writer, word string) bool {
+	return workerWord(ctx, out, fmt.Sprintf("Type %s to continue (Enter cancels): ", word)) == word
+}
+func workerWord(ctx context.Context, out io.Writer, prompt string) string {
 	flushLeaseInput(int(os.Stdin.Fd()))
-	fmt.Fprintf(out, "Type %s to continue (Enter cancels): ", word)
+	fmt.Fprint(out, prompt)
 	read := make(chan string, 1)
 	go func() { read <- line(bufio.NewReader(os.Stdin), io.Discard, "") }()
 	select {
 	case <-ctx.Done():
-		return false
+		return ""
 	case got := <-read:
-		return got == word
+		return got
 	}
 }
 func dialWorker(ctx context.Context, u *url.URL, cert tls.Certificate) (*tls.Conn, error) {
@@ -159,6 +162,11 @@ func workerReview(args []string, out io.Writer) error {
 	if !workerConfirm(pair, out, "CONNECT") {
 		return errNotApproved
 	}
+	return serveWorkerJob(ctx, u, cert, *browser, profile, jkt, out)
+}
+func serveWorkerJob(parent context.Context, u *url.URL, cert tls.Certificate, browser, profile, jkt string, out io.Writer) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	origin := u.Scheme + "://" + u.Host
 	conn, e := dialWorker(ctx, u, cert)
 	if e != nil {
@@ -167,7 +175,7 @@ func workerReview(args []string, out io.Writer) error {
 	defer func() { _ = conn.Close() }()
 	dial, done := context.WithTimeout(ctx, 10*time.Second)
 	defer done()
-	b, e := lease.New(dial, *browser, "worker", []string{origin})
+	b, e := lease.New(dial, browser, "worker", []string{origin})
 	if e != nil {
 		return e
 	}
