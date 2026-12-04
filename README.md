@@ -1698,7 +1698,7 @@ PID   MODE    SEVEN           DEVICE     STATE                   OFFERS
 
 ## Inside seven
 
-`slicc` also runs inside seven's kernel, so that one seven's agent or user can prompt, watch and abort another seven's agent, list its approvals, and see and manage this seven's own tray. That build is `slicc.wasm`, slicc-cli's client commands compiled with `GOOS=wasip1 GOARCH=wasm` and `CGO_ENABLED=0`, and it ships as the npm package `@ai-ecoverse/wasi-slicc`, at slicc-cli's own version. seven's page holds the WebRTC link; slicc only reaches the page's link facade.
+`slicc` also runs inside seven's kernel, so that one seven's agent or user can prompt, watch and abort another seven's agent, list its approvals, manage this seven's own tray, and request read-only access to an owner's browser. That build is `slicc.wasm`, slicc-cli's client commands compiled with `GOOS=wasip1 GOARCH=wasm` and `CGO_ENABLED=0`, and it ships as the npm package `@ai-ecoverse/wasi-slicc`, at slicc-cli's own version. seven's page holds the WebRTC link; slicc only reaches the page's link facade.
 
 ```
 slicc <join-url> prompt [--allsettled <quiet>] [--steer | --reject] [--thinking] [--json] [--plain] <text>|@file|-
@@ -1711,6 +1711,7 @@ slicc tray url
 slicc tray rotate
 slicc tray unlink <device>
 slicc tray retry
+slicc lease --help
 slicc --version
 slicc --help
 ```
@@ -1728,6 +1729,8 @@ slicc --help
   - **`slicc tray retry`** reconnects the tray's links, as the Reconnect button does.
   - **Not here:** choosing the exit (that's routing, not tray state), and SLICC six's `host join` and `host leave`: a seven follower runs no kernel or agent of its own, so following stays with `#follow=` and the UI's Leave.
   - **Exit status:** 0, 1 on failure (`ENOTCONN` when the tray isn't connected, a facade that doesn't answer within 1 minute, or 5 minutes for `rotate` and `unlink`, which seven may ask you to approve), 2 for bad usage, 3 when seven refuses (`EACCES`).
+- **`slicc lease` (requester only):** Start with `slicc lease start --allow https://example.com --for 2m`. Give the printed review command to the owner. Run `slicc lease pair <broker-sha256>` and give its private reply to the native review wizard (v1.76.0+). Pairing is not approval. After approval use `slicc lease exec playwright-cli --lease <handle> goto https://example.com/` or `… snapshot`. `slicc lease status` reports the requester job; `slicc lease stop` ends it. Only the native broker can review, grant or revoke. Output from a snapshot is readable by the cone and its model provider.
+  - This needs a Seven BIOS with the lease link-facade handler and a kernel user allowed to use that facade. BIOS’s separate `/usr/local/bin/lease` remains available over `/dev/embedder`. Choose one interface per job: the facade job is separate and bound to the initiating kernel UID; neither interface adopts the other's handle. There is no fallback or retry on an incompatible BIOS or refusal.
 - **Everything else** exits 2 with `slicc: <command> isn't available inside seven`: `follow`, `attach`, `open`, `browsers`, the default flow, `update`, `install`, `agents`, `decide` (so an agent in seven can never answer approvals), and `prompt`, `watch`, `wait`, `abort` or `approvals` without a join URL. `--help` lists only what works there.
 - **What the build leaves out** (build constraints): pion and the link, CDP, SSH, mounts, the kernel listener, the policy, browser discovery, telemetry and updates.
 
@@ -2509,7 +2512,7 @@ From [slicc-bios#360](https://github.com/ai-ecoverse/slicc-bios/pull/360) and [s
 How a kernel program in seven reaches [§1.4](#14-a-seven-as-follower-leader-to-leader), and this seven's own tray. This isn't a link stream. It's seven's page serving its own kernel. The page holds the WebRTC; the program never sees the hub, the join state or the peer connection.
 
 - **The program:** `@ai-ecoverse/wasi-slicc`, slicc-cli's client command layer built for `GOOS=wasip1` (published by slicc-cli, offered by bios's catalog).
-  - **Commands:** `slicc <join-url> prompt|watch|wait|abort|approvals`, with the CLI's own flags, output and `--json` events, and `slicc tray` (below).
+  - **Commands:** `slicc <join-url> prompt|watch|wait|abort|approvals`, with the CLI's own flags, output and `--json` events, and `slicc tray` and `slicc lease` (below).
   - **Anything else** exits 2 with `slicc: <command> isn't available inside seven`. A prompt without a join URL is refused the same way.
   - **How it reaches the facade:** through its host module, at `SLICC_LINK_URL` (below).
 - **Where it's served:** a page-served kernel facade with the caller's stamp on each connection, mirroring the CDP facade on `127.0.0.1:9222`. The mechanism is [slicc-kernel#526](https://github.com/ai-ecoverse/slicc-kernel/issues/526), shipped in [slicc-kernel 1.90.0](https://github.com/ai-ecoverse/slicc-kernel/tree/v1.90.0#page-facades) ([#556](https://github.com/ai-ecoverse/slicc-kernel/pull/556)):
@@ -2528,6 +2531,7 @@ How a kernel program in seven reaches [§1.4](#14-a-seven-as-follower-leader-to-
   - **After the first exchange, the only control record allowed is a `reset`,** at any point: it's that stream's RESET. Any other later control record gets `reset` `EPROTO`.
   - **Limits:** a control record is at most 64 KiB. A data record is at most 16 MiB, and senders keep them at 64 KiB or less. Any other type, or an oversized or malformed record, gets a `reset` with `EPROTO`.
   - **Ctrl-C inside seven** ends the program with status 130 (the kernel's default), `watch` included. Go on `wasip1` can't catch signals, so `--abort-on-interrupt` isn't offered there.
+- **The `lease` kind:** one local request, no `join`: `{"v":1,"open":{"kind":"lease","op":…}}`. Operations and their only additional fields are `start` (`allow` and `for`), `pair` (`broker`), `goto` (`handle` and `url`), `snapshot` (`handle`), `status` and `stop`. The page answers once with `{"opened":{"status":0,"stdout":"…","stderr":""}}` or a reset. The 64 KiB control limit applies to the encoded answer; oversized answers fail, not truncate. A successful pair prints one private `slicc-pair-v1:<requester-sha256>:<join-url>`. No generic argv, signing key, raw CDP, or grant crosses this facade. The Seven lease job, not the short-lived WASI process, holds the key and uses the dedicated pinned lease link to the remote native broker.
 - **The `tray` kind:** this seven's own tray, the leader's view, with no join URL and no link stream behind it. The page serves it from what its Network port already has (`status().links`, `status().exit`, `rotateJoinUrl`, `unlink(id)`, `retryLinks`). One request per connection: the page answers with one control record, `{ "opened": <result> }` or `{ "reset": "ERRNO: message" }`, sends nothing else, and closes; slicc closes after the answer too.
   - **`status`:** `{ "tray": "idle" | "connecting" | "ready" | "reconnecting" | "failed", "error"?, "hub"?, "exit", "devices": [ … ] }`. `tray` is the tray's state (`idle` when it is off), `error` its last error, `hub` the hub's origin (never the join URL), and `exit` the Network port's current exit (`null`, `{ "kind": "link", "id" }` or `{ "kind": "tailnet", "node" }`). `devices` holds the Network port's devices, live and away, each `{ "id", "name", "kind"?, "host", "address", "mode", "offers", "policy"?, "exit", "state", "access"? }`; a remote device's `id` is its DTLS fingerprint, SHA-256 in lowercase hex without colons, the same id the device's own `slicc` shows. The answer never holds the join URL, `joinCommand`, `followUrl` or the webhook URL.
   - **`url`:** `{ "url": "<join-url>" }`, or `ENOTCONN` when the tray isn't `ready`. It is the only answer that carries the join URL.

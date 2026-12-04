@@ -22,6 +22,7 @@ usage:
   slicc <join-url> abort    abort that agent's run
   slicc <join-url> approvals [--watch]
                             list what that seven's approvals wait for
+  slicc lease --help        request and use a read-only browser lease
   slicc tray                this seven's tray: its state and linked devices
   slicc tray url|rotate|unlink <device>|retry
                             print or rotate the join URL, drop a device,
@@ -51,6 +52,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "--help", "-h", "help":
 		fmt.Fprint(stdout, usage)
 		return 0
+	case "lease":
+		return runWasiLease(args[1:], stdout, stderr)
 	case "tray":
 		return runTray(args[1:], stdout, stderr)
 	}

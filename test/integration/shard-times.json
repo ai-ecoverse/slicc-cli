@@ -1010,6 +1010,7 @@
     "TestWasiFacadeThatNeverAnswers": 65.4,
     "TestWasiHostModuleConnectsLocalhostAsLoopback": 0,
     "TestWasiJoinURLFromStdin": 1.8,
+    "TestWasiLeaseRequester": 5.8,
     "TestWasiLocalhostIsLoopback": 0.7,
     "TestWasiPackage": 4.4,
     "TestWasiPrompt": 10.2,

@@ -454,7 +454,7 @@ func TestWasiBuildLeavesOutTheHostParts(t *testing.T) {
 	}
 	deps := strings.Fields(string(out))
 	for _, dep := range deps {
-		for _, banned := range []string{"github.com/pion/", "internal/cdp", "internal/link", "internal/node", "internal/signal", "internal/sshd", "internal/caps", "internal/policy", "internal/browser", "internal/telemetry", "internal/update", "go-optel", "slicc-browsers", "github.com/tetratelabs/wazero", "golang.org/x/crypto/ssh"} {
+		for _, banned := range []string{"github.com/pion/", "internal/cdp", "internal/link", "internal/node", "internal/signal", "internal/sshd", "internal/caps", "internal/policy", "internal/browser", "internal/telemetry", "internal/lease", "internal/update", "go-optel", "slicc-browsers", "github.com/tetratelabs/wazero", "golang.org/x/crypto/ssh"} {
 			if strings.Contains(dep, banned) {
 				t.Errorf("the wasip1 build links %s", dep)
 			}
