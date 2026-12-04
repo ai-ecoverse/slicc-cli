@@ -22,15 +22,30 @@ type procHit struct {
 	headless bool
 }
 
+type procCommand struct {
+	pid int
+	cmd string
+}
+
 func parseProcessTable(out []byte, windows bool, self int) []procHit {
+	var hits []procHit
+	for _, c := range processCommands(out, windows, self) {
+		if h, ok := argvHit(c.pid, c.cmd); ok {
+			hits = append(hits, h)
+		}
+	}
+	return hits
+}
+
+func processCommands(out []byte, windows bool, self int) []procCommand {
 	if windows {
 		return parseCIM(out, self)
 	}
 	return parsePS(string(out), self)
 }
 
-func parsePS(text string, self int) []procHit {
-	var hits []procHit
+func parsePS(text string, self int) []procCommand {
+	var cmds []procCommand
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		i := strings.IndexFunc(line, unicode.IsSpace)
@@ -41,14 +56,12 @@ func parsePS(text string, self int) []procHit {
 		if err != nil || pid <= 0 || pid == self {
 			continue
 		}
-		if h, ok := argvHit(pid, strings.TrimSpace(line[i:])); ok {
-			hits = append(hits, h)
-		}
+		cmds = append(cmds, procCommand{pid: pid, cmd: strings.TrimSpace(line[i:])})
 	}
-	return hits
+	return cmds
 }
 
-func parseCIM(out []byte, self int) []procHit {
+func parseCIM(out []byte, self int) []procCommand {
 	out = bytes.TrimSpace(out)
 	if len(out) == 0 {
 		return nil
@@ -63,18 +76,16 @@ func parseCIM(out []byte, self int) []procHit {
 	} else if json.Unmarshal(out, &rows) != nil {
 		return nil
 	}
-	var hits []procHit
+	var cmds []procCommand
 	for _, r := range rows {
 		pid := jsonInt(r["ProcessId"])
 		cmd, ok := r["CommandLine"].(string)
 		if !ok || pid <= 0 || pid == self {
 			continue
 		}
-		if h, ok := argvHit(pid, cmd); ok {
-			hits = append(hits, h)
-		}
+		cmds = append(cmds, procCommand{pid: pid, cmd: cmd})
 	}
-	return hits
+	return cmds
 }
 
 func jsonInt(v any) int {

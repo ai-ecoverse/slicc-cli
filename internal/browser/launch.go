@@ -3,6 +3,8 @@ package browser
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -54,6 +56,7 @@ type Browser struct {
 	closeErr  error
 	closed    bool
 	six       bool
+	mark      string
 	stale     []byte
 	staleAt   os.FileInfo
 	started   time.Time
@@ -177,6 +180,26 @@ func spawnCommand(in Installed, args []string, profileDir string, headless bool)
 	}
 }
 
+const LaunchMarkFlag = "--slicc-launch="
+
+func viaOpen(name string) bool {
+	return strings.HasSuffix(name, "/open")
+}
+
+func spawnMarked(in Installed, chromium []string, profileDir string, headless bool) (string, []string, string, error) {
+	if name, _ := spawnCommand(in, nil, profileDir, headless); !viaOpen(name) {
+		name, args := spawnCommand(in, chromium, profileDir, headless)
+		return name, args, "", nil
+	}
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", nil, "", err
+	}
+	mark := LaunchMarkFlag + hex.EncodeToString(nonce[:])
+	name, args := spawnCommand(in, append([]string{mark}, chromium...), profileDir, headless)
+	return name, args, mark, nil
+}
+
 func Launch(ctx context.Context, in Installed, lo LaunchOptions) (*Browser, error) {
 	if lo.LaunchTimeout <= 0 {
 		lo.LaunchTimeout = DefaultLaunchTimeout
@@ -198,11 +221,15 @@ func Launch(ctx context.Context, in Installed, lo LaunchOptions) (*Browser, erro
 	if err := prepareProfile(dir, sites); err != nil {
 		return nil, err
 	}
-	name, args := spawnCommand(in, ChromiumArgs(dir, lo.URL, lo.Headless, !lo.NoSevenFlags, lo.ExtraArgs), dir, lo.Headless)
+	name, args, mark, err := spawnMarked(in, ChromiumArgs(dir, lo.URL, lo.Headless, !lo.NoSevenFlags, lo.ExtraArgs), dir, lo.Headless)
+	if err != nil {
+		return nil, err
+	}
 	b, err := start(in, name, args)
 	if err != nil {
 		return nil, err
 	}
+	b.mark = mark
 	b.ProfileDir = dir
 	b.Profile = filepath.Base(dir)
 	b.processes = lo.Processes
@@ -261,7 +288,7 @@ func start(in Installed, name string, args []string) (*Browser, error) {
 		return nil, fmt.Errorf("start %s: %w", in.Name, err)
 	}
 	b := &Browser{Installed: in, cmd: cmd, done: make(chan struct{}), stderr: tail, started: time.Now()}
-	if !strings.HasSuffix(name, "/open") {
+	if !viaOpen(name) {
 		b.mainPID = cmd.Process.Pid
 	}
 	go func() {
@@ -436,7 +463,7 @@ func (b *Browser) killStrays(settle, giveUp time.Duration) []int {
 
 func (b *Browser) strays() []int {
 	if b.Installed.Engine != EngineElectron {
-		return profilePIDs(b.ProfileDir, b.processes)
+		return markedPIDs(b.mark, b.processes)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -446,14 +473,9 @@ func (b *Browser) strays() []int {
 	return nil
 }
 
-func profilePIDs(dir string, table func(context.Context) ([]byte, error)) []int {
-	if dir == "" {
+func markedPIDs(mark string, table func(context.Context) ([]byte, error)) []int {
+	if mark == "" {
 		return nil
-	}
-	want := resolvedPath(dir)
-	var pids []int
-	if pid := profileOwner(dir); pid > 1 && pid != os.Getpid() {
-		pids = append(pids, pid)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -462,11 +484,12 @@ func profilePIDs(dir string, table func(context.Context) ([]byte, error)) []int 
 	}
 	out, err := table(ctx)
 	if err != nil {
-		return pids
+		return nil
 	}
-	for _, h := range parseProcessTable(out, runtime.GOOS == "windows", os.Getpid()) {
-		if h.pid > 1 && h.dir != "" && samePath(resolvedPath(h.dir), want) && pidAlive(h.pid) && !slices.Contains(pids, h.pid) {
-			pids = append(pids, h.pid)
+	var pids []int
+	for _, c := range processCommands(out, runtime.GOOS == "windows", os.Getpid()) {
+		if c.pid > 1 && slices.Contains(strings.Fields(c.cmd), mark) && pidAlive(c.pid) && !slices.Contains(pids, c.pid) {
+			pids = append(pids, c.pid)
 		}
 	}
 	return pids
