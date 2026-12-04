@@ -212,7 +212,7 @@ func interruptible(ctx context.Context, sigs <-chan os.Signal) (context.Context,
 }
 
 func (o launchOut) launchFailed(err error, sigs <-chan os.Signal, in browser.Installed) int {
-	if len(sigs) == 0 || errors.Is(err, browser.ErrLeftRunning) {
+	if len(sigs) == 0 || errors.Is(err, browser.ErrLeftRunning) || errors.Is(err, browser.ErrCloseUnverified) {
 		return o.fail(err)
 	}
 	o.event(launchEvent{Event: "closed"})

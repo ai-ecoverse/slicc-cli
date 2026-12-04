@@ -547,11 +547,15 @@ func LaunchSix(ctx context.Context, in Installed, six Six, lo LaunchOptions) (*B
 	}
 	staleAt, _ := os.Stat(filepath.Join(dir, ActivePortFile))
 	stale, _ := os.ReadFile(filepath.Join(dir, ActivePortFile))
-	name, args := spawnCommand(in, SixChromiumArgs(dir, lo.URL, lo.Headless, !lo.NoSevenFlags, lo.ExtraArgs), dir, lo.Headless)
+	name, args, mark, err := spawnMarked(in, SixChromiumArgs(dir, lo.URL, lo.Headless, !lo.NoSevenFlags, lo.ExtraArgs), dir, lo.Headless)
+	if err != nil {
+		return nil, err
+	}
 	b, err := start(in, name, args)
 	if err != nil {
 		return nil, err
 	}
+	b.mark = mark
 	b.ProfileDir = dir
 	b.Profile = six.Label
 	b.six = true
@@ -562,10 +566,7 @@ func LaunchSix(ctx context.Context, in Installed, six Six, lo LaunchOptions) (*B
 	if err := b.waitActivePort(ctx, lo); err != nil {
 		return nil, b.abortWith(err)
 	}
-	if pid := profileOwner(dir); pid > 0 {
-		b.mainPID = pid
-	}
-	b.PID = b.mainPID
+	b.claim(profileOwner(dir))
 	return b, nil
 }
 
