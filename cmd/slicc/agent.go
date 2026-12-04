@@ -38,6 +38,10 @@ type agentFlags struct {
 	settle           bool
 	since            string
 	watch            bool
+	cones            bool
+	cone             string
+	coneID           string
+	coneSet          bool
 	reason           string
 	quiet            time.Duration
 	timeout          time.Duration
@@ -95,7 +99,10 @@ func parseAgent(verb, joinURL string, args []string, aio agentIO) (agentFlags, i
 		return f, 2
 	}
 	f.args = args
-	fs.Visit(func(fl *flag.Flag) { f.settle = f.settle || fl.Name == "allsettled" })
+	fs.Visit(func(fl *flag.Flag) {
+		f.settle = f.settle || fl.Name == "allsettled"
+		f.coneSet = f.coneSet || fl.Name == "cone"
+	})
 	if code := f.checkDurations(aio); code >= 0 {
 		return f, code
 	}
@@ -116,6 +123,12 @@ func parseAgent(verb, joinURL string, args []string, aio agentIO) (agentFlags, i
 		return f, 2
 	case f.steer && f.reject:
 		fmt.Fprintf(aio.stderr, "slicc prompt: --steer and --reject don't go together\n")
+		return f, 2
+	case f.coneSet && strings.TrimSpace(f.cone) == "":
+		fmt.Fprintf(aio.stderr, "slicc %s: --cone needs a cone's id or name\n\n%s", verb, usage)
+		return f, 2
+	case f.cones && f.watch:
+		fmt.Fprintf(aio.stderr, "slicc agents: --cones and --watch don't go together\n\n%s", usage)
 		return f, 2
 	case joinURL == "" && f.cdp == "" && f.signal != "stdio":
 		fmt.Fprintf(aio.stderr, "slicc %s: give a join URL (slicc <join-url> %s) or --cdp <url>\n\n%s", verb, verb, usage)
@@ -158,6 +171,13 @@ func (f *agentFlags) verbFlags(fs *flag.FlagSet) {
 	}
 	if f.verb == "agents" || f.verb == "approvals" {
 		fs.BoolVar(&f.watch, "watch", false, "")
+	}
+	if f.verb == "agents" {
+		fs.BoolVar(&f.cones, "cones", false, "")
+	}
+	switch f.verb {
+	case "prompt", "watch", "wait", "abort":
+		fs.StringVar(&f.cone, "cone", "", "")
 	}
 	if f.verb == "approvals" {
 		fs.BoolVar(&f.plain, "plain", false, "")

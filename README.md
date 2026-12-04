@@ -15,9 +15,9 @@
 | `slicc tray [--json] [-q] [-a]` | list the `slicc` processes on this machine that hold a link: mode, seven, device, state and offers (works now; see [Running links](#running-links-slicc-tray)) |
 | `slicc launch` | launch a browser with CDP in a separate SLICC profile and print its CDP URL |
 | `slicc <join-url> follow [--exit] [--runner …] [--cdp <url>] [--mount <path>]` | follow a seven's tray from another machine and offer its network, compute (over SSH), browsers or folders (`--exit`, `--runner`, `--cdp` and `--mount` work now; see [Remote setup](#remote-setup-slicc-join-url-follow)). `-` or `@<file>` in place of `<join-url>` reads it from stdin or a file, out of sight of `ps` |
-| `slicc <join-url> prompt <text>`, `watch`, `wait`, `abort` | send a prompt to seven's agent and stream its answer, follow the agent as it works, wait until it has nothing left to do, or abort its run; `--cdp <url>` instead of a join URL links locally (works now; see [Remote control](#remote-control-slicc-prompt-watch-wait-and-abort)) |
+| `slicc <join-url> prompt <text>`, `watch`, `wait`, `abort` | send a prompt to seven's agent and stream its answer, follow the agent as it works, wait until it has nothing left to do, or abort its run; `--cone <id\|name>` reaches another cone than the one seven's tab shows, and `--cdp <url>` instead of a join URL links locally (works now; see [Remote control](#remote-control-slicc-prompt-watch-wait-and-abort)) |
 | `slicc <join-url> cdp [--port <n>] [--json]` | serve seven's browser as a CDP endpoint on this machine's loopback, for stock Playwright, Puppeteer and other CDP clients, through seven's guard; `--cdp <url>` instead of a join URL links locally (see [Driving seven's browser from another computer](#driving-sevens-browser-from-another-computer-slicc-join-url-cdp)) |
-| `slicc <join-url> agents [--watch] [--json]` | list seven's agents, the active cone and its live scoops, with their status, queue and model, once or as they change; `--cdp <url>` instead of a join URL links locally (see [Agent inventory](#agent-inventory-slicc-agents)) |
+| `slicc <join-url> agents [--watch \| --cones] [--json]` | list seven's agents, the active cone and its live scoops, with their status, queue and model, once or as they change; `--cones` lists every cone by id and name instead, for `--cone`; `--cdp <url>` instead of a join URL links locally (see [Agent inventory](#agent-inventory-slicc-agents)) |
 | `slicc <join-url> approvals [--watch] [--json]`, `decide <id> once\|always\|deny\|stop` | list what seven's approvals wait for a person to answer, and answer one, so a policy, a classifier or another app on this machine can answer them; `--cdp <url>` instead of a join URL links locally (see [Approvals](#approvals-slicc-approvals-and-slicc-decide)) |
 | `slicc <join-url> prompt`, `watch`, `wait`, `abort`, `approvals` inside seven | the same commands from seven's kernel, as `@ai-ecoverse/wasi-slicc` (works now; see [Inside seven](#inside-seven)) |
 | `slicc tray [url \| rotate \| unlink <device> \| retry]` inside seven | this seven's tray: its state and devices, the join URL on request, rotate it, drop a device, reconnect (see [Inside seven](#inside-seven)) |
@@ -440,7 +440,7 @@ slicc capabilities [--json]
 - **`contract`:** 1. It goes up only for a breaking change to a contract this document describes: a field or event that changes meaning or goes away. New commands, fields, events and ops leave it alone.
 - **`commands`:** every command, keyed by name: `default` for `slicc` with no command, `follow`, `prompt`, `watch`, `wait`, `abort`, `agents`, `approvals`, `decide` and `cdp` (also after a join URL), `attach`, `open`, `pair`, `unpair`, `tray`, `browsers`, `launch`, `update`, `install`, `capabilities`, `version` and `help`. `json` says what `--json` prints: `document` (one JSON value), `events` (NDJSON, one event a line) or `none` (no `--json`). An `events` command has `vocabulary`: `events` for lines with `schema` and `event` (see [The default](#the-default-slicc) and [`slicc launch`](#slicc-launch---browser-id---profile-name---url-url---headless---no-seven-flags---json)), or `agent` for seven's agent events with `t` (see [`agent`](#agent-page-cap-agent-node--page)).
 - **`events`:** `schema`, the `schema` every `event` line carries, and `names`, every `event` a `vocabulary: "events"` command can print, sorted.
-- **`agent`:** `events`, the `t` of every agent event slicc knows, and `own`, the lines slicc itself adds to that stream (`settled`, `opened` and `reconnecting`, see [Remote control](#remote-control-slicc-prompt-watch-wait-and-abort)), and `ops`, the [`agent`](#agent-page-cap-agent-node--page) ops this slicc speaks (`prompt`, `watch`, `abort`, `inventory`, `approvals` and `decide`). A program gates its approvals view on `approvals` and `decide` being there.
+- **`agent`:** `events`, the `t` of every agent event slicc knows, and `own`, the lines slicc itself adds to that stream (`settled`, `opened`, `reconnecting` and `cone`, see [Remote control](#remote-control-slicc-prompt-watch-wait-and-abort)), and `ops`, the [`agent`](#agent-page-cap-agent-node--page) ops this slicc speaks (`prompt`, `watch`, `abort`, `inventory`, `approvals`, `decide` and `cones`). A program gates its approvals view on `approvals` and `decide` being there, and `--cone` on `cones`.
 - **`control`:** `v`, the version of the [control socket](#running-links-slicc-tray) protocol, and `ops`, the ops it answers.
 
 A program reads `contract` and the names it needs, and treats anything it doesn't know as absent: an older `slicc` lacks the newer commands, events and ops, and a newer one may have more. `TestCapabilitiesNameEveryCommandEventAndOp` fails when a command, an event or a control op is added to the code without appearing here, and keeps the document's fixture, [`test/integration/testdata/native/capabilities.json`](test/integration/testdata/native/capabilities.json), in step with the binary. The control socket's exchange, `status`'s `ops`, the answers to `stop` and `detach` and the `closed` that follows, is in [`control.ndjson`](test/integration/testdata/native/control.ndjson).
@@ -1387,6 +1387,11 @@ These commands talk to seven's agent over a link that offers nothing to seven (`
 - **Setup:** slicc waits up to 1 minute for seven's HELLO, then gives up with exit 1.
 - **No permission:** without `agent` in seven's HELLO, slicc says `this seven doesn't allow remote control from this device; turn it on in seven's Linked devices` and exits 3. A local link gets `agent` by default. A remote one gets it once *Allow remote control* is on for this device.
 - **Privacy:** prompt text and event contents never go to telemetry or logs, and the join URL is never printed.
+- **Which cone:** without `--cone`, each command reaches the cone seven's tab shows, as before. With `--cone <id|name>`, `prompt`, `watch`, `wait` and `abort` reach that cone instead, whichever one the tab shows, and never change what it shows. `prompt --allsettled` watches, and `--abort-on-interrupt` aborts, that same cone.
+  - **Resolving it:** before anything else, slicc opens [`cones`](#agent-page-cap-agent-node--page) and looks the selector up among seven's cones: a whole id first, then a name exactly, then a name in any case, then the start of an id of at least 8 characters (what `slicc agents` shows). From then on it sends that cone's id only, so a cone renamed or a tab switched later changes nothing.
+  - **The target is reported:** stderr says `slicc: on cone research (Bq81fT0aWc3Zr6YpL2nXkg)`. With `--json` (and `--signal stdio`), the first line on stdout is slicc's own `{"t":"cone","id","name"}` instead.
+  - **Never another cone.** Nothing is sent, and slicc exits 1, when no cone matches (`no cone "x" in this seven (slicc agents --cones lists them)`), when several do (`2 cones match "research" (<id>, <id>); give the id of one`), when the cone is gone by the time seven gets the request, and when seven can't target cones at all (`this seven can't list or address its cones; update it, or leave out --cone to reach the cone its tab shows`). seven refusing that cone to this device (`EACCES`) exits 3, with seven's reason. slicc never falls back to the cone the tab shows.
+  - **An older seven** doesn't know `cones` and is found out there, before a prompt goes out. A prompt with `--cone` always goes as DATA after the OPEN (`length`, below), and its text is sent only once seven's OPENED names the same cone; otherwise slicc resets the stream (`this seven didn't confirm the cone; nothing was sent to it`) and exits 1. `watch` and `wait` check the OPENED in the same way, and `abort` reports an OPENED without the echo as a failure, since the abort may have hit the cone the tab shows.
 
 **`prompt`** sends one prompt and streams the run it belongs to.
 - **Prompt text:** the words after the flags, joined with spaces. `@file` reads a file, and `-` or `@-` reads stdin. Trailing newlines are dropped.
@@ -1433,7 +1438,7 @@ These commands talk to seven's agent over a link that offers nothing to seven (`
 - **Reconnects:** when the stream ends or is reset, slicc opens a new `watch` on the same link. When the link goes, it sets up a new one, through the tray again or by waiting for seven over CDP. Waits start at 1 s, double up to 30 s with ±25 % jitter, and go back to 1 s once a stream opens.
 - **Resuming:** each new stream asks for `since`, the id of the last event slicc saw, so nothing still in the transcript is lost. Nothing is shown twice either. For `text` and `thinking`, slicc counts the bytes it has shown per entry and skips that many from the entry's replay. Any other entry is skipped when its id was already seen. `run` events have no id and aren't replayed. When seven answers `gap: true`, slicc prints `some events were missed`.
 - **`--since <entry-id>`:** the first stream asks for `since` with this id (any event's `id`), as [`agent`](#agent-page-cap-agent-node--page)'s `watch` does, so a program that kept the last id it saw resumes there across restarts of `slicc watch`. seven replays that entry when it's `text` or `thinking`, then every entry after it, or answers `gap: true` when it no longer has it. Later streams resume from the last event slicc saw, as above.
-- **slicc's own lines with `--json`**, which are slicc's and not seven's, like `prompt`'s and `wait`'s `{"t":"settled"}`: `{"t":"opened","head","gap"?,"busy"?}` first on every stream that opens, before seven's events on it, with `head`, `gap` and `busy` from seven's OPENED (so a `gap` shows on stdout, not only on stderr); and `{"t":"reconnecting","attempt","wait"}` before each new try, with `attempt` counting the tries since a stream last opened and `wait` in milliseconds. A reader that ignores unknown `t` values sees seven's events as before. `run` events still have no id. Fixture: [`watch.ndjson`](test/integration/testdata/native/watch.ndjson).
+- **slicc's own lines with `--json`**, which are slicc's and not seven's, like `prompt`'s and `wait`'s `{"t":"settled"}`: `{"t":"opened","head","gap"?,"busy"?}` first on every stream that opens, before seven's events on it, with `head`, `gap` and `busy` from seven's OPENED (so a `gap` shows on stdout, not only on stderr); `{"t":"reconnecting","attempt","wait"}` before each new try, with `attempt` counting the tries since a stream last opened and `wait` in milliseconds; and with `--cone`, `{"t":"cone","id","name"}` once, before everything else. A reader that ignores unknown `t` values sees seven's events as before. `run` events still have no id. Fixture: [`watch.ndjson`](test/integration/testdata/native/watch.ndjson).
 - **Exit status:** `1` when the link can't be set up for good (a terminal tray failure, or the CDP connection closing), `2` for bad usage, `3` without permission.
 
 **`abort`** aborts the agent's current run. It prints `slicc: aborted the run`, or `slicc: nothing was running`, and exits 0. Otherwise it exits 1 on errors, 3 without permission and 130 on Ctrl-C.
@@ -1492,9 +1497,9 @@ apr-6b2d8e41-03c9-4f7a-9e15-c4a07d3b5f28  guest-tool  research  judging     2m l
 ## Agent inventory: `slicc agents`
 
 ```
-slicc <join-url> agents [--watch] [--json]
-slicc agents --cdp <url> [--origin <origin>]... [--watch] [--json]
-slicc agents --signal stdio [--watch] [--json]
+slicc <join-url> agents [--watch | --cones] [--json]
+slicc agents --cdp <url> [--origin <origin>]... [--watch | --cones] [--json]
+slicc agents --signal stdio [--watch | --cones] [--json]
 ```
 
 `slicc agents` lists one seven's agents: the cone its tab shows and that cone's live scoops, each with its status, its queue and its model. It's read-only. It sends nothing to the agent, and nothing it gets carries a prompt, transcript text, a tool's name or output, an agent's name or title, a path, a URL or a credential. Agents' ids are opaque (below), so they don't carry names either.
@@ -1521,12 +1526,28 @@ slicc agents --signal stdio [--watch] [--json]
 - **Exit status:** `0` as above; `1` for a seven that doesn't report its agents, for a link or stream that ends before the first snapshot without `--watch`, and when the link can't be set up for good; `2` for bad usage; `3` without permission; `130` on Ctrl-C without `--watch`.
 - **Inside seven** it isn't available yet (`slicc: agents isn't available inside seven`).
 
+**`agents --cones`** lists every cone seven can be reached at, for `--cone` on `prompt`, `watch`, `wait` and `abort` (see [Remote control](#remote-control-slicc-prompt-watch-wait-and-abort)). It opens [`cones`](#agent-page-cap-agent-node--page) once, so it sends no prompt, reads no conversation and changes nothing in seven's tab, the cone it shows included. Unlike the inventory it carries the cones' names, since a name is what a person picks a cone by.
+
+- **Link and permission:** as for `agents`. Without the `agent` cap, or when seven refuses, it exits 3.
+- **Output:** a header line, then one row per cone with its whole id, its name, status and queue, and `*` under `SHOWN` for the one the tab shows:
+
+  ```
+  seven on sliccy.com: 2 cones (reported 0s ago)
+  ID                      NAME      STATUS   QUEUED  SHOWN
+  hR7cZ2mVq9LwX4eN1sKj0A  main      running  2       *
+  Bq81fT0aWc3Zr6YpL2nXkg  research  idle     0
+  ```
+
+- **`--json`:** one line, `{"schema":1,"event":"cones",…,"receivedAt"}`, with every field of seven's answer (see [`cones`](#511-agent-page-cap-agent-node--page-remote-control)) and `receivedAt`. Fields seven adds later are passed through.
+- **`--watch`** doesn't go with `--cones` (exit 2).
+- **A seven that doesn't know it:** slicc says `this seven can't list or address its cones; update it, or leave out --cone to reach the cone its tab shows` and exits 1.
+
 ### `agent` (page cap `agent`), node → page
 
 - **Who may:** the node opens `agent` streams only to a page whose HELLO lists `agent`, and the page refuses them with `EACCES` otherwise.
 - **Several processes, one device:** the hello and HELLO carry the process's `node` id. seven replaces an older link of the same device (any local link, or the same fingerprint over the tray) only when `node` matches. Over the tray it decides once HELLO arrives.
 
-**`prompt`:** `OPEN { "kind": "agent", "op": "prompt", "text", "whenBusy": "followUp" | "steer" | "reject", "thinking"?: true }` on its own channel.
+**`prompt`:** `OPEN { "kind": "agent", "op": "prompt", "text", "whenBusy": "followUp" | "steer" | "reject", "thinking"?: true, "cone"?: "<id>" }` on its own channel. With `cone`, see **Targeting a cone** below.
 - **Answer:** OPENED `{ "delivered": "run" | "steer" | "follow-up" }` once the agent took it. A `reject` while busy is `RESET EBUSY`.
 - **Then DATA:** NDJSON events, starting at this prompt's own `user` event, until the run that includes it ends. The last line is `{"t":"end","reason":"stop"|"aborted"|"error","message"?}`, then END. The node sends END right after OPENED.
 - **Long prompts:** a prompt over 60 KiB goes as `"length": <bytes>` instead of `text`.
@@ -1535,13 +1556,17 @@ slicc agents --signal stdio [--watch] [--json]
   - The page then delivers it. Its first line is `{"t":"delivered","delivered"}`, or it resets with `EBUSY` instead.
 - **Aborting:** a RESET from the node, or a closed link, doesn't abort the run. Only `abort` does.
 
-**`watch`:** `OPEN { "kind": "agent", "op": "watch", "since"?: "<entry id>", "thinking"?: true, "busy"?: true }` on its own channel.
+**`watch`:** `OPEN { "kind": "agent", "op": "watch", "since"?: "<entry id>", "thinking"?: true, "busy"?: true, "cone"?: "<id>" }` on its own channel.
 - **Answer:** OPENED `{ "head": "<entry id>", "gap"?: true, "busy"?: true | false }`, then NDJSON events until either side resets.
 - **Without `since`:** the events start at the next one.
 - **With `since`:** the page first replays `since`'s own entry when it's `text` or `thinking` (its whole text so far, as one `delta`), then every entry after it. `gap: true` means the transcript no longer holds `since`, and the events start at the next one.
 - **With `busy`** (`prompt --allsettled` and `wait`): OPENED says whether the agent has anything left to do, and a `busy` line follows each time that changes. An OPENED without `busy` means seven doesn't report it.
 
-**`abort`:** `OPEN { "kind": "agent", "op": "abort" }`, answered OPENED `{ "aborted": true | false }` (`false` when nothing was running), then END.
+**`abort`:** `OPEN { "kind": "agent", "op": "abort", "cone"?: "<id>" }`, answered OPENED `{ "aborted": true | false }` (`false` when nothing was running), then END.
+
+**`cones`:** `OPEN { "kind": "agent", "op": "cones" }`, answered OPENED `{ "v": 1, "instance", "shown", "reportedAt", "cones": [{ "id", "name", "status", "queued" }, …] }`, then END (§5.11). A seven that doesn't know the op answers `EINVAL` or `EOPNOTSUPP`, and the node treats both as unsupported.
+
+**Targeting a cone:** `prompt`, `watch` and `abort` take `"cone"`, an id from `cones`. The page runs the op on that cone, not on the one its tab shows, and echoes `"cone"` in OPENED. An unknown cone is `RESET ENOENT`, one this device may not reach `RESET EACCES`. The node sends `cone` only to a page that answered `cones`, and sends a targeted prompt's text only after an OPENED that echoes it (§5.11).
 
 **`inventory`:** `OPEN { "kind": "agent", "op": "inventory", "watch"?: true }`, answered OPENED with a snapshot of the agents (§5.11). Without `watch` the page sends END next. With it, a `{"t":"inventory",…}` line with a whole new snapshot follows each change. A seven that doesn't know the op answers `EINVAL` (from before it) or `EOPNOTSUPP`, and the node treats both as unsupported.
 
@@ -2184,7 +2209,7 @@ slicc-node's hostfs ([its README, *Host folders*](https://github.com/ai-ecoverse
   - The page replaces an older link of the same device (local: any local link; remote: the same fingerprint) only when `node` matches.
   - Over the tray, the page learns `node` at HELLO, so any replacement waits for HELLO.
   - So `slicc <join> prompt` doesn't kick that machine's running `follow`, and `slicc prompt --cdp …` doesn't kick `slicc`'s bridge.
-- **`prompt`:** `OPEN { "kind": "agent", "op": "prompt", "text": "…", "whenBusy": "steer" | "followUp" | "reject", "thinking"?: true }` on its own channel. The default `whenBusy` is `followUp`.
+- **`prompt`:** `OPEN { "kind": "agent", "op": "prompt", "text": "…", "whenBusy": "steer" | "followUp" | "reject", "thinking"?: true, "cone"?: "<id>" }` on its own channel. The default `whenBusy` is `followUp`. For `cone`, see *Targeting a cone* below.
   - **Long prompts:** a prompt that doesn't fit in the OPEN frame sends `"length": <bytes>` instead of `text`.
     - The page answers OPENED `{}` at once. The node then sends exactly that many bytes of UTF-8 as DATA, then END. A different count is `RESET EPROTO`.
     - The page then delivers the prompt. The first NDJSON line is `{"t":"delivered","delivered":…}`, or `RESET EBUSY` for a `reject` while busy, then the events as usual.
@@ -2193,8 +2218,8 @@ slicc-node's hostfs ([its README, *Host folders*](https://github.com/ai-ecoverse
   - **Then DATA:** NDJSON events, **starting at this prompt's own `user` event**. Nothing from before it is sent. They run until the run that includes it ends.
   - **The last line** is `{"t":"end","reason":"stop"|"aborted"|"error","message"?}`, then END.
   - **Aborting:** a page RESET or a closed CLI doesn't abort the run. Aborting is explicit.
-- **`abort`:** `OPEN { "kind": "agent", "op": "abort" }`, answered OPENED `{ "aborted": true | false }` (false when nothing was running), then END.
-- **`watch`:** `OPEN { "kind": "agent", "op": "watch", "since"?: "<entry id>", "thinking"?: true }` on its own channel.
+- **`abort`:** `OPEN { "kind": "agent", "op": "abort", "cone"?: "<id>" }`, answered OPENED `{ "aborted": true | false, "cone"?: "<id>" }` (false when nothing was running), then END.
+- **`watch`:** `OPEN { "kind": "agent", "op": "watch", "since"?: "<entry id>", "thinking"?: true, "busy"?: true, "cone"?: "<id>" }` on its own channel.
   - **OPENED:** `{ "head": "<entry id>", "gap"?: true }`, then NDJSON events forever.
   - **Without `since`,** the stream starts at the next event.
   - **With `since`,** the page first replays `since`'s own entry when it's `text` or `thinking`, as one `delta` with its whole text so far. Then it replays every entry after it. Clients skip what they already printed.
@@ -2259,6 +2284,33 @@ slicc-node's hostfs ([its README, *Host folders*](https://github.com/ai-ecoverse
   - **Only the tab that runs the agent answers.** Any other page, a follower tab included, answers `EOPNOTSUPP: the agent is not running`.
   - **Never sent,** in any field: agents' names, folders and titles (they come from chats), prompts, transcript text, tool names, arguments and output, error messages, role text, paths, URLs and base URLs, account names, endpoint registrations, anything from the vault, settings or MCP servers. The fields above are all there is, and new ones are added only under these rules.
   - **Older sevens:** a page from before this op answers `EINVAL` (an unknown op), and a page whose slicc-agent has no inventory answers `EOPNOTSUPP`. The node treats both as `this seven doesn't report its agents`.
+- **`cones`:** `OPEN { "kind": "agent", "op": "cones" }` on its own channel, for `slicc agents --cones` and `--cone` on `prompt`, `watch`, `wait` and `abort`: the cones a request can be addressed to, so a client never has to ask the cone the tab shows to look another one up.
+  - **OPENED,** then END:
+
+    ```json
+    {
+      "v": 1,
+      "instance": { "id": "pL4vT2nQ8sK1mX6zR0bYcA", "name": "seven on sliccy.com" },
+      "shown": "hR7cZ2mVq9LwX4eN1sKj0A",
+      "reportedAt": 1767268802000,
+      "cones": [
+        { "id": "hR7cZ2mVq9LwX4eN1sKj0A", "name": "main", "status": "running", "queued": 2 },
+        { "id": "Bq81fT0aWc3Zr6YpL2nXkg", "name": "research", "status": "idle", "queued": 0 }
+      ]
+    }
+    ```
+
+  - **Fields:** `v` and `instance` as for `inventory`. `shown`: the `id` of the cone the tab shows. `cones`: every cone a `prompt` can reach now, in the order seven lists them, frozen cones, scoops, other kernels' agents and guest seats left out. `id`: the same opaque id `inventory` gives that cone. `name`: the cone's name as seven shows it; two cones may share one. `status` and `queued` as for `inventory`. Fields added later are passed through by the node.
+  - **Read-only:** it reads no conversation, sends nothing to an agent, and doesn't change which cone the tab shows. It carries names, unlike `inventory`, and nothing else from the chats: no titles, prompts, transcript text, paths or credentials.
+  - **Who may:** the `agent` cap and slicc-agent's owner seat, as for `inventory`. A page may leave out the cones this device may not reach.
+  - **Older sevens:** a page from before this op answers `EINVAL`, and a page whose slicc-agent can't address cones answers `EOPNOTSUPP`. The node treats both as unsupported. `EOPNOTSUPP: the agent is not running` comes from a tab without the agent.
+- **Targeting a cone:** `prompt`, `watch` and `abort` take `"cone": "<id>"`, an `id` from `cones`.
+  - **The page** maps the id back to slicc-agent's registry id and runs the op on that cone's conversation (`agentId`), whichever cone its tab shows. It doesn't change what the tab shows, and nothing reaches the cone it shows.
+  - **OPENED** echoes `"cone": "<id>"`, for `prompt` (inline or `length`), `watch` and `abort`.
+  - **Refusals:** a cone the page doesn't know (never, or not any more) is `RESET ENOENT`; one this device may not reach is `RESET EACCES: <reason>`. The page never falls back to the cone its tab shows. `whenBusy` and `busy` are that cone's: a `reject` while it's busy is `RESET EBUSY`, and `busy` covers it and its scoops.
+  - **Without `cone`,** every op reaches the cone the tab shows, as before.
+  - **Old pages ignore `cone`.** So the node opens `cones` before it sends `cone` anywhere, and stops when that fails. It sends a targeted prompt as `length`, whatever its size, and its text only after an OPENED that echoes the same `cone`; otherwise it resets the stream with `ECANCELED`, and the page, which hasn't got the text, delivers nothing. A `watch` whose OPENED doesn't echo `cone` is reset as well. An `abort` can't be taken back, so one whose OPENED doesn't echo `cone` is reported as a failure (`this seven didn't confirm the cone it aborted; it may have aborted the cone its tab shows instead`, exit 1).
+  - **Unsupported:** `cones` answered with `EINVAL`, or with `EOPNOTSUPP` for any reason but `the agent is not running`, means the page can't target cones, and the node stops for good, `watch --cone` too. `the agent is not running` is a tab without the agent: `watch --cone` keeps trying, and the others exit 1.
 - **`approvals`:** `OPEN { "kind": "agent", "op": "approvals", "watch"?: true }` on its own channel, for `slicc approvals` and a native app that answers seven's approvals. The page serves it through slicc-agent's remote client (`approvals({ watch })`), shaped like `inventory`.
   - **OPENED:** `{ "approvals": [Item, …] }`, a full snapshot of the **pending items on the `user` tier**, oldest first.
   - **Without `watch`,** the page sends END next. **With `watch`,** a `{"t":"approvals","approvals":[…]}` line carries a whole new snapshot after each change, until either side resets. An item leaves the snapshot when it settles.

@@ -11,6 +11,7 @@ import (
 )
 
 const watchUsage = `usage: slicc <join-url> watch [--plain] [--json] [--thinking] [--since <entry-id>]
+                              [--cone <id|name>]
 ` + watchSynopsis + `
 Follow seven's agent as it works, until Ctrl-C. Prompts and the assistant's
 text go to stdout; tool calls, results, notices and errors go to stderr,
@@ -21,6 +22,7 @@ without repeating any.
 flags:
   --thinking         also show the agent's thinking, on stderr
   --since <id>       start after this transcript entry (an event's id)
+  --cone <id|name>   follow this cone, not the one seven's tab shows
   --json             print the raw NDJSON events on stdout instead, after
                      slicc's own opened line for each stream, and its
                      reconnecting line before each new try
@@ -79,6 +81,9 @@ func (w *watcher) onLink(ctx context.Context, l agentctl.Link) (int, bool) {
 			fmt.Fprintf(w.aio.stderr, "slicc watch: %s\n", refusedMessage(err))
 			return exitNoControl, true
 		}
+		if coneFailed(err) {
+			return agentFail(w.aio, "watch", err), true
+		}
 		select {
 		case <-l.Done():
 			w.r.Status("lost the link to %s; reconnecting", l.Name())
@@ -110,7 +115,10 @@ func (w *watcher) sleep(ctx context.Context) bool {
 }
 
 func (w *watcher) once(ctx context.Context, l agentctl.Link) error {
-	st, err := agentctl.Watch(ctx, l, agentctl.WatchOptions{Since: w.tracker.Since(), Thinking: w.f.thinking})
+	if err := findCone(ctx, &w.f, w.aio, l); err != nil {
+		return err
+	}
+	st, err := agentctl.Watch(ctx, l, agentctl.WatchOptions{Since: w.tracker.Since(), Thinking: w.f.thinking, Cone: w.f.coneID})
 	if err != nil {
 		return err
 	}

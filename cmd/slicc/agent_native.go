@@ -61,9 +61,7 @@ usage, 3 when seven doesn't allow remote control from this device.
 	abortSynopsis = `       slicc abort --cdp <url> [--origin <origin>]...
        slicc abort --signal stdio
 `
-	abortFlags = `
-flags:
-  --cdp <url>        link over CDP instead of a join URL
+	abortFlags = `  --cdp <url>        link over CDP instead of a join URL
   --origin <origin>  with --cdp, also accept seven on this origin
   --signal stdio     carry the local setup messages as NDJSON on stdin
                      and stdout instead of CDP (for a test harness);
