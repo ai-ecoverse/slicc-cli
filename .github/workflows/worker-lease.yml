@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ai-ecoverse/slicc-kernel
-          ref: d64649615ffbd884116f60f25184c0e25d373c4f
+          ref: 16587b5a8e1cd475148050c860147a21f68579c1
           path: kernel-fixture
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
