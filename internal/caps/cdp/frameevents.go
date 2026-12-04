@@ -111,8 +111,16 @@ func (g *guard) frameEventSubjectLocked(m *message) string {
 	if t := g.targets[p.Frame.ID]; t != nil && p.Frame.ParentID == "" && !t.gone && t.typ == "page" && !t.protected {
 		return ""
 	}
-	if m.Method == "Page.frameStartedNavigating" && g.frameObservationOwnerLocked(m.SessionID) != "" {
-		delete(g.eventFrames, p.FrameID)
+	if owner := g.frameObservationOwnerLocked(m.SessionID); owner != "" {
+		switch m.Method {
+		case "Page.frameStartedNavigating":
+			delete(g.eventFrames, p.FrameID)
+			fallthrough
+		case "Page.frameDetached", "Page.frameAttached":
+			if t := g.targets[owner]; t != nil {
+				delete(t.bindingChildren, p.FrameID)
+			}
+		}
 	}
 	if t := g.sessionTargetLocked(m.SessionID); t != nil {
 		if p.FrameID == t.id && t.typ != "iframe" {

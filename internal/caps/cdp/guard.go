@@ -87,6 +87,7 @@ type target struct {
 	sealWitness        string
 	opaqueDocument     documentStamp
 	ordinaryDocument   documentStamp
+	bindingChildren    map[string]*bindingChild
 	ownMarked          bool
 	executingProtected bool
 	sealedURL          string

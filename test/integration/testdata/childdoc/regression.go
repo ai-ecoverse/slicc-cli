@@ -1701,10 +1701,18 @@ func TestChildDocRuntimeConsoleAPICalledByteIdentical(t *testing.T) {
 
 func TestChildDocRuntimeBindingCalledByteIdentical(t *testing.T) {
 	g := cdGuard(t)
+	tg, nt := g.targets["PAGE"], g.navTargets["PAGE"]
+	nt.documentURL, nt.loaderID = cdOrdinary, "L1"
+	origin := "https://ordinary.test"
+	g.observeOwnOrigin(tg, nt, ownOriginReport{ID: tg.id, URL: cdOrdinary, LoaderID: nt.loaderID, Origin: &origin})
+	c := execContext{ID: 5, UniqueID: "ordinary", Origin: origin}
+	c.AuxData.FrameID = tg.id
+	g.showContextLocked(tg.id, "S", c)
 	msg := map[string]any{
 		"method": "Runtime.bindingCalled", "sessionId": "S",
 		"params": map[string]any{
-			"name": "slicc",
+			"name":               "slicc",
+			"executionContextId": 5,
 			"payload": map[string]any{
 				"children":  "Click me",
 				"documents": []any{map[string]any{"title": "a"}},
