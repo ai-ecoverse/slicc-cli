@@ -79,7 +79,7 @@ func TestStockClientsDriveThroughTheLinkGuard(t *testing.T) {
 			t.Fatalf("%s through the link guard: %v\n%s", which, err, text)
 		}
 		for _, line := range strings.Split(text, "\n") {
-			if strings.Contains(line, "STOCKPOPUP") || strings.Contains(line, "STOCKFRAME") {
+			if strings.Contains(line, "STOCKPOPUP") || strings.Contains(line, "STOCKFRAME") || strings.Contains(line, "STOCKWINDOW") {
 				t.Log(line)
 			}
 		}

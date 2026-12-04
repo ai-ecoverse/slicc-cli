@@ -200,19 +200,34 @@ func TestBrowserWindowCloseRefusedOnEveryRoute(t *testing.T) {
 	}
 }
 
-func TestBrowserWindowResizeRefusedOnEveryRoute(t *testing.T) {
+func TestBrowserWindowContentsSizeRefusedOnEveryRoute(t *testing.T) {
 	w := bwNew(t)
-	calls := []struct{ method, params string }{
-		{"Browser.setWindowBounds", `{"windowId":7,"bounds":{"width":800,"height":600}}`},
-		{"Browser.setWindowBounds", `{"windowId":7,"bounds":{"windowState":"normal"}}`},
-		{"Browser.setWindowBounds", `{"windowId":7,"bounds":{"left":0,"top":0}}`},
-		{"Browser.setContentsSize", `{"windowId":7,"width":800,"height":600}`},
-		{"Browser.setContentsSize", `{"windowId":7}`},
-	}
 	for i, session := range bwRoutes(w) {
-		for j, call := range calls {
+		for j, params := range []string{`{"windowId":7,"width":800,"height":600}`, `{"windowId":7}`} {
 			id := 200 + 10*i + j
-			w.mustRefuse(id, bwCommand(id, call.method, call.params, session), session)
+			w.mustRefuse(id, bwCommand(id, "Browser.setContentsSize", params, session), session)
+		}
+	}
+}
+
+var bwResizeForms = []string{
+	`{"windowId":7,"bounds":{"width":800,"height":600}}`,
+	`{"windowId":7,"bounds":{"windowState":"normal"}}`,
+	`{"windowId":7,"bounds":{"left":0,"top":0}}`,
+	`{"windowId":7,"bounds":{"width":800,"height":600,"left":0}}`,
+}
+
+func TestBrowserWindowResizeRefusedOffPage(t *testing.T) {
+	w := bwNew(t)
+	w.browserSession(1)
+	routes := []string{"", bwBrowserSession}
+	for _, c := range bwChildren {
+		routes = append(routes, c.session)
+	}
+	for i, session := range routes {
+		for j, params := range bwResizeForms {
+			id := 250 + 10*i + j
+			w.mustRefuse(id, bwCommand(id, "Browser.setWindowBounds", params, session), session)
 		}
 	}
 }
@@ -267,9 +282,44 @@ func TestBrowserWindowPageReadOtherWindowRefused(t *testing.T) {
 	}
 }
 
+func TestBrowserWindowPageResizeShapeRefused(t *testing.T) {
+	w := bwNew(t)
+	for i, params := range []string{
+		``,
+		`{}`,
+		`{"bounds":{"width":800,"height":600}}`,
+		`{"windowId":"7","bounds":{"width":800,"height":600}}`,
+		`{"windowId":7}`,
+		`{"windowId":7,"bounds":{"width":800}}`,
+		`{"windowId":7,"bounds":{"height":600}}`,
+		`{"windowId":7,"bounds":{"windowState":"maximized"}}`,
+		`{"windowId":7,"bounds":{"windowState":"normal","width":800,"height":600}}`,
+		`{"windowId":7,"bounds":{"left":0,"top":0}}`,
+		`{"windowId":7,"bounds":{"width":800,"height":600,"left":0}}`,
+		`{"windowId":7,"bounds":{"width":800,"height":600,"top":0}}`,
+		`{"windowId":7,"bounds":{"width":0,"height":600}}`,
+		`{"windowId":7,"bounds":{"width":-800,"height":600}}`,
+		`{"windowId":7,"bounds":{"width":800.5,"height":600}}`,
+		`{"windowId":7,"bounds":{"width":800.0,"height":600}}`,
+		`{"windowId":7,"bounds":{"width":8e2,"height":600}}`,
+		`{"windowId":7,"bounds":{"width":"800","height":600}}`,
+		`{"windowId":7,"bounds":{"width":10000001,"height":600}}`,
+		`{"windowId":7,"bounds":{"width":800,"height":600},"extra":1}`,
+		`{"windowId":7,"bounds":[800,600]}`,
+	} {
+		id := 450 + i
+		w.mustRefuse(id, bwCommand(id, "Browser.setWindowBounds", params, bwPageSession), bwPageSession)
+	}
+	w.reset()
+	w.cmd(bwCommand(499, "Browser.setWindowBounds", bwResizeForms[0], "S-BW-UNKNOWN"))
+	if len(w.chrome) != 0 || len(w.client) != 1 || !strings.Contains(w.client[0], "-32001") {
+		t.Fatalf("resize on an unknown session: chrome=%q client=%q", w.chrome, w.client)
+	}
+}
+
 type bwRead struct {
 	c      *command
-	target string
+	l      windowLookup
 	call   *relayCall
 	lookup string
 }
@@ -281,9 +331,9 @@ func (w *bwWire) startRead(raw string) bwRead {
 	if v.window == nil || len(w.chrome) != 0 || len(w.client) != 0 {
 		w.t.Fatalf("%s was not taken for a mediated read: window=%v chrome=%q client=%q", raw, v.window != nil, w.chrome, w.client)
 	}
-	msg, call, target := w.g.beginWindowRead(v.window)
-	if call == nil || target != bwPage {
-		w.t.Fatalf("no fresh lookup for %s (target %q)", raw, target)
+	msg, call, l := w.g.beginWindowRead(v.window)
+	if call == nil || l.target != bwPage {
+		w.t.Fatalf("no fresh lookup for %s (target %q)", raw, l.target)
 	}
 	var m struct {
 		ID        int64          `json:"id"`
@@ -294,7 +344,7 @@ func (w *bwWire) startRead(raw string) bwRead {
 	if err := json.Unmarshal(msg, &m); err != nil || m.ID < relayIDBase || m.Method != "Browser.getWindowForTarget" || m.SessionID != bwRelay || len(m.Params) != 1 || m.Params["targetId"] != bwPage {
 		w.t.Fatalf("the fresh lookup is %s", msg)
 	}
-	return bwRead{c: v.window, target: target, call: call, lookup: itoa(m.ID)}
+	return bwRead{c: v.window, l: l, call: call, lookup: itoa(m.ID)}
 }
 
 func (w *bwWire) answer(r bwRead, body string) message {
@@ -316,7 +366,7 @@ func (w *bwWire) answer(r bwRead, body string) message {
 func (w *bwWire) finishRead(r bwRead, m message) string {
 	w.t.Helper()
 	w.g.cancel(r.call)
-	v := w.g.afterWindowRead(r.c, r.target, m, m.Error == nil)
+	v := w.g.afterWindowRead(r.c, r.l, m, m.Error == nil)
 	if v.forward != nil || len(v.send) != 0 || v.reply == nil {
 		w.t.Fatalf("the mediated read did not answer locally: %+v", v)
 	}
@@ -397,7 +447,7 @@ func TestBrowserWindowPageReadRechecked(t *testing.T) {
 		w := bwNew(t)
 		r := w.startRead(bwCommand(605, "Browser.getWindowForTarget", "", bwPageSession))
 		w.g.cancel(r.call)
-		v := w.g.afterWindowRead(r.c, r.target, message{}, false)
+		v := w.g.afterWindowRead(r.c, r.l, message{}, false)
 		if string(v.reply) != refused(605) || v.forward != nil {
 			t.Fatalf("answered %s", v.reply)
 		}
@@ -424,8 +474,92 @@ func TestBrowserWindowResizeAfterOwnReadRefused(t *testing.T) {
 	w := bwNew(t)
 	r := w.startRead(bwCommand(700, "Browser.getWindowForTarget", "", bwPageSession))
 	w.finishRead(r, w.answer(r, bwSnapshot))
-	w.mustRefuse(701, bwCommand(701, "Browser.setWindowBounds", `{"windowId":7,"bounds":{"width":1280,"height":720}}`, bwPageSession), bwPageSession)
+	w.mustRefuse(701, bwCommand(701, "Browser.setWindowBounds", `{"windowId":7,"bounds":{"left":0,"top":0,"width":1280,"height":720}}`, bwPageSession), bwPageSession)
 	w.mustRefuse(702, bwCommand(702, "Browser.setContentsSize", `{"windowId":7,"width":1280,"height":720}`, bwPageSession), bwPageSession)
+}
+
+func (w *bwWire) resizeVerdict(r bwRead, m message) pageVerdict {
+	w.t.Helper()
+	w.g.cancel(r.call)
+	return w.g.afterWindowRead(r.c, r.l, m, m.Error == nil)
+}
+
+func TestBrowserWindowPageResizesOwnWindow(t *testing.T) {
+	w := bwNew(t)
+	r := w.startRead(bwCommand(720, "Browser.setWindowBounds", `{"windowId":7,"bounds":{"width":1280,"height":720}}`, bwPageSession))
+	v := w.resizeVerdict(r, w.answer(r, bwSnapshot))
+	want := `{"id":720,"method":"Browser.setWindowBounds","params":{"bounds":{"height":720,"width":1280},"windowId":7},"sessionId":"` + bwPageSession + `"}`
+	if v.reply != nil || len(v.send) != 0 || string(v.forward) != want {
+		t.Fatalf("the resize was not forwarded as validated: forward=%s reply=%s send=%q", v.forward, v.reply, v.send)
+	}
+	w.reset()
+	w.in(`{"id":720,"result":{},"sessionId":"` + bwPageSession + `"}`)
+	if len(w.client) != 1 || w.client[0] != `{"id":720,"result":{},"sessionId":"`+bwPageSession+`"}` {
+		t.Fatalf("the resize answer reached the client as %q", w.client)
+	}
+	r = w.startRead(bwCommand(721, "Browser.setWindowBounds", `{"windowId":7,"bounds":{"width":1304,"height":808}}`, bwPageSession))
+	v = w.resizeVerdict(r, w.answer(r, bwSnapshot))
+	if v.forward == nil {
+		t.Fatalf("the second resize was not forwarded: %s", v.reply)
+	}
+	w.reset()
+	w.in(`{"id":721,"error":{"code":-32000,"message":"Browser window not found"},"sessionId":"` + bwPageSession + `"}`)
+	if len(w.client) != 1 || !strings.Contains(w.client[0], "Browser window not found") || !strings.Contains(w.client[0], `"id":721`) {
+		t.Fatalf("the backend error reached the client as %q", w.client)
+	}
+}
+
+func TestBrowserWindowPageResizeRechecked(t *testing.T) {
+	resize := `{"windowId":7,"bounds":{"width":1280,"height":720}}`
+	for i, tc := range []struct {
+		name   string
+		params string
+		body   string
+		change func(g *guard)
+	}{
+		{"another window id", `{"windowId":8,"bounds":{"width":1280,"height":720}}`, bwSnapshot, nil},
+		{"window moved", resize, `"result":{"windowId":9,"bounds":{"width":1280,"height":720}}`, nil},
+		{"lookup failed", resize, `"error":{"code":-32000,"message":"No window"}`, nil},
+		{"malformed lookup", resize, `"result":{"windowId":7}`, nil},
+		{"target gone", resize, bwSnapshot, func(g *guard) { g.targets[bwPage].gone = true }},
+		{"target protected", resize, bwSnapshot, func(g *guard) { g.targets[bwPage].protected = true }},
+		{"session detached", resize, bwSnapshot, func(g *guard) { delete(g.sessions, bwPageSession) }},
+		{"session moved", resize, bwSnapshot, func(g *guard) { g.sessions[bwPageSession].target = bwOtherTarget }},
+		{"session reattached", resize, bwSnapshot, func(g *guard) {
+			g.sessions[bwPageSession] = &session{id: bwPageSession, target: bwPage, typ: "page"}
+		}},
+		{"session refused", resize, bwSnapshot, func(g *guard) { g.sessions[bwPageSession].refused = true }},
+		{"guard not ready", resize, bwSnapshot, func(g *guard) { g.navTargets[bwPage].done = false }},
+		{"guard failed", resize, bwSnapshot, func(g *guard) { g.navTargets[bwPage].failed = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := bwNew(t)
+			id := 730 + i
+			r := w.startRead(bwCommand(id, "Browser.setWindowBounds", tc.params, bwPageSession))
+			m := w.answer(r, tc.body)
+			if tc.change != nil {
+				w.g.mu.Lock()
+				tc.change(w.g)
+				w.g.mu.Unlock()
+			}
+			v := w.resizeVerdict(r, m)
+			if v.forward != nil || len(v.send) != 0 || v.reply == nil || !strings.Contains(string(v.reply), `"error"`) {
+				t.Fatalf("resize after %s: forward=%s send=%q reply=%s", tc.name, v.forward, v.send, v.reply)
+			}
+		})
+	}
+}
+
+func TestBrowserWindowPageResizeNotReady(t *testing.T) {
+	w := bwNew(t)
+	w.g.mu.Lock()
+	w.g.targets[bwPage].protected = true
+	w.g.mu.Unlock()
+	w.reset()
+	w.cmd(bwCommand(760, "Browser.setWindowBounds", `{"windowId":7,"bounds":{"width":1280,"height":720}}`, bwPageSession))
+	if len(w.chrome) != 0 || len(w.client) != 1 || !strings.Contains(w.client[0], `"error"`) {
+		t.Fatalf("resize on a protected page: chrome=%q client=%q", w.chrome, w.client)
+	}
 }
 
 func TestBrowserWindowNoRawAdmit(t *testing.T) {

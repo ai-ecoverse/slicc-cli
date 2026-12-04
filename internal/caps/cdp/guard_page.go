@@ -702,6 +702,7 @@ var methodRules = map[string]func(g *guard, c *command) string{
 	"Page.getCookies":             (*guard).cookieURLsRule,
 	"Browser.getWindowForTarget":  (*guard).windowReadRule,
 	"Browser.getWindowBounds":     (*guard).windowReadRule,
+	"Browser.setWindowBounds":     (*guard).windowReadRule,
 
 	"Network.setRequestInterception":                  legacyInterceptionRule(legacyRefuseSetup),
 	"Network.continueInterceptedRequest":              legacyInterceptionRule(legacyRefuseContinue),
