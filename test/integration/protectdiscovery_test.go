@@ -37,7 +37,7 @@ func TestCDPDiscoveryScrubsEncodedAndUnschemedProtectedTitles(t *testing.T) {
 				}
 				events = append(events, fmt.Sprintf(`{"method":"Target.attachedToTarget","params":{"sessionId":"S-discovery","targetInfo":%s,"waitingForDebugger":false}}`, info(2)))
 				for _, text := range []string{titles[0], titles[1], titles[5], titles[6], titles[7]} {
-					events = append(events, fmt.Sprintf(`{"method":"Page.frameNavigated","sessionId":"S-discovery","params":{"frame":{"id":"T2","url":%q,"name":%q}}}`, allowed+"/blank", text), fmt.Sprintf(`{"method":"Console.messageAdded","params":{"message":{"text":%q}}}`, text))
+					events = append(events, fmt.Sprintf(`{"method":"Page.frameNavigated","sessionId":"S-discovery","params":{"frame":{"id":"T2","url":%q,"name":%q}}}`, allowed+"/blank", text), fmt.Sprintf(`{"method":"Browser.downloadProgress","params":{"guid":%q}}`, text))
 				}
 				return "{}", events
 			case "Target.getTargets":
@@ -134,7 +134,7 @@ func TestCDPDiscoveryCutsProtectedHostsInURLFragments(t *testing.T) {
 				cases = append(cases, fragmentCase{form.prefix, host, raw})
 			}
 		}
-		events = append(events, `{"method":"Console.messageAdded","params":{"message":{"text":"fragment-scrub-done"}}}`)
+		events = append(events, `{"method":"Browser.downloadProgress","params":{"guid":"fragment-scrub-done"}}`)
 		return func(method string, _ json.RawMessage) (string, []string) {
 			if method == "Target.setDiscoverTargets" {
 				return "{}", events

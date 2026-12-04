@@ -42,6 +42,9 @@ func (g *guard) historySameDocumentLocked(nt *navTarget, m *message) {
 	if prior == d && h.displaced.url == h.url {
 		from.url = h.displaced.url
 	}
+	if f := t.console.frames[t.id]; f != nil && f.guard == nt && f.frame.LoaderID == d.loader && f.frame.URL == h.url {
+		f.frame.URL = p.URL
+	}
 	d.url = p.URL
 	nt.documentURL, h.url, t.ordinaryDocument = p.URL, p.URL, d
 	h.displaced = documentStamp{}

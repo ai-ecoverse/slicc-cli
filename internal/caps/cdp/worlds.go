@@ -28,6 +28,7 @@ type worldCtx struct {
 	name           string
 	placeSeq       uint64
 	bindings       map[string]bindingPlace
+	console        map[string]consoleReceipt
 	seen           map[string]bool
 	scripts        []string
 }
@@ -272,6 +273,7 @@ func (g *guard) shownGoneLocked(target string, id int64, unique string) {
 }
 
 func (g *guard) hideContextLocked(target, session string, c execContext) {
+	g.retireConsoleRealmLocked(target, c.ID, c.UniqueID, false)
 	g.unshowLocked(target, c.ID)
 	w := g.worldsLocked(target)
 	frame := ""
@@ -443,6 +445,7 @@ func (g *guard) forgetWorldsLocked(target string) {
 }
 
 func (g *guard) worldContextLocked(target, session string, c execContext) bool {
+	g.retireConsoleRealmLocked(target, c.ID, c.UniqueID, true)
 	if g.extensionProbeWorldName(c.Name) {
 		g.hideContextLocked(target, session, c)
 		return true
@@ -477,6 +480,7 @@ func (g *guard) frameUnderProtectedLocked(frame string) bool {
 }
 
 func (g *guard) contextGoneLocked(target, session string, id int64, unique string) bool {
+	g.retireConsoleRealmLocked(target, id, unique, false)
 	g.shownGoneLocked(target, id, unique)
 	if t, ok := g.worldUniques[unique]; ok && unique != "" {
 		target = t
@@ -502,6 +506,14 @@ func (g *guard) contextGoneLocked(target, session string, id int64, unique strin
 }
 
 func (g *guard) contextsClearedLocked(target, session string) {
+	if t := g.targets[target]; t != nil {
+		for id, realm := range t.console.realms {
+			delete(realm.console, session)
+			if len(realm.console) == 0 {
+				delete(t.console.realms, id)
+			}
+		}
+	}
 	if s := g.shown[target]; s != nil {
 		for id, sc := range s.contexts {
 			if sc.seen[session] {
@@ -1107,6 +1119,11 @@ func (g *guard) narrowBindingLocked(c *command) {
 }
 
 func (g *guard) forgetWorldSessionLocked(id string) {
+	if t := g.sessionTargetLocked(id); t != nil {
+		for _, r := range t.console.realms {
+			delete(r.console, id)
+		}
+	}
 	for _, w := range g.worlds {
 		for _, wc := range w.contexts {
 			delete(wc.seen, id)

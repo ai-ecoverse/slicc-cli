@@ -1679,9 +1679,17 @@ func TestChildDocRuntimeCallFunctionOnProtectedLookingDocumentDataByteIdentical(
 
 func TestChildDocRuntimeConsoleAPICalledByteIdentical(t *testing.T) {
 	g := cdGuard(t)
+	nt := g.navTargets["PAGE"]
+	nt.session = "PRIVATE"
+	g.navSessions[nt.session] = nt
+	g.recordConsoleFrameLocked(g.targets["PAGE"], confirmFrame{ID: "PAGE", LoaderID: "L1", URL: cdOrdinary, SecurityOrigin: "https://ordinary.test"}, true, false, false)
+	c := execContext{ID: 5, UniqueID: "ORDINARY", Origin: "https://ordinary.test"}
+	c.AuxData.FrameID = "PAGE"
+	g.showContextLocked("PAGE", "S", c)
+	g.noteConsoleContextLocked("S", c)
 	msg := map[string]any{
 		"method": "Runtime.consoleAPICalled", "sessionId": "S",
-		"params": map[string]any{
+		"params": map[string]any{"executionContextId": 5,
 			"type": "log",
 			"args": []any{
 				map[string]any{"type": "object", "value": map[string]any{

@@ -104,7 +104,7 @@ func unclassifiedMutations() []unclassifiedMutation {
 		},
 		{
 			name:  "BlankPageEventDrop",
-			edits: edit("guard_browser.go", "\tif g.unverifiedEventLocked(m) {\n", "\tif s := g.sessions[m.SessionID]; s != nil && g.navTargets[s.target] != nil && g.navTargets[s.target].blankAnnounced && m.Method == \"Runtime.consoleAPICalled\" {\n\t\treturn browserVerdict{}\n\t}\n\tif g.unverifiedEventLocked(m) {\n"),
+			edits: edit("guard_browser.go", "\tif g.unverifiedEventLocked(m) {\n", "\tif s := g.sessions[m.SessionID]; s != nil && g.navTargets[s.target] != nil && g.navTargets[s.target].blankAnnounced && m.Method == \"Page.loadEventFired\" {\n\t\treturn browserVerdict{}\n\t}\n\tif g.unverifiedEventLocked(m) {\n"),
 			named: []string{"Ordinary/blank-page-no-wait", "Ordinary/blank-page-unreadable-frame"},
 		},
 		{

@@ -9,15 +9,18 @@ import (
 )
 
 type recoverySignal struct {
-	session     *session
-	target      *target
-	stamp       documentStamp
-	revision    uint64
-	unique      string
-	method      string
-	data        []byte
-	reservation *link.Reservation
-	timer       *time.Timer
+	session       *session
+	target        *target
+	stamp         documentStamp
+	consoleRoot   *consoleFrame
+	opened        *openedConsole
+	childRevision uint64
+	revision      uint64
+	unique        string
+	method        string
+	data          []byte
+	reservation   *link.Reservation
+	timer         *time.Timer
 }
 
 func (g *guard) noteRecoveryContextLocked(m *message) {
@@ -129,17 +132,25 @@ func recoveryWitness(m *message, t *target, nt *navTarget) (string, bool) {
 	return "", false
 }
 
-func (g *guard) retainRecoverySignalLocked(s *session, t *target, method, unique string, data []byte) {
+func (g *guard) retainRecoverySignalLocked(s *session, t *target, method, unique string, data []byte) *recoverySignal {
+	if len(g.recoverySignals) >= maxHeldAnswers {
+		return nil
+	}
 	var r *link.Reservation
 	if g.tryReserveBytes != nil {
 		r = g.tryReserveBytes(cap(data))
 		if r == nil {
-			return
+			return nil
 		}
 	}
 	h := &recoverySignal{session: s, target: t, stamp: t.ordinaryDocument, revision: t.documentRevision, method: method, unique: unique, data: data, reservation: r}
+	if method == "Log.entryAdded" {
+		h.consoleRoot = t.console.frames[t.id]
+		h.childRevision = t.console.childRevision
+	}
 	g.recoverySignals = append(g.recoverySignals, h)
 	h.timer = time.AfterFunc(holdTimeout(), func() { g.expireRecoverySignal(h) })
+	return h
 }
 
 func (g *guard) expireRecoverySignal(h *recoverySignal) {
@@ -154,10 +165,19 @@ func (g *guard) expireRecoverySignal(h *recoverySignal) {
 	}
 }
 
+func (h *recoverySignal) sameDocument(nt *navTarget) bool {
+	if h.consoleRoot != nil && nt != nil {
+		d := h.stamp
+		d.commits = nt.commits
+		return h.childRevision == h.target.console.childRevision && h.consoleRoot == h.target.console.frames[h.target.id] && d.committed(nt)
+	}
+	return h.target.documentRevision == h.revision && h.stamp.committed(nt)
+}
+
 func (g *guard) validRecoverySignalLocked(h *recoverySignal, m *message) bool {
 	s, t := h.session, h.target
 	nt := g.navTargets[t.id]
-	if g.lost || g.gone[s.id] || g.sessions[s.id] != s || g.targets[t.id] != t || t.documentRevision != h.revision || !h.stamp.committed(nt) || s.eventLoader != h.stamp.loader || g.sessionRefusedLocked(s.id) || !g.recoverySignalCandidate(t, nt) {
+	if g.lost || g.gone[s.id] || g.sessions[s.id] != s || g.targets[t.id] != t || !h.sameDocument(nt) || s.eventLoader != h.stamp.loader || g.sessionRefusedLocked(s.id) || !g.recoverySignalCandidate(t, nt) {
 		return false
 	}
 	if m.SessionID != s.id {
@@ -178,9 +198,17 @@ func (g *guard) settleRecoverySignalsLocked(m *message, v *browserVerdict) {
 		return
 	}
 	g.recoverySignals = slices.DeleteFunc(g.recoverySignals, func(h *recoverySignal) bool {
-		if g.validRecoverySignalLocked(h, m) {
+		if h.opened != nil {
+			keep, publish := g.settleOpenedConsoleLocked(h, m)
+			if keep {
+				return false
+			}
+			if publish {
+				ready = append(ready, h.data)
+			}
+		} else if g.validRecoverySignalLocked(h, m) {
 			nt := h.stamp.target
-			if g.recoveryEventLocked(h.session.id, h.method) || (h.unique != "" && (nt.defaultUnique != h.unique || nt.defaultLoader != h.stamp.loader)) {
+			if !g.recoveryConsoleReadyLocked(h) || g.recoveryEventLocked(h.session.id, h.method) || (h.unique != "" && (nt.defaultUnique != h.unique || nt.defaultLoader != h.stamp.loader)) {
 				return false
 			}
 			ready = append(ready, h.data)
