@@ -18,6 +18,7 @@ const (
 	EvalSubsystem    = "slicc-eval"
 	SFTPSubsystem    = "sftp"
 	DefaultEvalQuiet = 500 * time.Millisecond
+	DefaultEvalStart = 10 * time.Second
 	handshakeTimeout = 30 * time.Second
 	dialTimeout      = 30 * time.Second
 	drainGrace       = 2 * time.Second
@@ -44,6 +45,7 @@ type Config struct {
 	Shell     []string
 	Eval      []string
 	EvalQuiet time.Duration
+	EvalStart time.Duration
 	Dialer    Dialer
 	Dir       string
 	NoSFTP    bool
@@ -81,7 +83,11 @@ func New(cfg Config) (*Server, error) {
 		if quiet <= 0 {
 			quiet = DefaultEvalQuiet
 		}
-		s.eval = &evalHost{argv: cfg.Eval, quiet: quiet, dir: s.cfg.Dir}
+		start := cfg.EvalStart
+		if start <= 0 {
+			start = DefaultEvalStart
+		}
+		s.eval = &evalHost{argv: cfg.Eval, quiet: quiet, start: start, dir: s.cfg.Dir}
 	}
 	s.ssh = &ssh.ServerConfig{NoClientAuth: true, ServerVersion: ServerVersion}
 	s.ssh.AddHostKey(cfg.HostKey)
