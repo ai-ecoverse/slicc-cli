@@ -4,6 +4,10 @@ import {
 	createCloudflareKernel,
 } from "@ai-ecoverse/slicc-kernel/cloudflare";
 import { createWorkerLeaseRequester } from "@ai-ecoverse/wasi-slicc/cloudflare/browser-lease.mjs";
+import {
+	createWaitingWorkerRequester,
+	loadThreadIdentity,
+} from "@ai-ecoverse/wasi-slicc/cloudflare/thread-requester.mjs";
 import factory from "@ai-ecoverse/wasm-tls-engine";
 import wasm from "./engine.wasm";
 
@@ -52,11 +56,34 @@ export class LeaseFixture extends DurableObject {
 		const u = new URL(req.url);
 		const kernel = await (this.boot ??= this.init(u.origin));
 		if (u.pathname === "/owner") return this.requester.fetchBroker(req);
+		if (u.pathname.startsWith("/waiting/"))
+			return (
+				this.waiting?.fetchBroker(req) ?? new Response(null, { status: 403 })
+			);
 		if (
 			req.headers.get("x-slicc-key") !== this.env.KEY ||
 			req.method !== "POST"
 		)
 			return new Response(null, { status: 403 });
+		if (u.pathname === "/listen") {
+			const { thread, rotate } = await req.json();
+			this.waiting?.close();
+			this.requester.close();
+			if (rotate) await this.ctx.storage.delete("slicc:thread-identity:v1");
+			const identity = await loadThreadIdentity(this.ctx.storage, thread);
+			this.waiting = createWaitingWorkerRequester({
+				identity,
+				endpoint: u.origin + "/waiting/" + thread,
+				authorize: (s) => s.user === "cone",
+				tlsEngine: compiledTlsEngine(factory, wasm),
+			});
+			this.requester = this.waiting;
+			return Response.json(this.waiting.connection());
+		}
+		if (u.pathname === "/listener-pin")
+			return Response.json(this.waiting.enrollBroker(await req.json()));
+		if (u.pathname === "/listener-state")
+			return Response.json(this.waiting.connection());
 		if (u.pathname === "/job") return Response.json(this.requester.job());
 		if (u.pathname === "/events") return Response.json(this.events);
 		if (u.pathname === "/enroll") {
@@ -98,6 +125,11 @@ export default {
 	fetch(req, env) {
 		if (new URL(req.url).hostname !== "127.0.0.1")
 			return new Response(null, { status: 403 });
-		return env.JOBS.get(env.JOBS.idFromName("local-test")).fetch(req);
+		const name =
+			new URL(req.url).pathname.startsWith("/waiting/b") ||
+			req.headers.get("x-fixture-thread") === "b"
+				? "b"
+				: "a";
+		return env.JOBS.get(env.JOBS.idFromName("local-test-" + name)).fetch(req);
 	},
 };
