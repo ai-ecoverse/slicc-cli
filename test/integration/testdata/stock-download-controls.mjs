@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import puppeteer from 'puppeteer-core';
 
-const [endpoint, url, which] = process.argv.slice(2);
+const [endpoint, url, which, title] = process.argv.slice(2);
+const ws = endpoint.startsWith('ws');
 
 async function visit(page) {
   await page.goto(url);
-  assert.equal(await page.title(), 'cdp endpoint fixture');
+  assert.equal(await page.title(), title);
   await page.close();
 }
 
@@ -20,7 +21,7 @@ async function playwright(connectOptions, contextOptions) {
 }
 
 async function puppeteerControl(ownContext) {
-  const browser = await puppeteer.connect({ browserURL: endpoint, defaultViewport: null });
+  const browser = await puppeteer.connect({ ...(ws ? { browserWSEndpoint: endpoint } : { browserURL: endpoint }), defaultViewport: null });
   try {
     const context = ownContext ? await browser.createBrowserContext() : browser.defaultBrowserContext();
     await visit(await context.newPage());
