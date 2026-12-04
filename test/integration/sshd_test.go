@@ -562,7 +562,7 @@ func evalSession(t *testing.T, f *sshFixture, input string) (string, string, int
 
 func TestSSHEvalSubsystemKeepsOneREPLAcrossSessions(t *testing.T) {
 	f := startSSHD(t, sshd.Config{Runner: helperRunner(), Eval: helperREPLArgv(), EvalQuiet: 300 * time.Millisecond})
-	if out, errOut, code := evalSession(t, f, "set answer 42\n"); code != 0 || out != "" || errOut != "" {
+	if out, errOut, code := evalSession(t, f, "get answer\nset answer 42\n"); code != 0 || out != "answer=\n" || errOut != "" {
 		t.Fatalf("set: %q %q %d", out, errOut, code)
 	}
 	if out, errOut, code := evalSession(t, f, "get answer\nbogus\n"); code != 0 || out != "answer=42\n" || errOut != "repl: bogus?\n" {
@@ -573,6 +573,46 @@ func TestSSHEvalSubsystemKeepsOneREPLAcrossSessions(t *testing.T) {
 	}
 	if out, _, code := evalSession(t, f, "get answer\n"); code != 0 || out != "answer=\n" {
 		t.Fatalf("restart: %q %d", out, code)
+	}
+}
+
+func TestSSHEvalWaitsForASlowREPLToStart(t *testing.T) {
+	f := startSSHD(t, sshd.Config{Runner: helperRunner(), Eval: helperDelayedREPLArgv(time.Second), EvalQuiet: 100 * time.Millisecond})
+	if out, errOut, code := evalSession(t, f, "set answer 42\nget answer\n"); code != 0 || out != "answer=42\n" || errOut != "" {
+		t.Fatalf("first: %q %q %d", out, errOut, code)
+	}
+	if out, errOut, code := evalSession(t, f, "get answer\n"); code != 0 || out != "answer=42\n" || errOut != "" {
+		t.Fatalf("second: %q %q %d", out, errOut, code)
+	}
+	if _, errOut, code := evalSession(t, f, "quit\n"); code != 1 || !strings.Contains(errOut, "exited with code 3") {
+		t.Fatalf("quit: %q %d", errOut, code)
+	}
+	if out, errOut, code := evalSession(t, f, "get answer\n"); code != 0 || out != "answer=\n" || errOut != "" {
+		t.Fatalf("restart: %q %q %d", out, errOut, code)
+	}
+}
+
+func TestSSHEvalSilentEvalOnAStartedREPLEndsAfterTheQuietWindow(t *testing.T) {
+	f := startSSHD(t, sshd.Config{Runner: helperRunner(), Eval: helperREPLArgv(), EvalQuiet: 100 * time.Millisecond, EvalStart: time.Hour})
+	if out, _, code := evalSession(t, f, "get answer\n"); code != 0 || out != "answer=\n" {
+		t.Fatalf("first: %q %d", out, code)
+	}
+	if out, errOut, code := evalSession(t, f, "set answer 42\n"); code != 0 || out != "" || errOut != "" {
+		t.Fatalf("silent: %q %q %d", out, errOut, code)
+	}
+}
+
+func TestSSHEvalSilentNewREPLWaitsAtMostTheStartBound(t *testing.T) {
+	f := startSSHD(t, sshd.Config{Runner: helperRunner(), Eval: helperREPLArgv(), EvalQuiet: 100 * time.Millisecond, EvalStart: 400 * time.Millisecond})
+	began := time.Now()
+	if out, errOut, code := evalSession(t, f, "set answer 42\n"); code != 0 || out != "" || errOut != "" {
+		t.Fatalf("silent: %q %q %d", out, errOut, code)
+	}
+	if d := time.Since(began); d < 400*time.Millisecond {
+		t.Fatalf("returned after %v, before the start bound", d)
+	}
+	if out, _, code := evalSession(t, f, "get answer\n"); code != 0 || out != "answer=42\n" {
+		t.Fatalf("after: %q %d", out, code)
 	}
 }
 

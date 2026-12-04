@@ -50,6 +50,10 @@ func helperREPLArgv() []string {
 	return []string{exe, replFlag}
 }
 
+func helperDelayedREPLArgv(delay time.Duration) []string {
+	return append(helperREPLArgv(), delay.String())
+}
+
 func helperRun(script string) int {
 	for _, part := range strings.Split(script, ";") {
 		if code, done := helperCommand(strings.Fields(part)); done {
@@ -129,6 +133,10 @@ func helperInteractive() int {
 }
 
 func helperREPL() int {
+	if len(os.Args) >= 3 {
+		delay, _ := time.ParseDuration(os.Args[2])
+		time.Sleep(delay)
+	}
 	vars := map[string]string{}
 	in := bufio.NewScanner(os.Stdin)
 	for in.Scan() {
