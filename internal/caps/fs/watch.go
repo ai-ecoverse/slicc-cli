@@ -422,6 +422,7 @@ func (s *Server) admitWatch(w *watchStream) error {
 	if w.fencedBy(current()) {
 		return fail("EACCES", fencedMessage)
 	}
+	at("watch", w.mounts[0].Root)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -429,6 +430,5 @@ func (s *Server) admitWatch(w *watchStream) error {
 	}
 	s.watches[w] = true
 	s.mu.Unlock()
-	at("watch", w.mounts[0].Root)
 	return nil
 }

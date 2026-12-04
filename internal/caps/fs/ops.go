@@ -219,25 +219,25 @@ func resize(p string, st info, size int64) error {
 	return err
 }
 
-func openTarget(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, string, error) {
+func openTarget(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, target, error) {
 	t, err := m.resolve(rel)
 	if err != nil {
-		return nil, info{}, "", err
+		return nil, info{}, target{}, err
 	}
 	if leaf, err := lstatInfo(t.path); err == nil {
 		switch leaf.kind {
 		case KindSymlink:
-			return nil, info{}, "", fail("ELOOP", "is a symlink")
+			return nil, info{}, target{}, fail("ELOOP", "is a symlink")
 		case KindDirectory:
 			if fl.create && fl.exclusive {
-				return nil, info{}, "", fail("EEXIST", systemMessages["EEXIST"])
+				return nil, info{}, target{}, fail("EEXIST", systemMessages["EEXIST"])
 			}
-			return nil, info{}, "", fail("EISDIR")
+			return nil, info{}, target{}, fail("EISDIR")
 		}
 	}
 	f, err := openNoFollow(t.path, fl, mode)
 	if err != nil {
-		return nil, info{}, "", err
+		return nil, info{}, target{}, err
 	}
 	st, err := fstatInfo(f)
 	switch {
@@ -249,9 +249,9 @@ func openTarget(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info
 	}
 	if err != nil {
 		_ = f.Close()
-		return nil, info{}, "", err
+		return nil, info{}, target{}, err
 	}
-	return f, st, t.path, nil
+	return f, st, t, nil
 }
 
 type opened struct {
@@ -282,7 +282,7 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	}
 	gate.RLock()
 	defer gate.RUnlock()
-	f, st, full, err := openTarget(m, p, fl, mode)
+	f, st, t, err := openTarget(m, p, fl, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -290,11 +290,11 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 		_ = f.Close()
 		f = nil
 	}
-	at("open", full)
+	at("open", t.path)
 	ss, err := s.session(l)
 	var fh uint64
 	if err == nil {
-		fh, err = ss.add(&handle{m: m, path: p, full: full, long: longLeaf(full), file: f})
+		fh, err = ss.add(&handle{m: m, path: p, full: t.path, lex: t.lex, long: longLeaf(t.path), file: f})
 	}
 	if err != nil {
 		if f != nil {

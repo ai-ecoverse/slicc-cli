@@ -74,7 +74,7 @@ func (ss *session) revoke(f *fenceSet) {
 }
 
 func (h *handle) fencedBy(f *fenceSet) bool {
-	return f.covers(h.full) || f.covers(h.long)
+	return f.covers(h.full) || f.covers(h.long) || f.covers(h.lex)
 }
 
 func (h *handle) shut() {

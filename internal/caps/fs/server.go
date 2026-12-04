@@ -207,6 +207,7 @@ type handle struct {
 	m       *Mount
 	path    string
 	full    string
+	lex     string
 	long    string
 	file    *os.File
 	closing sync.Once

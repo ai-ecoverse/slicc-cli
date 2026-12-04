@@ -55,6 +55,7 @@ func refresh() {
 	}
 	if grown || first {
 		set := &fenceSet{keys: slices.Concat(fixedFence().keys, scan.keys)}
+		at("publishing", "")
 		gate.Lock()
 		published.Store(set)
 		gate.Unlock()
@@ -75,6 +76,10 @@ func current() *fenceSet {
 func fenced() *fenceSet {
 	refresh()
 	return current()
+}
+
+func Published(p string) bool {
+	return current().covers(p)
 }
 
 func newFence(paths []string) *fenceSet {
@@ -131,7 +136,11 @@ func fenceKey(p string) string {
 func (f *fenceSet) covers(p string) bool {
 	k := fenceKey(p)
 	for _, fk := range f.keys {
-		if k == fk || strings.HasPrefix(k, fk+string(filepath.Separator)) {
+		prefix := fk
+		if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+			prefix += string(filepath.Separator)
+		}
+		if k == fk || strings.HasPrefix(k, prefix) {
 			return true
 		}
 	}

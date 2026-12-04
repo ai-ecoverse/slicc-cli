@@ -18,17 +18,36 @@ import (
 )
 
 type pausePoint struct {
-	entered chan struct{}
-	resume  chan struct{}
-	once    sync.Once
-	hit     atomic.Bool
+	entered    chan struct{}
+	resume     chan struct{}
+	publishing chan struct{}
+	once       sync.Once
+	tried      sync.Once
+	hit        atomic.Bool
+}
+
+func samePath(a, b string) bool {
+	if runtime.GOOS != "windows" {
+		return a == b
+	}
+	trim := func(p string) string {
+		if rest, ok := strings.CutPrefix(p, `\\?\UNC\`); ok {
+			return `\\` + rest
+		}
+		return strings.TrimPrefix(p, `\\?\`)
+	}
+	return strings.EqualFold(filepath.Clean(trim(a)), filepath.Clean(trim(b)))
 }
 
 func pauseAt(t *testing.T, point, path string) *pausePoint {
 	t.Helper()
-	p := &pausePoint{entered: make(chan struct{}), resume: make(chan struct{})}
+	p := &pausePoint{entered: make(chan struct{}), resume: make(chan struct{}), publishing: make(chan struct{})}
 	hostfs.SetInterleave(func(pt, ph string) {
-		if pt != point || ph != path || !p.hit.CompareAndSwap(false, true) {
+		if pt == "publishing" && p.hit.Load() {
+			p.tried.Do(func() { close(p.publishing) })
+			return
+		}
+		if pt != point || !samePath(ph, path) || !p.hit.CompareAndSwap(false, true) {
 			return
 		}
 		close(p.entered)
@@ -116,10 +135,16 @@ func publishWhilePaused(t *testing.T, s *sixShare, p *pausePoint, entry, target,
 		done <- false
 	}()
 	select {
-	case <-done:
+	case <-p.publishing:
+	case <-time.After(10 * time.Second):
 		p.release()
-		t.Fatalf("the fence on %s was published while an operation admitted under the old fence was still running", probe)
-	case <-time.After(time.Second):
+		t.Fatalf("no scan tried to publish the fence on %s", probe)
+	}
+	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if hostfs.Published(probe) {
+			p.release()
+			t.Fatalf("the fence on %s was published while an operation admitted under the old fence was still running", probe)
+		}
 	}
 	return done
 }
@@ -128,7 +153,7 @@ func waitPublished(t *testing.T, done chan bool, probe string) {
 	t.Helper()
 	select {
 	case ok := <-done:
-		if !ok {
+		if !ok || !hostfs.Published(probe) {
 			t.Fatalf("%s isn't fenced", probe)
 		}
 	case <-time.After(10 * time.Second):
@@ -159,7 +184,7 @@ func TestSixLinkFenceWaitsForAnAdmittedOpen(t *testing.T) {
 			}
 		}
 	}
-	if code := s.write("share", r.opened["fh"].(float64), "after"); code != "EACCES" {
+	if code := s.write(r.opened["fh"].(float64), "after"); code != "EACCES" {
 		t.Fatalf("a write on a handle admitted while the fence was published: %q", code)
 	}
 	if now := readFile(t, notes); now != "before" {
@@ -212,6 +237,9 @@ func TestSixLinkFenceWaitsForAnAdmittedWatch(t *testing.T) {
 }
 
 func TestSixLinkFenceStatHoldsItsDescriptor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows closes a handle only once Control has returned, and numbers handles another way, so a reused descriptor can't be shown there")
+	}
 	s := newSixShare(t)
 	share := filepath.Join(s.ext, "share")
 	small := filepath.Join(share, "small.txt")
@@ -247,7 +275,8 @@ func TestSixLinkFenceStatHoldsItsDescriptor(t *testing.T) {
 func TestSixLinkFenceRescansOnceInAWhileDuringAStream(t *testing.T) {
 	s := newSixShare(t)
 	share := filepath.Join(s.ext, "share")
-	writeFile(t, filepath.Join(share, "big.bin"), strings.Repeat("r", 1<<20))
+	const size = 1 << 20
+	writeFile(t, filepath.Join(share, "big.bin"), strings.Repeat("r", size))
 	s.serve(share + ":share")
 	fh := s.fh(map[string]any{"mount": "share", "op": "open", "path": "big.bin"})
 	time.Sleep(300 * time.Millisecond)
@@ -259,12 +288,28 @@ func TestSixLinkFenceRescansOnceInAWhileDuringAStream(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { hostfs.SetInterleave(nil) })
-	_, body, code := s.call(map[string]any{"mount": "share", "op": "read", "fh": fh, "offset": 0, "size": 1 << 20})
-	hostfs.SetInterleave(nil)
-	if code != "" || len(body) != 1<<20 {
-		t.Fatalf("read: %d bytes, %q", len(body), code)
+	reading, code := s.open(map[string]any{"mount": "share", "op": "read", "fh": fh, "offset": 0, "size": size})
+	if code != "" {
+		t.Fatalf("read: %s", code)
 	}
-	if n := scans.Load(); n == 0 || n > 3 {
+	_ = reading.CloseWrite()
+	_ = reading.SetReadDeadline(time.Now().Add(30 * time.Second))
+	first := make([]byte, 64*1024)
+	if _, err := io.ReadFull(reading, first); err != nil {
+		t.Fatal(err)
+	}
+	afterOpen := scans.Load()
+	time.Sleep(300 * time.Millisecond)
+	rest, err := io.ReadAll(reading)
+	hostfs.SetInterleave(nil)
+	if err != nil || len(rest) != size-len(first) {
+		t.Fatalf("read: %d bytes, %v", len(rest), err)
+	}
+	n := scans.Load()
+	if n <= afterOpen {
+		t.Fatalf("a read that went on after the refresh interval scanned %d times, all before its first chunk", n)
+	}
+	if n > 3 {
 		t.Fatalf("a read of 16 chunks rescanned %d times while each scan took longer than the refresh interval", n)
 	}
 }

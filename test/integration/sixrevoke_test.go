@@ -151,9 +151,9 @@ func (s *sixShare) fh(args map[string]any) float64 {
 	return opened["fh"].(float64)
 }
 
-func (s *sixShare) write(mount string, fh float64, data string) string {
+func (s *sixShare) write(fh float64, data string) string {
 	s.t.Helper()
-	st, code := s.open(map[string]any{"mount": mount, "op": "write", "fh": fh, "offset": 0})
+	st, code := s.open(map[string]any{"mount": "share", "op": "write", "fh": fh, "offset": 0})
 	if code != "" {
 		return code
 	}
@@ -200,17 +200,20 @@ func TestSixLinkRevokesOpenHandles(t *testing.T) {
 			}
 		}
 	}
-	if code := s.write("share", w, "after"); code != "EACCES" {
+	if code := s.write(w, "after"); code != "EACCES" {
 		t.Fatalf("a write on a handle opened before the fence: %q", code)
 	}
 	s.want("EACCES", map[string]any{"mount": "share", "op": "read", "fh": w, "offset": 0, "size": 6})
 	s.want("EACCES", map[string]any{"mount": "share", "op": "read", "fh": r, "offset": 0, "size": 6})
+	if code := s.write(w, ""); code != "EACCES" {
+		t.Fatalf("an empty write on a handle opened before the fence: %q", code)
+	}
 	s.released(w, "share")
 	s.want("EBADF", map[string]any{"mount": "share", "op": "release", "fh": w})
 	if got := readFile(t, notes); got != "before" {
 		t.Fatalf("the fenced file now holds %q", got)
 	}
-	if code := s.write("share", o, "changed"); code != "" {
+	if code := s.write(o, "changed"); code != "" {
 		t.Fatalf("a write on a handle outside the fence: %q", code)
 	}
 	if _, body, code := s.call(map[string]any{"mount": "share", "op": "read", "fh": o, "offset": 0, "size": 7}); code != "" || string(body) != "changed" {
@@ -273,70 +276,138 @@ func TestSixLinkFencesMountRootsAndStopsTheirWatches(t *testing.T) {
 	}
 }
 
+func (s *sixShare) linkUnseen(name, target string) {
+	s.t.Helper()
+	s.linkSix(name, target)
+	time.Sleep(2 * linkedRefreshForRows)
+	if hostfs.Published(target) {
+		s.t.Fatalf("%s was fenced by a scan outside the stream", target)
+	}
+}
+
+const linkedRefreshForRows = 200 * time.Millisecond
+
 func TestSixLinkStopsStreamsInFlight(t *testing.T) {
+	big := bytes.Repeat([]byte("r"), 1<<20)
+	t.Run("read", func(t *testing.T) {
+		s := newSixShare(t)
+		share := filepath.Join(s.ext, "share")
+		data := filepath.Join(share, "data")
+		writeFile(t, filepath.Join(data, "big.bin"), string(big))
+		s.serve(share + ":share")
+		rh := s.fh(map[string]any{"mount": "share", "op": "open", "path": "data/big.bin"})
+		reading, code := s.open(map[string]any{"mount": "share", "op": "read", "fh": rh, "offset": 0, "size": len(big)})
+		if code != "" {
+			t.Fatalf("read: %s", code)
+		}
+		_ = reading.CloseWrite()
+		bh := s.fh(map[string]any{"mount": "share", "op": "open", "path": "data/big.bin", "write": true})
+		pinnedRead, code := s.open(map[string]any{"mount": "share", "op": "read", "fh": bh, "offset": 0, "size": len(big)})
+		if code != "" {
+			t.Fatalf("read on a write handle: %s", code)
+		}
+		_ = pinnedRead.CloseWrite()
+		s.linkUnseen("browser-coding-agent-chrome", data)
+		if body, code := s.finish(reading); code != "EACCES" || len(body) >= len(big) {
+			t.Fatalf("a read in flight when its file was fenced: %d bytes, %q", len(body), code)
+		}
+		if body, code := s.finish(pinnedRead); code != "EACCES" || len(body) >= len(big) {
+			t.Fatalf("a read on a write handle in flight when its file was fenced: %d bytes, %q", len(body), code)
+		}
+	})
+	t.Run("write", func(t *testing.T) {
+		s := newSixShare(t)
+		share := filepath.Join(s.ext, "share")
+		data := filepath.Join(share, "data")
+		if err := os.MkdirAll(data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		s.serve(share + ":share")
+		wh := s.fh(map[string]any{"mount": "share", "op": "open", "path": "data/new.bin", "create": true, "write": true})
+		writing, code := s.open(map[string]any{"mount": "share", "op": "write", "fh": wh, "offset": 0})
+		if code != "" {
+			t.Fatalf("write: %s", code)
+		}
+		const part = 64 * 1024
+		if _, err := writing.Write(bytes.Repeat([]byte("a"), part)); err != nil {
+			t.Fatal(err)
+		}
+		newBin := filepath.Join(data, "new.bin")
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if fi, err := os.Stat(newBin); err == nil && fi.Size() == part {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the first part of the write never landed")
+			}
+		}
+		s.linkUnseen("browser-coding-agent-chrome", data)
+		_, _ = writing.Write(bytes.Repeat([]byte("b"), part))
+		_ = writing.CloseWrite()
+		if _, code := s.finish(writing); code != "EACCES" {
+			t.Fatalf("a write in flight when its file was fenced ended with %q", code)
+		}
+		if fi, err := os.Stat(newBin); err != nil || fi.Size() != part {
+			t.Fatalf("a write went on after its file was fenced: %v %v", fi.Size(), err)
+		}
+	})
+	t.Run("list", func(t *testing.T) {
+		s := newSixShare(t)
+		share := filepath.Join(s.ext, "share")
+		data := filepath.Join(share, "data")
+		const files = 3000
+		for i := range files {
+			writeFile(t, filepath.Join(data, "many", fmt.Sprintf("%s%05d", strings.Repeat("n", 90), i)), "")
+		}
+		s.serve(share + ":share")
+		listing, code := s.open(map[string]any{"mount": "share", "op": "list", "path": "data/many"})
+		if code != "" {
+			t.Fatalf("list: %s", code)
+		}
+		_ = listing.CloseWrite()
+		s.linkUnseen("browser-coding-agent-chrome", data)
+		if body, code := s.finish(listing); code != "EACCES" || bytes.Count(body, []byte("\n")) >= files {
+			t.Fatalf("a list in flight when its folder was fenced: %d lines, %q", bytes.Count(body, []byte("\n")), code)
+		}
+	})
+}
+
+func TestSixLinkRevokesTheRequestedSpelling(t *testing.T) {
 	s := newSixShare(t)
 	share := filepath.Join(s.ext, "share")
-	data := filepath.Join(share, "data")
-	big := bytes.Repeat([]byte("r"), 1<<20)
-	writeFile(t, filepath.Join(data, "big.bin"), string(big))
+	actual := filepath.Join(share, "real")
+	notes := filepath.Join(actual, "notes.txt")
+	writeFile(t, notes, "before")
 	const files = 3000
 	for i := range files {
-		writeFile(t, filepath.Join(data, "many", fmt.Sprintf("%s%05d", strings.Repeat("n", 90), i)), "")
+		writeFile(t, filepath.Join(actual, "many", fmt.Sprintf("%s%05d", strings.Repeat("n", 90), i)), "")
 	}
+	via := filepath.Join(share, "via")
+	symlinkOrSkip(t, "real", via)
 	s.serve(share + ":share")
-	rh := s.fh(map[string]any{"mount": "share", "op": "open", "path": "data/big.bin"})
-	reading, code := s.open(map[string]any{"mount": "share", "op": "read", "fh": rh, "offset": 0, "size": len(big)})
-	if code != "" {
-		t.Fatalf("read: %s", code)
-	}
-	_ = reading.CloseWrite()
-	listing, code := s.open(map[string]any{"mount": "share", "op": "list", "path": "data/many"})
+	w := s.fh(map[string]any{"mount": "share", "op": "open", "path": "via/notes.txt", "write": true})
+	listing, code := s.open(map[string]any{"mount": "share", "op": "list", "path": "via/many"})
 	if code != "" {
 		t.Fatalf("list: %s", code)
 	}
 	_ = listing.CloseWrite()
-	bh := s.fh(map[string]any{"mount": "share", "op": "open", "path": "data/big.bin", "write": true})
-	pinnedRead, code := s.open(map[string]any{"mount": "share", "op": "read", "fh": bh, "offset": 0, "size": len(big)})
-	if code != "" {
-		t.Fatalf("read on a write handle: %s", code)
-	}
-	_ = pinnedRead.CloseWrite()
-	wh := s.fh(map[string]any{"mount": "share", "op": "open", "path": "data/new.bin", "create": true, "write": true})
-	writing, code := s.open(map[string]any{"mount": "share", "op": "write", "fh": wh, "offset": 0})
-	if code != "" {
-		t.Fatalf("write: %s", code)
-	}
-	const part = 64 * 1024
-	if _, err := writing.Write(bytes.Repeat([]byte("a"), part)); err != nil {
+	if err := os.Remove(via); err != nil {
 		t.Fatal(err)
 	}
-	newBin := filepath.Join(data, "new.bin")
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if fi, err := os.Stat(newBin); err == nil && fi.Size() == part {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the first part of the write never landed")
-		}
+	s.linkSix("browser-coding-agent-chrome", via)
+	s.waitFenced(filepath.Join(via, "notes.txt"))
+	if hostfs.Fenced(notes) {
+		t.Fatalf("%s, where the requested name led, is fenced too", notes)
 	}
-	s.linkSix("browser-coding-agent-chrome", data)
-	s.waitFenced(newBin)
-	_, _ = writing.Write(bytes.Repeat([]byte("b"), part))
-	_ = writing.CloseWrite()
-	if _, code := s.finish(writing); code != "EACCES" {
-		t.Fatalf("a write in flight when its file was fenced ended with %q", code)
+	if code := s.write(w, "after"); code != "EACCES" {
+		t.Fatalf("a write on a handle opened through a name that is now fenced: %q", code)
 	}
-	if fi, err := os.Stat(newBin); err != nil || fi.Size() != part {
-		t.Fatalf("a write went on after its file was fenced: %v %v", fi.Size(), err)
+	if got := readFile(t, notes); got != "before" {
+		t.Fatalf("the file opened through a fenced name now holds %q", got)
 	}
-	if body, code := s.finish(reading); code != "EACCES" || len(body) >= len(big) {
-		t.Fatalf("a read in flight when its file was fenced: %d bytes, %q", len(body), code)
-	}
-	if body, code := s.finish(pinnedRead); code != "EACCES" || len(body) >= len(big) {
-		t.Fatalf("a read on a write handle in flight when its file was fenced: %d bytes, %q", len(body), code)
-	}
+	s.released(w, "share")
 	if body, code := s.finish(listing); code != "EACCES" || bytes.Count(body, []byte("\n")) >= files {
-		t.Fatalf("a list in flight when its folder was fenced: %d lines, %q", bytes.Count(body, []byte("\n")), code)
+		t.Fatalf("a list through a name that is now fenced: %d lines, %q", bytes.Count(body, []byte("\n")), code)
 	}
 }
 
