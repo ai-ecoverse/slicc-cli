@@ -248,7 +248,7 @@ func (g *guard) noteCastLocked(c *command) {
 }
 
 func (g *guard) cutCastsLocked(target string) [][]byte {
-	if len(g.casting) == 0 || (!g.framesProtectedLocked(target) && !g.extensionFramesPresentLocked(target)) {
+	if len(g.casting) == 0 || (!g.paintLockedLocked(target) && !g.extensionFramesPresentLocked(target)) {
 		return nil
 	}
 	var send [][]byte

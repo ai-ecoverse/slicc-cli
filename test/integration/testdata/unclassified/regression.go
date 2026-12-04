@@ -79,6 +79,10 @@ type ucChrome struct {
 	infoErr          map[string]bool
 	history          map[string][]map[string]any
 	holdAgent        bool
+	holdEnable       bool
+	holdReaderPage   bool
+	heldReaderPage   []byte
+	heldEnable       []byte
 	heldAgent        []byte
 	emptySetupURL    bool
 	startupHistories int
@@ -198,6 +202,10 @@ func (c *ucChrome) outbound(send [][]byte) {
 				info = map[string]any{"targetId": target, "type": "page", "url": ""}
 			}
 			c.feed(ucReply(id, session, map[string]any{"targetInfo": info}))
+		case c.holdReaderPage && method == "Page.enable" && c.g.iframeReaders[session] != nil:
+			c.heldReaderPage = raw
+		case c.holdEnable && method == "Runtime.enable" && c.g.iframeReaders[session] != nil:
+			c.heldEnable = raw
 		case c.holdAgent && strings.HasPrefix(session, "NAV-") && method == "Page.enable":
 			c.heldAgent = raw
 		case strings.HasPrefix(session, "NAV-") && method == "Page.getNavigationHistory":

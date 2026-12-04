@@ -66,7 +66,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	defer g.resolveUnknownLocked()
 	subject := g.frameEventSubjectLocked(&m)
 	prior := g.frameEventStateLocked(subject)
-	defer g.publishFrameEventLocked(&m, subject, prior, &verdict)
+	defer g.completeIframeDeliveryLocked(&m, subject, prior, &verdict)
 	frameSend := g.frameEventLocked(&m)
 	frameSend = append(frameSend, g.observeWorkerOriginLocked(&m)...)
 	defer func() {
@@ -114,29 +114,33 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		v.send = append(v.send, g.navEventLocked(nt, &m)...)
 		return g.withPendingPageLocked(v)
 	}
+	return g.clientEventLocked(&m, data, iframeWalk{event: childEvent, out: childOut, drop: childDrop, st: childSt})
+}
+
+func (g *guard) clientEventLocked(m *message, data []byte, walk iframeWalk) browserVerdict {
 	if m.SessionID != "" && g.gone[m.SessionID] {
 		return browserVerdict{}
 	}
-	if v, handled := g.restrictedIframeEventLocked(&m); handled {
+	if v, handled := g.restrictedIframeEventLocked(m, data); handled {
 		return v
 	}
 	if g.sessionRefusedLocked(m.SessionID) {
-		return g.refusedSessionEventLocked(&m, data)
+		return g.refusedSessionEventLocked(m, data)
 	}
-	if g.unverifiedEventLocked(&m) {
+	if g.unverifiedEventLocked(m) {
 		switch m.Method {
 		case "Debugger.scriptParsed", "Debugger.scriptFailedToParse":
-			g.scriptEvent(&m, data)
+			g.scriptEvent(m, data)
 		case "Debugger.paused":
 			msg, _ := g.newCallLocked(m.SessionID, "Debugger.resume", nil, false)
 			return browserVerdict{send: [][]byte{msg}}
 		}
 		return browserVerdict{}
 	}
-	if childEvent {
-		return g.finishChildDocEventLocked(&m, data, childOut, childDrop, childSt)
+	if walk.event {
+		return g.finishChildDocEventLocked(m, data, walk.out, walk.drop, walk.st)
 	}
-	return g.pageBrowserEventLocked(&m, data)
+	return g.pageBrowserEventLocked(m, data)
 }
 
 func (g *guard) privateEventLocked(m *message, data []byte) (browserVerdict, bool) {

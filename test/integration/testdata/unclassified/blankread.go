@@ -212,6 +212,9 @@ func TestBlankReadOpenSession(t *testing.T) {
 				t.Fatal("a blank URL on an open session did not start an own-origin read")
 			}
 			c.brRefusedOrMissing("S-IF", "Runtime.evaluate")
+			if verdict == "ordinary" {
+				c.releaseFrame("IF", ucFrame("IF", ucPage, "about:blank", ucOrigin, ""))
+			}
 			c.client = nil
 			if got := c.consoleEvent("S-IF"); len(got) != 0 {
 				t.Fatalf("an event from a blank document under read was published: %q", got)
@@ -499,8 +502,12 @@ func TestBlankReadRoot(t *testing.T) {
 			t.Fatalf("a frame with a blank child under read was delivered: %q", got)
 		}
 		c.brSettle(t, "IF", "ordinary")
+		if len(frame()) != 0 {
+			t.Fatal("late cast frame escaped after the read")
+		}
+		c.forwarded(ucClient, "Page.startScreencast", nil)
 		if len(frame()) != 1 {
-			t.Fatal("frames did not resume after an ordinary read")
+			t.Fatal("fresh cast did not resume after an ordinary read")
 		}
 	})
 	t.Run("capture-reply-after-child", func(t *testing.T) {

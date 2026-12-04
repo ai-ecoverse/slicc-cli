@@ -9,9 +9,11 @@ import (
 )
 
 type iframeOriginProbe struct {
+	events           []iframePacket
 	ready            chan struct{}
 	timer            *time.Timer
 	session          string
+	observing        bool
 	read             callKey
 	revision         uint64
 	loader, url      string
@@ -56,6 +58,7 @@ func (g *guard) finishIframeOriginLocked(t *target, checked bool) {
 	}
 	if w := t.originWitness; w != nil {
 		g.retireIframeReaderLocked(w)
+		g.iframeWitnessCount--
 		t.originWitness = nil
 	}
 	p := t.originProbe
@@ -67,10 +70,17 @@ func (g *guard) finishIframeOriginLocked(t *target, checked bool) {
 		delete(g.relayCalls, p.enable)
 		delete(g.relayCalls, p.read)
 		if checked && !t.protected && !t.originUnreadable && p.confirming {
+			g.iframeWitnessCount++
 			t.originWitness = p
 		} else {
 			g.retireIframeReaderLocked(p)
 		}
+	}
+	if p != nil {
+		g.finishIframePacketsLocked(t, p)
+	}
+	if checked && t.originUnreadable {
+		g.compactIframeDiscoveryLocked(t)
 	}
 	if checked && !t.originUnreadable || t.gone || t.protected {
 		g.flushIframeDiscoveryLocked(t)
@@ -106,13 +116,18 @@ func (g *guard) closeIframeProbeLocked(sid string) []byte {
 }
 
 func (g *guard) invalidateIframeInfoLocked(t *target, info targetInfo, parent string) {
-	if t.url != info.URL || t.parentFrame != parent || t.ctx != info.BrowserContextID || t.opener != info.OpenerID || t.openerFrame != info.OpenerFrameID {
-		unreadable := iframeOriginRestricted(t) || t.originWitness != nil
-		g.finishIframeOriginLocked(t, false)
-		t.originUnreadable = unreadable
-		if t.url != info.URL {
-			t.committedFrameURL = ""
-		}
+	sameScope := t.parentFrame == parent && t.ctx == info.BrowserContextID && t.opener == info.OpenerID && t.openerFrame == info.OpenerFrameID
+	if sameScope && t.url == info.URL {
+		return
+	}
+	if sameScope && t.committedFrameURL != "" && info.URL == t.committedFrameURL {
+		return
+	}
+	unreadable := iframeOriginRestricted(t)
+	g.finishIframeOriginLocked(t, false)
+	t.originUnreadable = unreadable
+	if t.url != info.URL {
+		t.committedFrameURL = ""
 	}
 }
 
@@ -187,7 +202,7 @@ func (g *guard) probeInheritedFrameLocked(t *target) [][]byte {
 	if !g.inheritedOriginNeededLocked(t) || t.originProbe != nil {
 		return nil
 	}
-	if g.relaySession == "" || g.originProbeCount >= maxHeldAnswers || len(g.iframeReaders) >= maxHeldAnswers {
+	if g.relaySession == "" || g.originProbeCount >= maxHeldAnswers || g.iframeWitnessCount+g.originProbeCount >= maxIframeWitnesses {
 		g.sealIframeOriginLocked(t)
 		return nil
 	}
@@ -218,6 +233,7 @@ func (g *guard) probeInheritedFrameLocked(t *target) [][]byte {
 				g.sealIframeOriginLocked(t)
 				return nil
 			}
+			p.observing = true
 			return g.sampleIframeLocked(t, p)
 		})
 	})
@@ -358,7 +374,7 @@ func (g *guard) iframeReaderEventLocked(t *target, m *message) browserVerdict {
 	return browserVerdict{send: send, page: g.takePendingPageLocked()}
 }
 
-func (g *guard) restrictedIframeEventLocked(m *message) (browserVerdict, bool) {
+func (g *guard) restrictedIframeEventLocked(m *message, data []byte) (browserVerdict, bool) {
 	t := g.sessionTargetLocked(m.SessionID)
 	if !iframeOriginRestricted(t) && !g.sessionBelowIframeLocked(g.sessions[m.SessionID], nil) {
 		return browserVerdict{}, false
@@ -370,11 +386,16 @@ func (g *guard) restrictedIframeEventLocked(m *message) (browserVerdict, bool) {
 		g.noteSealedRequestLocked(m)
 		return g.sealedPauseLocked(m), true
 	case "Runtime.executionContextCreated":
-		return g.sealedIframeContextLocked(t, m), true
+		v := g.sealedIframeContextLocked(t, m)
+		v.send = append(v.send, g.queueIframePacketLocked(t, m, data)...)
+		return v, true
 	case "Target.attachedToTarget":
 		return g.hideSealedChildAttachLocked(m), true
 	}
-	return browserVerdict{}, true
+	if m.Method == "Page.screencastFrame" {
+		return g.screencastFrameEvent(m, data), true
+	}
+	return browserVerdict{send: g.queueIframePacketLocked(t, m, data)}, true
 }
 
 func (g *guard) hideSealedChildAttachLocked(m *message) browserVerdict {

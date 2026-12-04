@@ -37,7 +37,7 @@ func (g *guard) taintIframeCapturesLocked() {
 	}
 	for _, h := range g.heldExtensionPaints {
 		if g.paintLockedLocked(h.target) {
-			h.dirty = true
+			h.childOverlap = true
 		}
 	}
 	for _, h := range g.docIdentityHolds {

@@ -10,6 +10,7 @@ func TestCDPInheritedParentSequencing(t *testing.T) {
 	env, fake := setupFakeProtect(t, func(_, ordinary string) fakeScript {
 		base := guardWaitScript("{}")
 		parentReleased := false
+		childAttaches := 0
 		return func(method string, params json.RawMessage) (string, []string) {
 			switch method {
 			case "Browser.getBrowserCommandLine":
@@ -20,10 +21,11 @@ func TestCDPInheritedParentSequencing(t *testing.T) {
 				}
 				_ = json.Unmarshal(params, &p)
 				if p.Target == "T2" {
-					return `{"sessionId":"GUARD_CHILD"}`, nil
+					childAttaches++
+					return fmt.Sprintf(`{"sessionId":"GUARD_CHILD_%d"}`, childAttaches), nil
 				}
 			case "Browser.getWindowBounds":
-				return "{}", []string{`{"method":"Page.frameNavigated","sessionId":"CHILD","params":{"type":"Navigation","frame":{"id":"T2","parentId":"T1","url":"about:blank","securityOrigin":"://"}}}`}
+				return "{}", []string{`{"method":"Page.frameNavigated","sessionId":"CHILD","params":{"type":"Navigation","frame":{"id":"T2","parentId":"T1","loaderId":"loader-T2","url":"about:blank","securityOrigin":"://"}}}`}
 			case "Browser.getWindowForTarget":
 				parentReleased = true
 			case "Page.getFrameTree":
@@ -36,6 +38,12 @@ func TestCDPInheritedParentSequencing(t *testing.T) {
 			}
 			return base(method, params)
 		}
+	})
+	fake.observePrivateIframe(func(id, sid string) (string, string) {
+		if id == "T2" && sid != "GUARD_CHILD_1" {
+			return "about:blank", env.allowed
+		}
+		return "", ""
 	})
 	fake.gate("Page.getNavigationHistory", "Browser.getWindowForTarget")
 	var result cdpOutcome

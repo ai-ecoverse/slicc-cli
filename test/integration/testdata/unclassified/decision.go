@@ -189,24 +189,30 @@ func TestDecisionPixels(t *testing.T) {
 			c.forwarded(ucClient, method, nil)
 		})
 	}
-	t.Run("ack-credit", func(t *testing.T) {
+	t.Run("cast-cut", func(t *testing.T) {
 		c := ucNew(t)
 		c.page(ucOrdinary)
 		c.forwarded(ucClient, "Page.startScreencast", nil)
-		c.frameErr["IF"] = true
-		c.brBlank("IF")
-		frame := ucEvent(ucClient, "Page.screencastFrame", map[string]any{"sessionId": 17, "data": "PIXELS"})
-		v := c.g.fromBrowser(frame)
-		if v.forward != nil || len(v.send) != 1 {
-			t.Fatal("dropped frame consumed screencast credit")
+		info := map[string]any{"targetId": "IF", "type": "iframe", "url": "about:blank", "parentFrameId": ucPage, "browserContextId": "CTX"}
+		v := c.g.fromBrowser(ucEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": info}))
+		stops := 0
+		for _, raw := range v.send {
+			_, method, sid, _ := ucFields(raw)
+			if method == "Page.stopScreencast" && sid == ucClient {
+				stops++
+			}
 		}
-		_, m, s, p := ucFields(v.send[0])
-		if m != "Page.screencastFrameAck" || s != ucClient || string(encode(p)) != `{"sessionId":17}` {
-			t.Fatal("wrong credit acknowledgement")
+		if stops != 1 || !c.g.castCut[ucClient] {
+			t.Fatal("browser was not told to cut this cast")
 		}
 		c.feed(ucEvent("RELAY", "Target.targetDestroyed", map[string]any{"targetId": "IF"}))
+		frame := ucEvent(ucClient, "Page.screencastFrame", map[string]any{"sessionId": 17, "data": "PIXELS"})
+		if got := c.feed(frame); len(got) != 0 {
+			t.Fatalf("late frame on cut cast delivered: %q", got)
+		}
+		c.forwarded(ucClient, "Page.startScreencast", nil)
 		if len(c.feed(frame)) != 1 {
-			t.Fatal("next credited frame not delivered")
+			t.Fatal("explicit fresh cast stayed cut")
 		}
 	})
 }
@@ -254,7 +260,7 @@ func TestDecisionDeferred(t *testing.T) {
 				c.g.finishExtensionPaintLocked(k, false, true)
 			}
 			out := c.g.takePendingPageLocked()
-			if len(out) != 1 || !strings.Contains(string(out[0]), "refused") {
+			if len(out) != 1 || !strings.Contains(string(out[0]), "refused") || layer == "extension" && string(out[0]) != string(refusal(id, ucClient, refusedSealedChild)) {
 				t.Fatalf("buffered pixels released: %q", out)
 			}
 		})

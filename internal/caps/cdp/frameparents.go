@@ -137,12 +137,17 @@ func (g *guard) replaceIframeDocumentLocked(m *message, t *target, f confirmFram
 		t.frameRemoved = false
 		t.committedFrameURL = f.URL
 	}
-	if t.typ == "iframe" && replaced && (g.sensitiveInheritedIframeLocked(t) || t.originWitness != nil || iframeOriginRestricted(t)) {
-		t.document = f.LoaderID
-		t.documentRevision++
-		g.finishIframeOriginLocked(t, false)
-		t.originUnreadable = true
+	if t.typ != "iframe" || !replaced {
+		return
 	}
+	needs := g.sensitiveInheritedIframeLocked(t) || iframeOriginRestricted(t)
+	if !needs && t.originWitness == nil {
+		return
+	}
+	t.document = f.LoaderID
+	t.documentRevision++
+	g.finishIframeOriginLocked(t, false)
+	t.originUnreadable = needs
 }
 
 func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFrame) [][]byte {

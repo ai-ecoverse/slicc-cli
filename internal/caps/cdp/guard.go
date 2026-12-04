@@ -301,6 +301,10 @@ type guard struct {
 	frameProbed           map[string]bool
 	originProbeCount      int
 	iframeEventCount      int
+	iframeWitnessCount    int
+	iframePacketCount     int
+	iframePacketBytes     int
+	iframeReplay          []iframePacket
 	iframeReaders         map[string]*target
 	popupReads            int
 	paintOverlap          map[callKey]bool
@@ -1302,6 +1306,32 @@ func (g *guard) protectLocked(t *target) [][]byte {
 	}
 	g.logf("cdp: a target moved onto a protected origin; detaching its sessions target=%s reason=%s", t.id, reason)
 	return g.detachTargetSessionsLocked(t, reason)
+}
+
+func (g *guard) cutClientSessionLocked(session, target string) [][]byte {
+	if session == "" {
+		return nil
+	}
+	s := g.sessions[session]
+	if s == nil {
+		g.addRefusedLocked(session)
+		return nil
+	}
+	if s.refused {
+		return nil
+	}
+	s.refused = true
+	g.addRefusedLocked(session)
+	var out [][]byte
+	if s.waiting {
+		out = append(out, g.resumeLocked(session, target))
+	}
+	parent := s.parent
+	if parent == "" {
+		parent = g.attachParent
+	}
+	msg, _ := g.newCallLocked(parent, "Target.detachFromTarget", map[string]any{"sessionId": session}, false)
+	return append(out, msg)
 }
 
 func (g *guard) detachTargetSessionsLocked(t *target, reason string) [][]byte {

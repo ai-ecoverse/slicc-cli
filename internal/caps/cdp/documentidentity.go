@@ -714,29 +714,7 @@ func (g *guard) failDocIdentityHoldsLocked(target string, cut bool) [][]byte {
 }
 
 func (g *guard) cutDocIdentitySessionLocked(session, target string) [][]byte {
-	if session == "" {
-		return nil
-	}
-	s := g.sessions[session]
-	if s == nil {
-		g.addRefusedLocked(session)
-		return nil
-	}
-	if s.refused {
-		return nil
-	}
-	s.refused = true
-	g.addRefusedLocked(session)
-	var out [][]byte
-	if s.waiting {
-		out = append(out, g.resumeLocked(session, target))
-	}
-	parent := s.parent
-	if parent == "" {
-		parent = g.attachParent
-	}
-	msg, _ := g.newCallLocked(parent, "Target.detachFromTarget", map[string]any{"sessionId": session}, false)
-	return append(out, msg)
+	return g.cutClientSessionLocked(session, target)
 }
 
 func (g *guard) expireDocIdentityHold(k callKey) {

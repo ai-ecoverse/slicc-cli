@@ -104,7 +104,7 @@ func unclassifiedMutations() []unclassifiedMutation {
 		},
 		{
 			name:  "BlankPageEventDrop",
-			edits: edit("guard_browser.go", "\tif g.unverifiedEventLocked(&m) {\n", "\tif s := g.sessions[m.SessionID]; s != nil && g.navTargets[s.target] != nil && g.navTargets[s.target].blankAnnounced && m.Method == \"Runtime.consoleAPICalled\" {\n\t\treturn browserVerdict{}\n\t}\n\tif g.unverifiedEventLocked(&m) {\n"),
+			edits: edit("guard_browser.go", "\tif g.unverifiedEventLocked(m) {\n", "\tif s := g.sessions[m.SessionID]; s != nil && g.navTargets[s.target] != nil && g.navTargets[s.target].blankAnnounced && m.Method == \"Runtime.consoleAPICalled\" {\n\t\treturn browserVerdict{}\n\t}\n\tif g.unverifiedEventLocked(m) {\n"),
 			named: []string{"Ordinary/blank-page-no-wait", "Ordinary/blank-page-unreadable-frame"},
 		},
 		{
@@ -338,6 +338,7 @@ func unclassifiedOverlay(t *testing.T, root, scratch string, sources map[string]
 	t.Helper()
 	replace := map[string]string{filepath.Join(root, unclassifiedTest): filepath.Join(root, unclassifiedFixture), filepath.Join(root, "internal/caps/cdp/sealed_wire_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/sealed.go"), filepath.Join(root, "internal/caps/cdp/freshness_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/freshness.go"), filepath.Join(root, "internal/caps/cdp/publication_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/publication.go"), filepath.Join(root, "internal/caps/cdp/creator_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/creator.go")}
 	replace[filepath.Join(root, "internal/caps/cdp/taborders_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/taborders.go")
+	replace[filepath.Join(root, "internal/caps/cdp/iframeadmission_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/iframeadmission.go")
 	replace[filepath.Join(root, "internal/caps/cdp/decision_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/decision.go")
 	replace[filepath.Join(root, "internal/caps/cdp/blankread_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/blankread.go")
 	for path, source := range sources {
@@ -368,7 +369,7 @@ func unclassifiedChild(t *testing.T, root, cache, overlay, run string) (string, 
 	return string(output), exit.ExitCode()
 }
 
-var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder|Publication|Creator|TabOrder|BlankRead|Decision)(\S+) \(`)
+var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder|Publication|Creator|TabOrder|BlankRead|Decision|Admission)(\S+) \(`)
 
 func unclassifiedRowsOf(output string) map[string]string {
 	results := map[string]string{}
@@ -452,6 +453,7 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 			{name: "KeepReplacedTabProof", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtabwait.go", " && r.page.sealEpoch == r.epoch", ""}}, named: []string{"Handshake/replacement"}},
 		})
 	})
+	t.Run("Admission", func(t *testing.T) { runGuardMatrix(t, cache, "^TestAdmission", admissionRows, admissionMutations()) })
 	t.Run("Decision", func(t *testing.T) { runGuardMatrix(t, cache, "^TestDecision", decisionRows, decisionMutations()) })
 	t.Run("BlankRead", func(t *testing.T) {
 		runGuardMatrix(t, cache, "^TestBlankRead", blankReadRows, blankReadMutations())

@@ -14,7 +14,9 @@ func (g *guard) releaseIframeEventLocked(t *target, sid string) {
 			g.pendingRelease = append(g.pendingRelease, e.reservation)
 		}
 		delete(t.iframeEvents, sid)
-		g.iframeEventCount--
+		if e.data != nil {
+			g.iframeEventCount--
+		}
 	}
 }
 
@@ -40,25 +42,37 @@ func (g *guard) retainIframeDiscoveryLocked(t *target, m *message, data []byte) 
 	}
 }
 
+func (g *guard) compactIframeDiscoveryLocked(t *target) {
+	for sid, e := range t.iframeEvents {
+		g.releaseIframeEventLocked(t, sid)
+		t.iframeEvents[sid] = iframeDiscovery{created: e.created}
+	}
+}
+
 func (g *guard) flushIframeDiscoveryLocked(t *target) {
 	for sid, e := range t.iframeEvents {
 		g.releaseIframeEventLocked(t, sid)
 		if t.originWitness == nil || t.gone || t.protected || t.originUnreadable || g.gone[sid] || g.sessionRefusedLocked(sid) {
 			continue
 		}
-		var m message
-		var p struct{ TargetInfo targetInfo }
-		if json.Unmarshal(e.data, &m) != nil || json.Unmarshal(m.Params, &p) != nil || !g.listedLocked(p.TargetInfo) {
-			continue
-		}
 		raw := e.data
-		if e.reader != t.originWitness || p.TargetInfo.URL != t.originWitness.url {
-			m.Params = encode(map[string]any{"targetInfo": map[string]any{"type": t.typ, "targetId": t.id, "url": t.originWitness.url, "title": "", "attached": true, "browserContextId": t.ctx, "parentFrameId": t.parentFrame}})
+		if e.reader != t.originWitness || len(raw) == 0 {
+			method := "Target.targetInfoChanged"
+			if e.created {
+				method = "Target.targetCreated"
+			}
+			m := message{SessionID: sid, Method: method, Params: encode(map[string]any{"targetInfo": map[string]any{"type": t.typ, "targetId": t.id, "url": t.originWitness.url, "title": "", "attached": true, "browserContextId": t.ctx, "parentFrameId": t.parentFrame}})}
 			raw = encode(m)
-		}
-		if e.created && m.Method != "Target.targetCreated" {
-			m.Method = "Target.targetCreated"
-			raw = encode(m)
+		} else {
+			var m message
+			var p struct{ TargetInfo targetInfo }
+			if json.Unmarshal(raw, &m) != nil || json.Unmarshal(m.Params, &p) != nil || !g.listedLocked(p.TargetInfo) || p.TargetInfo.URL != t.originWitness.url {
+				continue
+			}
+			if e.created && m.Method != "Target.targetCreated" {
+				m.Method = "Target.targetCreated"
+				raw = encode(m)
+			}
 		}
 		g.pendingPage = append(g.pendingPage, raw)
 		t.shown = true
