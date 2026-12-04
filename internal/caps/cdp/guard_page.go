@@ -10,11 +10,13 @@ import (
 )
 
 type command struct {
-	iframeRead *iframeOriginProbe
-	id         int64
-	method     string
-	session    string
-	params     map[string]any
+	windowPage  *session
+	windowWrite *publicationWrite
+	iframeRead  *iframeOriginProbe
+	id          int64
+	method      string
+	session     string
+	params      map[string]any
 }
 
 func (c *command) bytes() []byte {
@@ -128,11 +130,8 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	if wait := g.docConfirmWaitLocked(c.session); wait != nil {
 		return pageVerdict{wait: wait}
 	}
-	if c.method == "Page.navigateToHistoryEntry" {
-		if reason := g.historyRefusalLocked(c); reason != "" {
-			return pageVerdict{reply: refusal(c.id, c.session, reason)}
-		}
-		return pageVerdict{history: c}
+	if v, deferred := g.deferredLookupLocked(c); deferred {
+		return v
 	}
 	if g.needsExtensionShownProbeLocked(c) {
 		return pageVerdict{extension: c}
@@ -144,6 +143,19 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 		return pageVerdict{reply: missingTarget(c.id, c.session)}
 	}
 	return g.admitLocked(c)
+}
+
+func (g *guard) deferredLookupLocked(c *command) (pageVerdict, bool) {
+	switch {
+	case c.method == "Page.navigateToHistoryEntry":
+		if reason := g.historyRefusalLocked(c); reason != "" {
+			return pageVerdict{reply: refusal(c.id, c.session, reason)}, true
+		}
+		return pageVerdict{history: c}, true
+	case windowReadMethods[c.method]:
+		return g.startWindowLookupLocked(c), true
+	}
+	return pageVerdict{}, false
 }
 
 func (g *guard) refusedCommandLocked(c *command, reason string) pageVerdict {
@@ -184,6 +196,9 @@ func (g *guard) attachReadyLocked(c *command) (pageVerdict, bool) {
 }
 
 func (g *guard) admitLocked(c *command) pageVerdict {
+	if browserControlMethods[c.method] || windowReadMethods[c.method] {
+		return pageVerdict{reply: refusal(c.id, c.session, protect.SurfaceReason())}
+	}
 	if reason := g.bindHistoryCommandLocked(c); reason != "" {
 		return pageVerdict{reply: refusal(c.id, c.session, reason)}
 	}
@@ -491,6 +506,9 @@ func (g *guard) earlyRefuseLocked(c *command) string {
 	if c.id >= relayIDBase {
 		return "id " + itoa(c.id) + " is reserved"
 	}
+	if reason := g.browserControlRuleLocked(c); reason != "" {
+		return reason
+	}
 	if c.method == "Network.continueInterceptedRequest" {
 		if reason := g.legacyMutationRule(c); reason != "" {
 			return reason
@@ -552,6 +570,9 @@ func (g *guard) checkLocked(c *command) string {
 		return "id " + itoa(c.id) + " is in use"
 	}
 	if _, busy := g.relayCalls[k]; busy {
+		return "id " + itoa(c.id) + " is in use"
+	}
+	if g.windowWork[k] != nil {
 		return "id " + itoa(c.id) + " is in use"
 	}
 	if rule, ok := methodRules[c.method]; ok {
@@ -683,6 +704,9 @@ var methodRules = map[string]func(g *guard, c *command) string{
 	"Storage.setCookies":          (*guard).cookiesRule,
 	"Network.getCookies":          (*guard).cookieURLsRule,
 	"Page.getCookies":             (*guard).cookieURLsRule,
+	"Browser.getWindowForTarget":  (*guard).windowReadRule,
+	"Browser.getWindowBounds":     (*guard).windowReadRule,
+	"Browser.setWindowBounds":     (*guard).windowReadRule,
 
 	"Network.setRequestInterception":                  legacyInterceptionRule(legacyRefuseSetup),
 	"Network.continueInterceptedRequest":              legacyInterceptionRule(legacyRefuseContinue),

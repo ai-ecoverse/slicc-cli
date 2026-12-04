@@ -24,9 +24,9 @@ func TestCDPInheritedParentSequencing(t *testing.T) {
 					childAttaches++
 					return fmt.Sprintf(`{"sessionId":"GUARD_CHILD_%d"}`, childAttaches), nil
 				}
-			case "Browser.getWindowBounds":
+			case "Schema.getDomains":
 				return "{}", []string{`{"method":"Page.frameNavigated","sessionId":"CHILD","params":{"type":"Navigation","frame":{"id":"T2","parentId":"T1","loaderId":"loader-T2","url":"about:blank","securityOrigin":"://"}}}`}
-			case "Browser.getWindowForTarget":
+			case "Target.getBrowserContexts":
 				parentReleased = true
 			case "Page.getFrameTree":
 				if parentReleased {
@@ -45,7 +45,7 @@ func TestCDPInheritedParentSequencing(t *testing.T) {
 		}
 		return "", ""
 	})
-	fake.gate("Page.getNavigationHistory", "Browser.getWindowForTarget")
+	fake.gate("Page.getNavigationHistory", "Target.getBrowserContexts")
 	var result cdpOutcome
 	env.evalJSON(t, "linkTest.protect.inheritedParentSequence('chrome-2')", &result)
 	if !result.OK {

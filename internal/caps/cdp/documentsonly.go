@@ -39,7 +39,7 @@ var documentsPageCommands = commandSet(
 )
 
 var documentsBrowserCommands = commandSet(
-	"Browser.getVersion", "Browser.getWindowForTarget",
+	"Browser.getVersion",
 	"Target.getTargets", "Target.getTargetInfo", "Target.setDiscoverTargets", "Target.setAutoAttach",
 	"Target.attachToTarget", "Target.attachToBrowserTarget", "Target.detachFromTarget", "Target.createTarget",
 	"Target.closeTarget", "Target.activateTarget",
@@ -193,6 +193,8 @@ func (g *guard) rereadFramesLocked(nt *navTarget) [][]byte {
 		fresh := make(chan struct{})
 		nt.framesGate = fresh
 		time.AfterFunc(framesWait, func() {
+			g.deliveryMu.Lock()
+			defer g.deliveryMu.Unlock()
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			if nt.framesGate == fresh {

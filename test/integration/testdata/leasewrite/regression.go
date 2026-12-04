@@ -379,7 +379,7 @@ func (f *leaseFixture) park(t *testing.T, id int64) {
 		t.Fatal("parseCommand")
 	}
 	v := f.rl.g.fromCommand(c, cid, ok)
-	f.rl.parkVerdict(parkKey{session: "lease-release"}, data, c, cid, v)
+	f.rl.parkVerdict(parkKey{session: "lease-release"}, len(data), c, v)
 }
 
 func (f *leaseFixture) start(t *testing.T, path string, ctx context.Context, id int64) (int64, *leaseWrite, <-chan error) {

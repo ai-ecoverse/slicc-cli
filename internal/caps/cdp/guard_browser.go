@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ type extensionPaintDeadline struct {
 }
 
 type browserVerdict struct {
+	window            *windowAnswer
 	releases          []*link.Reservation
 	forward           []byte
 	page              [][]byte
@@ -317,6 +319,9 @@ func (g *guard) relayAnswerLocked(k callKey, m *message) (browserVerdict, bool) 
 		return browserVerdict{}, false
 	}
 	delete(g.relayCalls, k)
+	if rc.window != nil {
+		return browserVerdict{window: &windowAnswer{rc.window, *m}, page: g.takePendingPageLocked()}, true
+	}
 	if rc.ch != nil {
 		rc.ch <- *m
 	}
@@ -454,6 +459,8 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 			return v
 		}
 	}
+	sid, _ := res["sessionId"].(string)
+	newAttach := meta.kind == kindAttach && g.sessions[sid] == nil
 	send, hide := g.applyResultKindLocked(meta.kind, meta.attached, m.SessionID, res)
 	send = append(treeSend, send...)
 	acceptedAttach = meta.kind != kindAttach || !hide
@@ -461,7 +468,11 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 		return g.hiddenResultLocked(meta.kind, m, res, browserVerdict{send: send, page: treePage})
 	}
 	m.Result = encode(res)
-	return browserVerdict{forward: encode(m), send: send, page: treePage}
+	out := encode(m)
+	if newAttach {
+		g.sessions[sid].issueAnnouncement(out, true)
+	}
+	return browserVerdict{forward: out, send: send, page: treePage}
 }
 
 func (g *guard) treeResponseLocked(treeCall bool, m *message) browserVerdict {
@@ -999,8 +1010,12 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 	if params := decodeParams(m.Params); params != nil {
 		if obj, _ := params["targetInfo"].(map[string]any); g.redactInfoLocked(obj, info) {
 			m.Params = encode(params)
-			return browserVerdict{forward: encode(m), send: send}
+			data = encode(m)
 		}
+	}
+	if info.Type == "page" {
+		data = bytes.Clone(data)
+		g.sessions[p.SessionID].issueAnnouncement(data, false)
 	}
 	return browserVerdict{forward: data, send: send}
 }

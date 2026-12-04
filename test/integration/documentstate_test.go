@@ -67,7 +67,7 @@ func TestCDPDocumentStateSequencing(t *testing.T) {
 			case "Browser.getBrowserCommandLine":
 				committed = true
 				return "{}", []string{event("S2")}
-			case "Browser.getWindowBounds":
+			case "Schema.getDomains":
 				return "{}", []string{event("S1")}
 			case "Page.getFrameTree":
 				if !committed {
@@ -82,7 +82,7 @@ func TestCDPDocumentStateSequencing(t *testing.T) {
 			return base(method, params)
 		}
 	})
-	fake.gate("Page.captureScreenshot", "Browser.getWindowBounds")
+	fake.gate("Page.captureScreenshot", "Schema.getDomains")
 	var result struct {
 		Before cdpOutcome `json:"before"`
 		After  cdpOutcome `json:"after"`

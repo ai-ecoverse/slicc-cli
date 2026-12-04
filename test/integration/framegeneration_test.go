@@ -120,13 +120,13 @@ func TestCDPIframeProtectionFollowsRootDocument(t *testing.T) {
 						}
 						events = append(events, fmt.Sprintf(`{"method":"Target.targetCreated","sessionId":"RELAY","params":{"targetInfo":{"targetId":"CHILD","type":"iframe","url":%q,"parentFrameId":"T1"}}}`, seven+"/child"))
 						return "{}", events
-					case "Browser.getWindowBounds":
+					case "Schema.getDomains":
 						loader = "new"
 						if mode == "pending" {
 							loader = "old"
 						}
 						return "{}", commit("Navigation")
-					case "Browser.getWindowForTarget":
+					case "Target.getBrowserContexts":
 						loader = "old"
 						return "{}", commit("BackForwardCacheRestore")
 					case "DOM.getFrameOwner":
@@ -154,7 +154,7 @@ func TestCDPIframeProtectionFollowsRootDocument(t *testing.T) {
 				}
 			})
 			if mode == "pending" {
-				fake.gate("DOM.getFrameOwner", "Browser.getWindowBounds")
+				fake.gate("DOM.getFrameOwner", "Schema.getDomains")
 			}
 			var result struct {
 				Before []cdpOutcome `json:"before"`

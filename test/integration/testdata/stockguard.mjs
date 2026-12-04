@@ -36,15 +36,38 @@ function traceFrameMessage(data) {
   events.push([Date.now() - start, method, alias(sessionId), alias(params.frame?.id ?? params.frameId), alias(params.frame?.parentId ?? params.parentFrameId), path ?? params.name ?? '']);
 }
 
+const windowMethods = new Set(['Browser.getWindowForTarget', 'Browser.setWindowBounds']);
+const windowCalls = [];
+
+function noteWindowCall(pending, text) {
+  const m = JSON.parse(text);
+  if (windowMethods.has(m.method)) pending.set(`${m.sessionId ?? ''}:${m.id}`, { method: m.method, params: m.params });
+}
+
+function noteWindowAnswer(pending, text) {
+  const m = JSON.parse(text);
+  if (m.id === undefined) return;
+  const key = `${m.sessionId ?? ''}:${m.id}`;
+  const call = pending.get(key);
+  if (!call) return;
+  pending.delete(key);
+  windowCalls.push({ ...call, session: m.sessionId, result: m.result, error: m.error });
+}
+
 function browserSocket(client) {
   const { ws, send } = openUpstream();
+  const pending = new Map();
   ws.on('message', (data) => {
+    noteWindowAnswer(pending, data.toString());
     if (frameTrace) traceFrameMessage(data);
     if (client.readyState === WebSocket.OPEN) client.send(data.toString());
   });
   ws.on('close', () => client.close(1011));
   ws.on('error', () => client.terminate());
-  client.on('message', (data) => send(data.toString()));
+  client.on('message', (data) => {
+    noteWindowCall(pending, data.toString());
+    send(data.toString());
+  });
   client.on('close', () => ws.close());
 }
 
@@ -133,9 +156,84 @@ async function crossSiteFrame(page, url, frames) {
   }
 }
 
+async function refusedCall(session, method, params) {
+  try {
+    await session.send(method, params);
+  } catch (error) {
+    if (String(error?.message ?? error).includes('slicc: refused')) return;
+    throw error;
+  }
+  throw new Error(`${method} was not refused`);
+}
+
+async function windowControls(browser, url) {
+  const page = await browser.contexts()[0].newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  if ((await page.title()) !== 'stock guard') throw new Error('default context page did not load');
+  const session = await page.context().newCDPSession(page);
+  const own = await session.send('Browser.getWindowForTarget');
+  if (typeof own.windowId !== 'number' || typeof own.bounds !== 'object') throw new Error(`own window read gave ${JSON.stringify(own)}`);
+  const { bounds } = await session.send('Browser.getWindowBounds', { windowId: own.windowId });
+  if (JSON.stringify(bounds) !== JSON.stringify(own.bounds)) throw new Error(`own window bounds ${JSON.stringify(bounds)} differ from ${JSON.stringify(own.bounds)}`);
+  await refusedCall(session, 'Browser.getWindowBounds', { windowId: own.windowId + 1000 });
+  await refusedCall(session, 'Browser.setWindowBounds', { windowId: own.windowId, bounds: { left: 0, top: 0 } });
+  await refusedCall(session, 'Browser.setWindowBounds', { windowId: own.windowId, bounds: { width: 800, height: 600, left: 0 } });
+  await refusedCall(session, 'Browser.setWindowBounds', { windowId: own.windowId + 1000, bounds: { width: 800, height: 600 } });
+  await refusedCall(session, 'Browser.setContentsSize', { windowId: own.windowId, width: 800, height: 600 });
+  await refusedCall(session, 'Browser.close', {});
+  await session.detach();
+  const root = await browser.newBrowserCDPSession();
+  await refusedCall(root, 'Browser.getWindowForTarget', {});
+  await refusedCall(root, 'Browser.getWindowBounds', { windowId: own.windowId });
+  await refusedCall(root, 'Browser.setWindowBounds', { windowId: own.windowId, bounds: { width: 800, height: 600 } });
+  await refusedCall(root, 'Browser.close', {});
+  await root.detach();
+  if ((await page.evaluate(() => 6 * 7)) !== 42) throw new Error('page stopped answering');
+  await page.close();
+}
+
+async function viewport(page) {
+  return page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+}
+
+function answeredWindowCalls(method, from) {
+  return windowCalls.slice(from).filter((c) => c.method === method);
+}
+
+async function pageGeometry(browser, url) {
+  const from = windowCalls.length;
+  const context = await browser.newContext({});
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const first = await viewport(page);
+  if (first.width !== 1280 || first.height !== 720) throw new Error(`default viewport is ${JSON.stringify(first)}`);
+  const lookups = answeredWindowCalls('Browser.getWindowForTarget', from);
+  const opened = answeredWindowCalls('Browser.setWindowBounds', from);
+  if (lookups.length !== 1 || lookups[0].error || typeof lookups[0].result?.windowId !== 'number') throw new Error(`window lookup on open: ${JSON.stringify(lookups)}`);
+  const windowId = lookups[0].result.windowId;
+  if (!opened.length || opened.some((c) => c.error || c.params?.windowId !== windowId || c.session !== lookups[0].session)) throw new Error(`window resize on open: ${JSON.stringify(opened)}`);
+  const resizedFrom = windowCalls.length;
+  await page.setViewportSize({ width: 1000, height: 600 });
+  const second = await viewport(page);
+  if (second.width !== 1000 || second.height !== 600) throw new Error(`resized viewport is ${JSON.stringify(second)}`);
+  const resized = answeredWindowCalls('Browser.setWindowBounds', resizedFrom);
+  if (!resized.length || resized.some((c) => c.error || c.params?.windowId !== windowId)) throw new Error(`window resize: ${JSON.stringify(resized)}`);
+  const session = await context.newCDPSession(page);
+  const again = await session.send('Browser.getWindowForTarget');
+  if (again.windowId !== windowId) throw new Error(`page window id ${again.windowId} differs from the lookup ${windowId}`);
+  await session.detach();
+  console.log(`STOCKWINDOW playwright windowId=${windowId} open=${JSON.stringify(opened.map((c) => c.params.bounds))} resize=${JSON.stringify(resized.map((c) => c.params.bounds))} viewport=${JSON.stringify(first)}->${JSON.stringify(second)}`);
+  await page.close();
+  await context.close();
+}
+
 async function viaPlaywright(url, expectProtected) {
   const browser = await chromium.connectOverCDP(endpoint, { timeout: STEP });
   try {
+    if (!expectProtected) {
+      await windowControls(browser, url);
+      await pageGeometry(browser, url);
+    }
     const context = await browser.newContext();
     const page = await context.newPage();
     if (expectProtected) {
@@ -197,6 +295,7 @@ async function viaPuppeteer(url, expectProtected) {
       return;
     }
     await page.goto(url, { waitUntil: 'domcontentloaded' });
+    if (!/^[0-9]+$/.test(await page.windowId())) throw new Error('own window id missing');
     await page.type('#name', 'puppeteer');
     await page.click('#go');
     if ((await page.$eval('#out', (el) => el.textContent)) !== 'hello puppeteer') throw new Error('type/click failed');

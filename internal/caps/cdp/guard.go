@@ -66,8 +66,9 @@ const (
 )
 
 type relayCall struct {
-	ch chan message
-	fn func(m message) [][]byte
+	window *windowLookup
+	ch     chan message
+	fn     func(m message) [][]byte
 }
 
 type target struct {
@@ -155,6 +156,7 @@ func (g *guard) infoVerdictLocked(info targetInfo) urlVerdict {
 }
 
 type session struct {
+	publication     attachmentPublication
 	id              string
 	target          string
 	parent          string
@@ -287,6 +289,7 @@ type guard struct {
 	cookieLoss            map[requestKey]bool
 	cookieLossFull        bool
 	deliveryMu            sync.Mutex
+	windowWork            map[callKey]*windowLookup
 	heldRecorded          map[requestKey]*recordedQueue
 	heldRecordedCount     int
 	handed                map[requestKey]int
@@ -1583,6 +1586,9 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 func (g *guard) releaseAllocations() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for _, w := range g.windowWork {
+		g.endWindowLocked(w)
+	}
 	for i := range g.bindingPending {
 		i.cancel(g)
 	}
