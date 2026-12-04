@@ -2,15 +2,37 @@ package cdp
 
 import "encoding/json"
 
+type bindingDocument struct {
+	target     *navTarget
+	loader     string
+	url        string
+	navGen     int
+	generation uint64
+}
+
+func (t *target) bindingDocument() bindingDocument {
+	d := t.ordinaryDocument
+	return bindingDocument{d.target, d.loader, d.url, d.navGen, t.bindingGeneration}
+}
+
+func (t *target) noteBindingCommit(m *message, f confirmFrame) {
+	var p struct{ Type string }
+	if m.Method == "Page.documentOpened" || f.LoaderID == "" || t.ordinaryDocument.loader != f.LoaderID || t.ordinaryDocument.url != f.URL || (json.Unmarshal(m.Params, &p) == nil && p.Type == "BackForwardCacheRestore") {
+		t.bindingGeneration++
+		clear(t.bindingChildren)
+	}
+}
+
 type bindingChild struct {
-	root             documentStamp
+	root             bindingDocument
+	pending          map[string]bool
 	frame            confirmFrame
 	generation       uint64
 	parentGeneration uint64
 }
 
 type bindingPlace struct {
-	root  documentStamp
+	root  bindingDocument
 	child *bindingChild
 }
 
@@ -28,7 +50,7 @@ func (g *guard) noteBindingChildLocked(t *target, m *message, f confirmFrame) {
 		delete(t.bindingChildren, f.ID)
 		return
 	}
-	child := bindingChild{root: t.ordinaryDocument, frame: f, generation: g.docIdentitySeq}
+	child := bindingChild{root: t.bindingDocument(), frame: f, generation: g.docIdentitySeq}
 	if f.ParentID != t.id {
 		parent := t.bindingChildren[f.ParentID]
 		if parent == nil || parent.root != child.root {
@@ -37,14 +59,18 @@ func (g *guard) noteBindingChildLocked(t *target, m *message, f confirmFrame) {
 		}
 		child.parentGeneration = parent.generation
 	}
-	if nt.session != m.SessionID {
-		if t.bindingChildren[f.ID].corroborated(m, child) {
-			return
+	if prior := t.bindingChildren[f.ID]; prior.corroborated(m, child) {
+		if nt.session == m.SessionID {
+			prior.pending = nil
+		} else if prior.pending != nil && len(prior.pending) < g.maxWorlds {
+			prior.pending[m.SessionID] = true
 		}
-		delete(t.bindingChildren, f.ID)
 		return
 	}
 	delete(t.bindingChildren, f.ID)
+	if nt.session != m.SessionID {
+		child.pending = map[string]bool{m.SessionID: true}
+	}
 	if len(t.bindingChildren) >= g.maxWorlds {
 		return
 	}
@@ -55,16 +81,27 @@ func (g *guard) noteBindingChildLocked(t *target, m *message, f confirmFrame) {
 }
 
 func (g *guard) bindingPlaceLocked(t *target, frame string) bindingPlace {
-	if t == nil || frame == "" || t.protected || t.executingProtected || t.frameRemoved || !g.verifiedOwnOrdinaryLocked(t) {
-		return bindingPlace{}
-	}
+	return g.bindingCandidateLocked(t, frame, "")
+}
+
+func (g *guard) bindingRootReadyLocked(t *target) bool {
 	nt := g.navTargets[t.id]
-	if nt == nil || !nt.done || nt.failed || g.targetUnconfirmedLocked(t.id) || !t.ordinaryDocument.current(nt) {
+	if nt == nil || !nt.done || nt.failed || g.targetUnconfirmedLocked(t.id) {
+		return false
+	}
+	return t.ordinaryDocument.current(nt) && g.verifiedOwnOrdinaryLocked(t)
+}
+
+func (g *guard) bindingCandidateLocked(t *target, frame, sid string) bindingPlace {
+	if t == nil || frame == "" || t.protected || t.executingProtected || t.frameRemoved || !g.bindingRootReadyLocked(t) {
 		return bindingPlace{}
 	}
-	place := bindingPlace{root: t.ordinaryDocument, child: t.bindingChildren[frame]}
+	place := bindingPlace{root: t.bindingDocument(), child: t.bindingChildren[frame]}
 	for id, child, depth := frame, place.child, 0; id != t.id; depth++ {
 		if depth >= maxFrameAncestors || child == nil || child.root != place.root || t.bindingChildren[id] != child || g.eventFrames[id] != t || !g.frames[t.id][id] || g.frameUnderProtectedLocked(id) || g.frameParentOfLocked(id) != child.frame.ParentID {
+			return bindingPlace{}
+		}
+		if child.pending != nil && (sid == "" || !child.pending[sid]) {
 			return bindingPlace{}
 		}
 		id = child.frame.ParentID
@@ -80,7 +117,7 @@ func (g *guard) bindingPlaceLocked(t *target, frame string) bindingPlace {
 }
 
 func (g *guard) noteBindingContextLocked(sc *worldCtx, target, sid string, c execContext) {
-	place := g.bindingPlaceLocked(g.targets[target], c.AuxData.FrameID)
+	place := g.bindingCandidateLocked(g.targets[target], c.AuxData.FrameID, sid)
 	if c.UniqueID == "" || place.root.target == nil || (c.AuxData.IsDefault && !g.ordinaryOwnOrigin(c.Origin)) {
 		delete(sc.bindings, sid)
 		return

@@ -96,8 +96,9 @@ func (g *guard) frameEventSubjectLocked(m *message) string {
 		return ""
 	}
 	var p struct {
-		FrameID string `json:"frameId"`
-		Frame   struct {
+		FrameID        string `json:"frameId"`
+		NavigationType string `json:"navigationType"`
+		Frame          struct {
 			ID       string `json:"id"`
 			ParentID string `json:"parentId"`
 		} `json:"frame"`
@@ -114,6 +115,9 @@ func (g *guard) frameEventSubjectLocked(m *message) string {
 	if owner := g.frameObservationOwnerLocked(m.SessionID); owner != "" {
 		switch m.Method {
 		case "Page.frameStartedNavigating":
+			if sameDocument[p.NavigationType] {
+				break
+			}
 			delete(g.eventFrames, p.FrameID)
 			fallthrough
 		case "Page.frameDetached", "Page.frameAttached":
