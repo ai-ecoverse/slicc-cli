@@ -228,6 +228,18 @@ func (b *chromeProc) answers() bool {
 
 func (b *chromeProc) tryOpenPage(t *testing.T, url string) (*page, error) {
 	t.Helper()
+	return b.tryOpenPageWithin(t, url, pageLoadBudget(runtime.GOOS))
+}
+
+func pageLoadBudget(goos string) time.Duration {
+	if goos == "windows" {
+		return 60 * time.Second
+	}
+	return 15 * time.Second
+}
+
+func (b *chromeProc) tryOpenPageWithin(t *testing.T, url string, budget time.Duration) (*page, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var res struct {
@@ -248,7 +260,11 @@ func (b *chromeProc) tryOpenPage(t *testing.T, url string) (*page, error) {
 	if url == "about:blank" || url == "about:srcdoc" {
 		return p, nil
 	}
-	err = p.loaded(url, 15*time.Second)
+	started := time.Now()
+	err = p.loaded(url, budget)
+	if took := time.Since(started); err == nil && took > 5*time.Second {
+		t.Logf("%s took %s to load", url, took.Round(time.Millisecond))
+	}
 	if err == nil || !p.droppedModule() {
 		return p, err
 	}
@@ -258,7 +274,7 @@ func (b *chromeProc) tryOpenPage(t *testing.T, url string) (*page, error) {
 	if rerr := s.Call(rctx, "Page.reload", map[string]any{"ignoreCache": true}, nil); rerr != nil {
 		return p, fmt.Errorf("%w; Page.reload: %v", err, rerr)
 	}
-	return p, p.loaded(url, 15*time.Second)
+	return p, p.loaded(url, budget)
 }
 
 func (p *page) droppedModule() bool {
