@@ -59,6 +59,7 @@ type Browser struct {
 	closed    bool
 	six       bool
 	mark      string
+	viaOpen   bool
 	stale     []byte
 	staleAt   os.FileInfo
 	started   time.Time
@@ -303,7 +304,7 @@ func start(in Installed, name string, args []string) (*Browser, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s: %w", in.Name, err)
 	}
-	b := &Browser{Installed: in, cmd: cmd, done: make(chan struct{}), stderr: tail, started: time.Now()}
+	b := &Browser{Installed: in, cmd: cmd, done: make(chan struct{}), stderr: tail, started: time.Now(), viaOpen: viaOpen(name)}
 	if !viaOpen(name) {
 		b.mainPID = cmd.Process.Pid
 	}
@@ -438,10 +439,12 @@ func (b *Browser) waitVersion(ctx context.Context, lo LaunchOptions, c candidate
 func (b *Browser) abort() {
 	select {
 	case <-b.done:
-		if b.mainPID != b.groupPID() {
-			signalTree(0, b.mainPID, true)
+		if b.viaOpen {
+			if b.mainPID != b.groupPID() {
+				signalTree(0, b.mainPID, true)
+			}
+			return
 		}
-		return
 	default:
 	}
 	signalTree(b.groupPID(), b.mainPID, true)

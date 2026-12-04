@@ -222,3 +222,28 @@ func TestOpenLaunchOwnsOnlyTheOneProcessWithItsMark(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedDirectLaunchStopsWhatItsWrapperLeftInItsGroup(t *testing.T) {
+	helper := buildLaunchOpen(t, browser.EngineChromium)
+	wrapper := filepath.Join(t.TempDir(), "chrome-wrapper")
+	script := "#!/bin/sh\nLAUNCHOPEN_ROLE=browser \"$WRAPPER_HELPER\" \"$@\" >/dev/null 2>&1 </dev/null &\nwhile [ ! -f \"$LAUNCHOPEN_PID\" ]; do sleep 0.05; done\necho 'forked the browser and exited' >&2\nexit 1\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WRAPPER_HELPER", helper.Executable)
+	c := newOpenChild(t, helper.Executable, "own")
+	in := helper
+	in.Path, in.Executable = wrapper, wrapper
+	h := newFakeHome(t)
+	lo := browser.LaunchOptions{Options: h.options(), URL: "about:blank", Headless: true, LaunchTimeout: 20 * time.Second}
+	b, err := browser.Launch(context.Background(), in, lo)
+	if b != nil || err == nil || !strings.Contains(err.Error(), "exited with code 1") {
+		t.Fatalf("launch: %v", err)
+	}
+	child := c.pid(t)
+	for deadline := time.Now().Add(5 * time.Second); runningAs(child, c.exe); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d, which the wrapper left in the launch's process group, is still running", child)
+		}
+	}
+}
