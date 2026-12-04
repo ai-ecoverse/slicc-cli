@@ -64,6 +64,7 @@ const (
 	kindAffectedURLs
 	kindHistory
 	kindStorageKey
+	kindCacheNames
 )
 
 type relayCall struct {
@@ -90,6 +91,7 @@ type target struct {
 	sealIdentity       confirmFrame
 	sealWitness        string
 	opaqueDocument     documentStamp
+	cacheLayout        uint64
 	ordinaryDocument   documentStamp
 	bindingChildren    map[string]*bindingChild
 	bindingGeneration  uint64
@@ -249,6 +251,8 @@ type guard struct {
 	contextSettlePage     [][]byte
 	contextSettleSend     [][]byte
 	treeCalls             map[callKey]bool
+	cacheNamesEpoch       uint64
+	cacheNamesCalls       map[callKey]*cacheNamesCall
 	sealedTrees           map[callKey]sealedTreeCall
 	openedReports         map[string]uint64
 	sealedTreeHolds       map[callKey]heldSealedTree
@@ -414,6 +418,7 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		held:                  map[string]*heldSession{},
 		holdResumed:           map[string]bool{},
 		treeCalls:             map[callKey]bool{},
+		cacheNamesCalls:       map[callKey]*cacheNamesCall{},
 		sealedTrees:           map[callKey]sealedTreeCall{},
 		openedReports:         map[string]uint64{},
 		sealedTreeHolds:       map[callKey]heldSealedTree{},
@@ -1511,6 +1516,12 @@ func (g *guard) forgetSessionLocked(id string) {
 			delete(g.pendingTouch, k)
 		}
 	}
+	for k, call := range g.cacheNamesCalls {
+		if k.session == id {
+			call.reservation.Release()
+			delete(g.cacheNamesCalls, k)
+		}
+	}
 	for k := range g.treeCalls {
 		if k.session == id {
 			delete(g.treeCalls, k)
@@ -1609,6 +1620,10 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 func (g *guard) releaseAllocations() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for k, call := range g.cacheNamesCalls {
+		call.reservation.Release()
+		delete(g.cacheNamesCalls, k)
+	}
 	for i := range g.bindingPending {
 		i.cancel(g)
 	}

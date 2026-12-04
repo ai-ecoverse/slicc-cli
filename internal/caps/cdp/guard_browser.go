@@ -71,6 +71,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.docIdentitySeq++
+	g.noteCacheNamesEventLocked(&m)
 	defer func() { verdict.releases = g.takeReleasesLocked() }()
 	defer func() { verdict.page = append(verdict.page, g.takeAnsweredHeldLocked()...) }()
 	defer g.resolveUnknownLocked()
@@ -343,6 +344,7 @@ type responseMeta struct {
 	markMethod  string
 	treeCall    bool
 	sealedTree  *sealedTreeCall
+	cacheNames  *cacheNamesCall
 	attached    string
 	bc          bodyCall
 	body        bool
@@ -366,6 +368,11 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	meta.sealedAck = g.sealedAcks[k]
 	delete(g.sealedAcks, k)
 	meta.kind = g.pending[k]
+	meta.cacheNames = g.cacheNamesCalls[k]
+	if meta.cacheNames != nil {
+		g.pendingRelease = append(g.pendingRelease, meta.cacheNames.reservation)
+		delete(g.cacheNamesCalls, k)
+	}
 	meta.childMethod = g.pendingMethods[k]
 	delete(g.pending, k)
 	delete(g.pendingMethods, k)
@@ -432,6 +439,9 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	}()
 	if v, stop := g.staleResponseLocked(m, meta); stop {
 		return v
+	}
+	if meta.kind == kindCacheNames {
+		return g.cacheNamesResponseLocked(m, meta.cacheNames)
 	}
 	data = g.plainErrorLocked(m, data)
 	if stripped, drop, handled := g.stripChildDocReplyBeforeHoldLocked(m, data, meta.childMethod); handled {

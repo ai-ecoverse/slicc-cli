@@ -40,6 +40,7 @@ type pageVerdict struct {
 	history    *command
 	extension  *command
 	closeProof *command
+	cacheNames *cacheNamesRead
 	cmd        *command
 	wait       <-chan struct{}
 }
@@ -188,6 +189,8 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 		return pageVerdict{reply: refusal(c.id, c.session, reason)}
 	}
 	switch c.method {
+	case protect.CacheNamesMethod:
+		return g.beginCacheNamesLocked(c)
 	case "Runtime.addBinding":
 		return g.addBindingLocked(c)
 	case "Runtime.removeBinding":
@@ -368,6 +371,8 @@ func resultKind(method string) callKind {
 		return kindAffectedURLs
 	case "Storage.getStorageKeyForFrame":
 		return kindStorageKey
+	case protect.CacheNamesMethod:
+		return kindCacheNames
 	}
 	return kindPlain
 }

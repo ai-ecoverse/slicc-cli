@@ -62,6 +62,7 @@ func (g *guard) ownFrameOriginProtected(raw string) bool {
 }
 
 func (g *guard) observeOwnFrameLocked(owner, id, url, origin, failed string) [][]byte {
+	g.cacheLayoutChangedLocked(g.targets[owner])
 	g.rememberFrameOriginLocked(owner, id, url, origin)
 	send := g.noteChildFrameLocked(id, g.frameEvidenceURL(url, origin, failed))
 	if chromeErrorDocument(url) && g.o.Loaded(failed) && !g.o.Loaded(origin) && g.childFrames[id] == failed {
