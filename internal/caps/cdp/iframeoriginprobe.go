@@ -9,22 +9,39 @@ import (
 )
 
 type iframeOriginProbe struct {
-	ready        chan struct{}
-	timer        *time.Timer
-	event        []byte
-	eventSession string
-	reservation  *link.Reservation
-	session      string
-	read         callKey
-	revision     uint64
+	events           []iframePacket
+	ready            chan struct{}
+	timer            *time.Timer
+	session          string
+	observing        bool
+	read             callKey
+	revision         uint64
+	loader, url      string
+	confirming       bool
+	enabled, context bool
+	contextID        int64
+	unique           string
+	enable           callKey
+}
+
+type iframeDiscovery struct {
+	data        []byte
+	reservation *link.Reservation
+	created     bool
+	reader      *iframeOriginProbe
+}
+
+func (p *iframeOriginProbe) matchesDocument(t *target) bool {
+	return p != nil && p.revision == t.documentRevision && p.loader != "" && p.loader == t.document
 }
 
 func iframeOriginRestricted(t *target) bool {
-	return t != nil && !t.gone && t.typ == "iframe" && (t.originProbe != nil || t.originUnreadable)
+	return t != nil && !t.gone && t.typ == "iframe" && (t.originProbe != nil || t.originUnreadable || t.originWitness != nil && !t.originWitness.matchesDocument(t))
 }
 
 func (g *guard) sealIframeOriginLocked(t *target) {
 	t.originUnreadable = true
+	g.taintIframeCapturesLocked()
 	g.contextSettleSend = append(g.contextSettleSend, g.detachTargetSessionsLocked(t, "sealed-child")...)
 	g.finishIframeOriginLocked(t, true)
 }
@@ -39,40 +56,78 @@ func (g *guard) finishIframeOriginLocked(t *target, checked bool) {
 	if !checked {
 		t.originUnreadable = false
 	}
+	if w := t.originWitness; w != nil {
+		g.retireIframeReaderLocked(w)
+		g.iframeWitnessCount--
+		t.originWitness = nil
+	}
 	p := t.originProbe
-	if p == nil {
-		return
+	if p != nil {
+		t.originProbe = nil
+		p.timer.Stop()
+		close(p.ready)
+		g.originProbeCount--
+		delete(g.relayCalls, p.enable)
+		delete(g.relayCalls, p.read)
+		if checked && !t.protected && !t.originUnreadable && p.confirming {
+			g.iframeWitnessCount++
+			t.originWitness = p
+		} else {
+			g.retireIframeReaderLocked(p)
+		}
 	}
-	t.originProbe = nil
-	p.timer.Stop()
-	close(p.ready)
-	if checked && !t.gone && !t.protected && !t.originUnreadable && len(p.event) != 0 && !g.gone[p.eventSession] && !g.sessionRefusedLocked(p.eventSession) {
-		g.pendingPage = append(g.pendingPage, p.event)
-		t.shown = true
+	if p != nil {
+		g.finishIframePacketsLocked(t, p)
 	}
-	p.event = nil
-	if p.reservation != nil {
-		g.pendingRelease = append(g.pendingRelease, p.reservation)
-		p.reservation = nil
+	if checked && t.originUnreadable {
+		g.compactIframeDiscoveryLocked(t)
 	}
+	if checked && !t.originUnreadable || t.gone || t.protected {
+		g.flushIframeDiscoveryLocked(t)
+	}
+}
+
+func (g *guard) retireIframeReaderLocked(p *iframeOriginProbe) {
 	if p.session != "" {
 		delete(g.iframeReaders, p.session)
-		delete(g.relayCalls, p.read)
 		g.contextSettleSend = append(g.contextSettleSend, g.closeIframeProbeLocked(p.session))
-		g.originProbeCount--
 	}
+}
+
+func (g *guard) iframeReaderLostLocked(sid string) {
+	t := g.iframeReaders[sid]
+	if t == nil {
+		return
+	}
+	delete(g.iframeReaders, sid)
+	if p := t.originProbe; p != nil && p.session == sid {
+		p.session = ""
+	}
+	if p := t.originWitness; p != nil && p.session == sid {
+		p.session = ""
+	}
+	g.sealIframeOriginLocked(t)
 }
 
 func (g *guard) closeIframeProbeLocked(sid string) []byte {
 	msg, _ := g.newCallLocked(g.relaySession, "Target.detachFromTarget", map[string]any{"sessionId": sid}, false)
+	delete(g.relayCalls, callKey{g.relaySession, g.nextID})
 	return msg
 }
 
 func (g *guard) invalidateIframeInfoLocked(t *target, info targetInfo, parent string) {
-	if t.url != info.URL || t.parentFrame != parent || t.ctx != info.BrowserContextID || t.opener != info.OpenerID || t.openerFrame != info.OpenerFrameID {
-		unreadable := iframeOriginRestricted(t)
-		g.finishIframeOriginLocked(t, false)
-		t.originUnreadable = unreadable && protect.Inheriting(info.URL)
+	sameScope := t.parentFrame == parent && t.ctx == info.BrowserContextID && t.opener == info.OpenerID && t.openerFrame == info.OpenerFrameID
+	if sameScope && t.url == info.URL {
+		return
+	}
+	if sameScope && t.committedFrameURL != "" && info.URL == t.committedFrameURL {
+		return
+	}
+	unreadable := iframeOriginRestricted(t)
+	g.finishIframeOriginLocked(t, false)
+	t.originUnreadable = unreadable
+	if t.url != info.URL {
+		t.committedFrameURL = ""
 	}
 }
 
@@ -80,8 +135,22 @@ func (g *guard) inheritedOriginNeededLocked(t *target) bool {
 	return t != nil && !t.originChecked && g.sensitiveInheritedIframeLocked(t)
 }
 
+func readsOwnOrigin(url string) bool {
+	return url != "" && docConfirmURLClass(url) == "blank"
+}
+
 func (g *guard) sensitiveInheritedIframeLocked(t *target) bool {
-	if t == nil || t.gone || t.typ != "iframe" || t.protected || !protect.Inheriting(t.url) {
+	if t == nil || t.gone || t.frameRemoved || t.typ != "iframe" || t.protected {
+		return false
+	}
+	url := t.url
+	if t.committedFrameURL != "" {
+		url = t.committedFrameURL
+	}
+	if t.originUnreadable || protect.Inheriting(url) && readsOwnOrigin(url) {
+		return true
+	}
+	if !protect.Inheriting(url) {
 		return false
 	}
 	for _, id := range []string{t.openerFrame, t.opener, g.frameParentOfLocked(t.id)} {
@@ -92,82 +161,195 @@ func (g *guard) sensitiveInheritedIframeLocked(t *target) bool {
 	return false
 }
 
+func (g *guard) blankWatchedLocked(t *target) bool {
+	p := t.originWitness
+	return p.matchesDocument(t) && g.iframeReaders[p.session] == t
+}
+
+func (g *guard) staleBlankReadLocked(t *target) bool {
+	return t != nil && !t.gone && t.typ == "iframe" && !t.protected && t.originProbe == nil && t.originChecked && t.url != "" && (t.originUnreadable || readsOwnOrigin(t.url)) && !g.blankWatchedLocked(t)
+}
+
+func (g *guard) rereadBlankLocked(t *target) [][]byte {
+	if !g.staleBlankReadLocked(t) {
+		return nil
+	}
+	t.originChecked = false
+	send := g.probeInheritedFrameLocked(t)
+	if p := t.originProbe; p != nil {
+		p.loader = ""
+	}
+	return send
+}
+
+func (g *guard) blankAttachReadLocked(c *command) (pageVerdict, bool) {
+	t := g.targets[c.str("targetId")]
+	if c.iframeRead != nil && t != nil && t.originProbe == nil {
+		return pageVerdict{}, false
+	}
+	if t == nil || t.originProbe == nil && !g.staleBlankReadLocked(t) {
+		return pageVerdict{}, false
+	}
+	send := g.rereadBlankLocked(t)
+	if t.originProbe == nil {
+		return pageVerdict{}, false
+	}
+	c.iframeRead = t.originProbe
+	return pageVerdict{wait: t.originProbe.ready, send: send}, true
+}
+
 func (g *guard) probeInheritedFrameLocked(t *target) [][]byte {
 	if !g.inheritedOriginNeededLocked(t) || t.originProbe != nil {
 		return nil
 	}
-	if g.relaySession == "" || g.originProbeCount >= maxHeldAnswers {
+	if g.relaySession == "" || g.originProbeCount >= maxHeldAnswers || g.iframeWitnessCount+g.originProbeCount >= maxIframeWitnesses {
 		g.sealIframeOriginLocked(t)
 		return nil
 	}
-	p := &iframeOriginProbe{ready: make(chan struct{}), revision: t.documentRevision}
+	p := &iframeOriginProbe{ready: make(chan struct{}), revision: t.documentRevision, url: t.url}
+	if t.committedFrameURL != "" {
+		p.url = t.committedFrameURL
+		p.loader = t.document
+	}
 	t.originProbe = p
+	g.taintIframeCapturesLocked()
 	g.queueContextSettleLocked()
 	g.originProbeCount++
 	p.timer = time.AfterFunc(min(holdTimeout(), time.Second), func() { g.expireIframeOrigin(t, p) })
-	return [][]byte{g.callbackLocked(g.relaySession, "Target.attachToTarget", map[string]any{"targetId": t.id, "flatten": true}, func(m message) [][]byte {
-		var r struct {
-			SessionID string `json:"sessionId"`
-		}
+	msg := g.callbackLocked(g.relaySession, "Target.attachToTarget", map[string]any{"targetId": t.id, "flatten": true}, func(m message) [][]byte {
+		var r struct{ SessionID string }
 		if m.Error != nil || json.Unmarshal(m.Result, &r) != nil || r.SessionID == "" {
-			g.originProbeCount--
-			if t.originProbe == p {
-				g.sealIframeOriginLocked(t)
-			}
+			g.sealIframeOriginLocked(t)
 			return nil
 		}
 		g.addRefusedLocked(r.SessionID)
-		if t.originProbe != p {
-			g.originProbeCount--
-			return [][]byte{g.closeIframeProbeLocked(r.SessionID)}
-		}
 		p.session = r.SessionID
-		msg := g.callbackLocked(p.session, "Page.getFrameTree", nil, func(reply message) [][]byte {
-			if t.originProbe != p {
+		if g.iframeReaders == nil {
+			g.iframeReaders = map[string]*target{}
+		}
+		g.iframeReaders[p.session] = t
+		return g.iframeCallLocked(t, p, "Page.enable", func(reply message) [][]byte {
+			if !safeSetupReply(kindPlain, &reply) {
+				g.sealIframeOriginLocked(t)
 				return nil
 			}
-			var send [][]byte
-			if f, ok := parseInitialFrame(reply); ok && f.id == t.id && f.hasURL && f.url == t.url && f.hasOrigin && p.revision == t.documentRevision {
-				if !g.ownFrameOriginProtected(f.origin) {
-					return g.readIframeContextLocked(t, p)
-				}
-				t.originUnreadable = false
-				send = g.observeOwnFrameLocked(t.id, t.id, f.url, f.origin, f.unreachable)
-				g.finishIframeOriginLocked(t, true)
-			} else {
-				g.sealIframeOriginLocked(t)
-			}
-			return send
+			p.observing = true
+			return g.sampleIframeLocked(t, p)
 		})
-		p.read = callKey{p.session, g.nextID}
-		return [][]byte{msg}
-	})}
+	})
+	p.read = callKey{g.relaySession, g.nextID}
+	return [][]byte{msg}
 }
 
-func (g *guard) readIframeContextLocked(t *target, p *iframeOriginProbe) [][]byte {
-	if g.iframeReaders == nil {
-		g.iframeReaders = map[string]*target{}
-	}
-	g.iframeReaders[p.session] = t
-	msg := g.callbackLocked(p.session, "Runtime.enable", nil, func(reply message) [][]byte {
-		if t.originProbe == p && reply.Error != nil {
-			g.sealIframeOriginLocked(t)
+func (g *guard) iframeCallLocked(t *target, p *iframeOriginProbe, method string, fn func(message) [][]byte) [][]byte {
+	msg := g.callbackLocked(p.session, method, nil, func(m message) [][]byte {
+		if t.originProbe != p {
+			return nil
 		}
-		return nil
+		return fn(m)
 	})
 	p.read = callKey{p.session, g.nextID}
 	return [][]byte{msg}
 }
 
+func (g *guard) sampleIframeLocked(t *target, p *iframeOriginProbe) [][]byte {
+	return g.iframeCallLocked(t, p, "Page.getFrameTree", func(reply message) [][]byte {
+		f, ok := parseInitialFrame(reply)
+		if !ok || f.id != t.id || !f.hasURL || f.url != p.url || !f.hasOrigin || f.loader == "" || p.loader != "" && p.loader != f.loader || p.revision != t.documentRevision {
+			g.sealIframeOriginLocked(t)
+			return nil
+		}
+		if g.ownFrameOriginProtected(f.origin) || g.ownFrameOriginProtected(f.url) {
+			send := g.observeOwnFrameLocked(t.id, t.id, f.url, f.origin, f.unreachable)
+			g.finishIframeOriginLocked(t, true)
+			return send
+		}
+		p.loader = f.loader
+		if p.confirming {
+			t.document = p.loader
+			t.committedFrameURL = p.url
+			t.originUnreadable = false
+			g.finishIframeOriginLocked(t, true)
+			return nil
+		}
+		return g.readIframeContextLocked(t, p)
+	})
+}
+
+func (g *guard) readIframeContextLocked(t *target, p *iframeOriginProbe) [][]byte {
+	msg := g.callbackLocked(p.session, "Runtime.enable", nil, func(m message) [][]byte {
+		if t.originProbe != p {
+			return nil
+		}
+		if !safeSetupReply(kindPlain, &m) {
+			g.sealIframeOriginLocked(t)
+			return nil
+		}
+		p.enabled = true
+		return g.confirmIframeSampleLocked(t, p)
+	})
+	p.enable = callKey{p.session, g.nextID}
+	return [][]byte{msg}
+}
+
+func (g *guard) confirmIframeSampleLocked(t *target, p *iframeOriginProbe) [][]byte {
+	if t.originProbe != p || p.loader == "" || !p.context || !p.enabled || p.confirming {
+		return nil
+	}
+	p.confirming = true
+	return g.sampleIframeLocked(t, p)
+}
+
+func (p *iframeOriginProbe) lostContext(m *message) bool {
+	if p == nil || !p.context {
+		return false
+	}
+	switch m.Method {
+	case "Runtime.executionContextsCleared":
+		return true
+	case "Runtime.executionContextDestroyed":
+		var v struct {
+			ExecutionContextID       int64
+			ExecutionContextUniqueID string
+		}
+		return json.Unmarshal(m.Params, &v) != nil || p.contextID == 0 || v.ExecutionContextID == p.contextID || p.unique != "" && v.ExecutionContextUniqueID == p.unique
+	}
+	return false
+}
+
 func (g *guard) iframeReaderEventLocked(t *target, m *message) browserVerdict {
 	p := t.originProbe
+	active := p
+	if active == nil {
+		active = t.originWitness
+	}
+	if active.lostContext(m) {
+		g.sealIframeOriginLocked(t)
+		return browserVerdict{}
+	}
+	if m.Method == "Inspector.detached" || m.Method == "Inspector.targetCrashed" {
+		g.iframeReaderLostLocked(m.SessionID)
+		return browserVerdict{}
+	}
+	if m.Method == "Page.frameNavigated" || m.Method == "Page.documentOpened" {
+		var v struct{ Frame confirmFrame }
+		if json.Unmarshal(m.Params, &v) == nil && v.Frame.ID == t.id {
+			return browserVerdict{send: g.documentFrameEventLocked(m, t.id, v.Frame)}
+		}
+		return browserVerdict{}
+	}
 	if p == nil || p.session != m.SessionID || m.Method != "Runtime.executionContextCreated" {
+		if m.Method == "Runtime.executionContextCreated" {
+			return g.sealedIframeContextLocked(t, m)
+		}
 		return browserVerdict{}
 	}
 	var v struct {
 		Context struct {
-			Origin *string
-			Aux    struct {
+			ID       int64
+			UniqueID string
+			Origin   *string
+			Aux      struct {
 				FrameID   string
 				IsDefault bool
 			} `json:"auxData"`
@@ -184,26 +366,36 @@ func (g *guard) iframeReaderEventLocked(t *target, m *message) browserVerdict {
 	if origin == "" {
 		origin = "null"
 	}
-	send := g.observeOwnFrameLocked(t.id, t.id, t.url, origin, "")
-	t.originUnreadable = false
-	g.finishIframeOriginLocked(t, true)
+	send := g.observeOwnFrameLocked(t.id, t.id, p.url, origin, "")
+	p.contextID = v.Context.ID
+	p.unique = v.Context.UniqueID
+	p.context = p.loader != ""
+	send = append(send, g.confirmIframeSampleLocked(t, p)...)
 	return browserVerdict{send: send, page: g.takePendingPageLocked()}
 }
 
-func (g *guard) restrictedIframeEventLocked(m *message) (browserVerdict, bool) {
+func (g *guard) restrictedIframeEventLocked(m *message, data []byte) (browserVerdict, bool) {
 	t := g.sessionTargetLocked(m.SessionID)
-	if !iframeOriginRestricted(t) {
+	if !iframeOriginRestricted(t) && !g.sessionBelowIframeLocked(g.sessions[m.SessionID], nil) {
 		return browserVerdict{}, false
 	}
 	switch m.Method {
 	case "Target.detachedFromTarget", "Inspector.detached":
 		return browserVerdict{}, false
+	case "Fetch.requestPaused", "Fetch.authRequired", "Network.requestIntercepted":
+		g.noteSealedRequestLocked(m)
+		return g.sealedPauseLocked(m), true
 	case "Runtime.executionContextCreated":
-		return g.sealedIframeContextLocked(t, m), true
+		v := g.sealedIframeContextLocked(t, m)
+		v.send = append(v.send, g.queueIframePacketLocked(t, m, data)...)
+		return v, true
 	case "Target.attachedToTarget":
 		return g.hideSealedChildAttachLocked(m), true
 	}
-	return browserVerdict{}, true
+	if m.Method == "Page.screencastFrame" {
+		return g.screencastFrameEvent(m, data), true
+	}
+	return browserVerdict{send: g.queueIframePacketLocked(t, m, data)}, true
 }
 
 func (g *guard) hideSealedChildAttachLocked(m *message) browserVerdict {

@@ -31,18 +31,19 @@ type overlapSession struct {
 }
 
 type fakeCDPBrowser struct {
-	srv         *httptest.Server
-	script      fakeScript
-	mu          sync.Mutex
-	got         []string
-	slow        map[string]time.Duration
-	pulse       []string
-	gates       map[string]fakeGate
-	parked      []parkedReply
-	captures    int
-	overlapHold bool
-	holdParked  bool
-	overlap     map[string]*overlapSession
+	srv           *httptest.Server
+	script        fakeScript
+	privateIframe func(string, string) (string, string)
+	mu            sync.Mutex
+	got           []string
+	slow          map[string]time.Duration
+	pulse         []string
+	gates         map[string]fakeGate
+	parked        []parkedReply
+	captures      int
+	overlapHold   bool
+	holdParked    bool
+	overlap       map[string]*overlapSession
 }
 
 type fakeGate struct {
@@ -302,6 +303,17 @@ func (f *fakeCDPBrowser) serve(w http.ResponseWriter, r *http.Request) {
 			_ = json.Unmarshal([]byte(result), &attached)
 			if attached.ID != "" && target.ID != "" {
 				attachedTargets[attached.ID] = target.ID
+			}
+		}
+		if m.ID >= 0x70000000 && (m.Method == "Page.getFrameTree" || m.Method == "Runtime.enable") {
+			f.mu.Lock()
+			frame := f.privateIframe
+			f.mu.Unlock()
+			if frame != nil {
+				target := attachedTargets[m.SessionID]
+				if url, origin := frame(target, m.SessionID); url != "" {
+					result, after = iframeSampleOrContext(m.Method, target, url, origin)
+				}
 			}
 		}
 		if m.Method == "Page.getFrameTree" && attachedTargets[m.SessionID] != "" {

@@ -66,7 +66,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	defer g.resolveUnknownLocked()
 	subject := g.frameEventSubjectLocked(&m)
 	prior := g.frameEventStateLocked(subject)
-	defer g.publishFrameEventLocked(&m, subject, prior, &verdict)
+	defer g.completeIframeDeliveryLocked(&m, subject, prior, &verdict)
 	frameSend := g.frameEventLocked(&m)
 	frameSend = append(frameSend, g.observeWorkerOriginLocked(&m)...)
 	defer func() {
@@ -77,7 +77,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 			recheck = true
 		}
 		if recheck {
-			verdict.send = append(verdict.send, g.probeFrameParentsLocked()...)
+			verdict.send = append(verdict.send, g.refreshFrameParentsLocked()...)
 			verdict.send = append(verdict.send, g.probeIframeOwnersLocked()...)
 			verdict.send = append(verdict.send, g.cutFrameCastsLocked()...)
 		}
@@ -114,29 +114,33 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		v.send = append(v.send, g.navEventLocked(nt, &m)...)
 		return g.withPendingPageLocked(v)
 	}
+	return g.clientEventLocked(&m, data, iframeWalk{event: childEvent, out: childOut, drop: childDrop, st: childSt})
+}
+
+func (g *guard) clientEventLocked(m *message, data []byte, walk iframeWalk) browserVerdict {
 	if m.SessionID != "" && g.gone[m.SessionID] {
 		return browserVerdict{}
 	}
-	if v, handled := g.restrictedIframeEventLocked(&m); handled {
+	if v, handled := g.restrictedIframeEventLocked(m, data); handled {
 		return v
 	}
 	if g.sessionRefusedLocked(m.SessionID) {
-		return g.refusedSessionEventLocked(&m, data)
+		return g.refusedSessionEventLocked(m, data)
 	}
-	if g.unverifiedEventLocked(&m) {
+	if g.unverifiedEventLocked(m) {
 		switch m.Method {
 		case "Debugger.scriptParsed", "Debugger.scriptFailedToParse":
-			g.scriptEvent(&m, data)
+			g.scriptEvent(m, data)
 		case "Debugger.paused":
 			msg, _ := g.newCallLocked(m.SessionID, "Debugger.resume", nil, false)
 			return browserVerdict{send: [][]byte{msg}}
 		}
 		return browserVerdict{}
 	}
-	if childEvent {
-		return g.finishChildDocEventLocked(&m, data, childOut, childDrop, childSt)
+	if walk.event {
+		return g.finishChildDocEventLocked(m, data, walk.out, walk.drop, walk.st)
 	}
-	return g.pageBrowserEventLocked(&m, data)
+	return g.pageBrowserEventLocked(m, data)
 }
 
 func (g *guard) privateEventLocked(m *message, data []byte) (browserVerdict, bool) {
@@ -295,6 +299,13 @@ func (g *guard) ownsClientAnswerLocked(k callKey) bool {
 func (g *guard) relayAnswerLocked(k callKey, m *message) (browserVerdict, bool) {
 	rc, ok := g.relayCalls[k]
 	if !ok {
+		if k.session != "" && k.session == g.relaySession && k.id >= relayIDBase {
+			var r struct{ SessionID string }
+			if json.Unmarshal(m.Result, &r) == nil && r.SessionID != "" && g.sessions[r.SessionID] == nil && !g.sessionRefusedLocked(r.SessionID) {
+				g.addRefusedLocked(r.SessionID)
+				return browserVerdict{send: [][]byte{g.closeIframeProbeLocked(r.SessionID)}}, true
+			}
+		}
 		return browserVerdict{}, false
 	}
 	delete(g.relayCalls, k)
@@ -659,6 +670,7 @@ func (g *guard) relayEventLocked(m *message) browserVerdict {
 		page, goneSend := g.destroyedLocked(p.TargetID)
 		return browserVerdict{send: goneSend, page: page}
 	case "Target.detachedFromTarget":
+		g.iframeReaderLostLocked(p.SessionID)
 		g.navDetachedLocked(p.SessionID)
 	}
 	return browserVerdict{}
@@ -742,15 +754,8 @@ func (g *guard) targetEvent(m *message, data []byte) browserVerdict {
 		info, obj := toInfo(p["targetInfo"])
 		g.noteStreamOpenedLocked(info)
 		send := g.infoLocked(p["targetInfo"])
-		if t := g.targets[info.TargetID]; t != nil && t.originProbe != nil && m.Method == "Target.targetCreated" && len(data) <= 64*1024 {
-			p := t.originProbe
-			if p.event == nil {
-				if r, ok := g.holdReservation(data); ok {
-					p.event = append([]byte(nil), data...)
-					p.eventSession = m.SessionID
-					p.reservation = r
-				}
-			}
+		if t := g.targets[info.TargetID]; t != nil && t.originProbe != nil {
+			g.retainIframeDiscoveryLocked(t, m, data)
 		}
 		if g.listingHiddenLocked(info) {
 			return false, false, send
@@ -850,7 +855,7 @@ func (g *guard) attachedShouldHideLocked(info targetInfo, parentSession string) 
 	if workerTypes[info.Type] && g.sessionRefusedLocked(parentSession) {
 		return true
 	}
-	return g.targetProtectedLocked(info.TargetID) || info.URL != "" && g.targets[info.TargetID] != nil && g.targets[info.TargetID].originUnreadable
+	return g.targetProtectedLocked(info.TargetID) || info.URL != "" && g.targets[info.TargetID] != nil && g.targets[info.TargetID].originUnreadable && g.targets[info.TargetID].originProbe == nil
 }
 
 func (g *guard) attachedHoldParams(m *message, pSession string, waiting bool, info targetInfo) map[string]any {
@@ -956,6 +961,7 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 	if resumed != nil {
 		data, p.WaitingForDebugger = resumed, false
 	}
+	send = append(send, g.rereadBlankLocked(g.targets[info.TargetID])...)
 	send = append(send, g.probeInheritedFrameLocked(g.targets[info.TargetID])...)
 	if s := g.sessions[p.SessionID]; attachAnnounceDropCut() && (g.docFailed[p.SessionID] || g.attachCut[p.SessionID] || (s != nil && s.refused)) {
 		g.attachParent = ""

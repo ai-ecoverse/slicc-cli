@@ -105,6 +105,10 @@ type target struct {
 	frameDocument      string
 	frameOwner         *frameOwnership
 	originProbe        *iframeOriginProbe
+	originWitness      *iframeOriginProbe
+	iframeEvents       map[string]iframeDiscovery
+	committedFrameURL  string
+	frameRemoved       bool
 	originChecked      bool
 	originUnreadable   bool
 	verdict            urlVerdict
@@ -296,8 +300,14 @@ type guard struct {
 	frameProbeAttempts    map[string]int
 	frameProbed           map[string]bool
 	originProbeCount      int
+	iframeEventCount      int
+	iframeWitnessCount    int
+	iframePacketCount     int
+	iframePacketBytes     int
+	iframeReplay          []iframePacket
 	iframeReaders         map[string]*target
 	popupReads            int
+	paintOverlap          map[callKey]bool
 	popupOpening          int
 	popupReaders          map[string]*target
 	frames                map[string]map[string]bool
@@ -1298,17 +1308,43 @@ func (g *guard) protectLocked(t *target) [][]byte {
 	return g.detachTargetSessionsLocked(t, reason)
 }
 
+func (g *guard) cutClientSessionLocked(session, target string) [][]byte {
+	if session == "" {
+		return nil
+	}
+	s := g.sessions[session]
+	if s == nil {
+		g.addRefusedLocked(session)
+		return nil
+	}
+	if s.refused {
+		return nil
+	}
+	s.refused = true
+	g.addRefusedLocked(session)
+	var out [][]byte
+	if s.waiting {
+		out = append(out, g.resumeLocked(session, target))
+	}
+	parent := s.parent
+	if parent == "" {
+		parent = g.attachParent
+	}
+	msg, _ := g.newCallLocked(parent, "Target.detachFromTarget", map[string]any{"sessionId": session}, false)
+	return append(out, msg)
+}
+
 func (g *guard) detachTargetSessionsLocked(t *target, reason string) [][]byte {
 	var out [][]byte
 	for _, s := range g.sessions {
-		if s.target != t.id || s.refused {
+		if (s.target != t.id && !g.sessionBelowIframeLocked(s, t)) || s.refused {
 			continue
 		}
 		s.refused = true
 		g.addRefusedLocked(s.id)
 		g.logf("cdp: detaching a guarded session target=%s session=%s parent=%s waiting=%t reason=%s", t.id, s.id, s.parent, s.waiting, reason)
 		if s.waiting {
-			out = append(out, g.resumeLocked(s.id, t.id))
+			out = append(out, g.resumeLocked(s.id, s.target))
 		}
 		msg, _ := g.newCallLocked(s.parent, "Target.detachFromTarget", map[string]any{"sessionId": s.id}, false)
 		out = append(out, msg)
@@ -1382,6 +1418,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 		return page, send
 	}
 	g.finishIframeOriginLocked(t, false)
+	g.flushIframeDiscoveryLocked(t)
 	t.childDocDOMBlocked = false
 	t.gone = true
 	g.retireFrameOwnerLocked(t)
@@ -1403,6 +1440,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 }
 
 func (g *guard) forgetSessionLocked(id string) {
+	g.forgetIframeSubscriberLocked(id)
 	g.failTabRepliesLocked(g.sealedTabs[id])
 	g.forgetSealedTabLocked(g.sealedTabs[id])
 	g.finishRootCompletionLocked(id, false)
@@ -1443,6 +1481,7 @@ func (g *guard) forgetSessionLocked(id string) {
 		if k.session == id {
 			g.clearPendingLocked(k)
 			delete(g.frameReplyMethods, k)
+			delete(g.paintOverlap, k)
 			delete(g.commitMarks, k)
 			delete(g.bodyCalls, k)
 			g.attachDoneLocked(k)
@@ -1553,6 +1592,7 @@ func (g *guard) releaseAllocations() {
 	for _, t := range g.targets {
 		g.invalidatePopupReadLocked(t)
 		g.finishIframeOriginLocked(t, false)
+		g.flushIframeDiscoveryLocked(t)
 	}
 	for _, list := range g.heldExtras {
 		for _, h := range list {

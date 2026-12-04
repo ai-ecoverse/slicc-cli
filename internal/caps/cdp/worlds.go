@@ -309,6 +309,9 @@ func (g *guard) hideContextLocked(target, session string, c execContext) {
 }
 
 func (g *guard) contextLatchesLocked(c execContext) bool {
+	if g.onlyRestrictedChildLocked(c.AuxData.FrameID) && !g.ownFrameOriginProtected(c.Origin) {
+		return false
+	}
 	if c.AuxData.IsDefault || g.frameUnderProtectedLocked(c.AuxData.FrameID) {
 		return true
 	}
@@ -382,7 +385,7 @@ func (g *guard) latchHiddenUnderProtectedLocked(cut map[string]bool) {
 			continue
 		}
 		for _, wc := range w.contexts {
-			if wc == nil || wc.protectedFrame != "" || wc.frame == "" || wc.frame == target || !g.frameUnderProtectedLocked(wc.frame) {
+			if wc == nil || wc.protectedFrame != "" || wc.frame == "" || wc.frame == target || g.onlyRestrictedChildLocked(wc.frame) || !g.frameUnderProtectedLocked(wc.frame) {
 				continue
 			}
 			wc.protectedFrame = wc.frame
@@ -567,8 +570,18 @@ func frameLockedDOMMethod(method string) bool {
 	return (domain == "DOM" || domain == "DOMSnapshot" || domain == "Accessibility") && verb != "enable" && verb != "disable"
 }
 
+func (g *guard) sealedChildPaintLocked(c *command, target string) string {
+	if (framePaintMethods[c.method] || c.method == "Page.captureSnapshot") && g.sealedChildPresentLocked(target) {
+		return refusedSealedChild
+	}
+	return ""
+}
+
 func (g *guard) frameContentCheckLocked(c *command, target string) string {
 	if reason := g.extensionFrameContentLocked(c, target); reason != "" {
+		return reason
+	}
+	if reason := g.sealedChildPaintLocked(c, target); reason != "" {
 		return reason
 	}
 	tree := c.method == "Page.getFrameTree" || c.method == "Page.getResourceTree"

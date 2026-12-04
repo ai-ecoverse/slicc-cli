@@ -40,7 +40,7 @@ jobs:
         done
         PATH="$RUNNER_TEMP/golangci-lint:$PATH" npm run lint
         npm run lint:sh
-      shards: 13
+      shards: 14
       flaky-retry: 0
       timeout-minutes: 45
       review-timeout-minutes: 90

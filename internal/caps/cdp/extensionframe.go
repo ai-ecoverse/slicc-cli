@@ -289,6 +289,7 @@ func extensionPaintHoldDuration() time.Duration {
 }
 
 type heldExtensionPaint struct {
+	childOverlap  bool
 	reservation   *link.Reservation
 	m             message
 	data          []byte
@@ -736,6 +737,10 @@ func (g *guard) finishExtensionPaintLocked(k callKey, shown, ok bool) [][]byte {
 	delete(g.heldExtensionPaints, k)
 	dirty := h.dirty || g.extensionCaptureDirty[k]
 	delete(g.extensionCaptureDirty, k)
+	if h.childOverlap {
+		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, refusedSealedChild))
+		return nil
+	}
 	late := time.Now().After(h.deadline)
 	if !ok || shown || dirty || late {
 		switch {
@@ -755,7 +760,7 @@ func (g *guard) finishExtensionPaintLocked(k callKey, shown, ok bool) [][]byte {
 		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, refusedTarget))
 		return nil
 	}
-	if g.framesProtectedLocked(g.worldTargetLocked(k.session)) {
+	if g.paintLockedLocked(g.worldTargetLocked(k.session)) {
 		g.pendingPage = append(g.pendingPage, refusal(k.id, k.session, refusedTarget))
 		return nil
 	}

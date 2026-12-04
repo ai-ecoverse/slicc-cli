@@ -10,10 +10,11 @@ import (
 )
 
 type command struct {
-	id      int64
-	method  string
-	session string
-	params  map[string]any
+	iframeRead *iframeOriginProbe
+	id         int64
+	method     string
+	session    string
+	params     map[string]any
 }
 
 func (c *command) bytes() []byte {
@@ -107,6 +108,11 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	if reply := g.answerHoldResumeLocked(c); reply != nil {
 		return pageVerdict{reply: reply}
 	}
+	if c.method == "Target.attachToTarget" && !g.lost {
+		if v, wait := g.blankAttachReadLocked(c); wait {
+			return v
+		}
+	}
 	if reason := g.checkLocked(c); reason != "" {
 		return g.refusedCommandLocked(c, reason)
 	}
@@ -191,6 +197,7 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 	k := callKey{c.session, c.id}
 	kind := resultKind(c.method)
 	g.setPendingLocked(k, kind, c.method)
+	g.iframeDiscoveryCommandLocked(c)
 	g.noteSealedAckLocked(k, c)
 	g.noteTreeCallLocked(k, c.method)
 	if frameLockedDOMMethod(c.method) || kind == kindPaint || framePaintMethods[c.method] || kind == kindStreams && protect.ExtensionPresentMethod(c.method) {
@@ -363,11 +370,11 @@ func (g *guard) sessionRefusedLocked(id string) bool {
 	if id == "" {
 		return false
 	}
-	if id == g.relaySession || g.hidden[id] || g.refused[id] || g.held[id] != nil || g.navSessions[id] != nil || g.sealedTabs[id] != nil {
+	if id == g.relaySession || g.hidden[id] || g.refused[id] || g.held[id] != nil || g.navSessions[id] != nil || g.sealedTabs[id] != nil || g.iframeReaders[id] != nil {
 		return true
 	}
 	if s, ok := g.sessions[id]; ok {
-		return s.refused || g.targetProtectedLocked(s.target) || iframeOriginRestricted(g.targets[s.target]) || g.awaitingWorkerWitnessLocked(g.targets[s.target])
+		return s.refused || g.targetProtectedLocked(s.target) || g.sessionBelowIframeLocked(s, nil) || iframeOriginRestricted(g.targets[s.target]) || g.awaitingWorkerWitnessLocked(g.targets[s.target])
 	}
 	return false
 }

@@ -201,9 +201,10 @@ func dualParentIframeScript(seven, vault, allowed string) fakeScript {
 }
 
 func TestCDPDeliversOrdinaryIframeUnderTabAndPageAttachParents(t *testing.T) {
-	env, _ := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
+	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return dualParentIframeScript(seven, "https://vault.sliccy.ai", allowed)
 	})
+	fake.ordinaryIframeEvidence(env.allowed)
 	frames := []string{"F-plain", "F-to-seven", "F-in-seven", "F-in-vault"}
 	var result struct {
 		Rows map[string]struct {
