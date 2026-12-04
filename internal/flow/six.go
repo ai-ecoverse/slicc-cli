@@ -82,9 +82,6 @@ func sixRefused(e browser.Entry) error {
 
 func WithSixRows(o browser.Options, entries []browser.Entry) []browser.Entry {
 	profiles := browser.FindSixProfiles(o)
-	if len(profiles) == 0 {
-		return entries
-	}
 	var out []browser.Entry
 	running := map[string]*browser.Endpoint{}
 	for _, e := range entries {
@@ -93,8 +90,14 @@ func WithSixRows(o browser.Options, entries []browser.Entry) []browser.Entry {
 				running[p] = e.Endpoint
 				continue
 			}
+			if e.Endpoint.Conflict {
+				continue
+			}
 		}
 		out = append(out, e)
+	}
+	if len(profiles) == 0 {
+		return out
 	}
 	for _, six := range profiles {
 		row, _ := sixEntry(six, entries, "")

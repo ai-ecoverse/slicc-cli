@@ -18,14 +18,14 @@ func SixHomeWins(o browser.Options, entries []browser.Entry) bool {
 
 func DecideSix(d browser.SixData, o browser.Options, entries []browser.Entry) browser.SixData {
 	d.Chosen = false
-	if !d.Found || !d.WWW || d.Unknown || !SixHomeWins(o, entries) {
+	if !d.Found || !d.WWW || d.Unknown {
 		return d
 	}
 	if slices.ContainsFunc(entries, conflicted) || !onlyRow(o, d.Six) {
 		d.Unknown = true
 		return d
 	}
-	d.Chosen = true
+	d.Chosen = SixHomeWins(o, entries)
 	return d
 }
 
