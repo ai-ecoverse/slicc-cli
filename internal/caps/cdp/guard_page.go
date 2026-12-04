@@ -505,7 +505,15 @@ func (g *guard) earlyRefuseLocked(c *command) string {
 	if laterDocumentMethods[c.method] {
 		return g.laterDocumentRuleLocked(c)
 	}
+	if surfaceMethods[c.method] {
+		return protect.SurfaceReason()
+	}
 	return ""
+}
+
+var surfaceMethods = map[string]bool{
+	"Network.clearBrowserCache": true,
+	"Page.setDownloadBehavior":  true,
 }
 
 func (g *guard) checkLocked(c *command) string {
@@ -617,12 +625,9 @@ var methodRules = map[string]func(g *guard, c *command) string{
 	"Target.exposeDevToolsProtocol": func(*guard, *command) string {
 		return protect.SurfaceReason()
 	},
-	"Target.attachToBrowserTarget": func(g *guard, c *command) string {
-		if c.session == "" || g.browserSessions[c.session] {
-			return ""
-		}
-		return protect.SurfaceReason()
-	},
+	"Target.attachToBrowserTarget": (*guard).browserCallerRule,
+	"Browser.setDownloadBehavior":  (*guard).browserCallerRule,
+	"Browser.cancelDownload":       (*guard).browserCallerRule,
 	"Target.attachToTarget": func(g *guard, c *command) string {
 		if c.session == "" || g.browserSessions[c.session] {
 			return ""
@@ -693,6 +698,13 @@ func (g *guard) cookieURLsRule(c *command) string {
 		}
 	}
 	return ""
+}
+
+func (g *guard) browserCallerRule(c *command) string {
+	if c.session == "" || g.browserSessions[c.session] {
+		return ""
+	}
+	return protect.SurfaceReason()
 }
 
 func (g *guard) fetchRule(c *command) string {
