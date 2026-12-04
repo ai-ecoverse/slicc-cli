@@ -582,6 +582,7 @@
     "TestLeaseFollowerStaysOnTheReviewedOrigin": 3.9,
     "TestLeaseJobJourney": 6.5,
     "TestLeaseJobJourneyPublished": 4.3,
+    "TestLeaseListenerBrowserReviewDeadline": 7.5,
     "TestLeaseListenerDecisionRace": 2.0,
     "TestLeaseLeaderCatchesMutants": 48.5,
     "TestLeaseLeaderRows": 36.2,

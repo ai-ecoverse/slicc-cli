@@ -20,14 +20,17 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/tui"
 )
 
-func selectLeaseBrowser(out io.Writer) (browser.Entry, error) {
+func selectLeaseBrowser(ctx context.Context, out io.Writer) (browser.Entry, error) {
 	file, ok := out.(*os.File)
 	if !ok || !term.IsTerminal(int(file.Fd())) || os.Getenv("TERM") == "dumb" {
 		return browser.Entry{}, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	entries := browser.RunningSessions(ctx, browser.Options{})
+	scan, cancel := context.WithTimeout(ctx, 3*time.Second)
+	entries := browser.RunningSessions(scan, browser.Options{})
+	cancel()
+	if err := ctx.Err(); err != nil {
+		return browser.Entry{}, err
+	}
 	if len(entries) == 0 {
 		return browser.Entry{}, nil
 	}
@@ -37,7 +40,7 @@ func selectLeaseBrowser(out io.Writer) (browser.Entry, error) {
 		picked = true
 		selected = e
 	}}
-	if _, err := tea.NewProgram(tui.New(cfg), tea.WithInput(os.Stdin), tea.WithOutput(file)).Run(); err != nil {
+	if _, err := tea.NewProgram(tui.New(cfg), tea.WithContext(ctx), tea.WithInput(os.Stdin), tea.WithOutput(file)).Run(); err != nil {
 		return browser.Entry{}, err
 	}
 	if !picked {

@@ -134,7 +134,7 @@ func (l *workerListener) wait(parent context.Context, ch *lease.RequesterChannel
 				end()
 				profile = l.browser
 			} else {
-				l.browser, profile, e = wizardBrowser(l.out)
+				l.browser, profile, e = wizardBrowser(ctx, l.out)
 			}
 			if e != nil {
 				return e

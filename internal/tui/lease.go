@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"io"
 	"runtime"
 	"strings"
@@ -63,8 +64,8 @@ func newLeasePanel(c LeasePanel) leasePanelModel {
 	return leasePanelModel{cfg: c, st: newStyles(c.Color, true), input: in, width: 76, focus: -1, now: time.Now()}
 }
 
-func RunLeasePanel(c LeasePanel, in io.Reader, out io.Writer) (action, value string, err error) {
-	m, err := tea.NewProgram(newLeasePanel(c), tea.WithInput(in), tea.WithOutput(out)).Run()
+func RunLeasePanel(ctx context.Context, c LeasePanel, in io.Reader, out io.Writer) (action, value string, err error) {
+	m, err := tea.NewProgram(newLeasePanel(c), tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out)).Run()
 	if err != nil {
 		return "", "", err
 	}

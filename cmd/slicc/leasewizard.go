@@ -118,7 +118,7 @@ func (src pairSource) exchange(pin string) (string, error) {
 
 func leasePanel(out io.Writer, cfg tui.LeasePanel) (string, string, error) {
 	cfg.Color = os.Getenv("NO_COLOR") == ""
-	return tui.RunLeasePanel(cfg, os.Stdin, out)
+	return tui.RunLeasePanel(context.Background(), cfg, os.Stdin, out)
 }
 func button(id, key, label string) tui.LeaseButton {
 	return tui.LeaseButton{ID: id, Key: key, Label: label}
@@ -148,7 +148,7 @@ func (f ownerFlags) wizardCold(rules []lease.Rule, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	endpoint, profile, err := wizardBrowser(out)
+	endpoint, profile, err := wizardBrowser(context.Background(), out)
 	if err != nil {
 		return err
 	}
@@ -264,8 +264,8 @@ func (f ownerFlags) wizardDecisionLoop(rules []lease.Rule, cp *coldPair, child *
 	}
 }
 
-func wizardBrowser(out io.Writer) (string, string, error) {
-	entry, err := selectLeaseBrowser(out)
+func wizardBrowser(ctx context.Context, out io.Writer) (string, string, error) {
+	entry, err := selectLeaseBrowser(ctx, out)
 	if err != nil {
 		return "", "", err
 	}
@@ -277,12 +277,12 @@ func wizardBrowser(out io.Writer) (string, string, error) {
 			profile += " · " + filepath.Base(ep.UserDataDir)
 		}
 	} else {
-		a, v, e := leasePanel(out, tui.LeasePanel{Step: 1, Title: "Choose a browser session", Body: "Use the running, signed-in browser’s loopback address. No access is granted here.", Field: "Local browser address", Buttons: []tui.LeaseButton{button("verify", "enter", "Use this browser")}, Validate: func(s string) error {
+		a, v, e := tui.RunLeasePanel(ctx, tui.LeasePanel{Color: os.Getenv("NO_COLOR") == "", Step: 1, Title: "Choose a browser session", Body: "Use the running, signed-in browser’s loopback address. No access is granted here.", Field: "Local browser address", Buttons: []tui.LeaseButton{button("verify", "enter", "Use this browser")}, Validate: func(s string) error {
 			if !guarded.LocalEndpoint(s) {
 				return errors.New("use a local HTTP address and port, e.g. http://127.0.0.1:9222")
 			}
 			return nil
-		}})
+		}}, os.Stdin, out)
 		if e != nil {
 			return "", "", e
 		}

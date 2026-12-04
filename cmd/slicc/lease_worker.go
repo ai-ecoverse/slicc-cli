@@ -156,7 +156,7 @@ func workerReview(args []string, out io.Writer) error {
 	}
 	profile := *browser
 	if profile == "" {
-		*browser, profile, e = wizardBrowser(out)
+		*browser, profile, e = wizardBrowser(context.Background(), out)
 		if e != nil {
 			return e
 		}

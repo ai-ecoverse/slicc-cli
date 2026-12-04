@@ -147,7 +147,7 @@ func (c listenerCard) prompt(ctx context.Context, out io.Writer) string {
 			return strings.ToLower(v)
 		}
 	case "browser":
-		endpoint, _, err := wizardBrowser(out)
+		endpoint, _, err := wizardBrowser(ctx, out)
 		if err == nil && guarded.LocalEndpoint(endpoint) {
 			return endpoint
 		}
