@@ -113,11 +113,19 @@ export async function headlessJourney({
 		return /^Lease: ([\w-]+)/m.exec(r.stdout)[1];
 	};
 	const read = (h) => cli("exec", "playwright-cli", "--lease", h, "snapshot");
-	const h = await start();
+	const withdrawn = await start();
 	const choice = review(await ticket("browser"));
 	await choice.see(/Local browser address/);
+	assert.equal((await cli("stop")).status, 0);
 	choice.keys("\x1b[200~http://127.0.0.1:" + cdpPort + "\x1b[201~\r");
 	assert.equal(await choice.exit, 0);
+	await see(/Request no longer pending/);
+	await until(
+		async () => (await call("/listener-state", {})).waiting,
+		"withdrawn browser review ended the headless listener",
+	);
+	assert.match((await read(withdrawn)).stderr, /E_REVOKED/);
+	const h = await start();
 	const offer = await ticket("lease");
 	assert.match((await read(h)).stderr, /E_PENDING/);
 	const control = spawnSync(native, ["lease", "review", "--pending", offer], {

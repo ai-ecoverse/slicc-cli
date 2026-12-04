@@ -143,11 +143,13 @@ func (l *workerListener) wait(parent context.Context, ch *lease.RequesterChannel
 		endpoint := *l.endpoint
 		endpoint.Path += "/job/" + job
 		e = serveWorkerJob(ctx, &endpoint, cert, l.browser, profile, jkt, l.out, l)
-		if e != nil && !errors.Is(e, errNotApproved) {
-			return e
-		}
-		if errors.Is(e, errNotApproved) {
+		switch {
+		case errors.Is(e, errWorkerJobGone):
+			fmt.Fprintln(l.out, "Request no longer pending. Nothing issued.")
+		case errors.Is(e, errNotApproved):
 			fmt.Fprintln(l.out, "Request not approved.")
+		case e != nil:
+			return e
 		}
 		if e = ch.Finished(); e != nil {
 			return e
