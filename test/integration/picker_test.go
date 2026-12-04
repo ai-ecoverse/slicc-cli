@@ -45,6 +45,46 @@ func TestLastLaunchRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLastLaunchNeverWritesThroughALinkAtItsTempName(t *testing.T) {
+	root := t.TempDir()
+	o := browser.Options{ProfilesDir: filepath.Join(root, "slicc", "seven-profiles")}
+	victim := filepath.Join(root, "six", "Default", "Preferences")
+	writeFile(t, victim, "six's prefs")
+	for _, name := range []string{"last-launch.json.tmp", "last-launch.json"} {
+		link := filepath.Join(root, "slicc", name)
+		if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(link)
+		if err := os.Symlink(victim, link); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("no symlinks here: %v", err)
+			}
+			t.Fatal(err)
+		}
+		want := browser.Last{ID: "chrome", Profile: "work"}
+		if err := browser.SaveLast(o, want); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := readText(t, victim); got != "six's prefs" {
+			t.Fatalf("SaveLast wrote through a link at %s: %q", name, got)
+		}
+		if got := browser.LoadLast(o); got != want {
+			t.Fatalf("%s: loaded %+v", name, got)
+		}
+		_ = os.Remove(filepath.Join(root, "slicc", "last-launch.json"))
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "slicc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "last-launch.json.") && e.Name() != "last-launch.json.tmp" {
+			t.Errorf("left %s behind", e.Name())
+		}
+	}
+}
+
 func TestTUILastLaunchedComesFirst(t *testing.T) {
 	h := newLastTUI(t, "", browser.Last{ID: "chrome", Profile: "work"})
 	rows := h.rows()

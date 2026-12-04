@@ -570,10 +570,8 @@ func TestSixLaunchRemembersNothingInSixsProfile(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("flow.Go did not return")
 	}
-	for _, name := range []string{"last-launch.json", "last-launch.json.tmp"} {
-		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("slicc wrote %s into six's profile: %v", name, err)
-		}
+	if written, _ := filepath.Glob(filepath.Join(dir, "last-launch.json*")); len(written) > 0 {
+		t.Fatalf("slicc wrote %v into six's profile", written)
 	}
 	if got := browser.LoadLast(o); got != (browser.Last{}) {
 		t.Fatalf("remembered %+v", got)
