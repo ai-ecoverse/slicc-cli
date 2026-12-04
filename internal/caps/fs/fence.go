@@ -1,10 +1,10 @@
 package fs
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,14 +17,8 @@ import (
 
 const fencedMessage = "slicc never shares this path"
 
-type fenceEntry struct {
-	path  string
-	fold  string
-	depth int
-}
-
 type fenceSet struct {
-	keys []fenceEntry
+	keys []string
 }
 
 var fixedFence = sync.OnceValue(func() *fenceSet { return newFence(fence.Paths()) })
@@ -38,7 +32,7 @@ var (
 		sync.Mutex
 		at      time.Time
 		learned map[string]bool
-		keys    []fenceEntry
+		keys    []string
 	}
 )
 
@@ -56,8 +50,8 @@ func refresh() {
 	}
 	grown := false
 	for _, k := range newFence(found).keys {
-		if !scan.learned[k.path] {
-			scan.learned[k.path] = true
+		if !scan.learned[k] {
+			scan.learned[k] = true
 			scan.keys = append(scan.keys, k)
 			grown = true
 		}
@@ -98,7 +92,7 @@ func newFence(paths []string) *fenceSet {
 		for _, q := range []string{p, realOf(p)} {
 			if k := fenceKey(q); k != "" && !seen[k] {
 				seen[k] = true
-				f.keys = append(f.keys, fenceEntry{path: k, fold: foldName(k), depth: depthOf(k)})
+				f.keys = append(f.keys, k)
 			}
 		}
 	}
@@ -136,95 +130,77 @@ func fenceKey(p string) string {
 		}
 	}
 	p = filepath.Clean(p)
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "darwin":
+		p = foldName(p)
+	case "windows":
 		p = strings.ToLower(p)
 	}
 	return p
 }
 
+const longestName = 1024
+
 func foldName(p string) string {
-	if runtime.GOOS != "darwin" {
-		return p
+	parts := strings.Split(p, "/")
+	for i, c := range parts {
+		parts[i] = foldComponent(c)
+	}
+	return strings.Join(parts, "/")
+}
+
+func foldComponent(c string) string {
+	if len(c) > longestName {
+		return c
 	}
 	ascii := true
-	for i := 0; i < len(p) && ascii; i++ {
-		ascii = p[i] < 0x80
+	for i := 0; i < len(c) && ascii; i++ {
+		ascii = c[i] < 0x80
 	}
 	if ascii {
-		return strings.ToLower(p)
+		return strings.ToLower(c)
 	}
-	return decompose(cases.Fold().String(decompose(p)))
+	return decompose(cases.Fold().String(decompose(c)))
+}
+
+type mark struct {
+	r   rune
+	ccc uint8
 }
 
 func decompose(s string) string {
-	out := make([]rune, 0, len(s))
+	var b strings.Builder
+	var run []mark
+	flush := func() {
+		sort.SliceStable(run, func(i, j int) bool { return run[i].ccc < run[j].ccc })
+		for _, m := range run {
+			b.WriteRune(m.r)
+		}
+		run = run[:0]
+	}
 	for _, r := range s {
 		for _, d := range norm.NFD.String(string(r)) {
-			out = append(out, d)
-			for i := len(out) - 1; i > 0; i-- {
-				c := combining(out[i])
-				if c == 0 || combining(out[i-1]) <= c {
-					break
-				}
-				out[i], out[i-1] = out[i-1], out[i]
+			c := norm.NFD.PropertiesString(string(d)).CCC()
+			if c == 0 {
+				flush()
+				b.WriteRune(d)
+				continue
 			}
+			run = append(run, mark{d, c})
 		}
 	}
-	return string(out)
-}
-
-func combining(r rune) uint8 {
-	return norm.NFD.PropertiesString(string(r)).CCC()
-}
-
-func depthOf(p string) int {
-	return len(strings.Split(strings.TrimRight(p, string(filepath.Separator)), string(filepath.Separator)))
-}
-
-func leading(p string, n int) string {
-	return strings.Join(strings.Split(p, string(filepath.Separator))[:n], string(filepath.Separator))
-}
-
-func under(p, root string) bool {
-	if p == root {
-		return true
-	}
-	prefix := root
-	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
-		prefix += string(filepath.Separator)
-	}
-	return strings.HasPrefix(p, prefix)
-}
-
-func sameEntry(a, b string) bool {
-	fa, err := os.Lstat(a)
-	if err != nil {
-		return true
-	}
-	fb, err := os.Lstat(b)
-	if err != nil {
-		return true
-	}
-	return os.SameFile(fa, fb)
+	flush()
+	return b.String()
 }
 
 func (f *fenceSet) covers(p string) bool {
 	k := fenceKey(p)
-	if k == "" {
-		return false
-	}
-	folded := ""
 	for _, fk := range f.keys {
-		if under(k, fk.path) {
-			return true
+		prefix := fk
+		if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+			prefix += string(filepath.Separator)
 		}
-		if runtime.GOOS != "darwin" {
-			continue
-		}
-		if folded == "" {
-			folded = foldName(k)
-		}
-		if under(folded, fk.fold) && sameEntry(leading(k, fk.depth), fk.path) {
+		if k == fk || strings.HasPrefix(k, prefix) {
 			return true
 		}
 	}
@@ -232,19 +208,9 @@ func (f *fenceSet) covers(p string) bool {
 }
 
 func (f *fenceSet) guards(p string) bool {
-	k := strings.TrimRight(fenceKey(p), string(filepath.Separator))
-	folded := ""
+	k := strings.TrimRight(fenceKey(p), string(filepath.Separator)) + string(filepath.Separator)
 	for _, fk := range f.keys {
-		if strings.HasPrefix(fk.path, k+string(filepath.Separator)) {
-			return true
-		}
-		if runtime.GOOS != "darwin" {
-			continue
-		}
-		if folded == "" {
-			folded = foldName(k)
-		}
-		if strings.HasPrefix(fk.fold, folded+string(filepath.Separator)) && sameEntry(k, leading(fk.path, depthOf(k))) {
+		if strings.HasPrefix(fk, k) {
 			return true
 		}
 	}

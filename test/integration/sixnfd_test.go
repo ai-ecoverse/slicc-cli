@@ -3,6 +3,8 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,10 +41,30 @@ func sameName(t *testing.T, a, b string) bool {
 		t.Fatal(err)
 	}
 	fb, err := os.Lstat(b)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	return os.SameFile(fa, fb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(fa, fb) {
+		t.Fatalf("%+q already exists next to %+q as an entry of its own", b, a)
+	}
+	return true
+}
+
+func makeDistinct(t *testing.T, a, b, name, contents string) {
+	t.Helper()
+	writeFile(t, filepath.Join(b, name), contents)
+	fa, errA := os.Lstat(a)
+	fb, errB := os.Lstat(b)
+	if errA != nil || errB != nil || os.SameFile(fa, fb) {
+		t.Fatalf("%+q and %+q are not two entries: %v %v", a, b, errA, errB)
+	}
+}
+
+func foldedFenced(alias bool) bool {
+	return alias || runtime.GOOS == "darwin"
 }
 
 func (s *sixShare) watchLines(st *link.Stream, until string) []watchSeen {
@@ -78,17 +100,24 @@ func (s *sixShare) watchLines(st *link.Stream, until string) []watchSeen {
 	}
 }
 
-func onlyPaths(t *testing.T, lines []watchSeen, mount string, allowed ...string) {
+func exactLines(t *testing.T, lines []watchSeen, mount string, count int, want ...string) {
 	t.Helper()
+	var got []string
 	for _, l := range lines {
 		if l.Mount != mount || l.All {
-			t.Fatalf("watch line %+v, want only paths %q on %s: %+v", l, allowed, mount, lines)
+			t.Fatalf("watch line %+v, want only paths %q on %s: %+v", l, want, mount, lines)
 		}
 		for _, p := range l.Paths {
-			if !slices.Contains(allowed, p) {
-				t.Fatalf("watch showed %q, want only %q: %+v", p, allowed, lines)
+			if !slices.Contains(got, p) {
+				got = append(got, p)
 			}
 		}
+	}
+	slices.Sort(got)
+	want = slices.Clone(want)
+	slices.Sort(want)
+	if !slices.Equal(got, want) || (count > 0 && len(lines) != count) {
+		t.Fatalf("watch showed %+v, want paths %q in %d lines", lines, want, count)
 	}
 }
 
@@ -112,13 +141,13 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 			writeFile(t, filepath.Join(share, c.fenced, "notes.txt"), "secret")
 			alias := sameName(t, filepath.Join(share, c.fenced), filepath.Join(share, c.asked))
 			if !alias {
-				writeFile(t, filepath.Join(share, c.asked, "notes.txt"), "shared")
+				makeDistinct(t, filepath.Join(share, c.fenced), filepath.Join(share, c.asked), "notes.txt", "shared")
 			}
 			s.serve(share + ":share")
 			s.linkSix("browser-coding-agent-chrome", filepath.Join(share, c.fenced))
 			s.waitFenced(filepath.Join(share, c.fenced, "notes.txt"))
 			s.want("EACCES", map[string]any{"mount": "share", "op": "open", "path": c.fenced + "/notes.txt"})
-			if !alias {
+			if !foldedFenced(alias) {
 				if hostfs.Fenced(filepath.Join(share, c.asked)) {
 					t.Errorf("%+q, a folder of its own next to the fenced %+q, is fenced", c.asked, c.fenced)
 					continue
@@ -135,7 +164,7 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 				continue
 			}
 			if !hostfs.Fenced(filepath.Join(share, c.asked, "notes.txt")) {
-				t.Errorf("%+q, the same folder as %+q here, is not fenced", c.asked, c.fenced)
+				t.Errorf("%+q, spelled like %+q after folding (same entry: %v), is not fenced", c.asked, c.fenced, alias)
 				continue
 			}
 			for _, args := range []map[string]any{
@@ -161,7 +190,7 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 		writeFile(t, filepath.Join(share, "notes.txt"), "notes")
 		for name, target := range map[string]string{"nfd": filepath.Join(s.ext, nfdCafe), "upper": filepath.Join(s.ext, "CAF\u00c9")} {
 			if !sameName(t, share, target) {
-				writeFile(t, filepath.Join(target, "notes.txt"), "elsewhere")
+				makeDistinct(t, share, target, "notes.txt", "elsewhere")
 			}
 			symlinkOrSkip(t, target, filepath.Join(share, name))
 		}
@@ -177,13 +206,13 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 		writeFile(t, filepath.Join(share, nfcCafe, "six", "Default", "Preferences"), "prefs")
 		alias := sameName(t, filepath.Join(share, nfcCafe), filepath.Join(share, nfdCafe))
 		if !alias {
-			writeFile(t, filepath.Join(share, nfdCafe, "ordinary.txt"), "ordinary")
+			makeDistinct(t, filepath.Join(share, nfcCafe), filepath.Join(share, nfdCafe), "six/ordinary.txt", "ordinary")
 		}
 		s.serve(share + ":share")
 		s.linkSix("browser-coding-agent-chrome", filepath.Join(share, nfcCafe, "six"))
 		s.waitFenced(filepath.Join(share, nfcCafe, "six"))
 		s.want("EACCES", map[string]any{"mount": "share", "op": "rename", "from": nfcCafe, "to": "moved"})
-		if alias {
+		if foldedFenced(alias) {
 			s.want("EACCES", map[string]any{"mount": "share", "op": "rename", "from": nfdCafe, "to": "moved"})
 			s.want("EACCES", map[string]any{"mount": "share", "op": "rmdir", "path": nfdCafe})
 		} else {
@@ -200,14 +229,14 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 		writeFile(t, notes, "before")
 		alias := sameName(t, filepath.Join(share, nfcCafe), filepath.Join(share, nfdCafe))
 		if !alias {
-			writeFile(t, filepath.Join(share, nfdCafe, "notes.txt"), "before")
+			makeDistinct(t, filepath.Join(share, nfcCafe), filepath.Join(share, nfdCafe), "notes.txt", "before")
 		}
 		s.serve(share + ":share")
 		w := s.fh(map[string]any{"mount": "share", "op": "open", "path": nfdCafe + "/notes.txt", "write": true})
 		r := s.fh(map[string]any{"mount": "share", "op": "open", "path": nfdCafe + "/notes.txt"})
 		s.linkSix("browser-coding-agent-chrome", filepath.Join(share, nfcCafe))
 		s.waitFenced(notes)
-		if !alias {
+		if !foldedFenced(alias) {
 			if code := s.write(w, "after!"); code != "" {
 				t.Fatalf("a write on a handle in a folder of its own: %q", code)
 			}
@@ -235,26 +264,30 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 		asked := filepath.Join(s.ext, nfdCafe)
 		alias := sameName(t, data, asked)
 		if !alias {
-			makeSixTree(t, asked, "")
+			makeDistinct(t, data, asked, "Default/Preferences", "ordinary")
 		}
+		time.Sleep(time.Second)
 		s.serve(asked + ":six")
 		held := s.fh(map[string]any{"mount": "six", "op": "open", "path": "Default/Preferences"})
 		watching, code := s.open(map[string]any{"op": "watch", "mounts": []string{"six"}})
 		if code != "" {
 			t.Fatalf("watch before the fence: %s", code)
 		}
+		time.Sleep(300 * time.Millisecond)
 		s.linkSix("browser-coding-agent-chrome", data)
 		s.waitFenced(data)
-		if !alias {
+		if !foldedFenced(alias) {
 			if hostfs.Fenced(asked) {
 				t.Fatalf("%+q, a folder of its own, is fenced", asked)
 			}
 			s.want("", map[string]any{"mount": "six", "op": "stat", "path": ""})
 			s.want("", map[string]any{"mount": "six", "op": "read", "fh": held, "offset": 0, "size": 1})
+			writeFile(t, filepath.Join(asked, "marker.txt"), "m")
+			exactLines(t, s.watchLines(watching, "marker.txt"), "six", 1, "marker.txt", "")
+			_ = watching.CloseWrite()
 			if mounts := hostfs.Load([]string{asked + ":again"}, nil); len(mounts) != 1 {
 				t.Fatalf("a folder of its own is not shared again: %v", mounts)
 			}
-			_ = watching.CloseWrite()
 			return
 		}
 		if !hostfs.Fenced(asked) {
@@ -277,7 +310,7 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 		writeFile(t, filepath.Join(share, nfcCafe, "seed.txt"), "seed")
 		alias := sameName(t, filepath.Join(share, nfcCafe), filepath.Join(share, nfdCafe))
 		if !alias {
-			writeFile(t, filepath.Join(share, nfdCafe, "seed.txt"), "seed")
+			makeDistinct(t, filepath.Join(share, nfcCafe), filepath.Join(share, nfdCafe), "seed.txt", "seed")
 		}
 		s.serve(share + ":share")
 		s.linkSix("browser-coding-agent-chrome", filepath.Join(share, nfdCafe))
@@ -292,13 +325,10 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		writeFile(t, filepath.Join(share, "marker.txt"), "m")
 		lines := s.watchLines(watching, "marker.txt")
-		if alias {
-			onlyPaths(t, lines, "share", "marker.txt", "")
+		if foldedFenced(alias) {
+			exactLines(t, lines, "share", 1, "marker.txt", "")
 		} else {
-			onlyPaths(t, lines, "share", "marker.txt", "", nfcCafe, nfcCafe+"/hidden-change.txt")
-			if !slices.ContainsFunc(lines, func(l watchSeen) bool { return slices.Contains(l.Paths, nfcCafe+"/hidden-change.txt") }) {
-				t.Fatalf("watch didn't show a change in a folder of its own: %+v", lines)
-			}
+			exactLines(t, lines, "share", 0, "marker.txt", "", nfcCafe, nfcCafe+"/hidden-change.txt")
 		}
 		_ = watching.CloseWrite()
 	})
@@ -308,7 +338,7 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 		writeFile(t, filepath.Join(disk, "seed.txt"), "seed")
 		asked := filepath.Join(s.ext, nfdCafe)
 		if !sameName(t, disk, asked) {
-			writeFile(t, filepath.Join(asked, "seed.txt"), "seed")
+			makeDistinct(t, disk, asked, "seed.txt", "seed")
 			disk = asked
 		}
 		time.Sleep(time.Second)
@@ -319,7 +349,7 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 		}
 		time.Sleep(300 * time.Millisecond)
 		writeFile(t, filepath.Join(disk, "changed.txt"), "c")
-		onlyPaths(t, s.watchLines(watching, "changed.txt"), "share", "changed.txt", "")
+		exactLines(t, s.watchLines(watching, "changed.txt"), "share", 1, "changed.txt", "")
 		_ = watching.CloseWrite()
 	})
 }
