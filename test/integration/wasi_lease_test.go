@@ -51,3 +51,18 @@ func TestWasiLeaseRequester(t *testing.T) {
 	)
 	runWasiReal(t, wasiReal{Port: 7400}, cases)
 }
+
+func TestWasiLeaseAsyncImports(t *testing.T) {
+	const body = "{\"job\":\"none\"}\n"
+	runWasiReal(t, wasiReal{Port: 7400, Async: true, Users: []wasiUser{{Name: "cone", Groups: []string{"sudo"}}, {Name: "scoop"}}}, []wasiCase{
+		{Name: "requester status through the async host", User: "cone", Argv: []string{"slicc", "lease", "status"}, Scenario: []map[string]any{opened(ev("status", 0, "stdout", body, "stderr", ""))}, check: func(t *testing.T, r wasiResult) {
+			wantExit(t, r, 0, body, "")
+			c := onlyConn(t, r)
+			checkTrayOpen(t, c, ev("kind", "lease", "op", "status"))
+			if c.Stamp == nil || c.Stamp.UID == 0 || c.Stamp.User != "cone" {
+				t.Fatal("missing nonroot caller stamp")
+			}
+		}},
+		{Name: "async caller denied", User: "scoop", Argv: []string{"slicc", "lease", "status"}, Scenario: []map[string]any{opened(ev())}, check: func(t *testing.T, r wasiResult) { wantExit(t, r, 3, "", "access denied") }},
+	})
+}
