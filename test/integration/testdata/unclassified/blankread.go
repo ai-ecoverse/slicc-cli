@@ -375,8 +375,9 @@ func TestBlankReadSrcdoc(t *testing.T) {
 	t.Run("ordinary-parent", func(t *testing.T) {
 		c := brSetup(t)
 		c.client = nil
+		before := c.frameReads
 		info := c.target("IF", "iframe", "about:srcdoc", map[string]any{"parentFrameId": ucPage})
-		if c.g.targets["IF"].originProbe != nil || c.frameReads != 0 {
+		if c.g.targets["IF"].originProbe != nil || c.frameReads != before {
 			t.Fatal("srcdoc with an ordinary parent was read")
 		}
 		ev := ucEvent("", "Target.targetCreated", map[string]any{"targetInfo": info})

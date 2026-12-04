@@ -70,6 +70,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	frameSend := g.frameEventLocked(&m)
 	frameSend = append(frameSend, g.observeWorkerOriginLocked(&m)...)
 	defer func() {
+		verdict.send = append(verdict.send, g.futureBindingsLocked(&m)...)
 		verdict.send = append(verdict.send, g.recheckDebuggersLocked()...)
 		recheck := m.ID != nil
 		switch m.Method {
@@ -262,6 +263,13 @@ func (g *guard) finishChildDocReplyLocked(m *message, raw []byte, method string,
 }
 
 func (g *guard) pageBrowserEventAfterChildDocLocked(m *message, data []byte) browserVerdict {
+	if consoleMethod(m.Method) {
+		p, _ := decodeObject(m.Params)
+		if !g.consoleEventAllowedLocked(m.SessionID, m.Method, p) {
+			g.retainConsoleRecoveryLocked(m, data)
+			return browserVerdict{}
+		}
+	}
 	if h, ok := eventHandlers[m.Method]; ok {
 		return h(g, m, data)
 	}
@@ -1186,6 +1194,7 @@ func (g *guard) contextCreatedEvent(m *message, data []byte) (verdict browserVer
 		verdict = browserVerdict{send: append(append(decided, g.cutCastsLocked(t.id)...), settleSend...), page: settle}
 		return
 	}
+	g.noteConsoleContextLocked(m.SessionID, p.Context)
 	verdict = browserVerdict{forward: data, send: append(decided, settleSend...), page: settle}
 	return
 }

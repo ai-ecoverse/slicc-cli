@@ -35,7 +35,7 @@ func TestCDPHidesProtectedWorkersFromListings(t *testing.T) {
 				for _, id := range []string{"W-protected", "W-shared", "W-service", "W-ordinary", "P-seven", "T-seven"} {
 					events = append(events, event("Target.targetCreated", bodies[id]), event("Target.targetInfoChanged", bodies[id]))
 				}
-				events = append(events, gone("W-protected"), gone("W-ordinary"), `{"method":"Console.messageAdded","params":{"message":{"text":"worker-listing-done"}}}`)
+				events = append(events, gone("W-protected"), gone("W-ordinary"), `{"method":"Browser.downloadProgress","params":{"guid":"worker-listing-done"}}`)
 				return "{}", events
 			case "Target.getTargets":
 				return `{"targetInfos":[` + strings.Join([]string{protected, shared, service, ordinary, page, tab}, ",") + `]}`, nil

@@ -70,7 +70,7 @@ func TestCDPHidesFramedProtectedWorkerSession(t *testing.T) {
 				events = append(events,
 					attach("", "S-ordinary", ordinary),
 					on("S-ordinary", "Runtime.consoleAPICalled", map[string]any{"type": "log", "args": []any{map[string]any{"type": "string", "value": "ordinary-worker-ok"}}, "executionContextId": 1}),
-					`{"method":"Console.messageAdded","params":{"message":{"text":"framed-worker-done"}}}`,
+					`{"method":"Browser.downloadProgress","params":{"guid":"framed-worker-done"}}`,
 				)
 				return "{}", events
 			case "Target.getTargets":
@@ -175,7 +175,7 @@ func TestCDPHidesFramedProtectedWorkerSession(t *testing.T) {
 			ordinaryConsole = true
 		}
 	}
-	if !ordinaryConsole {
-		t.Fatalf("ordinary worker console did not reach the client: %+v", result.Events)
+	if ordinaryConsole {
+		t.Fatalf("an unannounced worker context reached the client: %+v", result.Events)
 	}
 }

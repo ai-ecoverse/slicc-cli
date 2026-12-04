@@ -38,10 +38,10 @@ func TestCDPKeepsOrdinaryColonChainsAndScrubsProtectedSuffixes(t *testing.T) {
 			for i, tc := range tests {
 				events = append(events,
 					fmt.Sprintf(`{"method":"Target.targetInfoChanged","params":{"targetInfo":{"targetId":"BOUND%d","type":"page","url":%q,"title":%q}}}`, i, allowed+"/blank", tc.text),
-					fmt.Sprintf(`{"method":"Console.messageAdded","params":{"message":{"text":%q}}}`, tc.text),
+					fmt.Sprintf(`{"method":"Browser.downloadProgress","params":{"guid":%q}}`, tc.text),
 				)
 			}
-			return "{}", append(events, `{"method":"Console.messageAdded","params":{"message":{"text":"scrub-bound-done"}}}`)
+			return "{}", append(events, `{"method":"Browser.downloadProgress","params":{"guid":"scrub-bound-done"}}`)
 		}
 	})
 	var result struct {

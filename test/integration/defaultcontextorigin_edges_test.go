@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -37,9 +36,7 @@ func defaultContextOriginOverlayRun(t *testing.T, mutant, run, row string) {
 	command.Dir = root
 	output, err := command.CombinedOutput()
 	if row != "" {
-		if err == nil || !strings.Contains(string(output), "--- FAIL: "+row+" ") {
-			t.Fatalf("mutant %s must fail %s\n%s", mutant, row, output)
-		}
+		requireMutantRed(t, rowRun(row), string(output), err)
 		return
 	}
 	if err != nil {

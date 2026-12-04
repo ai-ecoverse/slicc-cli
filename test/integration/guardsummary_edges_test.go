@@ -43,10 +43,7 @@ func guardSummaryOverlayRun(t *testing.T, switches, run string, wantFail bool) {
 	command.Dir = root
 	output, err := command.CombinedOutput()
 	if wantFail {
-		name := strings.TrimSuffix(strings.TrimPrefix(run, "^"), "$")
-		if err == nil || !strings.Contains(string(output), "--- FAIL: "+name+" ") {
-			t.Fatalf("mutant %s must fail the named row %s\n%s", switches, name, output)
-		}
+		requireMutantRed(t, run, string(output), err)
 		return
 	}
 	if err != nil || !strings.Contains(string(output), "--- PASS: ") {

@@ -129,12 +129,7 @@ func TestSignedLeaseHopPipeMutantCreateDest(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := leaseHopPipeOverlay(t, map[string]string{src: mutant}, "^TestLeasePipeCreateArmsBeforeProtectedHop$")
-	if err == nil {
-		t.Fatalf("createTarget{url:dest} mutant must fail pipe row\n%s", out)
-	}
-	if !strings.Contains(string(out), "--- FAIL: TestLeasePipeCreateArmsBeforeProtectedHop") {
-		t.Fatalf("mutant did not fail TestLeasePipeCreateArmsBeforeProtectedHop\n%s", out)
-	}
+	requireMutantRed(t, "^TestLeasePipeCreateArmsBeforeProtectedHop$", string(out), err)
 }
 
 func TestSignedLeaseProtectedHopsChrome(t *testing.T) {

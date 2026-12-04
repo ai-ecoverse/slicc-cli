@@ -195,6 +195,7 @@ type sixMatcher struct {
 	roots []string
 	dirs  []string
 	live  []string
+	ids   []os.FileInfo
 }
 
 func newSixMatcher(p platform, on bool) sixMatcher {
@@ -216,6 +217,9 @@ func newSixMatcher(p platform, on bool) sixMatcher {
 		m.dirs = append(m.dirs, r)
 		if _, err := os.Lstat(d); !errors.Is(err, os.ErrNotExist) {
 			m.live = append(m.live, r)
+		}
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+			m.ids = append(m.ids, fi)
 		}
 	}
 	return m
@@ -282,6 +286,9 @@ func (m sixMatcher) within(dir string) bool {
 	if !m.on || dir == "" {
 		return false
 	}
+	if m.sameDirAbove(dir) {
+		return true
+	}
 	for d := resolvedPath(dir); d != ""; {
 		if m.is(d) {
 			return true
@@ -293,6 +300,30 @@ func (m sixMatcher) within(dir string) bool {
 		d = up
 	}
 	return false
+}
+
+func (m sixMatcher) sameDirAbove(dir string) bool {
+	if len(m.ids) == 0 {
+		return false
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	for d := abs; ; {
+		if fi, err := os.Stat(d); err == nil {
+			for _, id := range m.ids {
+				if os.SameFile(fi, id) {
+					return true
+				}
+			}
+		}
+		up := filepath.Dir(d)
+		if up == d {
+			return false
+		}
+		d = up
+	}
 }
 
 func (m sixMatcher) holds(dir string) bool {
@@ -516,11 +547,15 @@ func LaunchSix(ctx context.Context, in Installed, six Six, lo LaunchOptions) (*B
 	}
 	staleAt, _ := os.Stat(filepath.Join(dir, ActivePortFile))
 	stale, _ := os.ReadFile(filepath.Join(dir, ActivePortFile))
-	name, args := spawnCommand(in, SixChromiumArgs(dir, lo.URL, lo.Headless, !lo.NoSevenFlags, lo.ExtraArgs), dir, lo.Headless)
+	name, args, mark, err := spawnMarked(in, SixChromiumArgs(dir, lo.URL, lo.Headless, !lo.NoSevenFlags, lo.ExtraArgs), dir, lo.Headless)
+	if err != nil {
+		return nil, err
+	}
 	b, err := start(in, name, args)
 	if err != nil {
 		return nil, err
 	}
+	b.mark = mark
 	b.ProfileDir = dir
 	b.Profile = six.Label
 	b.six = true
@@ -531,10 +566,7 @@ func LaunchSix(ctx context.Context, in Installed, six Six, lo LaunchOptions) (*B
 	if err := b.waitActivePort(ctx, lo); err != nil {
 		return nil, b.abortWith(err)
 	}
-	if pid := profileOwner(dir); pid > 0 {
-		b.mainPID = pid
-	}
-	b.PID = b.mainPID
+	b.claim(profileOwner(dir))
 	return b, nil
 }
 

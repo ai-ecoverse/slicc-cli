@@ -130,14 +130,14 @@ func TestTheWindowsWorkflowRunsArgsAndSixProfileTestsOnPushesToMain(t *testing.T
 	for _, want := range []string{
 		"\non:\n  push:\n    branches: [main]\n\npermissions:\n  contents: read\n\njobs:\n",
 		"\n    runs-on: windows-latest\n    timeout-minutes: ",
-		"\n      - run: npm ci\n      - run: go test -count=1 -v -run '^TestWindows(Args|SixLock|SixAttach)$' ./test/integration/\n        env:\n          SLICC_HEADLESS: '1'\n",
+		"\n      - run: npm ci\n      - run: go test -count=1 -v -run '^TestWindows(Args|SixLock|SixAttach|SixJunction|SixFenceJunction)$' ./test/integration/\n        env:\n          SLICC_HEADLESS: '1'\n",
 	} {
 		if !strings.Contains(yml, want) {
 			t.Errorf("windows.yml lacks %q", want)
 		}
 	}
 	declared := declaredTests(t)
-	for _, name := range []string{"TestWindowsArgs", "TestWindowsSixLock", "TestWindowsSixAttach"} {
+	for _, name := range []string{"TestWindowsArgs", "TestWindowsSixLock", "TestWindowsSixAttach", "TestWindowsSixJunction", "TestWindowsSixFenceJunction"} {
 		if !slices.Contains(declared, name) {
 			t.Errorf("windows.yml runs %s, which no test file declares", name)
 		}

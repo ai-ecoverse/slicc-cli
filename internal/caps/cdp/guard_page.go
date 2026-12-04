@@ -187,7 +187,16 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 	if reason := g.bindHistoryCommandLocked(c); reason != "" {
 		return pageVerdict{reply: refusal(c.id, c.session, reason)}
 	}
-	g.narrowBindingLocked(c)
+	switch c.method {
+	case "Runtime.addBinding":
+		return g.addBindingLocked(c)
+	case "Runtime.removeBinding":
+		g.removeBindingLocked(c.session, c.str("name"))
+	}
+	return g.admitBrowserCommandLocked(c)
+}
+
+func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	g.stripIsolatedWorldLocked(c)
 	if c.method == "Page.removeScriptToEvaluateOnNewDocument" {
 		if id, _ := c.params["identifier"].(string); id != "" {
@@ -442,7 +451,13 @@ func (g *guard) laterDocumentRuleLocked(c *command) string {
 }
 
 func (g *guard) bindingRuleLocked(c *command) string {
-	if name, _ := c.params["executionContextName"].(string); name != "" {
+	if len(c.params) != 2 || !allowedBindingName(c.str("name")) || !g.pageSessionLocked(c.session) {
+		return refusedLaterDocuments
+	}
+	if _, named := c.params["executionContextName"]; named {
+		if world := c.str("executionContextName"); world == "" || len(world) > maxBindingText {
+			return refusedLaterDocuments
+		}
 		return ""
 	}
 	n, ok := c.params["executionContextId"].(json.Number)
@@ -462,7 +477,7 @@ func (g *guard) bindingRuleLocked(c *command) string {
 		return refusedLaterDocuments
 	}
 	sc := s.contexts[id]
-	if sc == nil || sc.defaultWorld {
+	if sc == nil || sc.defaultWorld || !sc.isolated {
 		return refusedLaterDocuments
 	}
 	return ""
@@ -522,6 +537,9 @@ func (g *guard) checkLocked(c *command) string {
 		return reason
 	}
 	k := callKey{c.session, c.id}
+	if _, busy := g.bindingRequests[k]; busy {
+		return "id " + itoa(c.id) + " is in use"
+	}
 	if _, busy := g.pending[k]; busy {
 		return "id " + itoa(c.id) + " is in use"
 	}

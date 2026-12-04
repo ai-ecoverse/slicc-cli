@@ -20,14 +20,17 @@ const (
 var heapOK = map[string]bool{"HeapProfiler.enable": true, "HeapProfiler.disable": true, "HeapProfiler.collectGarbage": true, "HeapProfiler.getHeapObjectId": true}
 
 type worldCtx struct {
+	isolated       bool
 	defaultWorld   bool
 	frame          string
 	protectedFrame string
 	markLatch      bool
 	unique         string
 	name           string
+	installed      map[bindingOwner]*bindingInstall
 	placeSeq       uint64
 	bindings       map[string]bindingPlace
+	console        map[string]consoleReceipt
 	seen           map[string]bool
 	scripts        []string
 }
@@ -49,6 +52,7 @@ type execContext struct {
 	Name     string `json:"name"`
 	UniqueID string `json:"uniqueId"`
 	AuxData  struct {
+		Type      string `json:"type"`
 		IsDefault bool   `json:"isDefault"`
 		FrameID   string `json:"frameId"`
 	} `json:"auxData"`
@@ -223,6 +227,8 @@ func (g *guard) showContextLocked(target, session string, c execContext) {
 	if sc := s.contexts[c.ID]; sc != nil && sc.unique == c.UniqueID {
 		g.noteBindingContextLocked(sc, target, session, c)
 		sc.seen[session] = true
+		sc.name = c.Name
+		sc.isolated = c.AuxData.Type == "isolated"
 		sc.defaultWorld = c.AuxData.IsDefault
 		if c.AuxData.FrameID != "" {
 			sc.frame = c.AuxData.FrameID
@@ -237,7 +243,7 @@ func (g *guard) showContextLocked(target, session string, c execContext) {
 		s.full = true
 		return
 	}
-	s.contexts[c.ID] = &worldCtx{defaultWorld: c.AuxData.IsDefault, frame: c.AuxData.FrameID, unique: c.UniqueID, placeSeq: g.docPlaceSeq[target], seen: map[string]bool{session: true}}
+	s.contexts[c.ID] = &worldCtx{isolated: c.AuxData.Type == "isolated", name: c.Name, defaultWorld: c.AuxData.IsDefault, frame: c.AuxData.FrameID, unique: c.UniqueID, placeSeq: g.docPlaceSeq[target], seen: map[string]bool{session: true}}
 	g.noteBindingContextLocked(s.contexts[c.ID], target, session, c)
 	if c.UniqueID != "" {
 		g.shownUniques[c.UniqueID] = target
@@ -272,6 +278,7 @@ func (g *guard) shownGoneLocked(target string, id int64, unique string) {
 }
 
 func (g *guard) hideContextLocked(target, session string, c execContext) {
+	g.retireConsoleRealmLocked(target, c.ID, c.UniqueID, false)
 	g.unshowLocked(target, c.ID)
 	w := g.worldsLocked(target)
 	frame := ""
@@ -443,6 +450,7 @@ func (g *guard) forgetWorldsLocked(target string) {
 }
 
 func (g *guard) worldContextLocked(target, session string, c execContext) bool {
+	g.retireConsoleRealmLocked(target, c.ID, c.UniqueID, true)
 	if g.extensionProbeWorldName(c.Name) {
 		g.hideContextLocked(target, session, c)
 		return true
@@ -477,6 +485,7 @@ func (g *guard) frameUnderProtectedLocked(frame string) bool {
 }
 
 func (g *guard) contextGoneLocked(target, session string, id int64, unique string) bool {
+	g.retireConsoleRealmLocked(target, id, unique, false)
 	g.shownGoneLocked(target, id, unique)
 	if t, ok := g.worldUniques[unique]; ok && unique != "" {
 		target = t
@@ -502,6 +511,14 @@ func (g *guard) contextGoneLocked(target, session string, id int64, unique strin
 }
 
 func (g *guard) contextsClearedLocked(target, session string) {
+	if t := g.targets[target]; t != nil {
+		for id, realm := range t.console.realms {
+			delete(realm.console, session)
+			if len(realm.console) == 0 {
+				delete(t.console.realms, id)
+			}
+		}
+	}
 	if s := g.shown[target]; s != nil {
 		for id, sc := range s.contexts {
 			if sc.seen[session] {
@@ -841,7 +858,8 @@ func (g *guard) contextsClearedEvent(m *message, data []byte) browserVerdict {
 
 func (g *guard) contextEvent(m *message, data []byte) browserVerdict {
 	var p struct {
-		ID      int64 `json:"executionContextId"`
+		ID      int64  `json:"executionContextId"`
+		Name    string `json:"name"`
 		Details struct {
 			ID int64 `json:"executionContextId"`
 		} `json:"exceptionDetails"`
@@ -851,7 +869,7 @@ func (g *guard) contextEvent(m *message, data []byte) browserVerdict {
 	if g.contextHiddenLocked(target, p.ID) || g.contextHiddenLocked(target, p.Details.ID) {
 		return browserVerdict{}
 	}
-	if m.Method == "Runtime.bindingCalled" && !g.bindingPublishableLocked(m.SessionID, p.ID) {
+	if m.Method == "Runtime.bindingCalled" && !g.installedBindingLocked(m.SessionID, p.ID, p.Name) {
 		return browserVerdict{}
 	}
 	return browserVerdict{forward: data}
@@ -1095,18 +1113,12 @@ func (g *guard) initiatorOfLocked(target string, p map[string]any) bool {
 	return g.scrubStacksLocked(g.worlds[target], ini) || g.scrubInitiatorLocked(ini)
 }
 
-func (g *guard) narrowBindingLocked(c *command) {
-	if c.method != "Runtime.addBinding" || !g.pageSessionLocked(c.session) || c.params == nil {
-		return
-	}
-	_, byID := c.params["executionContextId"]
-	_, byName := c.params["executionContextName"]
-	if !byID && !byName {
-		c.params["executionContextName"] = ""
-	}
-}
-
 func (g *guard) forgetWorldSessionLocked(id string) {
+	if t := g.sessionTargetLocked(id); t != nil {
+		for _, r := range t.console.realms {
+			delete(r.console, id)
+		}
+	}
 	for _, w := range g.worlds {
 		for _, wc := range w.contexts {
 			delete(wc.seen, id)
@@ -1116,6 +1128,11 @@ func (g *guard) forgetWorldSessionLocked(id string) {
 		for _, sc := range s.contexts {
 			delete(sc.seen, id)
 			delete(sc.bindings, id)
+			for owner := range sc.installed {
+				if owner.sid == id {
+					delete(sc.installed, owner)
+				}
+			}
 		}
 	}
 }

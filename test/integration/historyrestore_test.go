@@ -3,7 +3,6 @@ package integration
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,8 +43,8 @@ func hrOverlayRun(t *testing.T, mutant, run string, wantFail bool) {
 	command.Dir = root
 	output, err := command.CombinedOutput()
 	if wantFail {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 || ctx.Err() != nil || !strings.Contains(string(output), "--- FAIL: TestHistoryRestore") || strings.Contains(string(output), "panic:") {
+		requireMutantRed(t, run, string(output), err)
+		if ctx.Err() != nil || strings.Contains(string(output), "panic:") {
 			t.Fatalf("mutant %s must fail %s with a completed row\n%s", mutant, run, output)
 		}
 		return

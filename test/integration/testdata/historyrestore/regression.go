@@ -435,7 +435,7 @@ func (c *hrChrome) kidState(id string) string {
 	}
 	ev := "/ev-dropped"
 	c.client = nil
-	c.feed(hrEvent("S-"+id, "Runtime.consoleAPICalled", map[string]any{"type": "log", "args": []any{}, "executionContextId": 1, "timestamp": 1}))
+	c.feed(hrEvent("S-"+id, "Runtime.executionContextDestroyed", map[string]any{"executionContextId": 1}))
 	if len(c.client) > 0 {
 		ev = "/ev-delivered"
 	}

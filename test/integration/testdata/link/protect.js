@@ -309,9 +309,9 @@ export function protectTest(getLink, describe) {
         await c.send('Browser.getBrowserCommandLine');
         await committed;
         const blank = await outcome(c.send('Runtime.evaluate', { expression: 'document.title' }, sessionId));
-        const consoleEvent = c.waitEvent((e) => e.method === 'Console.messageAdded' && e.sessionId === sessionId);
+        const loaded = c.waitEvent((e) => e.method === 'Page.loadEventFired' && e.sessionId === sessionId);
         await c.send('Browser.getWindowBounds');
-        await consoleEvent;
+        await loaded;
         return {
           blank,
           title: await outcome(c.send('Runtime.evaluate', { expression: 'document.title' }, sessionId)),
@@ -2206,16 +2206,16 @@ export function protectTest(getLink, describe) {
       }),
     scrubBoundedDiscovery: (browser) =>
       run(browser, async (c) => {
-        const done = c.waitEvent((e) => e.method === 'Console.messageAdded' && e.params.message.text === 'scrub-bound-done', 5000);
+        const done = c.waitEvent((e) => e.method === 'Browser.downloadProgress' && e.params.guid === 'scrub-bound-done', 5000);
         await Promise.all([done, c.send('Target.setDiscoverTargets', { discover: true })]);
         return {
           titles: c.events.filter((e) => e.method === 'Target.targetInfoChanged' && e.params.targetInfo.targetId.startsWith('BOUND')).map((e) => e.params.targetInfo.title),
-          console: c.events.filter((e) => e.method === 'Console.messageAdded' && e.params.message.text !== 'scrub-bound-done').map((e) => e.params.message.text),
+          console: c.events.filter((e) => e.method === 'Browser.downloadProgress' && e.params.guid !== 'scrub-bound-done').map((e) => e.params.guid),
         };
       }),
     fragmentDiscovery: (browser) =>
       run(browser, async (c) => {
-        const done = c.waitEvent((e) => e.method === 'Console.messageAdded' && e.params.message.text === 'fragment-scrub-done', 5000);
+        const done = c.waitEvent((e) => e.method === 'Browser.downloadProgress' && e.params.guid === 'fragment-scrub-done', 5000);
         await Promise.all([done, c.send('Target.setDiscoverTargets', { discover: true })]);
         return {
           infos: c.events.filter((e) => e.method === 'Target.targetInfoChanged' && e.params.targetInfo.targetId.startsWith('FRAG')).map((e) => e.params.targetInfo),
@@ -2224,7 +2224,7 @@ export function protectTest(getLink, describe) {
       }),
     framedWorker: (browser) =>
       run(browser, async (c) => {
-        const done = c.waitEvent((e) => e.method === 'Console.messageAdded' && e.params.message.text === 'framed-worker-done', 15000);
+        const done = c.waitEvent((e) => e.method === 'Browser.downloadProgress' && e.params.guid === 'framed-worker-done', 15000);
         await c.send('Target.setDiscoverTargets', { discover: true });
         await done;
         const attach = async (targetId) => outcome(c.send('Target.attachToTarget', { targetId, flatten: true }));
@@ -2273,7 +2273,7 @@ export function protectTest(getLink, describe) {
       }),
     workerListing: (browser) =>
       run(browser, async (c) => {
-        const done = c.waitEvent((e) => e.method === 'Console.messageAdded' && e.params.message.text === 'worker-listing-done', 15000);
+        const done = c.waitEvent((e) => e.method === 'Browser.downloadProgress' && e.params.guid === 'worker-listing-done', 15000);
         await c.send('Target.setDiscoverTargets', { discover: true });
         await done;
         const info = async (targetId) => outcome(c.send('Target.getTargetInfo', { targetId }));
@@ -2307,7 +2307,7 @@ export function protectTest(getLink, describe) {
           infos,
           list: (await c.send('Target.getTargets')).targetInfos,
           events: c.events.filter((e) => ['Target.targetCreated', 'Target.targetInfoChanged'].includes(e.method)).map((e) => ({ method: e.method, info: e.params.targetInfo })),
-          text: c.events.filter((e) => ['Page.frameNavigated', 'Console.messageAdded'].includes(e.method)).map((e) => e.method === 'Page.frameNavigated' ? e.params.frame.name : e.params.message.text),
+          text: c.events.filter((e) => ['Page.frameNavigated', 'Browser.downloadProgress'].includes(e.method)).map((e) => e.method === 'Page.frameNavigated' ? e.params.frame.name : e.params.guid),
         };
       }),
     scale: async (browser, shown, hidden) => {

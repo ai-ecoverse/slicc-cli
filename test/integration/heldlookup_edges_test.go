@@ -36,9 +36,7 @@ func heldLookupOverlayRun(t *testing.T, mutant, run string, wantFail bool) {
 	command.Dir = root
 	output, err := command.CombinedOutput()
 	if wantFail {
-		if err == nil {
-			t.Fatalf("mutant %s must fail %s\n%s", mutant, run, output)
-		}
+		requireMutantRed(t, run, string(output), err)
 		return
 	}
 	if err != nil {

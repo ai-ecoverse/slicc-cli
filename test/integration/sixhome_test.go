@@ -133,6 +133,9 @@ func TestSixHomeIsChosenOnlyWhereSliccWouldFallBack(t *testing.T) {
 	if got := flow.DecideSix(d, o, []browser.Entry{chrome, torn}); got.Chosen || !got.Unknown {
 		t.Fatalf("an endpoint discovery can't tell apart: %+v", got)
 	}
+	if got := flow.DecideSix(d, o, []browser.Entry{chrome, endpoint, torn}); got.Chosen || !got.Unknown {
+		t.Fatalf("an endpoint discovery can't tell apart, next to one that hosts seven: %+v", got)
+	}
 	if got := flow.DecideSix(browser.SixData{Six: d.Six, Found: true}, o, nil); got.Chosen || got.Unknown {
 		t.Fatalf("no www data: %+v", got)
 	}
@@ -453,6 +456,23 @@ func TestSixClaimsNeedTheWholeSwitchAndAgreement(t *testing.T) {
 		e, err := flow.Default(browser.Rank([]browser.Endpoint{ep}, nil))
 		if err == nil {
 			t.Fatalf("the default chose an endpoint it can't attribute: %s", e.ID)
+		}
+		entries := browser.Rank([]browser.Endpoint{ep}, nil)
+		picked, _ := flow.PickerEntries(o, entries, browser.SixData{}, false)
+		var rows []string
+		sixRow := false
+		for _, e := range picked {
+			rows = append(rows, e.ID)
+			sixRow = sixRow || (e.Kind == browser.KindSix && e.Endpoint == nil)
+			if e.Endpoint != nil && browser.EndpointKey(e.Endpoint.CDP) == browser.EndpointKey(shared.URL) {
+				t.Fatalf("the picker offers %s, which discovery marked conflict, as %s (%s)", shared.URL, e.ID, e.Kind)
+			}
+		}
+		if !sixRow {
+			t.Fatalf("picker rows %v: no six row to check ownership through", rows)
+		}
+		if len(entries) != 1 || !entries[0].Endpoint.Conflict {
+			t.Fatalf("discovery lost the conflicted endpoint: %+v", entries)
 		}
 	})
 }

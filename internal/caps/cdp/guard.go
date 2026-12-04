@@ -89,6 +89,7 @@ type target struct {
 	ordinaryDocument   documentStamp
 	bindingChildren    map[string]*bindingChild
 	bindingGeneration  uint64
+	console            consoleFrames
 	ownMarked          bool
 	executingProtected bool
 	sealedURL          string
@@ -161,6 +162,7 @@ type session struct {
 	refused         bool
 	waiting         bool
 	emptyAtAnnounce bool
+	bindingWorlds   map[bindingWorld]*bindingRequest
 	cookieLossFull  bool
 	eventLoader     string
 	eventUnique     string
@@ -208,6 +210,8 @@ type guard struct {
 	browserSessions       map[string]bool
 	ownContexts           map[string]bool
 	pending               map[callKey]callKind
+	bindingRequests       map[callKey]*bindingRequest
+	bindingPending        map[*bindingInstall]bool
 	relayCalls            map[callKey]*relayCall
 	retiredCalls          map[callKey]time.Time
 	nextID                int64
@@ -1149,6 +1153,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		nt.revision++
 	}
 	if t.url != info.URL {
+		t.console.revision++
 		keepFrames := g.keepHistoryFramesLocked(t, info)
 		send = g.changedAttachSealLocked(t, info)
 		if !chromeErrorDocument(info.URL) {
@@ -1458,6 +1463,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	g.pruneDocIdentitySessionLocked(id)
 	g.goneLocked(id)
 	g.forgetHoldResumedLocked(id)
+	g.cancelBindingSessionLocked(id)
 	g.forgetWorldSessionLocked(id)
 	g.forgetCastLocked(id)
 	delete(g.domEnabled, id)
@@ -1577,6 +1583,9 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 func (g *guard) releaseAllocations() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for i := range g.bindingPending {
+		i.cancel(g)
+	}
 	for _, h := range g.recoverySignals {
 		h.timer.Stop()
 		h.reservation.Release()

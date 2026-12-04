@@ -1679,9 +1679,17 @@ func TestChildDocRuntimeCallFunctionOnProtectedLookingDocumentDataByteIdentical(
 
 func TestChildDocRuntimeConsoleAPICalledByteIdentical(t *testing.T) {
 	g := cdGuard(t)
+	nt := g.navTargets["PAGE"]
+	nt.session = "PRIVATE"
+	g.navSessions[nt.session] = nt
+	g.recordConsoleFrameLocked(g.targets["PAGE"], confirmFrame{ID: "PAGE", LoaderID: "L1", URL: cdOrdinary, SecurityOrigin: "https://ordinary.test"}, true, false, false)
+	c := execContext{ID: 5, UniqueID: "ORDINARY", Origin: "https://ordinary.test"}
+	c.AuxData.FrameID = "PAGE"
+	g.showContextLocked("PAGE", "S", c)
+	g.noteConsoleContextLocked("S", c)
 	msg := map[string]any{
 		"method": "Runtime.consoleAPICalled", "sessionId": "S",
-		"params": map[string]any{
+		"params": map[string]any{"executionContextId": 5,
 			"type": "log",
 			"args": []any{
 				map[string]any{"type": "object", "value": map[string]any{
@@ -1706,8 +1714,12 @@ func TestChildDocRuntimeBindingCalledByteIdentical(t *testing.T) {
 	origin := "https://ordinary.test"
 	g.observeOwnOrigin(tg, nt, ownOriginReport{ID: tg.id, URL: cdOrdinary, LoaderID: nt.loaderID, Origin: &origin})
 	c := execContext{ID: 5, UniqueID: "ordinary", Origin: origin}
+	c.AuxData.Type = "isolated"
 	c.AuxData.FrameID = tg.id
 	g.showContextLocked(tg.id, "S", c)
+	sc := g.shown[tg.id].contexts[c.ID]
+	owner := bindingOwner{"S", "slicc"}
+	sc.installed = map[bindingOwner]*bindingInstall{owner: {owner: owner, session: g.sessions["S"], id: c.ID, context: sc, unique: c.UniqueID, place: sc.bindings["S"], ack: true}}
 	msg := map[string]any{
 		"method": "Runtime.bindingCalled", "sessionId": "S",
 		"params": map[string]any{

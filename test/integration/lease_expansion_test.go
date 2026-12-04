@@ -55,12 +55,7 @@ func leaseMutationsRun(t *testing.T, regression, target string, mutations []leas
 	for _, m := range mutations {
 		t.Run(m.name, func(t *testing.T) {
 			output, err := leaseOverlayRun(t, regression, target, m.edits, m.run)
-			if err == nil {
-				t.Fatalf("mutation %s must make %s red; got green\n%s", m.name, m.failing, output)
-			}
-			if !strings.Contains(string(output), "--- FAIL: "+m.failing+" ") {
-				t.Fatalf("mutation %s did not fail %s\n%s", m.name, m.failing, output)
-			}
+			requireMutantRed(t, rowRun(m.failing), string(output), err)
 		})
 	}
 }

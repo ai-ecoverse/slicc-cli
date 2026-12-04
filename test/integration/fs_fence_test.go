@@ -15,7 +15,7 @@ import (
 type fenceEnv struct {
 	*linkEnv
 	home, slicc, fnox, jerk string
-	ro, rw                  *fsClient
+	ro, rw, out             *fsClient
 }
 
 func fenceRel() (slicc, jerk string) {
@@ -26,6 +26,16 @@ func fenceRel() (slicc, jerk string) {
 		return "Roaming/slicc", "Local/slicc-jerk"
 	}
 	return ".config/slicc", ".local/state/slicc-jerk"
+}
+
+func fenceSixRoot() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "Library/Application Support/Slicc/profiles"
+	case "windows":
+		return "Local/Slicc/profiles"
+	}
+	return ".local/state/slicc/profiles"
 }
 
 func setupFence(t *testing.T) *fenceEnv {
@@ -46,6 +56,16 @@ func setupFence(t *testing.T) *fenceEnv {
 	writeFile(t, filepath.Join(home, filepath.FromSlash(jerk), "leases.toml"), "lease map")
 	writeFile(t, filepath.Join(home, ".config", "other", "ok.txt"), "ok")
 	writeFile(t, filepath.Join(home, "project", "readme.md"), "hi")
+	outside := filepath.Join(tmp, "outside")
+	writeFile(t, filepath.Join(outside, "six-data", "Default", "Preferences"), "six's prefs")
+	writeFile(t, filepath.Join(outside, "ok.txt"), "ok")
+	if runtime.GOOS != "windows" {
+		root := filepath.Join(home, filepath.FromSlash(fenceSixRoot()))
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustSymlink(t, filepath.Join(outside, "six-data"), filepath.Join(root, "browser-coding-agent-chrome"))
+	}
 	env := []string{
 		"HOME=" + home, "USERPROFILE=" + home,
 		"APPDATA=" + filepath.Join(home, "Roaming"), "LOCALAPPDATA=" + filepath.Join(home, "Local"),
@@ -62,9 +82,11 @@ func setupFence(t *testing.T) *fenceEnv {
 		"--mount", filepath.Join(home, ".config", "fnox", "sub")+":fnoxsub",
 		"--mount", filepath.Join(home, filepath.FromSlash(slicc))+":slicc",
 		"--mount", filepath.Join(home, ".config", "other")+":other",
+		"--mount", outside+":outside",
 	)
 	e.ro = &fsClient{p: e.p, mount: "home", secret: fsSecret}
 	e.rw = &fsClient{p: e.p, mount: "rw", secret: fsSecret}
+	e.out = &fsClient{p: e.p, mount: "outside", secret: fsSecret}
 	return e
 }
 
@@ -88,7 +110,7 @@ func (e *fenceEnv) testFenceMounts(t *testing.T) {
 	for _, m := range h.Mounts {
 		names = append(names, m.Name)
 	}
-	if strings.Join(names, ",") != "home,rw,other" {
+	if strings.Join(names, ",") != "home,rw,other,outside" {
 		t.Fatalf("mounts %v", names)
 	}
 	errs := e.a.stderr.String()
@@ -132,6 +154,15 @@ func (e *fenceEnv) testFencePaths(t *testing.T) {
 		mustSymlink(t, filepath.Join(e.home, ".config", "fnox"), filepath.Join(e.home, "fnox-link"))
 		e.rw.errno(t, "stat", map[string]any{"path": "fnox-link/config.toml"}, "EACCES")
 		e.rw.errno(t, "open", map[string]any{"path": "fnox-link/config.toml"}, "EACCES")
+	}
+	e.out.ok(t, "stat", map[string]any{"path": "ok.txt"})
+	if runtime.GOOS != "windows" {
+		e.out.errno(t, "stat", map[string]any{"path": "six-data/Default/Preferences"}, "EACCES")
+		e.out.errno(t, "open", map[string]any{"path": "six-data/Default/Preferences"}, "EACCES")
+		e.out.errno(t, "list", map[string]any{"path": "six-data"}, "EACCES")
+		if l := e.out.list(t, ""); l["six-data"] == nil || l["ok.txt"] == nil {
+			t.Fatalf("list of the folder that holds six's linked profile: %v", l)
+		}
 	}
 	if got := readFile(t, filepath.Join(e.home, ".config", "fnox", "config.toml")); got != "[secrets]" {
 		t.Fatalf("fnox config changed: %q", got)
