@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/fence"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 const fencedMessage = "slicc never shares this path"
@@ -127,7 +129,10 @@ func fenceKey(p string) string {
 		}
 	}
 	p = filepath.Clean(p)
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "darwin":
+		p = norm.NFD.String(cases.Fold().String(norm.NFD.String(p)))
+	case "windows":
 		p = strings.ToLower(p)
 	}
 	return p
