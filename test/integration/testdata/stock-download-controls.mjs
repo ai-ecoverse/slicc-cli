@@ -62,7 +62,20 @@ async function puppeteerPermissions() {
   }
 }
 
+async function playwrightDownloadCancel() {
+  const browser = await chromium.connectOverCDP(endpoint);
+  const context = await browser.newContext({ acceptDownloads: true });
+  const page = await context.newPage();
+  await page.goto(new URL('/download', url).href);
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), page.click('#dl')]);
+  await download.cancel();
+  assert.equal(await download.failure(), 'canceled');
+  await page.close();
+  await context.close();
+}
+
 const controls = {
+  'playwright-download-cancel': playwrightDownloadCancel,
   'playwright-permissions': playwrightPermissions,
   'puppeteer-permissions': puppeteerPermissions,
   'playwright-connect': () => playwright(undefined, undefined),

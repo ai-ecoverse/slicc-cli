@@ -10,10 +10,10 @@ import (
 
 var stockDownloadControls = []string{"playwright-connect", "playwright-connect-no-defaults", "playwright-new-context", "playwright-new-context-downloads", "playwright-new-context-no-downloads", "puppeteer-connect", "puppeteer-browser-context", "playwright-permissions", "puppeteer-permissions"}
 
-func runStockDownloadControls(t *testing.T, endpoint, url, title string) {
+func runStockDownloadControls(t *testing.T, endpoint, url, title string, controls ...string) {
 	t.Helper()
 	node := requireNode(t)
-	for _, which := range stockDownloadControls {
+	for _, which := range controls {
 		t.Run(which, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
@@ -28,7 +28,7 @@ func runStockDownloadControls(t *testing.T, endpoint, url, title string) {
 func TestCDPStockDownloadControls(t *testing.T) {
 	s := newCDPSevenDriving(t, true)
 	c := s.start(t, nil)
-	runStockDownloadControls(t, c.url, s.origin+"/cdpin.html", "cdp endpoint fixture")
+	runStockDownloadControls(t, c.url, s.origin+"/cdpin.html", "cdp endpoint fixture", stockDownloadControls...)
 }
 
 func TestStockDownloadControlsThroughTheLinkGuard(t *testing.T) {
@@ -37,5 +37,5 @@ func TestStockDownloadControlsThroughTheLinkGuard(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	upstream := linkGuardUpstream(ctx, t, env)
-	runStockDownloadControls(t, upstream, strings.Replace(fixture.URL, "127.0.0.1", "localhost", 1)+"/", "stock guard")
+	runStockDownloadControls(t, upstream, strings.Replace(fixture.URL, "127.0.0.1", "localhost", 1)+"/", "stock guard", append(stockDownloadControls, "playwright-download-cancel")...)
 }
