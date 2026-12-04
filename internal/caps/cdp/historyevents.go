@@ -2,11 +2,13 @@ package cdp
 
 import "strings"
 
+const maxRestoreRequests = 16384
+
 func (h *historyWindow) rememberRestore(id string) {
 	if id == "" || h.restoreFull || h.restores[id] {
 		return
 	}
-	if len(h.restores) >= maxHeldAnswers {
+	if len(h.restores) >= maxRestoreRequests {
 		h.restoreFull = true
 		return
 	}
