@@ -5,6 +5,122 @@ import (
 	"testing"
 )
 
+func TestBindingInstallRenewal(t *testing.T) {
+	for _, mode := range []string{"restore", "document-open", "interrupted-restore", "other-realm", "other-id", "other-loader", "removed", "same-document-url"} {
+		t.Run(mode, func(t *testing.T) {
+			c := biNew(t)
+			if mode == "same-document-url" {
+				c.historySuccessor("L1")
+			}
+			c.realm(rnClient, 61, "U", rnTarget, biWorld, false)
+			first := c.register(biNamed())
+			last := c.finishInstall(first.send, 61, "U", false, "ok")
+			if len(last.page) != 1 {
+				t.Fatalf("missing acknowledgement: %+v", last)
+			}
+			c.checkedReply(last.page[0], true)
+			c.delivered(rnClient, 61, biName, true)
+			if mode == "same-document-url" {
+				next := rnAway + "/state"
+				c.sameDocument(next, rnNav, rnClient)
+				c.infoChanged(next, "away")
+				c.delivered(rnClient, 61, biName, true)
+				return
+			}
+			if mode == "removed" {
+				c.remove()
+				v := c.register(biNamed())
+				last = c.finishInstall(v.send, 61, "U", false, "occupied")
+				if len(last.page) != 1 {
+					t.Fatalf("missing refusal: %+v", last)
+				}
+				c.checkedReply(last.page[0], false)
+				c.delivered(rnClient, 61, biName, false)
+				return
+			}
+			replace := func() {
+				p := c.frameParams()
+				method := "Page.frameNavigated"
+				p["type"] = "BackForwardCacheRestore"
+				if mode == "document-open" {
+					method = "Page.documentOpened"
+					delete(p, "type")
+				}
+				c.feed(rnEvent(rnNav, method, p))
+				c.stopped()
+				c.answerHeld(false)
+				c.delivered(rnClient, 61, biName, false)
+			}
+			if mode == "other-loader" {
+				c.started(rnAway, "L2")
+				c.commitDocument(rnAway, "https://ordinary.test", "L2")
+			}
+			replace()
+			id, unique, step := int64(61), "U", "renew"
+			switch mode {
+			case "other-realm":
+				unique, step = "NEW", "occupied"
+			case "other-id":
+				id, step = 62, "occupied"
+			case "other-loader":
+				step = "occupied"
+			}
+			next := c.realm(rnClient, id, unique, rnTarget, biWorld, false)
+			if mode == "interrupted-restore" {
+				tree := c.checkWire(next.send, "Page.getFrameTree", nil)
+				replace()
+				stale := c.tree(tree, false)
+				if len(stale.send) != 0 || stale.forward != nil || len(stale.page) != 0 {
+					t.Fatalf("old install continued: %+v", stale)
+				}
+				next = c.realm(rnClient, 61, unique, rnTarget, biWorld, false)
+			}
+			c.delivered(rnClient, id, biName, false)
+			last = c.finishInstall(next.send, id, unique, false, step)
+			if len(last.page) != 0 || len(last.send) != 0 || last.forward != nil {
+				t.Fatalf("unexpected future install output: %+v", last)
+			}
+			c.delivered(rnClient, id, biName, step == "renew")
+		})
+	}
+}
+
+func TestBindingInstallUnverifiedRenewal(t *testing.T) {
+	c := biNew(t)
+	r := c.register(biNamed())
+	c.checkedReply(r.reply, true)
+	v := c.realm(rnClient, 61, "U", rnTarget, biWorld, false)
+	c.finishInstall(v.send, 61, "U", false, "realm-missing")
+	c.delivered(rnClient, 61, biName, false)
+	p := c.frameParams()
+	p["type"] = "BackForwardCacheRestore"
+	c.feed(rnEvent(rnNav, "Page.frameNavigated", p))
+	c.stopped()
+	c.answerHeld(false)
+	v = c.realm(rnClient, 61, "U", rnTarget, biWorld, false)
+	c.finishInstall(v.send, 61, "U", false, "occupied")
+	c.delivered(rnClient, 61, biName, false)
+}
+
+func TestBindingInstallRenewalBound(t *testing.T) {
+	c := biNew(t)
+	r := c.register(biNamed())
+	c.checkedReply(r.reply, true)
+	for id := int64(1); id <= maxBindings+1; id++ {
+		unique := strconv.FormatInt(id, 10)
+		v := c.realm(rnClient, id, unique, rnTarget, biWorld, false)
+		last := c.finishInstall(v.send, id, unique, false, "ok")
+		if last.forward != nil || len(last.page)+len(last.send) != 0 {
+			t.Fatalf("unexpected result: %+v", last)
+		}
+		c.delivered(rnClient, id, biName, true)
+		c.feed(rnEvent(rnClient, "Runtime.executionContextDestroyed", map[string]any{"executionContextId": id, "executionContextUniqueId": unique}))
+	}
+	v := c.realm(rnClient, 1, "1", rnTarget, biWorld, false)
+	c.finishInstall(v.send, 1, "1", false, "occupied")
+	c.delivered(rnClient, 1, biName, false)
+}
+
 func TestBindingInstallOrders(t *testing.T) {
 	for _, mode := range []string{"all-current", "first-superseded", "puppeteer-reregisters", "timeout", "detach", "pending-bound"} {
 		t.Run(mode, func(t *testing.T) {

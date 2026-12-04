@@ -95,7 +95,21 @@ func (c *biWire) finishInstall(send [][]byte, id int64, unique string, child boo
 		c.loader = "OLD"
 		return c.tree(tree, child)
 	}
-	name := c.checkProbe(step(c.tree(tree, child)), unique, `!("ordinaryBinding" in this)`)
+	preflight := step(c.tree(tree, child))
+	expr := `!("ordinaryBinding" in this)`
+	available := true
+	if mode == "renew" {
+		var probe message
+		if len(preflight) != 1 || json.Unmarshal(preflight[0], &probe) != nil {
+			c.t.Fatalf("missing name probe: %s", preflight)
+		}
+		params, _ := decodeObject(probe.Params)
+		available = params["expression"] != expr
+		if available {
+			expr += ` || typeof this["ordinaryBinding"] === 'function'`
+		}
+	}
+	name := c.checkProbe(preflight, unique, expr)
 	switch mode {
 	case "occupied":
 		return c.answer(name, biBool(false))
@@ -106,7 +120,7 @@ func (c *biWire) finishInstall(send [][]byte, id int64, unique string, child boo
 		c.remove()
 		return c.answer(name, biBool(true))
 	}
-	bind := c.checkWire(step(c.answer(name, biBool(true))), "Runtime.addBinding", map[string]any{"executionContextId": json.Number(fmt.Sprint(id)), "name": biName})
+	bind := c.checkWire(step(c.answer(name, biBool(available))), "Runtime.addBinding", map[string]any{"executionContextId": json.Number(fmt.Sprint(id)), "name": biName})
 	c.delivered(rnClient, id, biName, false)
 	switch mode {
 	case "error":
@@ -133,6 +147,8 @@ func (c *biWire) finishInstall(send [][]byte, id int64, unique string, child boo
 	switch mode {
 	case "wrong-post-loader":
 		c.loader = "WRONG"
+	case "wrong-post-origin":
+		c.origin = "https://different.test"
 	case "wrong-child":
 		return c.tree(tree, false)
 	case "sealed-after-ack":
@@ -198,7 +214,7 @@ func TestBindingInstallScope(t *testing.T) {
 }
 
 func TestBindingInstallReceipt(t *testing.T) {
-	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-child", "sealed-after-ack"} {
+	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack"} {
 		t.Run(mode, func(t *testing.T) {
 			c := biNew(t)
 			child := mode == "wrong-child"

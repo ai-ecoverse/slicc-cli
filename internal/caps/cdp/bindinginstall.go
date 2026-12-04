@@ -2,6 +2,7 @@ package cdp
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -13,6 +14,11 @@ const refusedBinding = "can't verify the binding in its ordinary isolated world"
 type bindingWorld struct{ world, name string }
 type bindingOwner struct{ sid, name string }
 
+type bindingRealm struct {
+	id                    int64
+	unique, frame, loader string
+}
+
 type bindingRequest struct {
 	key     callKey
 	world   bindingWorld
@@ -20,6 +26,7 @@ type bindingRequest struct {
 	waiting int
 	failed  bool
 	copies  []*bindingInstall
+	realms  []bindingRealm
 }
 
 type bindingInstall struct {
@@ -137,7 +144,11 @@ func (g *guard) startBindingLocked(sid string, id int64, sc *worldCtx, name stri
 	g.bindingPending[i] = true
 	i.timer = time.AfterFunc(HistoryTimeout, func() { g.expireBinding(i) })
 	return i.readDocument(g, func(g *guard, _ message) []byte {
-		return i.check(g, "!("+string(encode(name))+" in this)", i.install)
+		available := "!(" + string(encode(name)) + " in this)"
+		if i.rule != nil && slices.Contains(i.rule.realms, i.realm()) {
+			available += " || " + i.functionCheck()
+		}
+		return i.check(g, available, i.install)
 	})
 }
 
@@ -198,14 +209,40 @@ func (i *bindingInstall) check(g *guard, expr string, next bindingStep) []byte {
 	})
 }
 
+func (i *bindingInstall) realm() bindingRealm {
+	loader := i.place.root.loader
+	if i.place.child != nil {
+		loader = i.place.child.frame.LoaderID
+	}
+	return bindingRealm{i.id, i.unique, i.context.frame, loader}
+}
+
+func (i *bindingInstall) acknowledge(_ *guard, _ message) []byte {
+	i.ack = true
+	if r := i.rule; r != nil {
+		realm := i.realm()
+		if index := slices.Index(r.realms, realm); index >= 0 {
+			r.realms = slices.Delete(r.realms, index, index+1)
+		} else if len(r.realms) == maxBindings {
+			r.realms = slices.Delete(r.realms, 0, 1)
+		}
+		r.realms = append(r.realms, realm)
+	}
+	return nil
+}
+
+func (i *bindingInstall) functionCheck() string {
+	return "typeof this[" + string(encode(i.owner.name)) + "] === 'function'"
+}
+
 func (i *bindingInstall) install(g *guard, _ message) []byte {
 	return i.probe(g, "Runtime.addBinding", map[string]any{"executionContextId": i.id, "name": i.owner.name}, func(g *guard, m message) []byte {
 		obj, ok := decodeObject(m.Result)
 		if !ok || len(obj) != 0 {
 			return nil
 		}
-		return i.check(g, "typeof this["+string(encode(i.owner.name))+"] === 'function'", func(g *guard, _ message) []byte {
-			return i.readDocument(g, func(_ *guard, _ message) []byte { i.ack = true; return nil })
+		return i.check(g, i.functionCheck(), func(g *guard, _ message) []byte {
+			return i.readDocument(g, i.acknowledge)
 		})
 	})
 }
