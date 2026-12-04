@@ -350,9 +350,6 @@ func (s *Server) watchMounts(a args) ([]*Mount, error) {
 		if m == nil {
 			return nil, fail("ENOENT", "no such folder")
 		}
-		if fenced().covers(m.Root) {
-			return nil, fail("EACCES", fencedMessage)
-		}
 		dup := false
 		for _, x := range mounts {
 			dup = dup || x == m
@@ -370,13 +367,9 @@ func (s *Server) watch(st *link.Stream, a args) error {
 		return err
 	}
 	w := &watchStream{st: st, mounts: mounts, wake: make(chan struct{}, 1), done: make(chan struct{})}
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return fail("EBADF")
+	if err := s.admitWatch(w); err != nil {
+		return err
 	}
-	s.watches[w] = true
-	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.watches, w)
@@ -420,5 +413,22 @@ func (s *Server) watch(st *link.Stream, a args) error {
 	if reason == "" {
 		_ = st.CloseWrite()
 	}
+	return nil
+}
+
+func (s *Server) admitWatch(w *watchStream) error {
+	gate.RLock()
+	defer gate.RUnlock()
+	if w.fencedBy(current()) {
+		return fail("EACCES", fencedMessage)
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return fail("EBADF")
+	}
+	s.watches[w] = true
+	s.mu.Unlock()
+	at("watch", w.mounts[0].Root)
 	return nil
 }

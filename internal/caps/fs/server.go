@@ -107,6 +107,7 @@ func (s *Server) Handle(st *link.Stream) {
 		return
 	}
 	op, opOK := a.str("op")
+	refresh()
 	var err error
 	if opOK && op == "watch" {
 		err = s.watch(st, a)
@@ -133,9 +134,6 @@ func (s *Server) mount(a args) (*Mount, error) {
 	m := s.lookup(name)
 	if m == nil {
 		return nil, fail("ENOENT", "no such folder")
-	}
-	if fenced().covers(m.Root) {
-		return nil, fail("EACCES", fencedMessage)
 	}
 	return m, nil
 }
@@ -192,6 +190,8 @@ func (s *Server) call(l *link.Link, m *Mount, op string, a args, readonly bool) 
 		s.ns.RLock()
 		defer s.ns.RUnlock()
 	}
+	gate.RLock()
+	defer gate.RUnlock()
 	return pathOp(m, op, a)
 }
 
@@ -207,6 +207,7 @@ type handle struct {
 	m       *Mount
 	path    string
 	full    string
+	long    string
 	file    *os.File
 	closing sync.Once
 }
@@ -286,12 +287,5 @@ func (s *Server) handleOf(l *link.Link, m *Mount, a args, take bool) (*handle, e
 	if err != nil {
 		return nil, err
 	}
-	h, err := ss.get(fh, m, take)
-	if err != nil {
-		return nil, err
-	}
-	if err := h.refused(); err != nil {
-		return nil, err
-	}
-	return h, nil
+	return ss.get(fh, m, take)
 }

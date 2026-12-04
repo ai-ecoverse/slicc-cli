@@ -47,6 +47,9 @@ func pathOp(m *Mount, op string, a args) (any, error) {
 	case "symlink":
 		return symlink(m, a)
 	case "statfs":
+		if current().covers(m.Root) {
+			return nil, fail("EACCES", fencedMessage)
+		}
 		return statfsOf(m.Root)
 	}
 	return nil, fail("EINVAL", "unknown op")
@@ -117,6 +120,7 @@ func rename(m *Mount, a args) (any, error) {
 	if err := guard(to); err != nil {
 		return nil, err
 	}
+	at("rename", from.path)
 	if err := renamePath(from.path, to.path); err != nil {
 		if errors.Is(err, syscall.EEXIST) || errors.Is(err, os.ErrExist) {
 			return nil, fail("ENOTEMPTY")
@@ -215,11 +219,6 @@ func resize(p string, st info, size int64) error {
 	return err
 }
 
-func openFile(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, error) {
-	f, st, _, err := openTarget(m, rel, fl, mode)
-	return f, st, err
-}
-
 func openTarget(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, string, error) {
 	t, err := m.resolve(rel)
 	if err != nil {
@@ -276,15 +275,14 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	fl := openFlags{write: writing, create: create, exclusive: create && a.truthy("exclusive"), truncate: a.truthy("truncate")}
 	if writing {
 		s.ns.Lock()
+		defer s.ns.Unlock()
 	} else {
 		s.ns.RLock()
+		defer s.ns.RUnlock()
 	}
+	gate.RLock()
+	defer gate.RUnlock()
 	f, st, full, err := openTarget(m, p, fl, mode)
-	if writing {
-		s.ns.Unlock()
-	} else {
-		s.ns.RUnlock()
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -292,10 +290,11 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 		_ = f.Close()
 		f = nil
 	}
+	at("open", full)
 	ss, err := s.session(l)
 	var fh uint64
 	if err == nil {
-		fh, err = ss.add(&handle{m: m, path: p, full: full, file: f})
+		fh, err = ss.add(&handle{m: m, path: p, full: full, long: longLeaf(full), file: f})
 	}
 	if err != nil {
 		if f != nil {
@@ -314,10 +313,12 @@ func (s *Server) release(l *link.Link, m *Mount, a args) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if h.file == nil {
+	defer h.shut()
+	gate.RLock()
+	defer gate.RUnlock()
+	if h.file == nil || h.fencedBy(current()) {
 		return empty{}, nil
 	}
-	defer h.shut()
 	st, err := fstatInfo(h.file)
 	if err != nil {
 		return nil, err

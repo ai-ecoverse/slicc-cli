@@ -23,14 +23,46 @@ type readHead struct {
 	Length int64  `json:"length"`
 }
 
-func (s *Server) pinned(m *Mount, h *handle) (*os.File, bool, error) {
-	if h.file != nil {
-		return h.file, false, nil
+type pin struct {
+	f     *os.File
+	owned bool
+	full  string
+	long  string
+	in    info
+}
+
+func (p pin) refused() error {
+	if p.owned && (current().covers(p.full) || current().covers(p.long)) {
+		return fail("EACCES", fencedMessage)
 	}
+	return nil
+}
+
+func (s *Server) pinned(m *Mount, h *handle) (pin, error) {
 	s.ns.RLock()
 	defer s.ns.RUnlock()
-	f, _, err := openFile(m, h.path, openFlags{}, 0)
-	return f, true, err
+	gate.RLock()
+	defer gate.RUnlock()
+	if err := h.refused(); err != nil {
+		return pin{}, err
+	}
+	p := pin{f: h.file}
+	if h.file == nil {
+		f, _, full, err := openTarget(m, h.path, openFlags{}, 0)
+		if err != nil {
+			return pin{}, err
+		}
+		p = pin{f: f, owned: true, full: full, long: longLeaf(full)}
+	}
+	in, err := fstatInfo(p.f)
+	if err != nil {
+		if p.owned {
+			_ = p.f.Close()
+		}
+		return pin{}, err
+	}
+	p.in = in
+	return p, nil
 }
 
 func (s *Server) read(st *link.Stream, m *Mount, a args) error {
@@ -46,17 +78,14 @@ func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 	if err != nil {
 		return err
 	}
-	f, owned, err := s.pinned(m, h)
+	p, err := s.pinned(m, h)
 	if err != nil {
 		return err
 	}
-	if owned {
-		defer func() { _ = f.Close() }()
+	if p.owned {
+		defer func() { _ = p.f.Close() }()
 	}
-	in, err := fstatInfo(f)
-	if err != nil {
-		return err
-	}
+	f, in := p.f, p.in
 	etag := in.etag()
 	if h.file == nil && a.has("ifMatch") {
 		if v, ok := a.str("ifMatch"); !ok || v != etag {
@@ -70,7 +99,11 @@ func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 	}
 	buf := make([]byte, min(int64(chunk), max(length, 1)))
 	for pos := offset; pos < end; {
+		refresh()
 		if err := h.refused(); err != nil {
+			return err
+		}
+		if err := p.refused(); err != nil {
 			return err
 		}
 		n, rerr := f.ReadAt(buf[:min(int64(len(buf)), end-pos)], pos)
@@ -100,6 +133,7 @@ func (w *pwriter) Write(p []byte) (int, error) {
 	if w.total+int64(len(p)) > MaxIO {
 		return 0, fail("EINVAL")
 	}
+	refresh()
 	if err := w.h.refused(); err != nil {
 		return 0, err
 	}
@@ -164,6 +198,8 @@ func (s *Server) openListing(m *Mount, a args) (*os.File, string, []byte, bool, 
 	}
 	s.ns.RLock()
 	defer s.ns.RUnlock()
+	gate.RLock()
+	defer gate.RUnlock()
 	t, err := m.resolve(p)
 	if err != nil {
 		return nil, "", nil, true, err
@@ -188,13 +224,14 @@ func (s *Server) openListing(m *Mount, a args) (*os.File, string, []byte, bool, 
 }
 
 func (s *Server) nextListing(m *Mount, d *os.File, dir string) ([]byte, bool, error) {
+	refresh()
 	s.ns.RLock()
 	defer s.ns.RUnlock()
 	rp, err := realpath(dir)
 	if err != nil || !within(m.Root, rp) {
 		return nil, true, fail("ESTALE", "the directory moved during the list")
 	}
-	if f := fenced(); f.covers(rp) || f.covers(longLeaf(rp)) {
+	if f := current(); f.covers(rp) || f.covers(longLeaf(rp)) {
 		return nil, true, fail("EACCES", fencedMessage)
 	}
 	a, err1 := d.Stat()

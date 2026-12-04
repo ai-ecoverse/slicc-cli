@@ -163,6 +163,17 @@ func (s *sixShare) write(mount string, fh float64, data string) string {
 	return code
 }
 
+func (s *sixShare) released(fh float64, mount string) {
+	s.t.Helper()
+	opened, _, code := s.call(map[string]any{"mount": mount, "op": "release", "fh": fh})
+	if code != "" {
+		s.t.Fatalf("release of a fenced handle on %s: %s", mount, code)
+	}
+	if _, ok := opened["attr"]; ok {
+		s.t.Fatalf("release of a fenced handle on %s shows its attributes: %v", mount, opened)
+	}
+}
+
 func openHere(p string) bool {
 	return openIn(os.Getpid(), p)
 }
@@ -194,7 +205,7 @@ func TestSixLinkRevokesOpenHandles(t *testing.T) {
 	}
 	s.want("EACCES", map[string]any{"mount": "share", "op": "read", "fh": w, "offset": 0, "size": 6})
 	s.want("EACCES", map[string]any{"mount": "share", "op": "read", "fh": r, "offset": 0, "size": 6})
-	s.want("EACCES", map[string]any{"mount": "share", "op": "release", "fh": w})
+	s.released(w, "share")
 	s.want("EBADF", map[string]any{"mount": "share", "op": "release", "fh": w})
 	if got := readFile(t, notes); got != "before" {
 		t.Fatalf("the fenced file now holds %q", got)
@@ -215,6 +226,7 @@ func TestSixLinkFencesMountRootsAndStopsTheirWatches(t *testing.T) {
 	keep := filepath.Join(s.ext, "keep")
 	writeFile(t, filepath.Join(keep, "k.txt"), "k")
 	s.serve(data+":six", keep+":keep")
+	held := s.fh(map[string]any{"mount": "six", "op": "open", "path": "Default/Preferences", "write": true})
 	if _, body, code := s.call(map[string]any{"mount": "six", "op": "list", "path": ""}); code != "" || !bytes.Contains(body, []byte(`"Default"`)) {
 		t.Fatalf("list before the fence: %q %q", body, code)
 	}
@@ -238,6 +250,9 @@ func TestSixLinkFencesMountRootsAndStopsTheirWatches(t *testing.T) {
 		s.want("EACCES", args)
 	}
 	s.want("EACCES", map[string]any{"op": "watch", "mounts": []string{"six"}})
+	s.want("EACCES", map[string]any{"mount": "six", "op": "read", "fh": held, "offset": 0, "size": 1})
+	s.released(held, "six")
+	s.want("EBADF", map[string]any{"mount": "six", "op": "release", "fh": held})
 	if _, code := s.finish(sixWatch); code != "EACCES" {
 		t.Fatalf("the watch on a folder that is now fenced ended with %q", code)
 	}
@@ -280,6 +295,12 @@ func TestSixLinkStopsStreamsInFlight(t *testing.T) {
 		t.Fatalf("list: %s", code)
 	}
 	_ = listing.CloseWrite()
+	bh := s.fh(map[string]any{"mount": "share", "op": "open", "path": "data/big.bin", "write": true})
+	pinnedRead, code := s.open(map[string]any{"mount": "share", "op": "read", "fh": bh, "offset": 0, "size": len(big)})
+	if code != "" {
+		t.Fatalf("read on a write handle: %s", code)
+	}
+	_ = pinnedRead.CloseWrite()
 	wh := s.fh(map[string]any{"mount": "share", "op": "open", "path": "data/new.bin", "create": true, "write": true})
 	writing, code := s.open(map[string]any{"mount": "share", "op": "write", "fh": wh, "offset": 0})
 	if code != "" {
@@ -311,6 +332,9 @@ func TestSixLinkStopsStreamsInFlight(t *testing.T) {
 	if body, code := s.finish(reading); code != "EACCES" || len(body) >= len(big) {
 		t.Fatalf("a read in flight when its file was fenced: %d bytes, %q", len(body), code)
 	}
+	if body, code := s.finish(pinnedRead); code != "EACCES" || len(body) >= len(big) {
+		t.Fatalf("a read on a write handle in flight when its file was fenced: %d bytes, %q", len(body), code)
+	}
 	if body, code := s.finish(listing); code != "EACCES" || bytes.Count(body, []byte("\n")) >= files {
 		t.Fatalf("a list in flight when its folder was fenced: %d lines, %q", bytes.Count(body, []byte("\n")), code)
 	}
@@ -323,6 +347,9 @@ func TestSixLinkFenceKeepsARetargetedTarget(t *testing.T) {
 	makeSixTree(t, first, "")
 	makeSixTree(t, second, "")
 	entry := filepath.Join(s.root, "browser-coding-agent-chrome")
+	if hostfs.Fenced(first) {
+		t.Fatalf("%s is fenced before six links to it", first)
+	}
 	s.linkSix("browser-coding-agent-chrome", first)
 	s.waitFenced(filepath.Join(first, "Default", "Preferences"))
 	if err := os.Remove(entry); err != nil {
@@ -337,5 +364,31 @@ func TestSixLinkFenceKeepsARetargetedTarget(t *testing.T) {
 	}
 	if hostfs.Fenced(filepath.Join(s.ext, "elsewhere")) {
 		t.Errorf("%s, next to six's linked profiles, is fenced", filepath.Join(s.ext, "elsewhere"))
+	}
+}
+
+func TestSixLinkStopsAReadThroughAMovedName(t *testing.T) {
+	s := newSixShare(t)
+	share := filepath.Join(s.ext, "share")
+	big := strings.Repeat("r", 1<<20)
+	writeFile(t, filepath.Join(share, "a", "f.bin"), big)
+	writeFile(t, filepath.Join(share, "b", "f.bin"), big)
+	via := filepath.Join(share, "via")
+	symlinkOrSkip(t, "a", via)
+	s.serve(share + ":share")
+	fh := s.fh(map[string]any{"mount": "share", "op": "open", "path": "via/f.bin"})
+	if err := os.Remove(via); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, "b", via)
+	reading, code := s.open(map[string]any{"mount": "share", "op": "read", "fh": fh, "offset": 0, "size": len(big)})
+	if code != "" {
+		t.Fatalf("read: %s", code)
+	}
+	_ = reading.CloseWrite()
+	s.linkSix("browser-coding-agent-chrome", filepath.Join(share, "b"))
+	s.waitFenced(filepath.Join(share, "b", "f.bin"))
+	if body, code := s.finish(reading); code != "EACCES" || len(body) >= len(big) {
+		t.Fatalf("a read of a file that is now fenced, reached through a name that moved since the open: %d bytes, %q", len(body), code)
 	}
 }

@@ -61,20 +61,20 @@ func (s *Server) revoke(f *fenceSet) {
 
 func (ss *session) revoke(f *fenceSet) {
 	ss.mu.Lock()
-	var gone []*handle
+	all := make([]*handle, 0, len(ss.handles))
 	for _, h := range ss.handles {
-		if h.fencedBy(f) {
-			gone = append(gone, h)
-		}
+		all = append(all, h)
 	}
 	ss.mu.Unlock()
-	for _, h := range gone {
-		h.shut()
+	for _, h := range all {
+		if h.fencedBy(f) {
+			h.shut()
+		}
 	}
 }
 
 func (h *handle) fencedBy(f *fenceSet) bool {
-	return f.covers(h.full) || f.covers(longLeaf(h.full))
+	return f.covers(h.full) || f.covers(h.long)
 }
 
 func (h *handle) shut() {
@@ -86,7 +86,7 @@ func (h *handle) shut() {
 }
 
 func (h *handle) refused() error {
-	if h.fencedBy(fenced()) {
+	if h.fencedBy(current()) {
 		h.shut()
 		return fail("EACCES", fencedMessage)
 	}
