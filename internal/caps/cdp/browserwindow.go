@@ -3,6 +3,7 @@ package cdp
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"time"
 	"weak"
 
@@ -14,9 +15,17 @@ const (
 	maxWindowPending = 4096
 )
 
-var browserControlMethods = map[string]bool{
-	"Browser.close":           true,
-	"Browser.setContentsSize": true,
+var browserControlMethods = commandSet(
+	"Browser.close", "Browser.setContentsSize", "Browser.crash", "Browser.crashGpuProcess", "Browser.executeBrowserCommand",
+	"Target.setRemoteLocations",
+	"Memory.setPressureNotificationsSuppressed", "Memory.simulatePressureNotification", "Memory.forciblyPurgeJavaScriptMemory",
+	"Memory.prepareForLeakDetection", "Memory.getDOMCountersForLeakDetection",
+	"Memory.startSampling", "Memory.stopSampling", "Memory.getBrowserSamplingProfile", "Memory.getSamplingProfile", "Memory.getAllTimeSamplingProfile",
+	"Tracing.requestMemoryDump",
+)
+
+func browserControlMethod(method string) bool {
+	return browserControlMethods[method] || strings.HasPrefix(method, "Tethering.")
 }
 
 var windowReadMethods = map[string]bool{
@@ -28,7 +37,7 @@ var windowReadMethods = map[string]bool{
 var windowStates = map[string]bool{"normal": true, "minimized": true, "maximized": true, "fullscreen": true}
 
 func (g *guard) browserControlRuleLocked(c *command) string {
-	if browserControlMethods[c.method] || windowReadMethods[c.method] && (c.session == "" || g.browserSessions[c.session]) {
+	if browserControlMethod(c.method) || windowReadMethods[c.method] && (c.session == "" || g.browserSessions[c.session]) {
 		return protect.SurfaceReason()
 	}
 	return ""
