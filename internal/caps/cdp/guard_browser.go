@@ -51,6 +51,16 @@ func (g *guard) childDocWalkOutsideMu(data []byte, m *message) (method string, o
 	return "", out, drop, st, true
 }
 
+func (g *guard) settleHoldsLocked() browserVerdict {
+	var v browserVerdict
+	for _, part := range []func() browserVerdict{g.settleHeldWorkersLocked, g.settleUnresolvedHistoryHoldsLocked, g.releaseSealedTreeHoldsLocked} {
+		got := part()
+		v.send = append(v.send, got.send...)
+		v.page = append(v.page, got.page...)
+	}
+	return v
+}
+
 func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	var m message
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -84,12 +94,9 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		}
 	}()
 	defer func() {
-		settled := g.settleHeldWorkersLocked()
+		settled := g.settleHoldsLocked()
 		verdict.send = append(verdict.send, settled.send...)
 		verdict.page = append(verdict.page, settled.page...)
-		unresolved := g.settleUnresolvedHistoryHoldsLocked()
-		verdict.send = append(verdict.send, unresolved.send...)
-		verdict.page = append(verdict.page, unresolved.page...)
 		verdict.page = append(verdict.page, g.takeContextSettlePageLocked()...)
 		verdict.send = append(verdict.send, g.takeContextSettleSendLocked()...)
 		verdict.send = append(verdict.send, frameSend...)
@@ -487,6 +494,9 @@ func (g *guard) treeResponseLocked(treeCall bool, m *message) browserVerdict {
 	t := g.sessionTargetLocked(m.SessionID)
 	if t == nil {
 		return browserVerdict{}
+	}
+	if _, ok := treeRootOf(t, m.Result); !ok {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget)}
 	}
 	protected, failed := g.treeRootVerdictLocked(t, m.Result)
 	if protected {

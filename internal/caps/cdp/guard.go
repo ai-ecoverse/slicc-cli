@@ -85,6 +85,9 @@ type target struct {
 	document           string
 	documentRevision   uint64
 	sealEpoch          uint64
+	replaced           uint64
+	sealGen            uint64
+	sealIdentity       confirmFrame
 	sealWitness        string
 	opaqueDocument     documentStamp
 	ordinaryDocument   documentStamp
@@ -247,6 +250,8 @@ type guard struct {
 	contextSettleSend     [][]byte
 	treeCalls             map[callKey]bool
 	sealedTrees           map[callKey]sealedTreeCall
+	openedReports         map[string]uint64
+	sealedTreeHolds       map[callKey]heldSealedTree
 	pendingMethods        map[callKey]string
 	childDocMeasureLogged map[string]map[string]bool
 	childFrames           map[string]string
@@ -410,6 +415,8 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		holdResumed:           map[string]bool{},
 		treeCalls:             map[callKey]bool{},
 		sealedTrees:           map[callKey]sealedTreeCall{},
+		openedReports:         map[string]uint64{},
+		sealedTreeHolds:       map[callKey]heldSealedTree{},
 		pendingMethods:        map[callKey]string{},
 		childDocMeasureLogged: map[string]map[string]bool{},
 		childFrames:           map[string]string{},
@@ -1512,6 +1519,12 @@ func (g *guard) forgetSessionLocked(id string) {
 	for k := range g.sealedTrees {
 		if k.session == id {
 			delete(g.sealedTrees, k)
+		}
+	}
+	delete(g.openedReports, id)
+	for k := range g.sealedTreeHolds {
+		if k.session == id {
+			delete(g.sealedTreeHolds, k)
 		}
 	}
 }

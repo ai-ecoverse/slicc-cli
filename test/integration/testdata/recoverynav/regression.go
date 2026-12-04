@@ -1292,3 +1292,191 @@ func TestRecoveryNavStorageKeyReply(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryNavSealedTreeReplacement(t *testing.T) {
+	for _, row := range []struct {
+		name          string
+		before, after []string
+		projected     bool
+	}{
+		{"guard-first", []string{rnNav}, []string{rnClient}, true},
+		{"client-first", []string{rnClient}, []string{rnNav}, true},
+		{"both-before", []string{rnNav, rnClient}, nil, true},
+		{"second-replacement", []string{rnNav, rnClient}, []string{rnNav, rnClient}, false},
+		{"replacement-after-read", nil, []string{rnNav, rnClient}, false},
+		{"client-only-after-read", nil, []string{rnClient}, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := rnSettledErrorPage(t, rnProtected)
+			opened := func(sessions []string) {
+				for _, s := range sessions {
+					c.feed(rnEvent(s, "Page.documentOpened", map[string]any{"frame": c.frameParams()["frame"]}))
+				}
+			}
+			opened(row.before)
+			cmd := c.admitSealedTree("Page.getFrameTree", nil)
+			opened(row.after)
+			got := c.sealedTreeReply(cmd, c.rawTree(cmd))
+			if !row.projected {
+				rnRefusedAnswer(t, got)
+				return
+			}
+			if want := c.projectedTree(cmd); !reflect.DeepEqual(got, want) {
+				t.Fatalf("one replacement reported on two sessions refused the read:\n got  %v\n want %v", got, want)
+			}
+		})
+	}
+}
+
+func rnFreshFailure(t *testing.T) *rnChrome {
+	t.Helper()
+	c := rnNewChrome(t)
+	c.attach()
+	c.failed = rnProtected
+	c.started(rnProtected, "L1")
+	c.paused(rnProtected, "L1")
+	c.loadingFailed("L1")
+	c.commitError(rnProtected, "L1")
+	return c
+}
+
+func (c *rnChrome) rootReport(session, failed, navigationType string) {
+	frame := c.frameParams()["frame"].(map[string]any)
+	frame["unreachableUrl"] = failed
+	c.feed(rnEvent(session, "Page.frameNavigated", map[string]any{"frame": frame, "type": navigationType}))
+}
+
+func TestRecoveryNavSealedTreeGeneration(t *testing.T) {
+	t.Run("snapshot-then-first-commit", func(t *testing.T) {
+		c := rnFreshFailure(t)
+		c.infoChanged(rnProtected, protect.Host(rnProtected))
+		if c.g.sealedSessionLocked(rnClient) == nil {
+			t.Fatal("fixture: the private snapshot did not seal the error page")
+		}
+		cmd := c.admitSealedTree("Page.getFrameTree", nil)
+		c.guardCommit()
+		c.clientCommit()
+		got := c.sealedTreeReply(cmd, c.rawTree(cmd))
+		if want := c.projectedTree(cmd); !reflect.DeepEqual(got, want) {
+			t.Fatalf("the first commit report of the snapshotted document refused the read:\n got  %v\n want %v", got, want)
+		}
+	})
+	t.Run("same-loader-restore", func(t *testing.T) {
+		c := rnSettledErrorPage(t, rnProtected)
+		cmd := c.admitSealedTree("Page.getFrameTree", nil)
+		c.rootReport(rnNav, rnProtected, "BackForwardCacheRestore")
+		c.rootReport(rnClient, rnProtected, "BackForwardCacheRestore")
+		rnRefusedAnswer(t, c.sealedTreeReply(cmd, c.rawTree(cmd)))
+	})
+	t.Run("seal-a-b-a", func(t *testing.T) {
+		c := rnSettledErrorPage(t, rnProtected)
+		cmd := c.admitSealedTree("Page.getFrameTree", nil)
+		c.rootReport(rnNav, rnVault, "Navigation")
+		c.rootReport(rnNav, rnProtected, "Navigation")
+		rnRefusedAnswer(t, c.sealedTreeReply(cmd, c.rawTree(cmd)))
+	})
+	t.Run("answer-contradicts-pin", func(t *testing.T) {
+		c := rnSettledErrorPage(t, rnProtected)
+		cmd := c.admitSealedTree("Page.getFrameTree", nil)
+		raw := c.rawTree(cmd)
+		raw["result"].(map[string]any)["frameTree"].(map[string]any)["frame"].(map[string]any)["unreachableUrl"] = rnVault
+		rnRefusedAnswer(t, c.sealedTreeReply(cmd, raw))
+	})
+}
+
+func TestRecoveryNavSealedTreeUnplaceable(t *testing.T) {
+	for _, row := range []struct {
+		name   string
+		mangle func(tree map[string]any)
+	}{
+		{"other-root", func(tree map[string]any) { tree["frame"].(map[string]any)["id"] = "RN-OTHER" }},
+		{"undecodable-children", func(tree map[string]any) { tree["childFrames"] = "not-a-list" }},
+	} {
+		t.Run("unpinned/"+row.name, func(t *testing.T) {
+			c := rnSettledErrorPage(t, rnProtected)
+			c.step("started")
+			cmd := c.command("Page.getFrameTree", nil)
+			v := c.g.fromCommand(cmd, cmd.id, true)
+			c.outbound(v.send)
+			c.commitError(rnProtected, "L2")
+			raw := c.rawTree(cmd)
+			row.mangle(raw["result"].(map[string]any)["frameTree"].(map[string]any))
+			got := c.sealedTreeReply(cmd, raw)
+			rnRefusedAnswer(t, got)
+		})
+		t.Run("pinned/"+row.name, func(t *testing.T) {
+			c := rnSettledErrorPage(t, rnProtected)
+			cmd := c.admitSealedTree("Page.getFrameTree", nil)
+			raw := c.rawTree(cmd)
+			row.mangle(raw["result"].(map[string]any)["frameTree"].(map[string]any))
+			rnRefusedAnswer(t, c.sealedTreeReply(cmd, raw))
+		})
+	}
+}
+
+func TestRecoveryNavSealedTreeReverification(t *testing.T) {
+	for _, row := range []struct {
+		name      string
+		fail      bool
+		detach    bool
+		projected bool
+	}{
+		{"confirmed", false, false, true},
+		{"confirm-failed", true, false, false},
+		{"detached-while-held", false, true, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := rnFreshFailure(t)
+			c.guardCommit()
+			c.clientCommit()
+			cmd := c.admitSealedTree("Page.getFrameTree", nil)
+			c.hold = true
+			c.infoChanged(rnProtected, protect.Host(rnProtected))
+			if c.g.sealedSessionLocked(rnClient) != nil {
+				t.Fatal("fixture: the target hint did not start a re-verification")
+			}
+			before := len(c.client)
+			c.feed(encode(c.rawTree(cmd)))
+			if got := c.answers(cmd, before); len(got) != 0 || len(c.g.sealedTreeHolds) != 1 {
+				t.Fatalf("the answer was not held during re-verification: %v holds=%d", got, len(c.g.sealedTreeHolds))
+			}
+			if row.detach {
+				c.feed(rnEvent("", "Target.detachedFromTarget", map[string]any{"sessionId": rnClient, "targetId": rnTarget}))
+			}
+			c.stopped()
+			c.answerHeld(row.fail)
+			got := c.answers(cmd, before)
+			if len(c.g.sealedTreeHolds) != 0 {
+				t.Fatalf("a held answer outlived its re-verification: %d", len(c.g.sealedTreeHolds))
+			}
+			switch {
+			case row.detach:
+				if len(got) != 0 {
+					t.Fatalf("a held answer reached a detached session: %v", got)
+				}
+			case row.projected:
+				if len(got) != 1 || !reflect.DeepEqual(got[0], c.projectedTree(cmd)) {
+					t.Fatalf("the re-verified answer: %v", got)
+				}
+			default:
+				if len(got) != 1 {
+					t.Fatalf("want exactly one refusal, got %v", got)
+				}
+				rnRefusedAnswer(t, got[0])
+			}
+		})
+	}
+}
+
+func TestRecoveryNavSealedTreeLockAfterAdmission(t *testing.T) {
+	const child = "RN-CHILD"
+	c := rnSettledErrorPage(t, rnProtected)
+	cmd := c.admitSealedTree("Page.getResourceTree", nil)
+	if c.g.frames[rnTarget] == nil {
+		c.g.frames[rnTarget] = map[string]bool{}
+	}
+	c.g.frames[rnTarget][child] = true
+	c.g.childFrames[child] = rnVault
+	c.g.failedFrameURLs[child] = true
+	rnRefusedAnswer(t, c.sealedTreeReply(cmd, c.rawTree(cmd)))
+}

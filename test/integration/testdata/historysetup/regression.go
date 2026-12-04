@@ -984,12 +984,32 @@ func TestHistorySetupStockTranscript(t *testing.T) {
 		{"fetch", "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*"}}}},
 		{"network", "Network.enable", map[string]any{}},
 		{"page", "Page.enable", nil},
-		{"frame-tree", "Page.getFrameTree", nil},
 	}, hsSetupForms...), hsContent...)
 	calls = append(calls, hsParamsRefused...)
 	c := hsCleanTab(t)
 	for _, k := range calls {
 		c.requireForwarded(k)
+	}
+	for _, placed := range []bool{true, false} {
+		raw, out, _ := c.call(hsCall{"frame-tree", "Page.getFrameTree", nil})
+		if out != "forward "+raw {
+			t.Fatalf("frame-tree: %s", out)
+		}
+		id, _, _, _ := hsOutbound([]byte(raw))
+		tree := map[string]any{}
+		if placed {
+			tree["frameTree"] = map[string]any{"frame": c.frame()}
+		}
+		answer := string(hsReply(id, hsClient, tree))
+		c.client = nil
+		c.feed([]byte(answer))
+		if placed && (len(c.client) != 1 || c.client[0] != answer) {
+			t.Fatalf("frame-tree: the placed root did not reach the client byte for byte: %q want %s", c.client, answer)
+		}
+		if !placed && (len(c.client) != 1 || !strings.Contains(c.client[0], "slicc: refused: ")) {
+			t.Fatalf("frame-tree: an answer without a placed root was not refused: %q", c.client)
+		}
+		c.client = nil
 	}
 	if c.nt().historyLocked {
 		t.Fatal("the clean tab locked")
