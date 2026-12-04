@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-var stockDownloadControls = []string{"playwright-connect", "playwright-connect-no-defaults", "playwright-new-context", "playwright-new-context-downloads", "playwright-new-context-no-downloads", "puppeteer-connect", "puppeteer-browser-context"}
+var stockDownloadControls = []string{"playwright-connect", "playwright-connect-no-defaults", "playwright-new-context", "playwright-new-context-downloads", "playwright-new-context-no-downloads", "puppeteer-connect", "puppeteer-browser-context", "playwright-permissions", "puppeteer-permissions"}
 
 func runStockDownloadControls(t *testing.T, endpoint, url, title string) {
 	t.Helper()

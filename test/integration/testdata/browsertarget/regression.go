@@ -453,7 +453,7 @@ func TestBrowserTargetCacheSettingUnchanged(t *testing.T) {
 }
 
 func TestBrowserTargetCancelDownloadScope(t *testing.T) {
-	params := `,"params":{"guid":"BT-GUID","browserContextId":"CTX"}`
+	params := `,"params":{"browserContextId":"CTX","guid":"BT-GUID"}`
 	for i, caller := range btCallers()[2:] {
 		t.Run(caller.name, func(t *testing.T) {
 			w := btNew(t)

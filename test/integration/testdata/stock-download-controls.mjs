@@ -33,7 +33,38 @@ async function puppeteerControl(ownContext) {
   }
 }
 
+async function playwrightPermissions() {
+  const browser = await chromium.connectOverCDP(endpoint);
+  const context = await browser.newContext();
+  const origin = new URL(url).origin;
+  await context.grantPermissions(['geolocation']);
+  await context.grantPermissions(['clipboard-read'], { origin });
+  await context.clearPermissions();
+  await context.grantPermissions(['notifications'], { origin });
+  await visit(await context.newPage());
+  await context.clearPermissions();
+  await context.close();
+}
+
+async function puppeteerPermissions() {
+  const browser = await puppeteer.connect({ ...(ws ? { browserWSEndpoint: endpoint } : { browserURL: endpoint }), defaultViewport: null });
+  try {
+    const context = await browser.createBrowserContext();
+    const origin = new URL(url).origin;
+    await context.overridePermissions(origin, ['geolocation']);
+    await context.setPermission(origin, { permission: { name: 'notifications' }, state: 'granted' });
+    await context.setPermission('*', { permission: { name: 'geolocation' }, state: 'denied' });
+    await context.clearPermissionOverrides();
+    await visit(await context.newPage());
+    await context.close();
+  } finally {
+    await browser.disconnect();
+  }
+}
+
 const controls = {
+  'playwright-permissions': playwrightPermissions,
+  'puppeteer-permissions': puppeteerPermissions,
   'playwright-connect': () => playwright(undefined, undefined),
   'playwright-connect-no-defaults': () => playwright({ noDefaults: true }, undefined),
   'playwright-new-context': () => playwright(undefined, {}),
