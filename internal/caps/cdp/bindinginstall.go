@@ -30,17 +30,18 @@ type bindingRequest struct {
 }
 
 type bindingInstall struct {
-	owner   bindingOwner
-	session *session
-	context *worldCtx
-	id      int64
-	unique  string
-	place   bindingPlace
-	rule    *bindingRequest
-	waiters []*bindingRequest
-	ack     bool
-	call    callKey
-	timer   *time.Timer
+	owner      bindingOwner
+	session    *session
+	context    *worldCtx
+	id         int64
+	unique     string
+	place      bindingPlace
+	rule       *bindingRequest
+	waiters    []*bindingRequest
+	scopedSent bool
+	ack        bool
+	call       callKey
+	timer      *time.Timer
 }
 
 func (g *guard) addBindingLocked(c *command) pageVerdict {
@@ -236,6 +237,7 @@ func (i *bindingInstall) functionCheck() string {
 }
 
 func (i *bindingInstall) install(g *guard, _ message) []byte {
+	i.scopedSent = true
 	return i.probe(g, "Runtime.addBinding", map[string]any{"executionContextId": i.id, "name": i.owner.name}, func(g *guard, m message) []byte {
 		obj, ok := decodeObject(m.Result)
 		if !ok || len(obj) != 0 {
@@ -303,6 +305,9 @@ func (i *bindingInstall) cancel(g *guard) {
 
 func (i *bindingInstall) finish(g *guard) [][]byte {
 	i.cancel(g)
+	if !i.scopedSent && i.context.installed[i.owner] == i {
+		delete(i.context.installed, i.owner)
+	}
 	var replies [][]byte
 	for _, r := range i.waiters {
 		if !i.ack {

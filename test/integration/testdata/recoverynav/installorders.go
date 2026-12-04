@@ -121,6 +121,108 @@ func TestBindingInstallRenewalBound(t *testing.T) {
 	c.delivered(rnClient, 1, biName, false)
 }
 
+func TestBindingInstallRetry(t *testing.T) {
+	for _, mode := range []string{"tree-error-event", "tree-timeout-request", "name-check-error", "superseded-preflight", "unanswered-install", "postcheck-failed"} {
+		t.Run(mode, func(t *testing.T) {
+			c := biNew(t)
+			r := c.register(biNamed())
+			c.checkedReply(r.reply, true)
+			realm := func() browserVerdict { return c.realm(rnClient, 61, "U", rnTarget, biWorld, false) }
+			quiet := func(v browserVerdict) {
+				t.Helper()
+				if len(v.page)+len(v.forward)+len(v.send) != 0 {
+					t.Fatalf("unexpected output: %+v", v)
+				}
+			}
+			wire := c.checkWire(realm().send, "Page.getFrameTree", nil)
+			expire := func() {
+				t.Helper()
+				if len(c.g.bindingPending) != 1 {
+					t.Fatal("expected one pending install")
+				}
+				for i := range c.g.bindingPending {
+					c.g.expireBinding(i)
+				}
+			}
+			fail := func(msg []byte) browserVerdict {
+				id, _, sid := rnOutbound(msg)
+				return c.g.fromBrowser(encode(map[string]any{"id": id, "sessionId": sid, "error": map[string]any{"code": -32000, "message": "unavailable"}}))
+			}
+			switch mode {
+			case "tree-error-event":
+				quiet(fail(wire))
+			case "tree-timeout-request":
+				expire()
+			case "superseded-preflight":
+				c.remove()
+				replacement := c.register(biNamed())
+				quiet(fail(wire))
+				c.checkWire(replacement.send, "Page.getFrameTree", nil)
+				repeat := realm()
+				if len(repeat.send) != 0 {
+					t.Fatalf("stale failure evicted the replacement: %s", repeat.send)
+				}
+				v := c.finishInstall(replacement.send, 61, "U", false, "ok")
+				if len(v.page) != 1 {
+					t.Fatalf("missing replacement ack: %+v", v)
+				}
+				c.checkedReply(v.page[0], true)
+				c.delivered(rnClient, 61, biName, true)
+				return
+			default:
+				name := c.checkProbe(c.tree(wire, false).send, "U", `!("ordinaryBinding" in this)`)
+				if mode == "name-check-error" {
+					quiet(fail(name))
+					break
+				}
+				install := c.checkWire(c.answer(name, biBool(true)).send, "Runtime.addBinding", nil)
+				if repeat := realm(); len(repeat.send) != 0 {
+					t.Fatalf("second install started before scoped reply: %s", repeat.send)
+				}
+				if mode == "unanswered-install" {
+					expire()
+					quiet(c.answer(install, map[string]any{}))
+				} else {
+					live := c.checkProbe(c.answer(install, map[string]any{}).send, "U", `typeof this["ordinaryBinding"] === 'function'`)
+					quiet(fail(live))
+				}
+				if repeat := realm(); len(repeat.send) != 0 {
+					t.Fatalf("retried a possibly effective install: %s", repeat.send)
+				}
+				dup := c.register(biNamed())
+				if dup.forward != nil || len(dup.send) != 0 {
+					t.Fatalf("repeated registration reached browser: %+v", dup)
+				}
+				c.checkedReply(dup.reply, false)
+				c.delivered(rnClient, 61, biName, false)
+				return
+			}
+			c.delivered(rnClient, 61, biName, false)
+			var send [][]byte
+			if mode == "tree-timeout-request" {
+				dup := c.register(biNamed())
+				if dup.forward != nil || dup.reply != nil {
+					t.Fatalf("retry not held for verification: %+v", dup)
+				}
+				send = dup.send
+				quiet(c.tree(wire, false))
+			} else {
+				send = realm().send
+			}
+			v := c.finishInstall(send, 61, "U", false, "ok")
+			if mode == "tree-timeout-request" {
+				if len(v.page) != 1 {
+					t.Fatalf("missing retry ack: %+v", v)
+				}
+				c.checkedReply(v.page[0], true)
+			} else {
+				quiet(v)
+			}
+			c.delivered(rnClient, 61, biName, true)
+		})
+	}
+}
+
 func TestBindingInstallOrders(t *testing.T) {
 	for _, mode := range []string{"all-current", "first-superseded", "puppeteer-reregisters", "timeout", "detach", "pending-bound"} {
 		t.Run(mode, func(t *testing.T) {
