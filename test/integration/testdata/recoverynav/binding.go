@@ -92,7 +92,8 @@ func (c *rnChrome) bindingDelivery(sid string, want bool) {
 	c.t.Helper()
 	raw := rnEvent(sid, "Runtime.bindingCalled", map[string]any{"executionContextId": 61, "name": "ordinaryBinding", "payload": "test-value"})
 	v := c.g.fromBrowser(raw)
-	if want != bytes.Equal(v.forward, raw) || want != bytes.Equal(c.g.scrub(raw), raw) || len(v.page) != 0 {
+	written := c.g.scrub(raw)
+	if len(v.page) != 0 || want && (!bytes.Equal(v.forward, raw) || !bytes.Equal(written, raw)) || !want && (len(v.forward) != 0 || len(written) != 0) {
 		c.t.Fatalf("%s: expected binding at receipt and write=%t, got %s", sid, want, v.forward)
 	}
 }
@@ -132,13 +133,52 @@ func (c *rnChrome) historySuccessor(loader string) {
 }
 
 func (c *rnChrome) sameDocument(url string, sessions ...string) {
+	kind := "fragment"
+	if url == rnAway+"/state" {
+		kind = "historyApi"
+	}
 	for _, sid := range sessions {
 		c.feed(rnEvent(sid, "Page.frameStartedNavigating", map[string]any{"frameId": rnTarget, "loaderId": c.loader, "url": url, "navigationType": "sameDocument"}))
-		c.feed(rnEvent(sid, "Page.navigatedWithinDocument", map[string]any{"frameId": rnTarget, "url": url, "navigationType": "fragment"}))
+		c.feed(rnEvent(sid, "Page.navigatedWithinDocument", map[string]any{"frameId": rnTarget, "url": url, "navigationType": kind}))
+	}
+}
+
+func bindingConfirmedHistory(t *testing.T) {
+	for _, frame := range []string{rnTarget, "LOCAL"} {
+		t.Run("history-api-two-clients-"+frame, func(t *testing.T) {
+			c := rnNewChrome(t)
+			c.attach()
+			c.guardCommit()
+			c.clientCommit()
+			c.stopped()
+			second := c.secondBindingSession()
+			c.historySuccessor("L1")
+			if frame != rnTarget {
+				c.localCommit(rnNav, frame, rnTarget, "CL")
+			}
+			for _, sid := range []string{rnClient, second} {
+				c.bindingRealm(sid, frame)
+				c.bindingDelivery(sid, true)
+			}
+			next := rnAway + "/state"
+			c.commitDocument(next, "https://ordinary.test", "L1")
+			c.infoChanged(next, "away")
+			c.feed(rnEvent(rnClient, "Target.attachedToTarget", map[string]any{"sessionId": "WORKER", "targetInfo": map[string]any{"targetId": "W", "type": "worker", "url": "https://ordinary.test/worker.js", "openerId": rnTarget, "browserContextId": "CTX"}}))
+			if d := c.g.targets[rnTarget].ordinaryDocument; d.url != next || !d.current(c.g.navTargets[rnTarget]) {
+				t.Fatalf("fixture: worker did not confirm updated URL: %+v", d)
+			}
+			c.sameDocument(next, rnClient, second)
+			c.bindingDelivery(rnClient, false)
+			c.bindingDelivery(second, false)
+			c.sameDocument(next, rnNav)
+			c.bindingDelivery(rnClient, true)
+			c.bindingDelivery(second, true)
+		})
 	}
 }
 
 func bindingHistoryRows(t *testing.T) {
+	bindingConfirmedHistory(t)
 	for _, mode := range []string{"history-same-document-root", "history-same-document-child", "history-same-document-hint-first", "history-same-document-client-only", "history-same-document-stale"} {
 		t.Run(mode, func(t *testing.T) {
 			c := rnNewChrome(t)

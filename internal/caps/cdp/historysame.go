@@ -37,6 +37,11 @@ func (g *guard) historySameDocumentLocked(nt *navTarget, m *message) {
 		return
 	}
 	from := bindingDocument{d.target, d.loader, d.url, d.navGen, t.bindingGeneration}
+	prior := h.displaced
+	prior.url = d.url
+	if prior == d && h.displaced.url == h.url {
+		from.url = h.displaced.url
+	}
 	d.url = p.URL
 	nt.documentURL, h.url, t.ordinaryDocument = p.URL, p.URL, d
 	h.displaced = documentStamp{}
