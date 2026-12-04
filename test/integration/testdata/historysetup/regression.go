@@ -984,12 +984,32 @@ func TestHistorySetupStockTranscript(t *testing.T) {
 		{"fetch", "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*"}}}},
 		{"network", "Network.enable", map[string]any{}},
 		{"page", "Page.enable", nil},
-		{"frame-tree", "Page.getFrameTree", nil},
 	}, hsSetupForms...), hsContent...)
 	calls = append(calls, hsParamsRefused...)
 	c := hsCleanTab(t)
 	for _, k := range calls {
 		c.requireForwarded(k)
+	}
+	for _, placed := range []bool{true, false} {
+		raw, out, _ := c.call(hsCall{"frame-tree", "Page.getFrameTree", nil})
+		if out != "forward "+raw {
+			t.Fatalf("frame-tree: %s", out)
+		}
+		id, _, _, _ := hsOutbound([]byte(raw))
+		tree := map[string]any{}
+		if placed {
+			tree["frameTree"] = map[string]any{"frame": c.frame()}
+		}
+		answer := string(hsReply(id, hsClient, tree))
+		c.client = nil
+		c.feed([]byte(answer))
+		if placed && (len(c.client) != 1 || c.client[0] != answer) {
+			t.Fatalf("frame-tree: the placed root did not reach the client byte for byte: %q want %s", c.client, answer)
+		}
+		if !placed && (len(c.client) != 1 || !strings.Contains(c.client[0], "slicc: refused: ")) {
+			t.Fatalf("frame-tree: an answer without a placed root was not refused: %q", c.client)
+		}
+		c.client = nil
 	}
 	if c.nt().historyLocked {
 		t.Fatal("the clean tab locked")
@@ -2585,4 +2605,52 @@ func TestHistorySetupStaleConfirmDoesNotClearLatch(t *testing.T) {
 		t.Fatalf("confirm issued at sighting (issuedSeq=%d) must not clear the latch", staleIssued)
 	}
 	c.requireRefused(hsSetup[0], hsTextHistory)
+}
+
+func hsLockedTree(c *hsChrome, method string, id int64) []byte {
+	frame := map[string]any{"id": hsTarget, "loaderId": c.loader, "url": hsOrdinary, "securityOrigin": "https://ordinary.test", "mimeType": "text/html"}
+	child := map[string]any{"frame": map[string]any{"id": "HS-CHILD", "parentId": hsTarget, "loaderId": "LC", "url": hsSeven + "embed?q=secret", "securityOrigin": "https://seven.sliccy.ai", "mimeType": "text/html", "name": "seven"}}
+	tree := map[string]any{"frame": frame, "childFrames": []any{child}}
+	if method == "Page.getResourceTree" {
+		tree["resources"] = []any{
+			map[string]any{"url": hsSeven + "app.js?q=secret", "type": "Script", "mimeType": "text/javascript"},
+			map[string]any{"url": "https://ordinary.test/app.js", "type": "Script", "mimeType": "text/javascript"},
+		}
+		child["resources"] = []any{map[string]any{"url": hsSeven + "embed?q=secret", "type": "Document", "mimeType": "text/html"}}
+	}
+	return hsReply(id, hsClient, map[string]any{"frameTree": tree})
+}
+
+func hsLockedTreeRead(t *testing.T, method string) []string {
+	c := hsLockedTab(t)
+	raw, out, _ := c.call(hsCall{"tree", method, nil})
+	if out != "forward "+raw {
+		t.Fatalf("%s on the history-locked ordinary tab: %s", method, out)
+	}
+	id, _, _, _ := hsOutbound([]byte(raw))
+	if _, ok := c.g.sealedTrees[callKey{hsClient, id}]; ok {
+		t.Fatalf("%s on the history-locked ordinary tab took the sealed projection path", method)
+	}
+	c.client = nil
+	c.feed(hsLockedTree(c, method, id))
+	got := make([]string, len(c.client))
+	for i, p := range c.client {
+		got[i] = string(c.g.scrub([]byte(p)))
+	}
+	return got
+}
+
+func TestHistorySetupLockedTreeReads(t *testing.T) {
+	frame := `"frame":{"id":"HS-PAGE","loaderId":"L0","mimeType":"text/html","securityOrigin":"https://ordinary.test","url":"https://ordinary.test/page"}`
+	child := `"childFrames":[{"frame":{"securityOrigin":"https://seven.sliccy.ai"}}]`
+	for method, want := range map[string]string{
+		"Page.getFrameTree":    `{"id":101,"result":{"frameTree":{` + child + `,` + frame + `}},"sessionId":"HS-CLIENT"}`,
+		"Page.getResourceTree": `{"id":101,"result":{"frameTree":{` + child + `,` + frame + `,"resources":[{"mimeType":"text/javascript","type":"Script","url":"https://seven.sliccy.ai"},{"mimeType":"text/javascript","type":"Script","url":"https://ordinary.test/app.js"}]}},"sessionId":"HS-CLIENT"}`,
+	} {
+		t.Run(method, func(t *testing.T) {
+			if got := hsLockedTreeRead(t, method); len(got) != 1 || got[0] != want {
+				t.Fatalf("the locked tree reply changed:\n got  %q\n want %s", got, want)
+			}
+		})
+	}
 }

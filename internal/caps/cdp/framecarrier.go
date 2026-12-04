@@ -304,6 +304,17 @@ func (g *guard) mainFrameLoaded(url, origin string) bool {
 	return g.o.Loaded(origin) || !chromeErrorDocument(url) && g.o.Loaded(url)
 }
 
+func (g *guard) treeRootSealedLocked(t *target, raw json.RawMessage) bool {
+	var result struct {
+		FrameTree *frameTreeNode `json:"frameTree"`
+	}
+	if t == nil || json.Unmarshal(raw, &result) != nil || result.FrameTree == nil || result.FrameTree.Frame.ID != t.id {
+		return false
+	}
+	f := result.FrameTree.Frame
+	return chromeErrorDocument(f.URL) && f.UnreachableURL != "" && g.o.SealedErrorDocument(f.URL, f.UnreachableURL, f.SecurityOrigin)
+}
+
 func (g *guard) treeRootVerdictLocked(t *target, raw json.RawMessage) (protected, failed bool) {
 	var result struct {
 		FrameTree *frameTreeNode `json:"frameTree"`

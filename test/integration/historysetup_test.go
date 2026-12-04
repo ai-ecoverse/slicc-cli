@@ -442,6 +442,22 @@ func hsMutations() []hsMutation {
 			failing: "TestHistorySetupProbeEventsDropped",
 		},
 		{
+			name:    "locked-tree-takes-sealed-path",
+			from:    "if !protect.SealedTreeRead(c.method) || g.sealedSessionLocked(c.session) == nil {",
+			to:      "if !protect.SealedTreeRead(c.method) {",
+			file:    "internal/caps/cdp/sealed.go",
+			run:     "^TestHistorySetupLockedTreeReads$/^Page.getResourceTree$",
+			failing: "TestHistorySetupLockedTreeReads/Page.getResourceTree",
+		},
+		{
+			name:    "locked-tree-protected-child-kept",
+			from:    "\t\tif protected && !root {\n",
+			to:      "\t\tif false && protected && !root {\n",
+			file:    "internal/caps/cdp/framecarrier.go",
+			run:     "^TestHistorySetupLockedTreeReads$/^Page.getFrameTree$",
+			failing: "TestHistorySetupLockedTreeReads/Page.getFrameTree",
+		},
+		{
 			name:    "probe-identity-hold-bypassed",
 			from:    "\tif !ok || m == nil || m.ID == nil {\n\t\treturn nil, nil, false\n\t}\n\tif g.relaySession == \"\" {\n",
 			to:      "\tif !ok || m == nil || m.ID == nil {\n\t\treturn nil, nil, false\n\t}\n\treturn nil, nil, false\n\tif g.relaySession == \"\" {\n",

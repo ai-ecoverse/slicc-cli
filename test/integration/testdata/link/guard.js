@@ -534,9 +534,12 @@ export function guardStart(getLink, opts) {
     const bursts = new Map();
     const stockTraces = new Map();
     const pool = stockPool(browsers.length, opts.dedicatedStock);
+    const selectedBrowser = ({ slot, vector }) => browsers[pool.index(vector.id, slot)];
     const running = run(set, {
-      clientFactory: async ({ slot, vector, target, variant }) => {
-        const b = browsers[pool.index(vector.id, slot)];
+      browserInstance: (route) => selectedBrowser(route).id,
+      clientFactory: async (route) => {
+        const { vector, target, variant } = route;
+        const b = selectedBrowser(route);
         const client = await retried(() => CdpClient.open(getLink(), b.id));
         client.transport = 'cli';
         client.callTimeout = callTimeout;

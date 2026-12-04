@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -485,8 +486,13 @@ func (c *ucChrome) requireProtectedRecovery() {
 	}
 	cmd := c.command(ucClient, "Page.getFrameTree", nil)
 	v := c.g.fromCommand(cmd, cmd.id, true)
-	if v.forward != nil || !strings.Contains(string(v.reply), ucPage) || strings.Contains(string(v.reply), failed) {
-		c.t.Fatalf("expected sealed root metadata: %s", v.reply)
+	if v.forward == nil {
+		c.t.Fatalf("sealed root tree read not forwarded for projection: %s", v.reply)
+	}
+	got := c.feed(ucReply(cmd.id, ucClient, map[string]any{"frameTree": map[string]any{"frame": frame}}))
+	want := fmt.Sprintf(`{"id":%d,"result":{"frameTree":{"frame":{"id":%q,"loaderId":%q,"securityOrigin":"://","unreachableUrl":%q,"url":%q}}},"sessionId":%q}`, cmd.id, ucPage, frame["loaderId"], ucSevenOrig, ucErrorDoc, ucClient)
+	if len(got) != 1 || got[0] != want {
+		c.t.Fatalf("expected the projected sealed root: %q, want %s", got, want)
 	}
 }
 

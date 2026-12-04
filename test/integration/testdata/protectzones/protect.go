@@ -260,8 +260,11 @@ func TestZoneDecisions(t *testing.T) {
 		{"Apex", "https://sliccy.ai/", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := map[string]bool{"URL": o.URL(c.url), "Loaded": o.Loaded(c.url), "Target": o.Target(c.url, false, NoOpener), "StorageKey": o.StorageKey(strings.TrimSuffix(c.url, "/"))}
+			got := map[string]bool{"URL": o.URL(c.url), "Loaded": o.Loaded(c.url), "Target": o.Target(c.url, false, NoOpener), "StorageKey": o.StorageKey(Redact(c.url) + "/")}
 			zoneCompare(t, c.want, got)
+			if malformed := strings.TrimSuffix(c.url, "/"); !o.StorageKey(malformed) {
+				t.Errorf("StorageKey(%q) = false, want a malformed key protected", malformed)
+			}
 		})
 	}
 }
