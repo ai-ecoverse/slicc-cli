@@ -142,6 +142,7 @@ type wasiUser struct {
 }
 
 type wasiReal struct {
+	Async bool       `json:"async,omitempty"`
 	Port  int        `json:"port"`
 	Users []wasiUser `json:"users"`
 }

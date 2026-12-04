@@ -147,7 +147,7 @@ async function runCase (kernel, client, c, n) {
 }
 
 step('starting the kernel')
-const kernel = await within('starting the kernel', createNodeKernel(input.real ? { facades: { link: { port: input.real.port } } } : {}), 60000)
+const kernel = await within('starting the kernel', createNodeKernel(input.real ? { ...(input.real.async ? { blocking: 'async', emscripten: 'kernel' } : {}), facades: { link: { port: input.real.port } } } : {}), 60000)
 const client = await within('attaching to the kernel', kernel.connect().then(attachKernel))
 step('setting up the kernel')
 for (const user of input.real?.users ?? []) await within(`adding the user ${user.name}`, kernel.users.add(user))
