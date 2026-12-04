@@ -37,38 +37,40 @@ func TestPublicationFailedRead(t *testing.T) {
 func TestPublicationIframeSessionTree(t *testing.T) {
 	const child, sid, origin = "CROSS", "CROSS-SESSION", "https://cross.test"
 	for _, method := range []string{"Page.getFrameTree", "Page.getResourceTree"} {
-		for _, row := range []struct {
-			name, frame, parent string
-			refuse              bool
-		}{
-			{"placed", child, ucPage, false},
-			{"wrong-parent", child, "OTHER", true},
-			{"wrong-root", "OTHER", ucPage, true},
-		} {
-			t.Run(method+"/"+row.name, func(t *testing.T) {
-				c := ucNew(t)
-				c.page(ucOrdinary)
-				c.target(child, "iframe", origin+"/inner", map[string]any{"parentFrameId": ucPage})
-				c.attach(sid, child, ucClient)
-				id, out := c.send(sid, method, nil)
-				if !strings.HasPrefix(out, "forward ") {
-					t.Fatalf("ordinary iframe tree read not forwarded: %s", out)
-				}
-				tree := ucNode(ucFrame(row.frame, row.parent, origin+"/inner", origin, "ordinary-child"))
-				if method == "Page.getResourceTree" {
-					tree["resources"] = []any{}
-				}
-				raw := ucReply(id, sid, map[string]any{"frameTree": tree})
-				got := c.feed(raw)
-				want := string(raw)
-				if row.refuse {
-					want = string(refusal(id, sid, refusedTarget))
-				}
-				if !slices.Equal(got, []string{want}) {
-					t.Fatalf("iframe tree reply: got %q, want %s", got, want)
-				}
-			})
-		}
+		t.Run(method, func(t *testing.T) {
+			for _, row := range []struct {
+				name, frame, parent string
+				refuse              bool
+			}{
+				{"placed", child, ucPage, false},
+				{"wrong-parent", child, "OTHER", true},
+				{"wrong-root", "OTHER", ucPage, true},
+			} {
+				t.Run(row.name, func(t *testing.T) {
+					c := ucNew(t)
+					c.page(ucOrdinary)
+					c.target(child, "iframe", origin+"/inner", map[string]any{"parentFrameId": ucPage})
+					c.attach(sid, child, ucClient)
+					id, out := c.send(sid, method, nil)
+					if !strings.HasPrefix(out, "forward ") {
+						t.Fatalf("ordinary iframe tree read not forwarded: %s", out)
+					}
+					tree := ucNode(ucFrame(row.frame, row.parent, origin+"/inner", origin, "ordinary-child"))
+					if method == "Page.getResourceTree" {
+						tree["resources"] = []any{}
+					}
+					raw := ucReply(id, sid, map[string]any{"frameTree": tree})
+					got := c.feed(raw)
+					want := string(raw)
+					if row.refuse {
+						want = string(refusal(id, sid, refusedTarget))
+					}
+					if !slices.Equal(got, []string{want}) {
+						t.Fatalf("iframe tree reply: got %q, want %s", got, want)
+					}
+				})
+			}
+		})
 	}
 }
 
