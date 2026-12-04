@@ -453,11 +453,17 @@ func (m Model) parseFolder(value string, index int) (Folder, error) {
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 		return Folder{}, fmt.Errorf("%s is not an existing folder", path)
 	}
-	if hostfs.Fenced(root) {
-		return Folder{}, fmt.Errorf("slicc never shares %s: it holds slicc's keys or a credential tool's files", path)
-	}
 	if name == "" {
 		name = filepath.Base(root)
+	}
+	if !m.shared(root, name, ro) {
+		switch hostfs.Check(root) {
+		case nil:
+		case hostfs.ErrFenced:
+			return Folder{}, fmt.Errorf("slicc never shares %s: it holds slicc's keys or a credential tool's files", path)
+		default:
+			return Folder{}, fmt.Errorf("slicc is still scanning SLICC six's profile links, so it can't tell whether it may share %s; try again", path)
+		}
 	}
 	if name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
 		return Folder{}, fmt.Errorf("%q is not a folder name", name)
@@ -468,6 +474,12 @@ func (m Model) parseFolder(value string, index int) (Folder, error) {
 		}
 	}
 	return Folder{Path: root, Name: name, ReadOnly: ro}, nil
+}
+
+func (m Model) shared(root, name string, readonly bool) bool {
+	return slices.ContainsFunc(m.settings.Folders, func(f Folder) bool {
+		return !f.Off && f.Path == root && f.Name == name && (readonly || !f.ReadOnly)
+	})
 }
 
 func (m Model) applyCaps() (tea.Model, tea.Cmd) {
@@ -488,7 +500,7 @@ func (m Model) applyCaps() (tea.Model, tea.Cmd) {
 		m.dash.setState(StateRelinking, m.cfg.Now())
 	}
 	if m.cfg.Apply != nil {
-		m.cfg.Apply(m.settings.clone(), relink)
+		m.settings = m.cfg.Apply(m.settings.clone(), relink).clone()
 	}
 	return m, nil
 }

@@ -3,6 +3,7 @@ package fs
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
@@ -15,8 +16,9 @@ const (
 )
 
 var (
-	ErrTaken  = errors.New("fs: the mount name is taken")
-	ErrFenced = errors.New("fs: slicc never shares this folder")
+	ErrTaken     = errors.New("fs: the mount name is taken")
+	ErrFenced    = errors.New("fs: slicc never shares this folder")
+	ErrUnchecked = errors.New("fs: slicc is still scanning SLICC six's profile links, so it can't tell whether it may share this folder")
 )
 
 type pusher struct {
@@ -36,9 +38,31 @@ func (s *Server) hello(h *link.Hello) {
 }
 
 func (s *Server) Add(m Mount) error {
-	if Fenced(m.Root) {
-		return ErrFenced
+	if err := Check(m.Root); err != nil {
+		return err
 	}
+	return s.insert(m)
+}
+
+func (s *Server) Set(to []Mount) {
+	from := s.Mounts()
+	for _, m := range from {
+		if !slices.ContainsFunc(to, func(n Mount) bool { return sameMount(m, n) }) {
+			s.Remove(m.Name)
+		}
+	}
+	for _, m := range to {
+		if !slices.ContainsFunc(from, func(o Mount) bool { return sameMount(m, o) }) {
+			_ = s.insert(m)
+		}
+	}
+}
+
+func sameMount(a, b Mount) bool {
+	return a.Name == b.Name && a.Root == b.Root && a.ReadOnly == b.ReadOnly
+}
+
+func (s *Server) insert(m Mount) error {
 	s.mu.Lock()
 	if s.byName[m.Name] != nil {
 		s.mu.Unlock()

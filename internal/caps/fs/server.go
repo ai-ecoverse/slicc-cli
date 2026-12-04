@@ -107,11 +107,14 @@ func (s *Server) Handle(st *link.Stream) {
 		return
 	}
 	op, opOK := a.str("op")
-	refresh()
-	var err error
-	if opOK && op == "watch" {
+	err := refresh()
+	switch {
+	case err != nil && opOK && op == "release":
+		err = s.forget(st, a)
+	case err != nil:
+	case opOK && op == "watch":
 		err = s.watch(st, a)
-	} else {
+	default:
 		err = s.dispatch(st, a, op, opOK)
 	}
 	if err != nil {

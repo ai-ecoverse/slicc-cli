@@ -92,8 +92,25 @@ type openFlags struct {
 	noJerk     bool
 	compute    computeFlags
 	hosts      hostsFlag
-	loaded     []hostfs.Mount
+	loaded     *admission
 	json       bool
+}
+
+type admission struct {
+	mounts   []hostfs.Mount
+	rejected []hostfs.Rejected
+}
+
+func admitMounts(specs []string, warn func(string, ...any)) admission {
+	mounts, rejected := hostfs.LoadAll(specs, warn)
+	return admission{mounts: mounts, rejected: rejected}
+}
+
+func (f openFlags) admission(status func(string, ...any)) admission {
+	if f.loaded != nil {
+		return *f.loaded
+	}
+	return admitMounts(f.mounts, status)
 }
 
 type openOptions struct {
@@ -471,13 +488,9 @@ func (r *openRun) serveCaps(ctx context.Context) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	mounts, rejected := r.f.loaded, []hostfs.Rejected{}
-	if mounts == nil {
-		mounts, rejected = hostfs.LoadAll(r.f.mounts, r.status)
-	} else if r.opts.json {
-		_, rejected = hostfs.LoadAll(r.f.mounts, nil)
-	}
-	r.res = resourceSource{mounts: mounts, rejected: rejected, sftp: r.f.compute.sftpOn()}
+	adm := r.f.admission(r.status)
+	mounts := adm.mounts
+	r.res = resourceSource{mounts: mounts, rejected: adm.rejected, sftp: r.f.compute.sftpOn()}
 	if !r.f.noKernel {
 		r.res.kernelPort = r.f.kernelPort
 	}

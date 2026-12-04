@@ -99,7 +99,9 @@ func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 	}
 	buf := make([]byte, min(int64(chunk), max(length, 1)))
 	for pos := offset; pos < end; {
-		refresh()
+		if err := refresh(); err != nil {
+			return err
+		}
 		if err := h.refused(); err != nil {
 			return err
 		}
@@ -133,7 +135,9 @@ func (w *pwriter) Write(p []byte) (int, error) {
 	if w.total+int64(len(p)) > MaxIO {
 		return 0, fail("EINVAL")
 	}
-	refresh()
+	if err := refresh(); err != nil {
+		return 0, err
+	}
 	if err := w.h.refused(); err != nil {
 		return 0, err
 	}
@@ -234,7 +238,10 @@ func (s *Server) openListing(m *Mount, a args) (listing, []byte, bool, error) {
 
 func (s *Server) nextListing(m *Mount, ls listing) ([]byte, bool, error) {
 	d, dir := ls.d, ls.dir
-	refresh()
+	at("batch", dir)
+	if err := refresh(); err != nil {
+		return nil, true, err
+	}
 	s.ns.RLock()
 	defer s.ns.RUnlock()
 	rp, err := realpath(dir)

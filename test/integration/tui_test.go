@@ -510,7 +510,10 @@ func TestTUICapabilities(t *testing.T) {
 		Runner:      []string{"sh", "-c"},
 		CheckRunner: func([]string) error { return nil },
 		LiveMounts:  func() bool { return live },
-		Apply:       func(s tui.Settings, relink bool) { applied = append(applied, appliedCaps{s, relink}) },
+		Apply: func(s tui.Settings, relink bool) tui.Settings {
+			applied = append(applied, appliedCaps{s, relink})
+			return s
+		},
 	})
 	h.keys("down", "down", "enter")
 	h.send(tui.EventMsg(flow.Event{Event: flow.Serving, Caps: []string{"net", "http", "jerk", "jerk-seal", "cdp"}, Policy: "p"}))
@@ -596,7 +599,10 @@ func TestTUIRunnerKeepsArgumentBoundaries(t *testing.T) {
 		Now:         func() time.Time { return h.now },
 		Settings:    tui.Settings{Shell: []string{"bash", "-c", "echo foo"}},
 		CheckRunner: func([]string) error { return nil },
-		Apply:       func(s tui.Settings, _ bool) { applied = append(applied, s) },
+		Apply: func(s tui.Settings, _ bool) tui.Settings {
+			applied = append(applied, s)
+			return s
+		},
 	})
 	h.keys("down", "down", "enter", "c")
 	h.capRow("shell")

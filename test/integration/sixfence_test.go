@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,21 @@ func physicalTempDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+func isFenced(t *testing.T, p string) bool {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		switch err := hostfs.Check(p); {
+		case err == nil:
+			return false
+		case errors.Is(err, hostfs.ErrFenced):
+			return true
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is still unchecked", p)
+		}
+	}
 }
 
 func TestSixLinkChainsAreFollowedHopByHop(t *testing.T) {
@@ -94,10 +110,10 @@ func TestSixLinkFenceFollowsLaterChanges(t *testing.T) {
 	symlinkOrSkip(t, filepath.Join(ext, "b"), filepath.Join(root, "browser-coding-agent-chrome-5720"))
 	symlinkOrSkip(t, "a", filepath.Join(ext, "b"))
 	symlinkOrSkip(t, "b", filepath.Join(ext, "a"))
-	hostfs.Fenced(ext)
+	isFenced(t, ext)
 	fencedSoon := func(t *testing.T, p string) {
 		t.Helper()
-		for deadline := time.Now().Add(5 * time.Second); !hostfs.Fenced(p); {
+		for deadline := time.Now().Add(5 * time.Second); !isFenced(t, p); {
 			if time.Now().After(deadline) {
 				t.Fatalf("%s is still shared", p)
 			}
@@ -117,7 +133,7 @@ func TestSixLinkFenceFollowsLaterChanges(t *testing.T) {
 		symlinkOrSkip(t, "repaired", filepath.Join(ext, "a"))
 		fencedSoon(t, filepath.Join(ext, "repaired", "Default", "Preferences"))
 	})
-	if hostfs.Fenced(filepath.Join(ext, "elsewhere")) {
+	if isFenced(t, filepath.Join(ext, "elsewhere")) {
 		t.Errorf("%s, next to six's linked profiles, is fenced", filepath.Join(ext, "elsewhere"))
 	}
 }
@@ -137,12 +153,12 @@ func TestSixLinkFenceKeepsWhatItLearnedWhenAScanFails(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	hostfs.Fenced(root)
+	isFenced(t, root)
 	ext := physicalTempDir(t)
 	makeSixTree(t, filepath.Join(ext, "data"), "")
 	symlinkOrSkip(t, filepath.Join(ext, "data"), filepath.Join(root, "browser-coding-agent-chrome"))
 	prefs := filepath.Join(ext, "data", "Default", "Preferences")
-	for deadline := time.Now().Add(5 * time.Second); !hostfs.Fenced(prefs); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); !isFenced(t, prefs); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s is still shared", prefs)
 		}
@@ -152,7 +168,7 @@ func TestSixLinkFenceKeepsWhatItLearnedWhenAScanFails(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
 	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if !hostfs.Fenced(prefs) {
+		if !isFenced(t, prefs) {
 			t.Fatalf("a scan that couldn't read six's profiles folder dropped %s from the fence", prefs)
 		}
 	}
@@ -170,13 +186,13 @@ func TestSixLinkFenceKeepsWhatItLearnedPastTheHopLimit(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	hostfs.Fenced(root)
+	isFenced(t, root)
 	ext := physicalTempDir(t)
 	makeSixTree(t, filepath.Join(ext, "six-data"), "")
 	entry := filepath.Join(root, "browser-coding-agent-chrome")
 	symlinkOrSkip(t, filepath.Join(ext, "six-data"), entry)
 	prefs := filepath.Join(ext, "six-data", "Default", "Preferences")
-	for deadline := time.Now().Add(5 * time.Second); !hostfs.Fenced(prefs); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); !isFenced(t, prefs); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s is still shared", prefs)
 		}
@@ -194,11 +210,11 @@ func TestSixLinkFenceKeepsWhatItLearnedPastTheHopLimit(t *testing.T) {
 	}
 	symlinkOrSkip(t, filepath.Join(ext, "l1"), entry)
 	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if !hostfs.Fenced(prefs) {
+		if !isFenced(t, prefs) {
 			t.Fatalf("a chain longer than the hop limit dropped %s from the fence", prefs)
 		}
 	}
-	if stop := filepath.Join(ext, "l40"); !hostfs.Fenced(stop) {
+	if stop := filepath.Join(ext, "l40"); !isFenced(t, stop) {
 		t.Errorf("%s, near where the scan stopped, is still shared", stop)
 	}
 }

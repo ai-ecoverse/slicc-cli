@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -127,7 +128,7 @@ func publishWhilePaused(t *testing.T, s *sixShare, p *pausePoint, entry, target,
 	done := make(chan bool, 1)
 	go func() {
 		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-			if hostfs.Fenced(probe) {
+			if errors.Is(hostfs.Check(probe), hostfs.ErrFenced) {
 				done <- true
 				return
 			}
@@ -153,8 +154,13 @@ func waitPublished(t *testing.T, done chan bool, probe string) {
 	t.Helper()
 	select {
 	case ok := <-done:
-		if !ok || !hostfs.Published(probe) {
+		if !ok {
 			t.Fatalf("%s isn't fenced", probe)
+		}
+		for deadline := time.Now().Add(10 * time.Second); !hostfs.Published(probe); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the fence on %s was never published", probe)
+			}
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatalf("the fence on %s was never published", probe)

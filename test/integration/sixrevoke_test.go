@@ -75,7 +75,7 @@ func (s *sixShare) linkSix(name, target string) {
 
 func (s *sixShare) waitFenced(p string) {
 	s.t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); !hostfs.Fenced(p); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); !isFenced(s.t, p); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			s.t.Fatalf("%s is still shared", p)
 		}
@@ -396,7 +396,7 @@ func TestSixLinkRevokesTheRequestedSpelling(t *testing.T) {
 	}
 	s.linkSix("browser-coding-agent-chrome", via)
 	s.waitFenced(filepath.Join(via, "notes.txt"))
-	if hostfs.Fenced(notes) {
+	if isFenced(t, notes) {
 		t.Fatalf("%s, where the requested name led, is fenced too", notes)
 	}
 	if code := s.write(w, "after"); code != "EACCES" {
@@ -418,7 +418,7 @@ func TestSixLinkFenceKeepsARetargetedTarget(t *testing.T) {
 	makeSixTree(t, first, "")
 	makeSixTree(t, second, "")
 	entry := filepath.Join(s.root, "browser-coding-agent-chrome")
-	if hostfs.Fenced(first) {
+	if isFenced(t, first) {
 		t.Fatalf("%s is fenced before six links to it", first)
 	}
 	s.linkSix("browser-coding-agent-chrome", first)
@@ -429,11 +429,11 @@ func TestSixLinkFenceKeepsARetargetedTarget(t *testing.T) {
 	s.linkSix("browser-coding-agent-chrome", second)
 	s.waitFenced(filepath.Join(second, "Default", "Preferences"))
 	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if !hostfs.Fenced(filepath.Join(first, "Default", "Preferences")) {
+		if !isFenced(t, filepath.Join(first, "Default", "Preferences")) {
 			t.Fatalf("%s, where six's profile was linked before, is shared again", first)
 		}
 	}
-	if hostfs.Fenced(filepath.Join(s.ext, "elsewhere")) {
+	if isFenced(t, filepath.Join(s.ext, "elsewhere")) {
 		t.Errorf("%s, next to six's linked profiles, is fenced", filepath.Join(s.ext, "elsewhere"))
 	}
 }

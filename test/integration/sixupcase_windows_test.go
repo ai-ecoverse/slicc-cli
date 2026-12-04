@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	hostfs "github.com/ai-ecoverse/slicc-cli/internal/caps/fs"
 	"golang.org/x/sys/windows"
 )
 
@@ -141,7 +140,7 @@ func TestWindowsSixFenceUpcase(t *testing.T) {
 			}
 			junctionTo(t, fencedDir, filepath.Join(s.root, fmt.Sprintf("upcase-%02d", i)))
 			s.waitFenced(fencedDir)
-			if !hostfs.Fenced(filepath.Join(askedDir, "notes.txt")) {
+			if !isFenced(t, filepath.Join(askedDir, "notes.txt")) {
 				for _, p := range chunk {
 					t.Logf("in chunk %d: %U stored, %U asked", i, p.stored, p.asked)
 				}
@@ -200,7 +199,7 @@ func TestWindowsSixFenceUpcase(t *testing.T) {
 			junctionTo(t, filepath.Join(share, c.fenced), filepath.Join(s.root, "browser-coding-agent-chrome"))
 			s.waitFenced(filepath.Join(share, c.fenced, "notes.txt"))
 			s.want("EACCES", map[string]any{"mount": "share", "op": "open", "path": c.fenced + "/notes.txt"})
-			if hostfs.Fenced(filepath.Join(share, c.asked)) {
+			if isFenced(t, filepath.Join(share, c.asked)) {
 				t.Fatalf("%+q, a folder of its own, is fenced", c.asked)
 			}
 			fh := s.fh(map[string]any{"mount": "share", "op": "open", "path": c.asked + "/notes.txt"})

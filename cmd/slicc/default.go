@@ -20,7 +20,6 @@ import (
 
 	"github.com/ai-ecoverse/slicc-cli/internal/browser"
 	capcdp "github.com/ai-ecoverse/slicc-cli/internal/caps/cdp"
-	hostfs "github.com/ai-ecoverse/slicc-cli/internal/caps/fs"
 	httpcap "github.com/ai-ecoverse/slicc-cli/internal/caps/http"
 	capjerk "github.com/ai-ecoverse/slicc-cli/internal/caps/jerk"
 	"github.com/ai-ecoverse/slicc-cli/internal/caps/kernelin"
@@ -232,12 +231,7 @@ func registerCaps(lc *liveCaps, origins []string, st *stopper, logf func(string,
 		if c.jerk {
 			js = serveJerk(n, true, false, logf)
 		}
-		srv, closeFS := shareMounts(n, c.mounts, logf)
-		lc.setFS(nil, srv)
-		closeMounts := func() {
-			lc.setFS(srv, nil)
-			closeFS()
-		}
+		_, closeMounts := lc.share(n, logf)
 		var seven string
 		var extra []string
 		for _, b := range browsers {
@@ -323,8 +317,8 @@ func runDefault(args []string, stdout, stderr io.Writer) int {
 		resume = nil
 	}
 	warnf := func(format string, a ...any) { fmt.Fprintf(stderr, "slicc: "+format+"\n", a...) }
-	mounts := hostfs.Load(f.mounts, warnf)
-	lc := newLiveCaps(f.compute, mounts, !f.noJerk, f.kernel)
+	adm := admitMounts(f.mounts, warnf)
+	lc := newLiveCaps(f.compute, adm.mounts, !f.noJerk, f.kernel)
 	if resume != nil && resume.Settings != nil && !resume.Pair {
 		lc.restore(*resume.Settings, warnf)
 	}
@@ -343,16 +337,16 @@ func runDefault(args []string, stdout, stderr io.Writer) int {
 		var pair pairFunc
 		if f.fallbackAllowed() {
 			pair = func(ctx context.Context, emit func(flow.Event), renew <-chan struct{}) int {
-				return servePairIn(ctx, f, mounts, st, emit, renew)
+				return servePairIn(ctx, f, adm, st, emit, renew)
 			}
 		}
 		return runTUI(cfg, pair, lc, st, tuiRun{args: args, resume: resume, six: six}, stdout, stderr)
 	}
 	cfg.Chosen = len(f.browsers) > 0 || f.six != nil
-	return runPlain(cfg, f, six, mounts, st, stdout, stderr)
+	return runPlain(cfg, f, six, adm, st, stdout, stderr)
 }
 
-func runPlain(cfg flow.Config, f defaultFlags, six browser.SixData, mounts []hostfs.Mount, st *stopper, stdout, stderr io.Writer) int {
+func runPlain(cfg flow.Config, f defaultFlags, six browser.SixData, adm admission, st *stopper, stdout, stderr io.Writer) int {
 	flushNotice(stderr)
 	out := plainOut{stdout: stdout, stderr: stderr, json: f.json}
 	cfg.Emit = out.event
@@ -371,7 +365,7 @@ func runPlain(cfg flow.Config, f defaultFlags, six browser.SixData, mounts []hos
 	}
 	if f.fallbackAllowed() && flow.Fallback(cfg.Browser, r.Entries) {
 		stop()
-		return runFallback(f, mounts, st, stdout, stderr)
+		return runFallback(f, adm, st, stdout, stderr)
 	}
 	var sel []browser.Entry
 	var err error
@@ -558,9 +552,9 @@ func runTUI(cfg flow.Config, pair pairFunc, lc *liveCaps, st *stopper, tr tuiRun
 	}
 	tcfg.Settings = lc.settings(tcfg.JerkVersion != "")
 	tcfg.LiveMounts = lc.liveMounts
-	tcfg.Apply = func(s tui.Settings, relink bool) {
+	tcfg.Apply = func(s tui.Settings, relink bool) tui.Settings {
 		status := statusTo(func(e flow.Event) { go p.Send(tui.EventMsg(e)) })
-		lc.apply(s, relink, status)
+		return lc.apply(s, relink, status)
 	}
 	tcfg.Start = func(c tui.Choice) {
 		fc := cfg
