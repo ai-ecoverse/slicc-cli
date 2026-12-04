@@ -424,10 +424,11 @@ func guardSHA() string {
 }
 
 type guardVector struct {
-	ID      string     `json:"id"`
-	Kind    string     `json:"kind"`
-	Targets []string   `json:"targets"`
-	Skip    *guardSkip `json:"skip"`
+	ID       string     `json:"id"`
+	Kind     string     `json:"kind"`
+	Targets  []string   `json:"targets"`
+	Requires []string   `json:"requires"`
+	Skip     *guardSkip `json:"skip"`
 }
 
 type guardSkip struct {

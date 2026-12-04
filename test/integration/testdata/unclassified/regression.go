@@ -490,7 +490,7 @@ func (c *ucChrome) requireProtectedRecovery() {
 		c.t.Fatalf("sealed root tree read not forwarded for projection: %s", v.reply)
 	}
 	got := c.feed(ucReply(cmd.id, ucClient, map[string]any{"frameTree": map[string]any{"frame": frame}}))
-	want := fmt.Sprintf(`{"id":%d,"result":{"frameTree":{"frame":{"id":%q,"loaderId":%q,"securityOrigin":"","unreachableUrl":%q,"url":%q}}},"sessionId":%q}`, cmd.id, ucPage, frame["loaderId"], ucSevenOrig, ucSevenOrig, ucClient)
+	want := fmt.Sprintf(`{"id":%d,"result":{"frameTree":{"frame":{"id":%q,"loaderId":%q,"securityOrigin":"://","unreachableUrl":%q,"url":%q}}},"sessionId":%q}`, cmd.id, ucPage, frame["loaderId"], ucSevenOrig, ucErrorDoc, ucClient)
 	if len(got) != 1 || got[0] != want {
 		c.t.Fatalf("expected the projected sealed root: %q, want %s", got, want)
 	}

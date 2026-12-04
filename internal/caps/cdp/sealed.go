@@ -272,6 +272,22 @@ func (g *guard) sealedTreeAwaitingLocked(sid string, doc sealedTreeDoc) bool {
 	return t != nil && nt != nil && g.navTargets[t.id] == nt && nt.confirm != nil && !nt.confirm.done && !nt.failed && !t.gone && !t.protected && !t.executingProtected && t.contextMark == nil && t.sealGen == doc.gen && nt.navGen == doc.navGen && nt.loaderID == doc.loader && nt.documentURL == doc.document && !g.gone[sid] && !g.sessionRefusedLocked(sid)
 }
 
+func (g *guard) supersededTreeLocked(sid string, doc sealedTreeDoc) bool {
+	t := g.sessionTargetLocked(sid)
+	if t == nil || t != doc.target {
+		return false
+	}
+	nt := g.navTargets[t.id]
+	return nt != nil && (nt != doc.nav || nt.navGen != doc.navGen || t.sealGen != doc.gen || nt.loaderID != doc.loader)
+}
+
+func (g *guard) changedSealedTreeReply(m *message, t *target) browserVerdict {
+	if reason, ok := g.o.SessionChangedReason(); ok {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, reason)}
+	}
+	return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedOutlived))}
+}
+
 func (g *guard) sealedTreeReplyLocked(m *message, call sealedTreeCall) browserVerdict {
 	doc := call.doc
 	t := doc.target
@@ -289,10 +305,16 @@ func (g *guard) sealedTreeReplyLocked(m *message, call sealedTreeCall) browserVe
 		g.sealedTreeHolds[callKey{m.SessionID, *m.ID}] = heldSealedTree{call, *m}
 		return browserVerdict{}
 	case g.sealedSessionLocked(m.SessionID) != t:
+		if g.supersededTreeLocked(m.SessionID, doc) {
+			return g.changedSealedTreeReply(m, t)
+		}
 		return refuse("no longer sealed")
 	case now != doc:
 		g.logf("cdp: sealed tree stamp: target=%s current=%t navChanged=%t loaderChanged=%t documentURLChanged=%t failedURLChanged=%t popupChanged=%t navGen=%d/%d generation=%d/%d replacements=%d/%d", t.id, now.target == t, now.nav != doc.nav, now.loader != doc.loader, now.document != doc.document, now.failed != doc.failed, now.popup != doc.popup, doc.navGen, now.navGen, doc.gen, now.gen, call.replaced, t.replaced)
-		return refuse("document changed")
+		if now.target == nil {
+			return refuse("no current document")
+		}
+		return g.changedSealedTreeReply(m, t)
 	case g.leaseFrameReads || g.frameLockLocked(t.id, false):
 		return refuse("frame lock")
 	}

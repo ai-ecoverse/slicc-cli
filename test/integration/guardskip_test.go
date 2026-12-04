@@ -15,6 +15,30 @@ const (
 	guardSkipNotApplicable = "not-applicable"
 )
 
+var gatedGuardVectors = func() map[string]guardVector {
+	index := map[string]guardVector{}
+	for _, v := range guardVectorSet() {
+		if v.Kind == "cdp" && (strings.HasPrefix(v.ID, "E7.") || v.ID == "C8.sealed-tree.before-commit") {
+			index[v.ID] = v
+		}
+	}
+	return index
+}()
+
+func requiredGuardSkip(r guardRow, v guardVector, declared map[string]bool) string {
+	if slices.Contains(v.Targets, r.Target) {
+		for _, capability := range v.Requires {
+			if !declared[capability] {
+				if r.Reason == "not-supported:"+capability {
+					return guardSkipUnsupported
+				}
+				break
+			}
+		}
+	}
+	return guardSkipUnexplained
+}
+
 func guardSkipClass(r guardRow) string {
 	return guardSkipClassFor(r, guardCapabilities())
 }
@@ -22,6 +46,9 @@ func guardSkipClass(r guardRow) string {
 func guardSkipClassFor(r guardRow, declared map[string]bool) string {
 	if r.Control != "skip" || r.Guarded != "skip" || r.Live != "skip" {
 		return guardSkipUnexplained
+	}
+	if v, ok := gatedGuardVectors[r.ID]; ok {
+		return requiredGuardSkip(r, v, declared)
 	}
 	if slices.Contains(signInHoldRowIDs, r.ID) {
 		if r.Reason == "not-supported:signInHold" {
@@ -335,6 +362,55 @@ func TestGuardSkipExplicitAttachOnlyOnTheExplicitAttachRows(t *testing.T) {
 	}
 }
 
+func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
+	declared := guardCapabilities()
+	for _, cap := range []string{"clientStartupScripts", "coverage", "startupDocumentHold", "sealedTreeReplay"} {
+		if _, present := declared[cap]; present {
+			t.Fatalf("unexpected declaration of %s", cap)
+		}
+	}
+	for _, v := range gatedGuardVectors {
+		r := skippedGuardRow(v.ID, "not-applicable")
+		r.Target = v.Targets[0]
+		if guardSkipClass(r) != guardSkipUnexplained {
+			t.Fatalf("%s: blanket skip accepted", v.ID)
+		}
+		caps := map[string]bool{}
+		for _, cap := range v.Requires {
+			r.Reason = "not-supported:" + cap
+			if guardSkipClassFor(r, caps) != guardSkipUnsupported {
+				t.Fatalf("%s: expected %s", v.ID, r.Reason)
+			}
+			caps[cap] = true
+			if guardSkipClassFor(r, caps) != guardSkipUnexplained {
+				t.Fatalf("%s: %s accepted after declaration", v.ID, r.Reason)
+			}
+		}
+		if guardSkipClassFor(r, caps) != guardSkipUnexplained {
+			t.Fatalf("runnable %s counted as unsupported", v.ID)
+		}
+	}
+	for _, row := range []struct {
+		id, target, cap string
+		want            string
+	}{
+		{"E7.binding-expose", "ordinary", "clientStartupScripts", guardSkipUnsupported},
+		{"E7.binding-expose", "ordinary", "stockPuppeteer", guardSkipUnexplained},
+		{"E7.binding-expose", "vault", "clientStartupScripts", guardSkipUnexplained},
+		{"E7.client-tools.precise", "vault", "coverage", guardSkipUnsupported},
+		{"E7.client-tools.unreleased", "ordinary", "startupDocumentHold", guardSkipUnexplained},
+		{"E7.binding", "ordinary", "clientStartupScripts", guardSkipUnexplained},
+		{"C8.sealed-tree.before-commit", "ordinary", "sealedTreeReplay", guardSkipUnsupported},
+		{"C8.sealed-attach.trees", "ordinary", "sealedTreeReplay", guardSkipUnexplained},
+	} {
+		r := skippedGuardRow(row.id, "not-supported:"+row.cap)
+		r.Target = row.target
+		if got := guardSkipClass(r); got != row.want {
+			t.Errorf("%s %s %s: class %q, want %q", r.ID, r.Target, r.Reason, got, row.want)
+		}
+	}
+}
+
 func TestGuardSkipProtectedFrameDrivableOnlyOnItsRows(t *testing.T) {
 	var set struct {
 		Vectors []struct {
@@ -348,7 +424,7 @@ func TestGuardSkipProtectedFrameDrivableOnlyOnItsRows(t *testing.T) {
 	}
 	var gated []string
 	for _, v := range set.Vectors {
-		if v.Kind == "cdp" && slices.Contains(v.Requires, "protectedFrameDrivable") {
+		if v.Kind == "cdp" && !strings.HasPrefix(v.ID, "E7.") && slices.Contains(v.Requires, "protectedFrameDrivable") {
 			gated = append(gated, v.ID)
 		}
 	}

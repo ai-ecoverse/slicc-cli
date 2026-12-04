@@ -46,6 +46,12 @@ func (o *Origins) SealedErrorDocument(document, failed, origin string) bool {
 	return err != nil || c.Sealed
 }
 
+func (o *Origins) SessionChangedReason() (string, bool) {
+	message, err := o.classifier().Refusal("session.changed")
+	reason, ok := strings.CutPrefix(message, refusedPrefix)
+	return reason, err == nil && ok && reason != ""
+}
+
 func (o *Origins) SealedTree(method, id, loader, url, failed, read string, result json.RawMessage) (json.RawMessage, bool) {
 	if !SealedTreeRead(method) || loader == "" {
 		return nil, false

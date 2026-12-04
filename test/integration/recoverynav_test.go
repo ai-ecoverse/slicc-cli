@@ -60,6 +60,18 @@ func rnMutations() []rnMutation {
 	errorPageAdmit := "if false ||"
 	return []rnMutation{
 		{
+			name:    "outlived-fence-uses-local-text",
+			edits:   []rnEdit{{"sealed.go", "if reason, ok := g.o.SessionChangedReason(); ok {", "if reason, ok := g.o.SessionChangedReason(); false && ok {"}},
+			run:     "^TestRecoveryNavSealedFenceRefusal$/^document-changed$",
+			failing: "TestRecoveryNavSealedFenceRefusal/document-changed",
+		},
+		{
+			name:    "projected-root-loses-chromium-error-origin",
+			edits:   []rnEdit{{"sealed.go", "Result: result})}", "Result: json.RawMessage(strings.ReplaceAll(string(result), `\"securityOrigin\":\"://\"`, `\"securityOrigin\":\"\"`))})}"}},
+			run:     "^TestRecoveryNavProvableErrorRoot$/^Page.getFrameTree$",
+			failing: "TestRecoveryNavProvableErrorRoot/Page.getFrameTree",
+		},
+		{
 			name:    "sealed-tree-reply-forwarded-unprojected",
 			edits:   []rnEdit{{"sealed.go", "result, ok := g.o.SealedTree(call.method, t.id, doc.loader, url, doc.failed, read, m.Result)", "result, ok := m.Result, url+read != \"\""}},
 			run:     "^TestRecoveryNavSealedTree$/^projected$/^Page.getResourceTree$/^nil-params$",

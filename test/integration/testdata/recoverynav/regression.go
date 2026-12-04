@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	sliccbrowsers "github.com/ai-ecoverse/slicc-browsers"
+	"github.com/ai-ecoverse/slicc-browsers/engine"
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
@@ -352,7 +353,7 @@ func (c *rnChrome) rawTree(cmd *command) map[string]any {
 
 func (c *rnChrome) projectedTree(cmd *command) map[string]any {
 	origin := "https://seven.sliccy.ai"
-	tree := map[string]any{"frame": map[string]any{"id": rnTarget, "loaderId": c.loader, "url": origin, "securityOrigin": "", "unreachableUrl": origin}}
+	tree := map[string]any{"frame": map[string]any{"id": rnTarget, "loaderId": c.loader, "url": rnChromeError, "securityOrigin": "://", "unreachableUrl": origin}}
 	if cmd.method == "Page.getResourceTree" {
 		tree["resources"] = []any{}
 	}
@@ -1029,6 +1030,85 @@ func rnRefusedAnswer(t *testing.T, answer map[string]any) {
 	}
 }
 
+func TestRecoveryNavProvableErrorRoot(t *testing.T) {
+	for _, method := range []string{"Page.getFrameTree", "Page.getResourceTree"} {
+		t.Run(method, func(t *testing.T) {
+			c := rnSettledErrorPage(t, rnProtected)
+			nt := c.g.navTargets[rnTarget]
+			expected := engine.FailedNavigation{TargetID: c.g.sessions[rnClient].target, FrameID: nt.target, LoaderID: nt.loaderID, FailedURL: nt.errorURL}
+			cmd := c.admitSealedTree(method, nil)
+			answer := c.sealedTreeReply(cmd, c.rawTree(cmd))
+			wire := c.g.scrub(encode(answer))
+			var delivered struct {
+				Result struct {
+					FrameTree struct{ Frame json.RawMessage }
+				}
+			}
+			if err := json.Unmarshal(wire, &delivered); err != nil {
+				t.Fatal(err)
+			}
+			frame := delivered.Result.FrameTree.Frame
+			if ok, err := engine.Default().VerifyErrorRoot(rnTarget, frame, expected); err != nil || !ok {
+				t.Fatalf("engine did not verify the delivered root against the recorded failed navigation: %s (%v)", wire, err)
+			}
+			if strings.Contains(string(wire), expected.FailedURL) {
+				t.Fatal("failed destination not redacted")
+			}
+			expected.LoaderID += "-previous"
+			if ok, err := engine.Default().VerifyErrorRoot(rnTarget, frame, expected); err != nil || ok {
+				t.Fatalf("wrong-loader proof: %t (%v)", ok, err)
+			}
+		})
+	}
+}
+
+func TestRecoveryNavSealedFenceRefusal(t *testing.T) {
+	want := sliccbrowsers.Default().Refusals["session.changed"]
+	if want == "" {
+		t.Fatal("missing session.changed catalog entry")
+	}
+	for _, mode := range []string{"document-changed", "ordinary-recovery", "backend-error", "frame-lock", "invalid-tree"} {
+		t.Run(mode, func(t *testing.T) {
+			c := rnSettledErrorPage(t, rnProtected)
+			cmd := c.admitSealedTree("Page.getFrameTree", nil)
+			raw := c.rawTree(cmd)
+			switch mode {
+			case "document-changed":
+				c.feed(rnEvent(rnNav, "Page.documentOpened", map[string]any{"frame": c.frameParams()["frame"]}))
+			case "ordinary-recovery":
+				c.started(rnAway, "L2")
+				c.commitDocument(rnAway, "https://ordinary.test", "L2")
+				c.guardCommit()
+				c.clientCommit()
+				c.infoChanged(rnAway, "away")
+				c.stopped()
+				c.answerHeld(false)
+			case "backend-error":
+				delete(raw, "result")
+				raw["error"] = map[string]any{"code": -32000, "message": want}
+			case "frame-lock":
+				c.g.leaseFrameReads = true
+			case "invalid-tree":
+				raw["result"] = map[string]any{}
+			}
+			answer := c.sealedTreeReply(cmd, raw)
+			rnRefusedAnswer(t, answer)
+			var response struct {
+				Error struct {
+					Code    int
+					Message string
+				}
+			}
+			if err := json.Unmarshal(c.g.scrub(encode(answer)), &response); err != nil {
+				t.Fatal(err)
+			}
+			if e := response.Error; e.Code != -32000 || (e.Message == want) != (mode == "document-changed" || mode == "ordinary-recovery") {
+				t.Fatalf("unexpected fence refusal: %+v", e)
+			}
+		})
+	}
+}
+
 func TestRecoveryNavSealedTree(t *testing.T) {
 	for _, method := range []string{"Page.getFrameTree", "Page.getResourceTree"} {
 		for name, params := range map[string]map[string]any{"nil-params": nil, "empty-params": {}} {
@@ -1379,7 +1459,7 @@ func TestRecoveryNavSealedTreeGeneration(t *testing.T) {
 		c := rnSettledErrorPage(t, rnProtected)
 		cmd := c.admitSealedTree("Page.getFrameTree", nil)
 		raw := c.rawTree(cmd)
-		raw["result"].(map[string]any)["frameTree"].(map[string]any)["frame"].(map[string]any)["unreachableUrl"] = rnVault
+		raw["result"].(map[string]any)["frameTree"].(map[string]any)["frame"].(map[string]any)["unreachableUrl"] = "https://seven.sliccy.ai"
 		rnRefusedAnswer(t, c.sealedTreeReply(cmd, raw))
 	})
 }

@@ -1241,7 +1241,7 @@ func TestBlankOriginErrorRecovery(t *testing.T) {
 func (c *boChrome) requireRecoveryTreeProjection(id int64, method, failedURL string) {
 	c.t.Helper()
 	frame := map[string]any{"id": boTarget, "loaderId": "L1", "url": boErrorDocument, "securityOrigin": "://", "unreachableUrl": failedURL, "mimeType": "text/html"}
-	projected := map[string]any{"id": boTarget, "loaderId": "L1", "url": boSevenOrigin, "securityOrigin": "", "unreachableUrl": boSevenOrigin}
+	projected := map[string]any{"id": boTarget, "loaderId": "L1", "url": boErrorDocument, "securityOrigin": "://", "unreachableUrl": boSevenOrigin}
 	tree, want := map[string]any{"frame": frame}, map[string]any{"frame": projected}
 	if method == "Page.getResourceTree" {
 		tree["resources"] = []any{map[string]any{"url": failedURL, "type": "Document", "mimeType": "text/html"}}

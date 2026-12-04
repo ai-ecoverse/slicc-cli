@@ -55,7 +55,7 @@ func TestCDPExtraSelfNavigationErrorTargetRecovery(t *testing.T) {
 		t.Fatalf("recovery trials: %d", len(result.Trials))
 	}
 	for i, trial := range result.Trials {
-		if !trial.Frame.OK || trial.Frame.Result.FrameTree.Frame.URL != plain.URL || !trial.Reload.OK || !trial.Navigate.OK || !trial.Reset.OK || !trial.Close.OK {
+		if !trial.Frame.OK || trial.Frame.Result.FrameTree.Frame.URL != "chrome-error://chromewebdata/" || !trial.Reload.OK || !trial.Navigate.OK || !trial.Reset.OK || !trial.Close.OK {
 			t.Errorf("trial %d recovery: %+v", i, trial)
 		}
 		if !trial.Evaluate.refused() || !trial.DOM.refused() || !trial.Screenshot.refused() || !trial.AfterReset.is(env.allowed+"/blank") {
