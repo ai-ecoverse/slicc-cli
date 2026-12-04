@@ -82,6 +82,9 @@ func AuthenticateRequester(ctx context.Context, conn *tls.Conn, route, pin, thre
 	if pub == nil || !ed25519.Verify(pub, signedNotice("identity", nonce, body), decode(r.Sig, 64)) {
 		return nil, "", errors.New("requester identity proof refused")
 	}
+	if e := conn.SetReadDeadline(time.Time{}); e != nil {
+		return nil, "", e
+	}
 	ok = true
 	live, cancel := context.WithCancel(ctx)
 	ch := &RequesterChannel{ctx: live, stop: cancel, offers: make(chan requesterOffer, 1), conn: conn, identity: pub, binding: sha256.Sum256(signedNotice("identity", nonce, body)), stopped: stop}

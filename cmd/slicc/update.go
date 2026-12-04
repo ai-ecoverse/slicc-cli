@@ -93,7 +93,7 @@ func applyUpdate(ctx context.Context, checker *update.Checker, rel *update.Relea
 	if err := checker.Apply(ctx, rel, exe); err != nil {
 		fmt.Fprintf(stderr, "slicc update: %s\n", err)
 		if errors.Is(err, attest.ErrUnknownPipelineRelease) {
-			fmt.Fprintf(stderr, "slicc update: release %s was signed by a release pipeline version this slicc does not recognize; %s\n", rel.Version, reinstallAdvice(runtime.GOOS, runtime.GOARCH))
+			fmt.Fprintf(stderr, "slicc update: release %s was signed by a release pipeline version this slicc does not recognize; %s\n", rel.Version, reinstallAdvice(runtime.GOOS))
 		}
 		telemetry.ReportError(telemetry.Update, err)
 		return 1
@@ -102,9 +102,9 @@ func applyUpdate(ctx context.Context, checker *update.Checker, rel *update.Relea
 	return 0
 }
 
-func reinstallAdvice(goos, goarch string) string {
+func reinstallAdvice(goos string) string {
 	if goos == "windows" {
-		return "reinstall it: download slicc-windows-" + goarch + ".exe from https://github.com/" + update.Repo + "/releases/latest"
+		return "reinstall it in PowerShell with: irm https://github.com/" + update.Repo + "/releases/latest/download/install.ps1 | iex"
 	}
 	return "reinstall it with: curl -fsSL https://github.com/" + update.Repo + "/releases/latest/download/install.sh | sh"
 }

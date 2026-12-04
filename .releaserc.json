@@ -16,6 +16,7 @@
         "assets": [
           { "path": "artifacts/release/slicc-*" },
           { "path": "artifacts/release/install.sh", "label": "install.sh" },
+          { "path": "artifacts/release/install.ps1", "label": "install.ps1" },
           { "path": "artifacts/release/SHA256SUMS", "label": "SHA256SUMS" }
         ]
       }

@@ -64,9 +64,20 @@ func lstatInfo(p string) (info, error) {
 }
 
 func fstatInfo(f *os.File) (info, error) {
-	var st unix.Stat_t
-	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+	rc, err := f.SyscallConn()
+	if err != nil {
 		return info{}, err
+	}
+	var st unix.Stat_t
+	var serr error
+	if err := rc.Control(func(fd uintptr) {
+		at("stat", f.Name())
+		serr = unix.Fstat(int(fd), &st)
+	}); err != nil {
+		return info{}, err
+	}
+	if serr != nil {
+		return info{}, serr
 	}
 	return infoOf(&st), nil
 }
