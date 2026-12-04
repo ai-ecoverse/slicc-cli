@@ -18,6 +18,7 @@ import (
 type evalHost struct {
 	argv   []string
 	quiet  time.Duration
+	start  time.Duration
 	dir    string
 	mu     sync.Mutex
 	repl   atomic.Pointer[repl]
@@ -30,12 +31,13 @@ type evalEvent struct {
 }
 
 type repl struct {
-	cmd    *exec.Cmd
-	tree   *procTree
-	stdin  io.WriteCloser
-	events chan evalEvent
-	exited chan struct{}
-	status exitStatus
+	cmd     *exec.Cmd
+	tree    *procTree
+	stdin   io.WriteCloser
+	events  chan evalEvent
+	exited  chan struct{}
+	status  exitStatus
+	started bool
 }
 
 func (s *session) evalLoop() {
@@ -106,7 +108,7 @@ func (h *evalHost) eval(ctx context.Context, command string, stdout, stderr io.W
 		<-r.exited
 		return r.deadErr()
 	}
-	return r.collect(ctx, h.quiet, stdout, stderr, signals)
+	return r.collect(ctx, h.quiet, h.start, stdout, stderr, signals)
 }
 
 func (h *evalHost) close() {
@@ -201,6 +203,7 @@ func (r *repl) drain(stdout, stderr io.Writer) {
 			if !ok {
 				return
 			}
+			r.started = true
 			r.forward(ev, stdout, stderr)
 		default:
 			return
@@ -208,8 +211,12 @@ func (r *repl) drain(stdout, stderr io.Writer) {
 	}
 }
 
-func (r *repl) collect(ctx context.Context, quiet time.Duration, stdout, stderr io.Writer, signals <-chan string) error {
-	timer := time.NewTimer(quiet)
+func (r *repl) collect(ctx context.Context, quiet, start time.Duration, stdout, stderr io.Writer, signals <-chan string) error {
+	wait := quiet
+	if !r.started {
+		wait = start
+	}
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for {
 		select {
@@ -218,9 +225,11 @@ func (r *repl) collect(ctx context.Context, quiet time.Duration, stdout, stderr 
 				<-r.exited
 				return r.deadErr()
 			}
+			r.started = true
 			r.forward(ev, stdout, stderr)
 			timer.Reset(quiet)
 		case <-timer.C:
+			r.started = true
 			return nil
 		case <-ctx.Done():
 			r.tree.interrupt()

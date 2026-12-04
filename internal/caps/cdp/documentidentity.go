@@ -718,6 +718,8 @@ func (g *guard) cutDocIdentitySessionLocked(session, target string) [][]byte {
 }
 
 func (g *guard) expireDocIdentityHold(k callKey) {
+	g.deliveryMu.Lock()
+	defer g.deliveryMu.Unlock()
 	g.mu.Lock()
 	h := g.docIdentityHolds[k]
 	if h == nil {

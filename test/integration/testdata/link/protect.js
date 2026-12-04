@@ -259,7 +259,7 @@ export function protectTest(getLink, describe) {
         if (!setupFailure) {
           await c.send('Page.enable', {}, 'POPUP');
           const committed = c.waitEvent((e) => e.method === 'Page.frameNavigated' && e.sessionId === 'POPUP');
-          await c.send('Browser.getWindowBounds');
+          await c.send('Schema.getDomains');
           await committed;
         }
         const start = Date.now();
@@ -280,7 +280,7 @@ export function protectTest(getLink, describe) {
         await attached;
         await c.send('Page.enable', {}, 'POPUP');
         const committed = c.waitEvent((e) => e.method === 'Page.frameNavigated' && e.sessionId === 'POPUP');
-        await c.send('Browser.getWindowBounds');
+        await c.send('Schema.getDomains');
         await committed;
         return outcome(c.send('Runtime.evaluate', { expression: 'document.title' }, 'POPUP'));
       }),
@@ -293,10 +293,10 @@ export function protectTest(getLink, describe) {
         await attached;
         await c.send('Page.enable', {}, 'CHILD');
         const committed = c.waitEvent((e) => e.method === 'Page.frameNavigated' && e.sessionId === 'CHILD');
-        await c.send('Browser.getWindowBounds');
+        await c.send('Schema.getDomains');
         await committed;
         const title = await outcome(c.send('Runtime.evaluate', { expression: 'document.title' }, 'CHILD'));
-        await c.send('Browser.getWindowForTarget');
+        await c.send('Target.getBrowserContexts');
         return title;
       }),
     inheritedDocumentSequence: (browser) =>
@@ -310,7 +310,7 @@ export function protectTest(getLink, describe) {
         await committed;
         const blank = await outcome(c.send('Runtime.evaluate', { expression: 'document.title' }, sessionId));
         const loaded = c.waitEvent((e) => e.method === 'Page.loadEventFired' && e.sessionId === sessionId);
-        await c.send('Browser.getWindowBounds');
+        await c.send('Schema.getDomains');
         await loaded;
         return {
           blank,
@@ -345,9 +345,9 @@ export function protectTest(getLink, describe) {
         const before = await reads();
         if (!['known', 'absent', 'pending'].includes(mode)) return { before };
         const start = Date.now();
-        await barrier('Browser.getWindowBounds');
+        await barrier('Schema.getDomains');
         const next = await reads();
-        await barrier('Browser.getWindowForTarget');
+        await barrier('Target.getBrowserContexts');
         const back = await reads();
         return { before, next, back, ms: Date.now() - start };
       }),
@@ -361,7 +361,7 @@ export function protectTest(getLink, describe) {
         await c.send('Browser.getBrowserCommandLine');
         if (loaded) {
           await loaded;
-          await c.send('Browser.getWindowBounds');
+          await c.send('Schema.getDomains');
         }
         return {
           title: await outcome(c.send('Runtime.evaluate', { expression: 'document.title' }, sessionId)),
@@ -385,7 +385,7 @@ export function protectTest(getLink, describe) {
         await c.send('Browser.getBrowserCommandLine');
         await restored;
         const after = outcome(c.send('Runtime.evaluate', { expression: 'document.title' }, sessionId));
-        await c.send('Browser.getWindowBounds', { windowId: 1 });
+        await c.send('Schema.getDomains');
         return { before, after: await after, shot: await shot };
       }),
     outlivedCapture: (browser) =>
@@ -693,7 +693,7 @@ export function protectTest(getLink, describe) {
         window.targetRaceReady = true;
         if (held) {
           await new Promise((resolve) => { window.targetRaceContinue = resolve; });
-          await c.send('Browser.getWindowBounds');
+          await c.send('Schema.getDomains');
         }
         const results = { before, reload: await pending, outstanding: await outstanding };
         if (held) Object.assign(results, { earlyAttach: await earlyAttach, earlyClose: await earlyClose });

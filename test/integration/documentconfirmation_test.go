@@ -52,7 +52,7 @@ func TestCDPOrdinaryDocumentConfirmation(t *testing.T) {
 				}
 			})
 			if mode == "restore" {
-				fake.gateCalls("Page.getFrameTree", "Browser.getWindowBounds", 1)
+				fake.gateCalls("Page.getFrameTree", "Schema.getDomains", 1)
 			}
 			var result struct {
 				Title   cdpOutcome `json:"title"`

@@ -82,11 +82,6 @@ func (rl *relay) syncCall(ctx context.Context, sessionID, method string, params 
 	}
 }
 
-func (rl *relay) checkPage(data []byte) ([]byte, bool) {
-	c, id, ok := parseCommand(data)
-	return rl.admit(c, id, ok)
-}
-
 func (v pageVerdict) blocks() bool {
 	return v.wait != nil || v.history != nil || v.extension != nil || v.closeProof != nil
 }
@@ -157,36 +152,33 @@ func (rl *relay) parkKeyOf(c *command) (parkKey, bool) {
 	return key, true
 }
 
-func (rl *relay) admitOrPark(data []byte) ([]byte, bool, bool) {
-	c, id, ok := parseCommand(data)
+func (rl *relay) admitOrPark(data []byte, c *command, id int64, ok bool) ([]byte, bool, bool) {
 	v := rl.g.fromCommand(c, id, ok)
 	if ok && v.blocks() {
 		if key, keyed := rl.parkKeyOf(c); keyed {
-			return nil, true, rl.parkVerdict(key, data, c, id, v)
+			return nil, true, rl.parkVerdict(key, len(data), c, v)
 		}
 	}
 	out, alive := rl.finish(c, id, ok, v)
 	return out, alive, false
 }
 
-func (rl *relay) parkVerdict(key parkKey, data []byte, c *command, id int64, v pageVerdict) bool {
+func (rl *relay) parkVerdict(key parkKey, size int, c *command, v pageVerdict) bool {
 	rl.parkMu.Lock()
 	defer rl.parkMu.Unlock()
-	if rl.parkedCount >= maxParked || rl.parkedBytes+len(data) > maxParkedBytes {
+	if rl.parkedCount >= maxParked || rl.parkedBytes+size > maxParkedBytes {
 		rl.kill("ENOBUFS: too many commands wait for a target's guard")
 		return true
 	}
-	reservation := rl.s.ReserveAllocation(len(data), false)
+	reservation := rl.s.ReserveAllocation(size, false)
 	if reservation == nil {
 		rl.kill("ENOBUFS: shared HTTP/CDP allocation limit")
 		return true
 	}
 	rl.parkedCount++
-	rl.parkedBytes += len(data)
-	copyData := make([]byte, len(data))
-	copy(copyData, data)
+	rl.parkedBytes += size
 	_, waiting := rl.parked[key]
-	rl.parked[key] = append(rl.parked[key], parkedMessage{data: copyData, reservation: reservation, admitted: &admitted{c: c, id: id, v: v}})
+	rl.parked[key] = append(rl.parked[key], parkedMessage{size: size, command: c, reservation: reservation, verdict: &v})
 	if !waiting {
 		go rl.release(key)
 	}
@@ -286,9 +278,8 @@ const (
 	maxParkedBytes = 64 << 20
 )
 
-func (rl *relay) park(data []byte) bool {
-	c, _, ok := parseCommand(data)
-	if !ok || rl.g.startsUnheld(c) {
+func (rl *relay) park(size int, c *command) bool {
+	if c == nil || rl.g.startsUnheld(c) {
 		return false
 	}
 	key := parkKey{session: c.session}
@@ -309,20 +300,18 @@ func (rl *relay) park(data []byte) bool {
 	} else {
 		rl.g.commandWait(c)
 	}
-	if rl.parkedCount >= maxParked || rl.parkedBytes+len(data) > maxParkedBytes {
+	if rl.parkedCount >= maxParked || rl.parkedBytes+size > maxParkedBytes {
 		rl.kill("ENOBUFS: too many commands wait for a target's guard")
 		return true
 	}
-	reservation := rl.s.ReserveAllocation(len(data), false)
+	reservation := rl.s.ReserveAllocation(size, false)
 	if reservation == nil {
 		rl.kill("ENOBUFS: shared HTTP/CDP allocation limit")
 		return true
 	}
 	rl.parkedCount++
-	rl.parkedBytes += len(data)
-	copyData := make([]byte, len(data))
-	copy(copyData, data)
-	rl.parked[key] = append(q, parkedMessage{data: copyData, reservation: reservation})
+	rl.parkedBytes += size
+	rl.parked[key] = append(q, parkedMessage{size: size, reservation: reservation, command: c})
 	return true
 }
 
@@ -337,9 +326,9 @@ func (rl *relay) release(key parkKey) {
 			return
 		}
 		item := q[0]
-		data := item.data
+		c := item.command
 		rl.parkMu.Unlock()
-		if c, _, ok := parseCommand(data); ok && item.admitted == nil {
+		if item.verdict == nil {
 			rl.g.awaitCommand(c, rl.g.commandWait(c), rl.s.Done())
 		}
 		select {
@@ -352,17 +341,17 @@ func (rl *relay) release(key parkKey) {
 		rl.parked[key][0] = parkedMessage{}
 		rl.parked[key] = rl.parked[key][1:]
 		rl.parkedCount--
-		rl.parkedBytes -= len(data)
+		rl.parkedBytes -= item.size
 		rl.parkMu.Unlock()
 		var out []byte
 		var ok bool
-		if a := item.admitted; a != nil {
-			out, ok = rl.finish(a.c, a.id, true, a.v)
+		if item.verdict != nil {
+			out, ok = rl.finish(c, c.id, true, *item.verdict)
 		} else {
-			out, ok = rl.checkPage(data)
+			out, ok = rl.admit(c, c.id, true)
 		}
 		if ok && out != nil {
-			ok = rl.forward(data, out) == nil
+			ok = rl.forward(c.id, out) == nil
 		}
 		item.reservation.Release()
 		if !ok {
@@ -377,7 +366,7 @@ func (rl *relay) clearParked(key parkKey) {
 	defer rl.parkMu.Unlock()
 	for _, item := range rl.parked[key] {
 		rl.parkedCount--
-		rl.parkedBytes -= len(item.data)
+		rl.parkedBytes -= item.size
 		item.reservation.Release()
 	}
 	delete(rl.parked, key)

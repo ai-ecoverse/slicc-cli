@@ -385,3 +385,86 @@ func TestBrowserTargetRootAttachRegistersBrowserSession(t *testing.T) {
 	}
 	w.mustRefuse(171, "Fetch.enable", btBrowserSession, btFetchRefused)
 }
+
+func btScoped(id int, method, params, session string) string {
+	return `{"id":` + itoa(int64(id)) + `,"method":"` + method + `"` + params + btSession(session) + `}`
+}
+
+func btCallers() []struct{ name, session string } {
+	callers := []struct{ name, session string }{{"root", ""}, {"browser", btBrowserSession}, {"page", btPageSession}}
+	for _, c := range btChildren {
+		callers = append(callers, struct{ name, session string }{c.name, c.session})
+	}
+	return callers
+}
+
+var btDownloadForms = []string{
+	`,"params":{"behavior":"deny"}`,
+	`,"params":{"behavior":"default"}`,
+	`,"params":{"behavior":"allow","downloadPath":"/tmp/bt"}`,
+	`,"params":{"behavior":"allowAndName","downloadPath":"/tmp/bt","eventsEnabled":true}`,
+	`,"params":{"behavior":"deny","browserContextId":"CTX"}`,
+}
+
+func TestBrowserTargetCacheAndPageDownloadsRefused(t *testing.T) {
+	for i, caller := range btCallers() {
+		forms := []struct{ method, params string }{{"Network.clearBrowserCache", ""}}
+		for _, p := range btDownloadForms {
+			forms = append(forms, struct{ method, params string }{"Page.setDownloadBehavior", p})
+		}
+		for j, f := range forms {
+			t.Run(caller.name+"/"+f.method+itoa(int64(j)), func(t *testing.T) {
+				w := btNew(t)
+				w.browserSession(1)
+				id := 200 + 10*i + j
+				w.mustRefuseRaw(id, btScoped(id, f.method, f.params, caller.session), caller.session, btSurface(t))
+			})
+		}
+	}
+}
+
+func TestBrowserTargetDownloadBehaviorFromChildRefused(t *testing.T) {
+	for i, caller := range btCallers()[2:] {
+		for j, p := range btDownloadForms {
+			t.Run(caller.name+itoa(int64(j)), func(t *testing.T) {
+				w := btNew(t)
+				w.browserSession(1)
+				id := 300 + 10*i + j
+				w.mustRefuseRaw(id, btScoped(id, "Browser.setDownloadBehavior", p, caller.session), caller.session, btSurface(t))
+			})
+		}
+	}
+}
+
+func TestBrowserTargetDownloadBehaviorBrowserRouteUnchanged(t *testing.T) {
+	for i, session := range []string{"", btBrowserSession} {
+		for j, p := range btDownloadForms {
+			w := btNew(t)
+			w.browserSession(1)
+			id := 400 + 10*i + j
+			w.mustForward(btScoped(id, "Browser.setDownloadBehavior", p, session))
+		}
+	}
+}
+
+func TestBrowserTargetCacheSettingUnchanged(t *testing.T) {
+	w := btNew(t)
+	w.mustRefuseRaw(260, btScoped(260, "Network.setCacheDisabled", `,"params":{"cacheDisabled":true}`, btPageSession), btPageSession, "slicc: refused: "+refusedSessionSettings)
+}
+
+func TestBrowserTargetCancelDownloadScope(t *testing.T) {
+	params := `,"params":{"browserContextId":"CTX","guid":"BT-GUID"}`
+	for i, caller := range btCallers()[2:] {
+		t.Run(caller.name, func(t *testing.T) {
+			w := btNew(t)
+			w.browserSession(1)
+			id := 500 + i
+			w.mustRefuseRaw(id, btScoped(id, "Browser.cancelDownload", params, caller.session), caller.session, btSurface(t))
+		})
+	}
+	for i, session := range []string{"", btBrowserSession} {
+		w := btNew(t)
+		w.browserSession(1)
+		w.mustForward(btScoped(520+i, "Browser.cancelDownload", params, session))
+	}
+}

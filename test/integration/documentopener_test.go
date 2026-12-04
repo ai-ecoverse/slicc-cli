@@ -29,7 +29,7 @@ func TestCDPOriginFrameSequencing(t *testing.T) {
 					popupAttached = true
 					return `{"sessionId":"GUARD_POPUP"}`, nil
 				}
-			case "Browser.getWindowBounds":
+			case "Schema.getDomains":
 				return "{}", []string{`{"method":"Page.frameNavigated","sessionId":"POPUP","params":{"type":"Navigation","frame":{"id":"T3","url":"about:blank","securityOrigin":"://"}}}`}
 			case "Page.getFrameTree":
 				if !popupAttached {

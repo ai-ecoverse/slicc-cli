@@ -9,8 +9,16 @@ import (
 	"testing"
 	"time"
 
+	sliccbrowsers "github.com/ai-ecoverse/slicc-browsers"
 	"github.com/ai-ecoverse/slicc-cli/internal/cdp"
 )
+
+func refusedTextFor(method string) string {
+	if method == "Browser.getWindowForTarget" {
+		return sliccbrowsers.Default().Refusals["surface.protected"]
+	}
+	return refusedText
+}
 
 const pdfViewerPage = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html"
 
@@ -194,7 +202,7 @@ func (e *protectEnv) testBrowserUI(t *testing.T) {
 		t.Errorf("browser_ui %s (%s) reached the page: listed %d, targetCreated %d, attachedToTarget %d", ui.TargetID, ui.URL, r.Listed, r.Discovered, r.AutoAttached)
 	}
 	for name, o := range map[string]cdpOutcome{"Target.attachToTarget": r.Attach, "Target.getTargetInfo": r.Info, "Target.activateTarget": r.Activate, "Browser.getWindowForTarget": r.Window} {
-		if !o.refused() || o.Error.Message != refusedText {
+		if !o.refused() || o.Error.Message != refusedTextFor(name) {
 			t.Errorf("%s on browser_ui %s: %+v", name, ui.URL, o)
 		}
 	}

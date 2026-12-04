@@ -37,6 +37,23 @@ func stockFixture(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<!doctype html><title>cross</title><iframe id="x" src="http://127.0.0.1:` + port + `/inner"></iframe>`))
 	})
+	mux.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><title>download</title><a id="dl" href="/slow-download">Download</a>`))
+	})
+	mux.HandleFunc("/slow-download", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="slow.bin"`)
+		w.Header().Set("Content-Length", "10485760")
+		_, _ = w.Write(make([]byte, 4096))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(45 * time.Second):
+		}
+	})
 	mux.HandleFunc("/inner", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<!doctype html><title>inner</title><button id="ibtn">Inner</button>`))
@@ -53,6 +70,24 @@ func TestStockClientsDriveThroughTheLinkGuard(t *testing.T) {
 	protected := env.seven + "/"
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
+	upstream := linkGuardUpstream(ctx, t, env)
+	for _, which := range []string{"playwright", "puppeteer"} {
+		cmd := exec.CommandContext(ctx, requireNode(t), "testdata/stockguard.mjs", upstream, ordinary, protected, which)
+		out, err := cmd.CombinedOutput()
+		text := string(out)
+		if err != nil || !strings.Contains(text, which+" ok") {
+			t.Fatalf("%s through the link guard: %v\n%s", which, err, text)
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, "STOCKPOPUP") || strings.Contains(line, "STOCKFRAME") || strings.Contains(line, "STOCKWINDOW") {
+				t.Log(line)
+			}
+		}
+	}
+}
+
+func linkGuardUpstream(ctx context.Context, t *testing.T, env *protectEnv) string {
+	t.Helper()
 	var mu sync.Mutex
 	var host *websocket.Conn
 	clients := map[int]*websocket.Conn{}
@@ -140,18 +175,5 @@ func TestStockClientsDriveThroughTheLinkGuard(t *testing.T) {
 	if !ready {
 		t.Fatal("relay did not open")
 	}
-	upstream := strings.Replace(bridge.URL, "http", "ws", 1) + "/cdp"
-	for _, which := range []string{"playwright", "puppeteer"} {
-		cmd := exec.CommandContext(ctx, requireNode(t), "testdata/stockguard.mjs", upstream, ordinary, protected, which)
-		out, err := cmd.CombinedOutput()
-		text := string(out)
-		if err != nil || !strings.Contains(text, which+" ok") {
-			t.Fatalf("%s through the link guard: %v\n%s", which, err, text)
-		}
-		for _, line := range strings.Split(text, "\n") {
-			if strings.Contains(line, "STOCKPOPUP") || strings.Contains(line, "STOCKFRAME") {
-				t.Log(line)
-			}
-		}
-	}
+	return strings.Replace(bridge.URL, "http", "ws", 1) + "/cdp"
 }

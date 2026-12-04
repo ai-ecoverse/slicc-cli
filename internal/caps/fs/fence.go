@@ -4,12 +4,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/fence"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 const fencedMessage = "slicc never shares this path"
@@ -127,10 +130,67 @@ func fenceKey(p string) string {
 		}
 	}
 	p = filepath.Clean(p)
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "darwin":
+		p = foldName(p)
+	case "windows":
 		p = strings.ToLower(p)
 	}
 	return p
+}
+
+const longestName = 1024
+
+func foldName(p string) string {
+	parts := strings.Split(p, "/")
+	for i, c := range parts {
+		parts[i] = foldComponent(c)
+	}
+	return strings.Join(parts, "/")
+}
+
+func foldComponent(c string) string {
+	if len(c) > longestName {
+		return c
+	}
+	ascii := true
+	for i := 0; i < len(c) && ascii; i++ {
+		ascii = c[i] < 0x80
+	}
+	if ascii {
+		return strings.ToLower(c)
+	}
+	return decompose(cases.Fold().String(decompose(c)))
+}
+
+type mark struct {
+	r   rune
+	ccc uint8
+}
+
+func decompose(s string) string {
+	var b strings.Builder
+	var run []mark
+	flush := func() {
+		sort.SliceStable(run, func(i, j int) bool { return run[i].ccc < run[j].ccc })
+		for _, m := range run {
+			b.WriteRune(m.r)
+		}
+		run = run[:0]
+	}
+	for _, r := range s {
+		for _, d := range norm.NFD.String(string(r)) {
+			c := norm.NFD.PropertiesString(string(d)).CCC()
+			if c == 0 {
+				flush()
+				b.WriteRune(d)
+				continue
+			}
+			run = append(run, mark{d, c})
+		}
+	}
+	flush()
+	return b.String()
 }
 
 func (f *fenceSet) covers(p string) bool {
