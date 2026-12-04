@@ -39,7 +39,7 @@ var documentsPageCommands = commandSet(
 )
 
 var documentsBrowserCommands = commandSet(
-	"Browser.getVersion", "Browser.getWindowForTarget",
+	"Browser.getVersion",
 	"Target.getTargets", "Target.getTargetInfo", "Target.setDiscoverTargets", "Target.setAutoAttach",
 	"Target.attachToTarget", "Target.attachToBrowserTarget", "Target.detachFromTarget", "Target.createTarget",
 	"Target.closeTarget", "Target.activateTarget",

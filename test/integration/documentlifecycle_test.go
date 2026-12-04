@@ -106,7 +106,7 @@ func TestCDPInheritedOpenerLifecycle(t *testing.T) {
 							popupAttached = true
 							return `{"sessionId":"GUARD_POPUP"}`, nil
 						}
-					case "Browser.getWindowBounds":
+					case "Schema.getDomains":
 						var events []string
 						if state == "opener-frame-gone" {
 							events = append(events, `{"method":"Target.targetDestroyed","sessionId":"RELAY","params":{"targetId":"T1"}}`)

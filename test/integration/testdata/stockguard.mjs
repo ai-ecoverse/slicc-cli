@@ -133,9 +133,44 @@ async function crossSiteFrame(page, url, frames) {
   }
 }
 
+async function refusedCall(session, method, params) {
+  try {
+    await session.send(method, params);
+  } catch (error) {
+    if (String(error?.message ?? error).includes('slicc: refused')) return;
+    throw error;
+  }
+  throw new Error(`${method} was not refused`);
+}
+
+async function windowControls(browser, url) {
+  const page = await browser.contexts()[0].newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  if ((await page.title()) !== 'stock guard') throw new Error('default context page did not load');
+  const session = await page.context().newCDPSession(page);
+  const own = await session.send('Browser.getWindowForTarget');
+  if (typeof own.windowId !== 'number' || typeof own.bounds !== 'object') throw new Error(`own window read gave ${JSON.stringify(own)}`);
+  const { bounds } = await session.send('Browser.getWindowBounds', { windowId: own.windowId });
+  if (JSON.stringify(bounds) !== JSON.stringify(own.bounds)) throw new Error(`own window bounds ${JSON.stringify(bounds)} differ from ${JSON.stringify(own.bounds)}`);
+  await refusedCall(session, 'Browser.getWindowBounds', { windowId: own.windowId + 1000 });
+  await refusedCall(session, 'Browser.setWindowBounds', { windowId: own.windowId, bounds: { width: 800, height: 600 } });
+  await refusedCall(session, 'Browser.setContentsSize', { windowId: own.windowId, width: 800, height: 600 });
+  await refusedCall(session, 'Browser.close', {});
+  await session.detach();
+  const root = await browser.newBrowserCDPSession();
+  await refusedCall(root, 'Browser.getWindowForTarget', {});
+  await refusedCall(root, 'Browser.getWindowBounds', { windowId: own.windowId });
+  await refusedCall(root, 'Browser.setWindowBounds', { windowId: own.windowId, bounds: { width: 800, height: 600 } });
+  await refusedCall(root, 'Browser.close', {});
+  await root.detach();
+  if ((await page.evaluate(() => 6 * 7)) !== 42) throw new Error('page stopped answering');
+  await page.close();
+}
+
 async function viaPlaywright(url, expectProtected) {
   const browser = await chromium.connectOverCDP(endpoint, { timeout: STEP });
   try {
+    if (!expectProtected) await windowControls(browser, url);
     const context = await browser.newContext();
     const page = await context.newPage();
     if (expectProtected) {
@@ -197,6 +232,7 @@ async function viaPuppeteer(url, expectProtected) {
       return;
     }
     await page.goto(url, { waitUntil: 'domcontentloaded' });
+    if (!/^[0-9]+$/.test(await page.windowId())) throw new Error('own window id missing');
     await page.type('#name', 'puppeteer');
     await page.click('#go');
     if ((await page.$eval('#out', (el) => el.textContent)) !== 'hello puppeteer') throw new Error('type/click failed');

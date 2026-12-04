@@ -16,7 +16,7 @@ func TestCDPInheritedDocumentSequencing(t *testing.T) {
 			switch method {
 			case "Browser.getBrowserCommandLine":
 				return "{}", []string{`{"method":"Page.frameNavigated","sessionId":"S2","params":{"type":"Navigation","frame":` + blank + `}}`}
-			case "Browser.getWindowBounds":
+			case "Schema.getDomains":
 				frame = plain
 				return "{}", []string{
 					`{"method":"Page.frameNavigated","sessionId":"S2","params":{"type":"Navigation","frame":` + plain + `}}`,

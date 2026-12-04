@@ -207,7 +207,7 @@ func (e *unparsedEnv) testLoadedForm(t *testing.T, u, marker string, cookie, opt
 	for _, m := range []string{"Target.attachToTarget", "Target.activateTarget", "Target.closeTarget", "Browser.getWindowForTarget"} {
 		var o cdpOutcome
 		_ = json.Unmarshal(r[m], &o)
-		if o.Error.Message != refusedText {
+		if o.Error.Message != refusedTextFor(m) {
 			t.Errorf("%s on the tab: %s", m, r[m])
 		}
 	}
