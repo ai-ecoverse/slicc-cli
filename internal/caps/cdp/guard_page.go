@@ -615,7 +615,13 @@ var exemptKeys = map[string]map[string]bool{
 
 var methodRules = map[string]func(g *guard, c *command) string{
 	"Target.exposeDevToolsProtocol": func(*guard, *command) string {
-		return "Target.exposeDevToolsProtocol gives a page the whole browser, seven included"
+		return protect.SurfaceReason()
+	},
+	"Target.attachToBrowserTarget": func(g *guard, c *command) string {
+		if c.session == "" || g.browserSessions[c.session] {
+			return ""
+		}
+		return protect.SurfaceReason()
 	},
 	"Target.sendMessageToTarget": func(*guard, *command) string {
 		return "Target.sendMessageToTarget can't be checked; attach with flatten: true"
