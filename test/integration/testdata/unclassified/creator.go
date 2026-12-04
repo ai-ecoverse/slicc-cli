@@ -124,6 +124,10 @@ func TestCreatorIframeURLHold(t *testing.T) {
 							c.feed(ucEvent(sid, "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
 						}
 					}
+					if destination == "ordinary" {
+						c.releaseFrame("F", ucFrame("F", "P", info["url"].(string), ucOrigin, ""))
+						c.ordinaryBlankRead("F")
+					}
 					if ucOpen(lookupWait) || ucOpen(attachWait) || !slices.Contains(c.detached, "AUTO-F") || c.attachedSeen("AUTO-F") != "" || !c.g.sessionRefusedLocked("AUTO-F") {
 						t.Fatal("hold did not settle both calls while discarding the refused parent route")
 					}
@@ -247,6 +251,14 @@ func TestCreatorIframe(t *testing.T) {
 					t.Fatal("missing private read")
 				}
 				id, m, s, _ := ucFields(v.send[0])
+				if m != "Page.enable" || s != "PROBE" {
+					t.Fatal("reader did not subscribe before sampling")
+				}
+				v = c.g.fromBrowser(ucReply(id, s, map[string]any{}))
+				if len(v.send) != 1 {
+					t.Fatal("missing sample")
+				}
+				id, m, s, _ = ucFields(v.send[0])
 				if m != "Page.getFrameTree" || s != "PROBE" {
 					t.Fatal("wrong private request")
 				}
@@ -271,6 +283,7 @@ func TestCreatorIframe(t *testing.T) {
 					case "opaque", "protected-context", "context-error":
 						f["securityOrigin"] = "://"
 					}
+					c.frames["IF"] = f
 					res := c.g.fromBrowser(ucReply(id, s, map[string]any{"frameTree": ucNode(f)}))
 					if mode == "ordinary" || mode == "opaque" || mode == "protected-context" || mode == "context-error" {
 						if len(res.send) != 1 || c.attachedSeen("S-IF") != "" {
@@ -283,6 +296,7 @@ func TestCreatorIframe(t *testing.T) {
 						if mode == "context-error" {
 							c.feed(ucError(eid, priv))
 						} else {
+							c.feed(ucReply(eid, priv, map[string]any{}))
 							actual := "null"
 							if mode == "ordinary" {
 								actual = ucOrigin
@@ -306,7 +320,7 @@ func TestCreatorIframe(t *testing.T) {
 						c.take(res)
 					}
 				}
-				if !slices.Contains(c.detached, "PROBE") {
+				if slices.Contains(c.detached, "PROBE") == (mode == "ordinary" || mode == "opaque") {
 					t.Fatal("private probe not retired")
 				}
 			}
@@ -360,7 +374,9 @@ func TestCreatorIframe(t *testing.T) {
 				}
 			}
 			if mode == "wrong-url" {
+				c.frames["IF"] = ucFrame("IF", ucPage, ucOrdinary, ucOrigin, "")
 				c.target("IF", "iframe", ucOrdinary, extra)
+				c.ordinaryBlankRead("IF")
 				c.forwarded("", "Target.attachToTarget", map[string]any{"targetId": "IF", "flatten": true})
 				c.refused("S-IF", "Runtime.evaluate", refusedTarget)
 			}

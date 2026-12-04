@@ -309,6 +309,9 @@ func (g *guard) hideContextLocked(target, session string, c execContext) {
 }
 
 func (g *guard) contextLatchesLocked(c execContext) bool {
+	if g.onlyRestrictedChildLocked(c.AuxData.FrameID) && !g.ownFrameOriginProtected(c.Origin) {
+		return false
+	}
 	if c.AuxData.IsDefault || g.frameUnderProtectedLocked(c.AuxData.FrameID) {
 		return true
 	}
@@ -382,7 +385,7 @@ func (g *guard) latchHiddenUnderProtectedLocked(cut map[string]bool) {
 			continue
 		}
 		for _, wc := range w.contexts {
-			if wc == nil || wc.protectedFrame != "" || wc.frame == "" || wc.frame == target || !g.frameUnderProtectedLocked(wc.frame) {
+			if wc == nil || wc.protectedFrame != "" || wc.frame == "" || wc.frame == target || g.onlyRestrictedChildLocked(wc.frame) || !g.frameUnderProtectedLocked(wc.frame) {
 				continue
 			}
 			wc.protectedFrame = wc.frame

@@ -182,7 +182,11 @@ func (c *ucChrome) outbound(send [][]byte) {
 			}
 		case session == "RELAY" && method == "Target.attachToTarget":
 			target, _ := params["targetId"].(string)
-			c.feed(ucReply(id, session, map[string]any{"sessionId": ucNav(target)}))
+			sid := ucNav(target)
+			if t := c.g.targets[target]; t != nil && t.originProbe != nil && t.originProbe.read == (callKey{session, id}) {
+				sid = "READ-" + itoa(id)
+			}
+			c.feed(ucReply(id, session, map[string]any{"sessionId": sid}))
 		case session == "RELAY" && method == "Target.getTargetInfo":
 			target, _ := params["targetId"].(string)
 			if c.infoErr[target] || c.infos[target] == nil {
@@ -217,14 +221,17 @@ func (c *ucChrome) outbound(send [][]byte) {
 				entries = []map[string]any{{"id": 1, "url": url, "userTypedURL": url, "title": "", "transitionType": "typed"}}
 			}
 			c.feed(ucReply(id, session, map[string]any{"currentIndex": len(entries) - 1, "entries": entries}))
-		case strings.HasPrefix(session, "NAV-") && method == "Page.getFrameTree":
+		case (strings.HasPrefix(session, "NAV-") || c.g.iframeReaders[session] != nil) && method == "Page.getFrameTree":
 			target := c.targetOfNav(session)
+			if t := c.g.iframeReaders[session]; t != nil {
+				target = t.id
+			}
 			if c.holdFrame[target] {
 				c.heldFrame[target] = raw
 				continue
 			}
 			c.feed(c.frameReply(id, session, target))
-		case id != 0 && (strings.HasPrefix(session, "NAV-") || session == "RELAY"):
+		case id != 0 && (strings.HasPrefix(session, "NAV-") || session == "RELAY" || c.g.iframeReaders[session] != nil):
 			c.feed(ucReply(id, session, map[string]any{}))
 		}
 	}
@@ -390,12 +397,19 @@ func (c *ucChrome) failedLoadPopup(opener string) {
 	}
 }
 
+func (c *ucChrome) brReader(id string) string {
+	if t := c.g.targets[id]; t != nil && t.originProbe != nil {
+		return t.originProbe.session
+	}
+	return "NO-READER"
+}
+
 func (c *ucChrome) ordinaryBlankRead(id string) {
 	c.t.Helper()
 	if c.g.targets[id] == nil || c.g.targets[id].originProbe == nil {
 		c.t.Fatalf("no own-origin read for blank child %s", id)
 	}
-	c.feed(ucEvent(ucNav(id), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 70, "origin": ucOrigin, "auxData": map[string]any{"frameId": id, "isDefault": true}}}))
+	c.feed(ucEvent(c.brReader(id), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 70, "origin": ucOrigin, "auxData": map[string]any{"frameId": id, "isDefault": true}}}))
 	if c.g.targets[id].originProbe != nil || !c.g.targets[id].originChecked {
 		c.t.Fatalf("ordinary own-origin read did not settle %s", id)
 	}
@@ -970,7 +984,7 @@ func TestUnclassifiedProtected(t *testing.T) {
 				}
 				c.releaseFrame("IF", c.frames["IF"])
 				if tc.name == "sandbox" {
-					c.feed(ucEvent(ucNav("IF"), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"origin": "null", "auxData": map[string]any{"frameId": "IF", "isDefault": true}}}))
+					c.feed(ucEvent(c.brReader("IF"), "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"origin": "null", "auxData": map[string]any{"frameId": "IF", "isDefault": true}}}))
 				}
 				if ucOpen(wait) {
 					t.Fatal("frame read did not release attach waiter")
@@ -1631,6 +1645,7 @@ func TestUnclassifiedOrdinary(t *testing.T) {
 			}
 			info["url"] = ucOrdinary
 			c.feed(ucEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
+			c.ordinaryBlankRead("F")
 			if c.attachedSeen("AUTO-F") != "" || !slices.Contains(c.detached, "AUTO-F") || !c.g.sessionRefusedLocked("AUTO-F") {
 				t.Fatal("must discard the child session on the refused route")
 			}

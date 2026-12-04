@@ -27,6 +27,7 @@ type docIdentityAdmit struct {
 }
 
 type docIdentityHold struct {
+	childOverlap    bool
 	taint           uint64
 	seq             uint64
 	data            []byte

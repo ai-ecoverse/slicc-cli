@@ -81,12 +81,7 @@ func (g *guard) observeOwnFrameLocked(owner, id, url, origin, failed string) [][
 
 func (g *guard) observeFrameDefaultLocked(owner string, c execContext) [][]byte {
 	id := c.AuxData.FrameID
-	send := g.observeOwnFrameLocked(owner, id, "", c.Origin, "")
-	if t := g.targets[id]; iframeOriginRestricted(t) && g.ordinaryOwnOrigin(c.Origin) {
-		t.originUnreadable = false
-		g.finishIframeOriginLocked(t, true)
-	}
-	return send
+	return g.observeOwnFrameLocked(owner, id, "", c.Origin, "")
 }
 
 func (g *guard) localFrameProtectsPageLocked(owner string) bool {

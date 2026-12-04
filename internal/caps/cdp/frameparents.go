@@ -64,7 +64,7 @@ func (g *guard) iframeProtectedLocked(id string) bool {
 }
 
 func (g *guard) childOnPageLocked(t, page *target) bool {
-	if g.extensionFrameTargetLocked(t) {
+	if t.frameRemoved || g.extensionFrameTargetLocked(t) {
 		return false
 	}
 	g.bindIframeDocumentLocked(t)
@@ -79,15 +79,25 @@ func (g *guard) childOnPageLocked(t, page *target) bool {
 }
 
 func (g *guard) sealedChildPresentLocked(id string) bool {
-	page := g.targets[id]
-	if page == nil || page.gone || page.typ != "page" {
+	target := g.targets[id]
+	if target == nil || target.gone {
+		return false
+	}
+	page := target
+	switch target.typ {
+	case "iframe":
+		page = g.iframePageLocked(target)
+	case "tab":
+		page = g.pageUnderTabLocked(target)
+	case "page":
+	default:
 		return false
 	}
 	for _, t := range g.targets {
-		if t.gone || t.typ != "iframe" || t.ctx != page.ctx || t.protected || !iframeOriginRestricted(t) {
+		if t.gone || t.typ != "iframe" || target.ctx != "" && t.ctx != target.ctx || t.protected || !iframeOriginRestricted(t) {
 			continue
 		}
-		if g.childOnPageLocked(t, page) {
+		if page == nil || g.childOnPageLocked(t, page) {
 			return true
 		}
 	}
@@ -121,18 +131,27 @@ func (g *guard) noteObservedFrameLocked(m *message, owner string, f confirmFrame
 	return g.observeOwnFrameLocked(owner, f.ID, f.URL, f.SecurityOrigin, f.UnreachableURL)
 }
 
+func (g *guard) replaceIframeDocumentLocked(m *message, t *target, f confirmFrame) {
+	replaced := m.Method == "Page.documentOpened" || f.LoaderID == "" || t.document != f.LoaderID || t.committedFrameURL != f.URL
+	if t.typ == "iframe" {
+		t.frameRemoved = false
+		t.committedFrameURL = f.URL
+	}
+	if t.typ == "iframe" && replaced && (g.sensitiveInheritedIframeLocked(t) || t.originWitness != nil || iframeOriginRestricted(t)) {
+		t.document = f.LoaderID
+		t.documentRevision++
+		g.finishIframeOriginLocked(t, false)
+		t.originUnreadable = true
+	}
+}
+
 func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFrame) [][]byte {
 	t := g.targets[owner]
 	if t == nil || t.gone || f.ID != owner || f.ParentID != "" && t.typ != "iframe" {
 		return g.noteObservedFrameLocked(m, owner, f)
 	}
 	var send [][]byte
-	if t.typ == "iframe" && g.sensitiveInheritedIframeLocked(t) && (m.Method == "Page.documentOpened" || f.LoaderID != "" && t.document != f.LoaderID) {
-		t.document = f.LoaderID
-		t.documentRevision++
-		g.finishIframeOriginLocked(t, false)
-		t.originUnreadable = true
-	}
+	g.replaceIframeDocumentLocked(m, t, f)
 	send = append(send, g.noteObservedFrameLocked(m, owner, f)...)
 	g.observeSealedLocked(t, g.navTargets[t.id], f)
 	t.noteSealEpoch(m.Method, f, g.navSessions[m.SessionID] != nil)
@@ -197,10 +216,21 @@ func (g *guard) frameObservationOwnerLocked(session string) string {
 		}
 		return ""
 	}
+	if t := g.sessionTargetLocked(session); iframeOriginRestricted(t) && !g.gone[session] {
+		return t.id
+	}
 	if g.gone[session] || g.sessionRefusedLocked(session) {
 		return ""
 	}
 	return g.worldTargetLocked(session)
+}
+
+func (g *guard) removeIframeDocumentLocked(t *target) {
+	if t != nil && (iframeOriginRestricted(t) || t.originWitness != nil) {
+		t.frameRemoved = true
+		g.sealIframeOriginLocked(t)
+		g.flushIframeDiscoveryLocked(t)
+	}
 }
 
 func (g *guard) frameEventLocked(m *message) [][]byte {
@@ -241,6 +271,7 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		send = append(send, part...)
 		if t := g.targets[p.FrameID]; t != nil {
 			t.frameOwner = nil
+			t.frameRemoved = false
 			t.frameDocument = ""
 		}
 	case "Page.frameDetached":
@@ -248,9 +279,7 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		g.forgetExtensionFrameURLLocked(id, p.FrameID)
 		if p.Reason == "remove" {
 			g.noteFrameRemovalLocked(p.FrameID)
-			if t := g.targets[p.FrameID]; t != nil {
-				g.finishIframeOriginLocked(t, false)
-			}
+			g.removeIframeDocumentLocked(g.targets[p.FrameID])
 			delete(g.ownFrames, p.FrameID)
 			g.forgetChildFrameLocked(p.FrameID)
 			g.forgetFrameParentLocked(p.FrameID)

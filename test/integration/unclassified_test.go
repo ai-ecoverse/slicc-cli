@@ -338,6 +338,7 @@ func unclassifiedOverlay(t *testing.T, root, scratch string, sources map[string]
 	t.Helper()
 	replace := map[string]string{filepath.Join(root, unclassifiedTest): filepath.Join(root, unclassifiedFixture), filepath.Join(root, "internal/caps/cdp/sealed_wire_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/sealed.go"), filepath.Join(root, "internal/caps/cdp/freshness_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/freshness.go"), filepath.Join(root, "internal/caps/cdp/publication_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/publication.go"), filepath.Join(root, "internal/caps/cdp/creator_test.go"): filepath.Join(root, "test/integration/testdata/unclassified/creator.go")}
 	replace[filepath.Join(root, "internal/caps/cdp/taborders_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/taborders.go")
+	replace[filepath.Join(root, "internal/caps/cdp/decision_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/decision.go")
 	replace[filepath.Join(root, "internal/caps/cdp/blankread_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/blankread.go")
 	for path, source := range sources {
 		replace[path] = unclassifiedTempFile(t, scratch, "source-*.go", []byte(source))
@@ -367,7 +368,7 @@ func unclassifiedChild(t *testing.T, root, cache, overlay, run string) (string, 
 	return string(output), exit.ExitCode()
 }
 
-var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder|Publication|Creator|TabOrder|BlankRead)(\S+) \(`)
+var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder|Publication|Creator|TabOrder|BlankRead|Decision)(\S+) \(`)
 
 func unclassifiedRowsOf(output string) map[string]string {
 	results := map[string]string{}
@@ -451,6 +452,7 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 			{name: "KeepReplacedTabProof", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtabwait.go", " && r.page.sealEpoch == r.epoch", ""}}, named: []string{"Handshake/replacement"}},
 		})
 	})
+	t.Run("Decision", func(t *testing.T) { runGuardMatrix(t, cache, "^TestDecision", decisionRows, decisionMutations()) })
 	t.Run("BlankRead", func(t *testing.T) {
 		runGuardMatrix(t, cache, "^TestBlankRead", blankReadRows, blankReadMutations())
 	})
@@ -481,8 +483,8 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 			{name: "UnredactedSealedHistory", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "return g.historyReplyLocked(m, data)", "return browserVerdict{forward:data}"}}, named: []string{"SealedPolicy/error", "SealedPolicy/popup"}},
 			{name: "ListSealedChildren", edits: []unclassifiedEdit{{"internal/caps/cdp/guard.go", "g.iframeHeldLocked(id) || iframeOriginRestricted(g.targets[id]) ||", "g.iframeHeldLocked(id) || g.probingFrameOriginLocked(id) ||"}}, named: []string{"Iframe/context-error", "Iframe/empty-url", "Iframe/failed-attach", "Iframe/failed-frame", "Iframe/missing-origin", "Iframe/timeout", "Iframe/wrong-frame", "Iframe/wrong-url"}, incidental: []string{"IframeURLHold/no-url/seven", "IframeURLHold/no-url/vault"}},
 			{name: "TrustLockedWorkerOwner", edits: []unclassifiedEdit{{"internal/caps/cdp/workerorigin.go", "!owner.gone && g.framesProtectedLocked(owner.id)", "!owner.gone && false"}}, named: []string{"Worker/protected", "Worker/ordinary", "Worker/unreadable", "Worker/lost-witness"}},
-			{name: "OpenUnreadableIframe", edits: []unclassifiedEdit{{"internal/caps/cdp/iframeoriginprobe.go", "t.originUnreadable = true", "t.originUnreadable = false"}}, named: []string{"Iframe/failed-attach", "Iframe/failed-frame", "Iframe/timeout", "Iframe/wrong-frame", "Iframe/wrong-url", "Iframe/missing-origin", "Iframe/context-error", "Iframe/empty-url"}, incidental: []string{"IframeURLHold/no-url/seven", "IframeURLHold/no-url/vault"}},
-			{name: "TrustOpaqueFrameTree", edits: []unclassifiedEdit{{"internal/caps/cdp/iframeoriginprobe.go", "if !g.ownFrameOriginProtected(f.origin) {", "if false && !g.ownFrameOriginProtected(f.origin) {"}}, named: []string{"Iframe/protected-context", "Iframe/context-error", "Iframe/ordinary", "Iframe/opaque"}},
+			{name: "OpenUnreadableIframe", edits: []unclassifiedEdit{{"internal/caps/cdp/iframeoriginprobe.go", "t.originUnreadable = true", "t.originUnreadable = false"}}, named: []string{"Iframe/failed-attach", "Iframe/failed-frame", "Iframe/timeout", "Iframe/wrong-frame", "Iframe/wrong-url", "Iframe/missing-origin", "Iframe/context-error", "Iframe/empty-url"}, incidental: []string{"IframeURLHold/no-url/seven", "IframeURLHold/no-url/vault", "IframeURLHold/ordinary/seven", "IframeURLHold/ordinary/vault"}},
+			{name: "TrustOpaqueFrameTree", edits: []unclassifiedEdit{{"internal/caps/cdp/iframeoriginprobe.go", "return g.readIframeContextLocked(t, p)", "p.confirming=true;g.finishIframeOriginLocked(t,true);return nil"}}, named: []string{"Iframe/protected-context", "Iframe/context-error", "Iframe/ordinary", "Iframe/opaque"}, incidental: []string{"Iframe/wrong-url", "IframeURLHold/ordinary/seven", "IframeURLHold/ordinary/vault"}},
 			{name: "RequireSameSessionOOPIFCommit", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "state == frameHidden || state == frameVisible && g.liveOOPIFLocked(child)", "child == frame && state == frameHidden"}}, named: []string{"Completion/protected-oopif", "Completion/ordinary-oopif"}},
 			{name: "DropFullCompletion", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "page = append(page, raw)\n\tv.page = append(page, v.page...)", "v.page = append(page, v.page...)"}}, named: []string{"Completion/capacity", "Completion/reservation"}},
 			{name: "RestoreLongCompletionHold", edits: []unclassifiedEdit{{"internal/caps/cdp/framecompletion.go", "min(holdTimeout(), parentCompletionBound)", "holdTimeout()"}}, named: []string{"Completion/deadline"}},

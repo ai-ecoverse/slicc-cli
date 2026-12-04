@@ -36,7 +36,7 @@ func childDocFixture(t *testing.T) *httptest.Server {
 		case "/seven-marked":
 			_, _ = fmt.Fprint(w, `<!doctype html><html><head><title>CD_CHILD_MARKER_a1b2 title</title></head><body><!-- CD_CHILD_MARKER_a1b2 comment --><p id="marked" data-mark="CD_CHILD_MARKER_a1b2">CD_CHILD_MARKER_a1b2 text</p></body></html>`)
 		case "/ordinary":
-			_, _ = fmt.Fprint(w, `<!doctype html><body><script type="module" src="/page.js"></script><p id="ordinary">ordinary</p>`)
+			_, _ = fmt.Fprint(w, `<!doctype html><body><script type="module" src="/page.js"></script><p id="ordinary">ordinary CD_ROOT_MARKER_c3d4</p>`)
 		case "/ordinary-big":
 			_, _ = fmt.Fprint(w, `<!doctype html><body><script type="module" src="/page.js"></script><div id="host"></div>`)
 		default:
@@ -225,6 +225,9 @@ func childDocChromePierceRow(t *testing.T, row childDocChromeRow) {
 	rawBlob := string(rawDoc.Root)
 	rawMarkerPresent := rawErr == nil && strings.Contains(rawBlob, marker)
 	rawContentDocs := strings.Count(rawBlob, `"contentDocument"`)
+	if row.name == "site-isolated-no-runtime" {
+		requireOOPIFReadBoundary(t, ctx, b, host, seven+"/seven-marked", marker)
+	}
 	t.Logf("ci-proof variant=%s sameProcess=%t runtimeEnable=%t rawMarkerPresent=%t rawContentDocuments=%d frameAttached=%d frameNavigated=%d",
 		row.name, row.sameProcess, row.runtimeEnable, rawMarkerPresent, rawContentDocs, frameEvents.Load(), frameNavs.Load())
 

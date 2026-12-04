@@ -77,7 +77,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 			recheck = true
 		}
 		if recheck {
-			verdict.send = append(verdict.send, g.probeFrameParentsLocked()...)
+			verdict.send = append(verdict.send, g.refreshFrameParentsLocked()...)
 			verdict.send = append(verdict.send, g.probeIframeOwnersLocked()...)
 			verdict.send = append(verdict.send, g.cutFrameCastsLocked()...)
 		}
@@ -295,6 +295,13 @@ func (g *guard) ownsClientAnswerLocked(k callKey) bool {
 func (g *guard) relayAnswerLocked(k callKey, m *message) (browserVerdict, bool) {
 	rc, ok := g.relayCalls[k]
 	if !ok {
+		if k.session != "" && k.session == g.relaySession && k.id >= relayIDBase {
+			var r struct{ SessionID string }
+			if json.Unmarshal(m.Result, &r) == nil && r.SessionID != "" && g.sessions[r.SessionID] == nil && !g.sessionRefusedLocked(r.SessionID) {
+				g.addRefusedLocked(r.SessionID)
+				return browserVerdict{send: [][]byte{g.closeIframeProbeLocked(r.SessionID)}}, true
+			}
+		}
 		return browserVerdict{}, false
 	}
 	delete(g.relayCalls, k)
@@ -659,6 +666,7 @@ func (g *guard) relayEventLocked(m *message) browserVerdict {
 		page, goneSend := g.destroyedLocked(p.TargetID)
 		return browserVerdict{send: goneSend, page: page}
 	case "Target.detachedFromTarget":
+		g.iframeReaderLostLocked(p.SessionID)
 		g.navDetachedLocked(p.SessionID)
 	}
 	return browserVerdict{}
@@ -742,15 +750,8 @@ func (g *guard) targetEvent(m *message, data []byte) browserVerdict {
 		info, obj := toInfo(p["targetInfo"])
 		g.noteStreamOpenedLocked(info)
 		send := g.infoLocked(p["targetInfo"])
-		if t := g.targets[info.TargetID]; t != nil && t.originProbe != nil && m.Method == "Target.targetCreated" && len(data) <= 64*1024 {
-			p := t.originProbe
-			if p.event == nil {
-				if r, ok := g.holdReservation(data); ok {
-					p.event = append([]byte(nil), data...)
-					p.eventSession = m.SessionID
-					p.reservation = r
-				}
-			}
+		if t := g.targets[info.TargetID]; t != nil && t.originProbe != nil {
+			g.retainIframeDiscoveryLocked(t, m, data)
 		}
 		if g.listingHiddenLocked(info) {
 			return false, false, send

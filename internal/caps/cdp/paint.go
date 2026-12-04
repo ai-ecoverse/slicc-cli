@@ -273,6 +273,11 @@ func (g *guard) forgetCastLocked(id string) {
 func (g *guard) screencastFrameEvent(m *message, data []byte) browserVerdict {
 	target := g.worldTargetLocked(m.SessionID)
 	if g.castCut[m.SessionID] || g.paintLockedLocked(target) || g.extensionFramesPresentLocked(target) {
+		var p struct{ SessionID *int }
+		if g.casting[m.SessionID] && json.Unmarshal(m.Params, &p) == nil && p.SessionID != nil {
+			raw, _ := g.newCallLocked(m.SessionID, "Page.screencastFrameAck", map[string]any{"sessionId": *p.SessionID}, false)
+			return browserVerdict{send: [][]byte{raw}}
+		}
 		return browserVerdict{}
 	}
 	return browserVerdict{forward: data}
@@ -282,7 +287,7 @@ func (g *guard) answerPaintGateLocked(k callKey, m *message, method, target stri
 	if method == "" {
 		return v, false
 	}
-	if paint && g.paintLockedLocked(target) {
+	if paint && (g.paintOverlap[k] || g.paintLockedLocked(target)) {
 		g.logf("cdp: dropped a rendering that finished after a protected frame appeared")
 		v.forward = refusal(*m.ID, m.SessionID, refusedTarget)
 		if stream {
@@ -372,6 +377,7 @@ func (g *guard) answerIdentityOrExtensionLocked(k callKey, m *message, method, t
 
 func (g *guard) answerLocked(m *message, data []byte) browserVerdict {
 	k := callKey{m.SessionID, *m.ID}
+	defer delete(g.paintOverlap, k)
 	kind := g.pending[k]
 	method := g.frameReplyMethods[k]
 	paint := kind == kindPaint || framePaintMethods[method]

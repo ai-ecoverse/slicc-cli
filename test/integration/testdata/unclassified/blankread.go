@@ -49,6 +49,9 @@ func (c *ucChrome) brBlank(id string) map[string]any {
 func (c *ucChrome) brSettle(t *testing.T, id, verdict string) {
 	t.Helper()
 	tree := map[string]any{"id": id, "parentId": ucPage, "loaderId": "L-READ", "url": "about:blank", "securityOrigin": ucOrigin}
+	if tg := c.g.targets[id]; tg != nil && tg.document != "" {
+		tree["loaderId"] = tg.document
+	}
 	switch verdict {
 	case "seven":
 		tree["securityOrigin"] = ucSevenOrig
@@ -61,19 +64,20 @@ func (c *ucChrome) brSettle(t *testing.T, id, verdict string) {
 	}
 	if c.heldFrame[id] != nil {
 		c.releaseFrame(id, tree)
-	} else {
-		c.frames[id] = tree
+	} else if c.frames[id] == nil {
+		c.frames[id] = ucFrame(id, ucPage, "about:blank", ucOrigin, "")
+		c.frames[id]["loaderId"] = "L0"
 	}
 	switch verdict {
 	case "ordinary":
-		c.brContext(ucNav(id), id, ucOrigin)
+		c.brContext(c.brReader(id), id, ucOrigin)
 	case "opaque":
-		c.brContext(ucNav(id), id, "null")
+		c.brContext(c.brReader(id), id, "null")
 	case "opaque-tree-seven-context":
-		c.brContext(ucNav(id), "OTHER", ucOrigin)
-		c.brContext(ucNav(id), id, ucSevenOrig)
+		c.brContext(c.brReader(id), "OTHER", ucOrigin)
+		c.brContext(c.brReader(id), id, ucSevenOrig)
 	case "missing-origin":
-		c.brContext(ucNav(id), id, nil)
+		c.brContext(c.brReader(id), id, nil)
 	case "timeout":
 		if p := c.g.targets[id].originProbe; p != nil {
 			c.g.expireIframeOrigin(c.g.targets[id], p)
@@ -173,7 +177,16 @@ func brWindow(t *testing.T, announce string) {
 				}
 				return
 			}
-			if av.forward != nil || av.reply != nil && string(av.reply) != string(refusal(attach.id, "", refusedSealed)) {
+			if av.wait != nil {
+				if p := c.g.targets["IF"].originProbe; p != nil {
+					c.g.expireIframeOrigin(c.g.targets["IF"], p)
+				}
+				if ucOpen(av.wait) {
+					t.Fatal("retry still waiting")
+				}
+				av = c.g.fromCommand(attach, attach.id, true)
+			}
+			if av.forward != nil || string(av.reply) != string(refusal(attach.id, "", refusedSealed)) {
 				t.Fatalf("sealed attach: %+v", av)
 			}
 		})
@@ -234,10 +247,6 @@ func (c *ucChrome) brAutoAttach(t *testing.T, session, id string) {
 func (c *ucChrome) brWatched(t *testing.T, session, id string) {
 	t.Helper()
 	c.brAutoAttach(t, session, id)
-	if c.g.held[session] == nil || c.g.targets[id].originProbe == nil {
-		t.Fatal("an auto-attach after an unwatched interval was not held for a new read")
-	}
-	c.brContext(ucNav(id), id, ucOrigin)
 	if c.attachedSeen(session) == "" || !c.g.blankWatchedLocked(c.g.targets[id]) {
 		t.Fatal("ordinary blank child not published and watched")
 	}
@@ -272,8 +281,13 @@ func TestBlankReadPerDocument(t *testing.T) {
 		t.Run("unwatched-attach/"+verdict, func(t *testing.T) {
 			c := brSetup(t)
 			c.brOrdinaryChild(t, "IF")
+			w := c.g.targets["IF"].originWitness
+			if w == nil {
+				t.Fatal("missing observer")
+			}
+			c.feed(ucEvent("RELAY", "Target.detachedFromTarget", map[string]any{"sessionId": w.session}))
 			if c.g.blankWatchedLocked(c.g.targets["IF"]) {
-				t.Fatal("unexpected watcher")
+				t.Fatal("lost observer retained")
 			}
 			c.holdFrame["IF"] = true
 			cmd := c.command("", "Target.attachToTarget", map[string]any{"targetId": "IF", "flatten": true})
@@ -319,7 +333,7 @@ func TestBlankReadPerDocument(t *testing.T) {
 		if !c.g.targets["IF"].originUnreadable {
 			t.Fatal("the seal lifted before the read succeeded")
 		}
-		c.brContext(ucNav("IF"), "IF", ucOrigin)
+		c.brContext(c.brReader("IF"), "IF", ucOrigin)
 		if c.g.targets["IF"].originUnreadable || ucOpen(v.wait) {
 			t.Fatal("a successful read did not lift the seal")
 		}
@@ -544,43 +558,60 @@ func brSealedPopup(t *testing.T) *ucChrome {
 	return c
 }
 
-func brPaused(id, url string, response bool) []byte {
-	p := map[string]any{"requestId": id, "request": map[string]any{"url": url, "method": "GET", "headers": map[string]any{}}, "frameId": "POP", "resourceType": "Script"}
+func brPaused(session, target, id, url string, response bool) []byte {
+	p := map[string]any{"requestId": id, "request": map[string]any{"url": url, "method": "GET", "headers": map[string]any{}}, "frameId": target, "resourceType": "Script"}
 	if response {
 		p["responseStatusCode"] = 200
 		p["responseHeaders"] = []any{}
 	}
-	return ucEvent("S-POP", "Fetch.requestPaused", p)
+	return ucEvent(session, "Fetch.requestPaused", p)
 }
 
-func TestBlankReadSealedFetch(t *testing.T) {
+func TestBlankReadSealedFetch(t *testing.T) { brFetchRows(t, false) }
+func TestDecisionErrorFetch(t *testing.T)   { brFetchRows(t, true) }
+
+func brFetchRows(t *testing.T, failed bool) {
+	setup := func(t *testing.T) (*ucChrome, string, string, string) {
+		if !failed {
+			return brSealedPopup(t), "S-POP", "POP", refusedSealed
+		}
+		c := ucNew(t)
+		c.page(ucOrdinary)
+		f := ucFrame(ucPage, "", ucErrorDoc, "://", "")
+		f["unreachableUrl"] = ucSeven
+		c.frames[ucPage] = f
+		c.feed(ucEvent(ucNav(ucPage), "Page.frameNavigated", map[string]any{"frame": f}))
+		c.target(ucPage, "page", ucErrorDoc, nil)
+		if c.g.sealedSessionLocked(ucClient) == nil {
+			t.Fatal("error doc not sealed")
+		}
+		return c, ucClient, ucPage, refusedErrorPage
+	}
+
 	for _, stage := range []string{"Request", "Response"} {
 		for _, dest := range []string{"ordinary", "seven"} {
 			t.Run(stage+"/"+dest, func(t *testing.T) {
-				c := brSealedPopup(t)
-				c.forwarded("S-POP", "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*", "requestStage": stage}}})
-				c.forwarded("S-POP", "Network.enable", nil)
+				c, session, target, reason := setup(t)
+				c.forwarded(session, "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*", "requestStage": stage}}})
+				c.forwarded(session, "Network.enable", nil)
 				url := "https://ordinary.test/app.js"
 				if dest == "seven" {
 					url = ucSeven + "app.js"
 				}
-				v := c.g.fromBrowser(brPaused("R1", url, stage == "Response"))
+				v := c.g.fromBrowser(brPaused(session, target, "R1", url, stage == "Response"))
 				if v.forward != nil || len(v.page) != 0 || len(v.send) != 1 {
 					t.Fatalf("a sealed document's pause reached the client or was not settled: %+v", v)
 				}
 				_, method, sid, params := ucFields(v.send[0])
-				if sid != "S-POP" || params["requestId"] != "R1" {
+				if sid != session || params["requestId"] != "R1" {
 					t.Fatalf("pause settled on the wrong session: %s", v.send[0])
 				}
-				if dest == "ordinary" && (method != "Fetch.continueRequest" || len(params) != 1) {
+				if method != "Fetch.continueRequest" || len(params) != 1 {
 					t.Fatalf("an ordinary subresource of a sealed document was not continued unmodified: %s", v.send[0])
 				}
-				if dest == "seven" && method != "Fetch.continueRequest" && method != "Fetch.failRequest" {
-					t.Fatalf("protected pause: %s", v.send[0])
-				}
 				for _, answer := range []string{"Fetch.fulfillRequest", "Fetch.continueRequest", "Fetch.failRequest", "Fetch.continueResponse", "Fetch.getResponseBody"} {
-					id, out := c.send("S-POP", answer, map[string]any{"requestId": "R1", "responseCode": 200, "body": "YWxlcnQoMSk=", "errorReason": "Failed"})
-					if out != "reply "+string(refusal(id, "S-POP", refusedSealed)) {
+					id, out := c.send(session, answer, map[string]any{"requestId": "R1", "responseCode": 200, "body": "YWxlcnQoMSk=", "errorReason": "Failed"})
+					if out != "reply "+string(refusal(id, session, reason)) {
 						t.Errorf("%s on a sealed document: %s", answer, out)
 					}
 				}
@@ -588,26 +619,26 @@ func TestBlankReadSealedFetch(t *testing.T) {
 		}
 	}
 	t.Run("auth", func(t *testing.T) {
-		c := brSealedPopup(t)
-		c.forwarded("S-POP", "Fetch.enable", map[string]any{"handleAuthRequests": true})
-		v := c.g.fromBrowser(ucEvent("S-POP", "Fetch.authRequired", map[string]any{"requestId": "A1", "request": map[string]any{"url": "https://ordinary.test/auth", "method": "GET", "headers": map[string]any{}}, "frameId": "POP", "resourceType": "XHR", "authChallenge": map[string]any{"source": "Server", "origin": ucOrigin, "scheme": "basic", "realm": "r"}}))
+		c, session, target, reason := setup(t)
+		c.forwarded(session, "Fetch.enable", map[string]any{"handleAuthRequests": true})
+		v := c.g.fromBrowser(ucEvent(session, "Fetch.authRequired", map[string]any{"requestId": "A1", "request": map[string]any{"url": "https://ordinary.test/auth", "method": "GET", "headers": map[string]any{}}, "frameId": target, "resourceType": "XHR", "authChallenge": map[string]any{"source": "Server", "origin": ucOrigin, "scheme": "basic", "realm": "r"}}))
 		if v.forward != nil || len(v.page) != 0 || len(v.send) != 1 {
 			t.Fatalf("auth challenge reached the client: %+v", v)
 		}
-		_, method, _, params := ucFields(v.send[0])
+		_, method, sid, params := ucFields(v.send[0])
 		resp, _ := params["authChallengeResponse"].(map[string]any)
-		if method != "Fetch.continueWithAuth" || resp["response"] != "Default" {
+		if sid != session || params["requestId"] != "A1" || len(params) != 2 || len(resp) != 1 || method != "Fetch.continueWithAuth" || resp["response"] != "Default" {
 			t.Fatalf("auth challenge settled as %s", v.send[0])
 		}
-		id, out := c.send("S-POP", "Fetch.continueWithAuth", map[string]any{"requestId": "A1", "authChallengeResponse": map[string]any{"response": "ProvideCredentials", "username": "u", "password": "p"}})
-		if out != "reply "+string(refusal(id, "S-POP", refusedSealed)) {
+		id, out := c.send(session, "Fetch.continueWithAuth", map[string]any{"requestId": "A1", "authChallengeResponse": map[string]any{"response": "ProvideCredentials", "username": "u", "password": "p"}})
+		if out != "reply "+string(refusal(id, session, reason)) {
 			t.Fatalf("client auth answer: %s", out)
 		}
 	})
 	t.Run("network-metadata", func(t *testing.T) {
-		c := brSealedPopup(t)
-		c.forwarded("S-POP", "Network.enable", nil)
-		got := c.feed(ucEvent("S-POP", "Network.requestWillBeSent", map[string]any{"requestId": "N1", "loaderId": "L", "documentURL": "about:blank", "request": map[string]any{"url": "https://ordinary.test/data?secret=1", "method": "GET", "headers": map[string]any{"Cookie": "private"}}, "type": "Fetch", "frameId": "POP", "timestamp": 1, "wallTime": 1, "initiator": map[string]any{"type": "script"}}))
+		c, session, target, _ := setup(t)
+		c.forwarded(session, "Network.enable", nil)
+		got := c.feed(ucEvent(session, "Network.requestWillBeSent", map[string]any{"requestId": "N1", "loaderId": "L", "documentURL": "about:blank", "request": map[string]any{"url": "https://ordinary.test/data?secret=1", "method": "GET", "headers": map[string]any{"Cookie": "private"}}, "type": "Fetch", "frameId": target, "timestamp": 1, "wallTime": 1, "initiator": map[string]any{"type": "script"}}))
 		if len(got) != 1 || strings.Contains(got[0], "private") || strings.Contains(got[0], "secret=1") {
 			t.Fatalf("sealed network metadata: %q", got)
 		}

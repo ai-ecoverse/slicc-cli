@@ -27,6 +27,7 @@ type docIdentityAdmit struct {
 }
 
 type docIdentityHold struct {
+	childOverlap    bool
 	taint           uint64
 	seq             uint64
 	data            []byte
@@ -613,6 +614,8 @@ func (g *guard) releaseDocIdentityHoldLocked(k callKey, h *docIdentityHold, curr
 	var send [][]byte
 	tainted := g.docIdentityTaint[h.target] != h.taint
 	switch {
+	case h.childOverlap:
+		send = append(send, g.deliverDocIdentityDataLocked(h)...)
 	case g.sessionRefusedLocked(h.session):
 		g.refuseDocIdentityHoldPageLocked(h)
 	case chromeErrorDocument(current.url):
@@ -646,7 +649,7 @@ func (g *guard) deliverDocIdentityDataLocked(h *docIdentityHold) [][]byte {
 		return nil
 	}
 	sealed := g.sealedSessionLocked(h.session)
-	if sealed != nil || (framePaintMethods[h.method] || frameLockedDOMMethod(h.method)) && g.framesProtectedLocked(h.target) || framePaintMethods[h.method] && g.sealedChildPresentLocked(h.target) {
+	if h.childOverlap || sealed != nil || (framePaintMethods[h.method] || frameLockedDOMMethod(h.method)) && g.framesProtectedLocked(h.target) || framePaintMethods[h.method] && g.sealedChildPresentLocked(h.target) {
 		reason := refusedTarget
 		if sealed != nil && g.sealedLocked(sealed.id) {
 			reason = refusedOutlived
