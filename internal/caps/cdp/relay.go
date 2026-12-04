@@ -235,15 +235,10 @@ func getVersion(ctx context.Context, conn *websocket.Conn, reader *messageReader
 }
 
 type parkedMessage struct {
-	data        []byte
+	command     *command
+	size        int
 	reservation *link.Reservation
-	admitted    *admitted
-}
-
-type admitted struct {
-	c  *command
-	id int64
-	v  pageVerdict
+	verdict     *pageVerdict
 }
 
 type parkKey struct {
@@ -345,6 +340,9 @@ func (rl *relay) deliverBrowser(ctx context.Context, data []byte) bool {
 	for _, p := range v.extensionPaints {
 		rl.expireExtensionPaintLater(p)
 	}
+	if v.window != nil && !rl.deliverWindow(v.window) {
+		return false
+	}
 	if !rl.sendGuardVerdict(ctx, v) {
 		return false
 	}
@@ -406,6 +404,8 @@ func (rl *relay) readBrowser(ctx context.Context) (websocket.MessageType, []byte
 
 func (rl *relay) expireLater(sessionID string) {
 	time.AfterFunc(holdTimeout(), func() {
+		rl.g.deliveryMu.Lock()
+		defer rl.g.deliveryMu.Unlock()
 		page, send := rl.g.expireHold(sessionID)
 		for _, msg := range send {
 			_ = rl.conn.Write(context.Background(), websocket.MessageText, msg)
@@ -493,11 +493,11 @@ func pageFrame(data []byte) []byte {
 func (rl *relay) writePage(data []byte) error {
 	rl.pageMu.Lock()
 	defer rl.pageMu.Unlock()
+	original := data
 	data = rl.g.scrub(data)
 	if data == nil {
 		return nil
 	}
-	rl.g.notePublished(data)
 	reservation := rl.s.ReserveAllocation(len(data)+4, false)
 	if reservation == nil {
 		rl.kill("ENOBUFS: shared HTTP/CDP allocation limit")
@@ -505,7 +505,13 @@ func (rl *relay) writePage(data []byte) error {
 	}
 	defer reservation.Release()
 	msg := pageFrame(data)
-	_, err := rl.s.Write(msg)
+	n, err := rl.s.Write(msg)
+	if err == nil && n != len(msg) {
+		return io.ErrShortWrite
+	}
+	if err == nil {
+		rl.g.notePublished(original, data)
+	}
 	return err
 }
 
@@ -540,13 +546,9 @@ func filtered(data []byte) bool {
 	return false
 }
 
-func (rl *relay) forward(original, out []byte) error {
+func (rl *relay) forward(id int64, out []byte) error {
 	if local, ok := rl.s.(*localStream); ok {
-		var head struct{ ID int64 }
-		if json.Unmarshal(original, &head) != nil {
-			return errLocal
-		}
-		v, live := local.calls.Load(head.ID)
+		v, live := local.calls.Load(id)
 		if !live || v.(context.Context).Err() != nil {
 			return nil
 		}
@@ -584,14 +586,15 @@ func (rl *relay) toBrowser() {
 			rl.pageClosed(err)
 			return
 		}
-		rl.g.bindWindowCall(buf)
 		if rl.browserDone.Load() {
 			continue
 		}
-		if rl.park(buf) {
+		c, id, valid := parseCommand(buf)
+		rl.g.bindWindowCall(c)
+		if rl.park(len(buf), c) {
 			continue
 		}
-		out, ok, parked := rl.admitOrPark(buf)
+		out, ok, parked := rl.admitOrPark(buf, c, id, valid)
 		if !ok {
 			return
 		}
@@ -601,7 +604,7 @@ func (rl *relay) toBrowser() {
 		if out == nil {
 			continue
 		}
-		if err := rl.forward(buf, out); err != nil {
+		if err := rl.forward(id, out); err != nil {
 			if rl.browserDone.Load() {
 				continue
 			}

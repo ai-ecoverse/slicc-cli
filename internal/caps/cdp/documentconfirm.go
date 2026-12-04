@@ -153,6 +153,8 @@ func (g *guard) armDocConfirmTimerLocked(dc *docConfirm) {
 }
 
 func (g *guard) expireDocConfirm(target string) {
+	g.deliveryMu.Lock()
+	defer g.deliveryMu.Unlock()
 	g.mu.Lock()
 	dc := g.docInflight[target]
 	if dc == nil || dc.done {
@@ -344,12 +346,7 @@ func (g *guard) passDocConfirmLocked(dc *docConfirm) [][]byte {
 			}
 			g.markTouchedLocked(dc.target)
 		}
-		if g.sessions[sid] == nil {
-			g.sessions[sid] = &session{id: sid, target: dc.target, parent: h.parent, typ: typ, waiting: h.waiting}
-			if typ == "browser" {
-				g.browserSessions[sid] = true
-			}
-		}
+		g.installConfirmedAttachmentLocked(sid, dc.target, typ, h)
 		send = append(send, g.touchLocked(dc.target, typ)...)
 		if typ == "page" {
 			send = append(send, g.scheduleDocConfirmObserveLocked(dc.target, g.docConfirmObservePathLocked(dc.target, typ))...)
@@ -362,6 +359,21 @@ func (g *guard) passDocConfirmLocked(dc *docConfirm) [][]byte {
 		}
 	}
 	return send
+}
+
+func (g *guard) installConfirmedAttachmentLocked(sid, target, typ string, h *docHold) {
+	if g.sessions[sid] != nil {
+		return
+	}
+	s := &session{id: sid, target: target, parent: h.parent, typ: typ, waiting: h.waiting}
+	g.sessions[sid] = s
+	if h.typ == "page" {
+		s.issueAnnouncement(h.event, false)
+		s.issueAnnouncement(h.reply, true)
+	}
+	if typ == "browser" {
+		g.browserSessions[sid] = true
+	}
 }
 
 func (g *guard) passCutHoldLocked(sid string, h *docHold) bool {

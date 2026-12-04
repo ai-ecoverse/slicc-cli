@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -89,19 +90,26 @@ func bwGuard(t *testing.T) *guard {
 }
 
 type bwStream struct {
-	pr     *io.PipeReader
-	pw     *io.PipeWriter
-	mu     sync.Mutex
-	buf    []byte
-	frames chan string
-	done   chan struct{}
-	once   sync.Once
+	intercept func() error
+	pr        *io.PipeReader
+	pw        *io.PipeWriter
+	mu        sync.Mutex
+	buf       []byte
+	frames    chan string
+	done      chan struct{}
+	once      sync.Once
 }
 
 func (s *bwStream) Read(p []byte) (int, error) { return s.pr.Read(p) }
 func (s *bwStream) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if hook := s.intercept; hook != nil {
+		s.intercept = nil
+		if err := hook(); err != nil {
+			return 0, err
+		}
+	}
 	s.buf = append(s.buf, p...)
 	for len(s.buf) >= 4 {
 		n := int(binary.BigEndian.Uint32(s.buf))
@@ -214,11 +222,24 @@ func (h *bwHarness) emit(raw string) {
 
 func (h *bwHarness) publish(session, target, typ string) {
 	h.t.Helper()
-	info, _ := json.Marshal(map[string]any{"targetId": target, "type": typ, "url": bwPageURL, "title": "", "attached": true})
-	if err := h.rl.writePage([]byte(`{"method":"Target.attachedToTarget","params":{"sessionId":"` + session + `","targetInfo":` + string(info) + `,"waitingForDebugger":false}}`)); err != nil {
+	if err := h.rl.writePage(h.announcement(session, target, typ)); err != nil {
 		h.t.Fatal(err)
 	}
 	h.clientWhere(func(m bwMessage) bool { return m.Method == "Target.attachedToTarget" })
+}
+
+func (h *bwHarness) announcement(sid, target, typ string) []byte {
+	h.t.Helper()
+	h.g.mu.Lock()
+	defer h.g.mu.Unlock()
+	v := h.g.deliverHeldLocked(&heldSession{id: sid, target: target, typ: typ, params: map[string]any{"sessionId": sid}})
+	for _, data := range v.page {
+		if bwParse(string(data)).Method == "Target.attachedToTarget" {
+			return data
+		}
+	}
+	h.t.Fatalf("no announcement for %s", sid)
+	return nil
 }
 
 type bwMessage struct {
@@ -348,10 +369,6 @@ func bwReady(t *testing.T) *bwHarness {
 	t.Helper()
 	h := bwStart(t, bwGuard(t))
 	h.publish(bwPageSession, bwPage, "page")
-	h.publish(bwBrowserSession, bwBrowserTarget, "browser")
-	for _, c := range bwChildren {
-		h.publish(c.session, c.target, c.typ)
-	}
 	return h
 }
 
@@ -700,6 +717,248 @@ func TestBrowserWindowParkedCallKeepsItsAttachment(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBrowserWindowParkedRequestID(t *testing.T) {
+	g := bwGuard(t)
+	h := bwStart(t, g)
+	h.publish(bwPageSession, bwPage, "page")
+	g.mu.Lock()
+	old := g.navTargets[bwPage]
+	old.done = false
+	g.mu.Unlock()
+	h.send(bwCall(954, `Browser.get\u0057indowForTarget`, "", bwPageSession))
+	h.barrier()
+	h.publish(bwPageSession, bwOtherTarget, "page")
+	h.send(bwCall(954, "Browser.getWindowBounds", `{"windowId":7}`, bwPageSession))
+	h.barrier()
+	g.mu.Lock()
+	old.done = true
+	close(old.ready)
+	g.mu.Unlock()
+	var l bwMessage
+	select {
+	case raw := <-h.browser:
+		l = bwParse(raw)
+	case <-time.After(time.Second):
+		t.Fatal("no lookup for the second command")
+	}
+	if l.Method != "Browser.getWindowForTarget" || l.SessionID != bwRelaySession || l.Params["targetId"] != bwOtherTarget {
+		t.Fatal(l.raw)
+	}
+	h.answer(l, bwSnapshot)
+	first := h.clientReply(954, bwPageSession)
+	second := h.clientReply(954, bwPageSession)
+	if first.Error == nil || string(second.Result) != `{"bounds":`+bwBounds+`}` {
+		t.Fatalf("reused request ID: first %s, second %s", first.raw, second.raw)
+	}
+}
+
+func TestBrowserWindowReceiptBelongsToAnnouncement(t *testing.T) {
+	h := bwStart(t, bwGuard(t))
+	old := h.announcement(bwPageSession, bwPage, "page")
+	h.announcement(bwPageSession, bwPage, "page")
+	if err := h.rl.writePage(old); err != nil {
+		t.Fatal(err)
+	}
+	h.mustRefuse(955, "Browser.getWindowForTarget", "", bwPageSession)
+}
+
+func TestBrowserWindowPublicationAfterWrite(t *testing.T) {
+	h := bwStart(t, bwGuard(t))
+	data := h.announcement(bwPageSession, bwPage, "page")
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	h.s.intercept = func() error { close(entered); <-release; return io.ErrClosedPipe }
+	go func() { done <- h.rl.writePage(data) }()
+	<-entered
+	h.send(bwCall(956, "Browser.getWindowForTarget", "", bwPageSession))
+	close(release)
+	if err := <-done; !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("announcement write: %v", err)
+	}
+	h.mustRefuseLater(956)
+	h.mustRefuse(957, "Browser.setWindowBounds", `{"windowId":7,"bounds":{"width":800,"height":600}}`, bwPageSession)
+}
+
+func TestBrowserWindowEscapedMethodUsesPublishedPage(t *testing.T) {
+	h := bwReady(t)
+	h.send(bwCall(958, `Browser.get\u0057indowForTarget`, "", bwPageSession))
+	select {
+	case raw := <-h.s.frames:
+		t.Fatalf("read answered before lookup: %s", raw)
+	case raw := <-h.browser:
+		l := bwParse(raw)
+		if l.Method != "Browser.getWindowForTarget" || l.SessionID != bwRelaySession || l.Params["targetId"] != bwPage {
+			t.Fatal(l.raw)
+		}
+		h.answer(l, bwSnapshot)
+	case <-time.After(time.Second):
+		t.Fatal("no lookup")
+	}
+	if m := h.clientReply(958, bwPageSession); m.Error != nil || m.Result == nil {
+		t.Fatal(m.raw)
+	}
+}
+
+func TestBrowserWindowAttachmentType(t *testing.T) {
+	h := bwReady(t)
+	h.g.mu.Lock()
+	h.g.sessions[bwPageSession].typ = "iframe"
+	h.g.mu.Unlock()
+	h.mustRefuse(959, "Browser.getWindowForTarget", "", bwPageSession)
+}
+
+func TestBrowserWindowHoldExpiryDuringDelivery(t *testing.T) {
+	for _, resize := range []bool{false, true} {
+		method, params := "Browser.getWindowForTarget", ""
+		if resize {
+			method, params = "Browser.setWindowBounds", `{"windowId":7,"bounds":{"width":1280,"height":720}}`
+		}
+		t.Run(method, func(t *testing.T) {
+			t.Setenv(HoldTimeoutEnv, "5ms")
+			h := bwReady(t)
+			const tab = "S-BW-TAB"
+			h.g.mu.Lock()
+			h.g.sessions[tab] = &session{id: tab, typ: "tab", target: "BW-TAB"}
+			h.g.sessions[bwPageSession].parent = tab
+			h.g.mu.Unlock()
+			h.send(bwCall(960, method, params, bwPageSession))
+			l := h.lookup()
+			unblock := func() {}
+			if resize {
+				writer, err := h.rl.conn.Writer(t.Context(), websocket.MessageText)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := writer.Write([]byte("{}")); err != nil {
+					t.Fatal(err)
+				}
+				unblock = sync.OnceFunc(func() { _ = writer.Close() })
+			} else {
+				h.rl.pageMu.Lock()
+				unblock = sync.OnceFunc(h.rl.pageMu.Unlock)
+			}
+			defer unblock()
+			h.answer(l, bwSnapshot)
+			deadline := time.Now().Add(time.Second)
+			for {
+				h.g.mu.Lock()
+				pending := h.g.relayCalls[callKey{bwRelaySession, *l.ID}] != nil
+				h.g.mu.Unlock()
+				if !pending {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("lookup did not reach delivery")
+				}
+				runtime.Gosched()
+			}
+			h.g.mu.Lock()
+			h.g.held["S-BW-EXPIRY"] = &heldSession{id: "S-BW-EXPIRY", typ: "page", parent: tab, target: "BW-NO-TARGET"}
+			h.g.mu.Unlock()
+			h.rl.expireLater("S-BW-EXPIRY")
+			<-time.After(100 * time.Millisecond)
+			h.g.mu.Lock()
+			live := h.g.sessions[bwPageSession] != nil
+			h.g.mu.Unlock()
+			unblock()
+			if !live {
+				t.Fatal("hold expiry revoked the attachment while its output was pending")
+			}
+			if resize {
+				m := h.browserWhere(func(m bwMessage) bool { return m.Method != "" })
+				if m.Method != method || m.SessionID != bwPageSession {
+					t.Fatalf("first browser delivery: %s", m.raw)
+				}
+			} else if m := h.clientReply(960, bwPageSession); m.Result == nil {
+				t.Fatal(m.raw)
+			}
+			h.clientWhere(func(m bwMessage) bool { return m.Method == "Target.detachedFromTarget" && m.Params["sessionId"] == tab })
+			h.g.mu.Lock()
+			defer h.g.mu.Unlock()
+			if h.g.sessions[bwPageSession] != nil {
+				t.Fatal("hold expiry did not revoke the attachment after delivery")
+			}
+		})
+	}
+}
+
+func TestBrowserWindowLocalResizeCancellation(t *testing.T) {
+	h := bwReady(t)
+	h.send(bwCall(967, "Browser.setWindowBounds", `{"windowId":7,"bounds":{"width":1280,"height":720}}`, bwPageSession))
+	l := h.lookup()
+	local := &localStream{}
+	ctx, cancel := context.WithCancel(t.Context())
+	local.calls.Store(int64(967), ctx)
+	cancel()
+	rl := &relay{g: h.g, conn: h.rl.conn, s: local}
+	raw := []byte(`{"id":` + itoa(*l.ID) + `,"sessionId":"` + bwRelaySession + `","result":` + bwSnapshot + `}`)
+	if !rl.deliverBrowser(t.Context(), raw) {
+		t.Fatal("canceled local call closed the transport")
+	}
+	for _, m := range h.barrier() {
+		if bwWindowCall(m) {
+			t.Fatalf("canceled local call reached the browser: %s", m)
+		}
+	}
+}
+
+func TestBrowserWindowResizeWriteError(t *testing.T) {
+	h := bwReady(t)
+	h.send(bwCall(968, "Browser.setWindowBounds", `{"windowId":7,"bounds":{"width":1280,"height":720}}`, bwPageSession))
+	l := h.lookup()
+	closed := bwStart(t, bwGuard(t))
+	_ = closed.rl.conn.CloseNow()
+	rl := &relay{g: h.g, conn: closed.rl.conn, s: h.s}
+	raw := []byte(`{"id":` + itoa(*l.ID) + `,"sessionId":"` + bwRelaySession + `","result":` + bwSnapshot + `}`)
+	if rl.deliverBrowser(t.Context(), raw) {
+		t.Fatal("failed resize write did not terminate delivery")
+	}
+	select {
+	case <-h.s.Done():
+	default:
+		t.Fatal("failed resize write did not reset the stream")
+	}
+}
+
+func TestBrowserWindowLookupDeadline(t *testing.T) {
+	h := bwReady(t)
+	h.send(bwCall(961, "Browser.setWindowBounds", `{"windowId":7,"bounds":{"width":1280,"height":720}}`, bwPageSession))
+	l := h.lookup()
+	select {
+	case raw := <-h.s.frames:
+		m := bwParse(raw)
+		if m.ID == nil || *m.ID != 961 || m.Error == nil || m.Result != nil {
+			t.Fatal(raw)
+		}
+	case <-time.After(HistoryTimeout + 2*time.Second):
+		t.Fatal("unanswered lookup did not complete")
+	}
+	h.answer(l, bwSnapshot)
+	h.send(bwCall(961, "Browser.getWindowForTarget", "", bwPageSession))
+	next := h.lookup()
+	h.answer(next, bwSnapshot)
+	if m := h.clientReply(961, bwPageSession); m.Error != nil || m.Result == nil {
+		t.Fatal(m.raw)
+	}
+	h.send(`{"id":962,"method":"Browser.getVersion"}`)
+	h.browserWhere(func(m bwMessage) bool { return m.ID != nil && *m.ID == 962 })
+	h.emit(`{"id":962,"result":{"product":"fixture"}}`)
+	select {
+	case raw := <-h.s.frames:
+		if m := bwParse(raw); m.ID == nil || *m.ID != 962 {
+			t.Fatalf("unexpected second completion: %s", raw)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no barrier")
+	}
+	for _, raw := range h.pending {
+		if bwWindowCall(raw) {
+			t.Fatalf("unexpected browser write: %s", raw)
+		}
 	}
 }
 

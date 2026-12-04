@@ -10,6 +10,7 @@ import (
 )
 
 type command struct {
+	windowPage *session
 	iframeRead *iframeOriginProbe
 	id         int64
 	method     string
@@ -85,7 +86,7 @@ func parseCommand(data []byte) (*command, int64, bool) {
 	return c, n, true
 }
 
-func (g *guard) fromCommand(c *command, id int64, ok bool) (v pageVerdict) {
+func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	if !ok {
 		if id < 0 {
 			return pageVerdict{}
@@ -95,11 +96,6 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) (v pageVerdict) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.resolveHeldWaitsLocked()
-	defer func() {
-		if !v.blocks() {
-			g.releaseWindowBindingLocked(c)
-		}
-	}()
 	if r := g.sealedTabs[c.session]; r != nil {
 		return g.sealedTabCommandLocked(c, r)
 	}
@@ -575,7 +571,7 @@ func (g *guard) checkLocked(c *command) string {
 	if _, busy := g.relayCalls[k]; busy {
 		return "id " + itoa(c.id) + " is in use"
 	}
-	if g.windowWork[k] {
+	if g.windowWork[k] != nil {
 		return "id " + itoa(c.id) + " is in use"
 	}
 	if rule, ok := methodRules[c.method]; ok {

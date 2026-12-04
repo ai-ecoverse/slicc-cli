@@ -213,6 +213,8 @@ func (g *guard) invalidatePopupReadLocked(t *target) {
 }
 
 func (g *guard) expirePopupRead(t *target, p *popupRead) {
+	g.deliveryMu.Lock()
+	defer g.deliveryMu.Unlock()
 	g.mu.Lock()
 	if t.popupRead != p {
 		g.mu.Unlock()

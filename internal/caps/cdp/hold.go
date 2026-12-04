@@ -459,7 +459,9 @@ func (g *guard) deliverHeldLocked(h *heldSession) browserVerdict {
 	if h.parent != "" {
 		ev["sessionId"] = h.parent
 	}
-	v.page = append(v.page, encode(ev))
+	out := encode(ev)
+	g.sessions[h.id].issueAnnouncement(out, false)
+	v.page = append(v.page, out)
 	path := "F"
 	if h.typ == "iframe" {
 		path = "nested"

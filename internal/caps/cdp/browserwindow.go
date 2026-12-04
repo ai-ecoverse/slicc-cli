@@ -3,6 +3,8 @@ package cdp
 import (
 	"bytes"
 	"encoding/json"
+	"time"
+	"weak"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
@@ -10,7 +12,6 @@ import (
 const (
 	maxWindowSide    = 10000000
 	maxWindowPending = 4096
-	maxPublished     = 4096
 )
 
 var browserControlMethods = map[string]bool{
@@ -34,84 +35,78 @@ func (g *guard) browserControlRuleLocked(c *command) string {
 }
 
 func (g *guard) windowReadRule(c *command) string {
-	if _, ok := g.ownWindowTargetLocked(c, g.windowBound[callKey{c.session, c.id}]); !ok {
+	if _, ok := g.ownWindowTargetLocked(c); !ok {
 		return protect.SurfaceReason()
 	}
 	return ""
 }
 
-func (g *guard) notePublished(data []byte) {
-	if !bytes.Contains(data, []byte(`"Target.attachedToTarget"`)) && !bytes.Contains(data, []byte(`"result":{"sessionId":"`)) {
+type attachmentPublication struct {
+	event, reply weak.Pointer[byte]
+	target       string
+}
+
+func (s *session) issueAnnouncement(data []byte, reply bool) {
+	if s == nil || s.typ != "page" || len(data) == 0 {
+		return
+	}
+	if reply {
+		s.publication.reply = weak.Make(&data[0])
+	} else {
+		s.publication.event = weak.Make(&data[0])
+	}
+}
+
+func (g *guard) notePublished(original, delivered []byte) {
+	if !bytes.Contains(original, []byte("Target.attachedToTarget")) && !bytes.Contains(original, []byte(`"result":{"sessionId":`)) {
 		return
 	}
 	var m struct {
-		Method string `json:"method"`
-		Params struct {
-			SessionID string `json:"sessionId"`
-		} `json:"params"`
-		Result struct {
-			SessionID string `json:"sessionId"`
-		} `json:"result"`
-	}
-	if json.Unmarshal(data, &m) != nil {
-		return
-	}
-	id := m.Result.SessionID
-	if m.Method == "Target.attachedToTarget" {
-		id = m.Params.SessionID
-	}
-	if id == "" {
-		return
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	s := g.sessions[id]
-	if s == nil {
-		return
-	}
-	if g.published == nil {
-		g.published = map[string]*session{}
-	}
-	if len(g.published) >= maxPublished {
-		for k, v := range g.published {
-			if g.sessions[k] != v {
-				delete(g.published, k)
-			}
+		ID                *int64
+		Method, SessionID string
+		Params            struct {
+			SessionID  string
+			TargetInfo targetInfo
 		}
+		Result struct{ SessionID string }
 	}
-	if len(g.published) < maxPublished || g.published[id] != nil {
-		g.published[id] = s
+	if json.Unmarshal(delivered, &m) != nil {
+		return
+	}
+	reply := m.ID != nil && m.Method == ""
+	sid := m.Result.SessionID
+	if !reply {
+		if m.Method != "Target.attachedToTarget" {
+			return
+		}
+		sid = m.Params.SessionID
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[sid]
+	if s == nil || s.typ != "page" || s.parent != m.SessionID {
+		return
+	}
+	p := &s.publication
+	issued := weak.Make(&original[0])
+	if reply && p.reply == issued || !reply && p.event == issued && s.target == m.Params.TargetInfo.TargetID && m.Params.TargetInfo.Type == "page" {
+		p.target = s.target
+		p.event, p.reply = weak.Pointer[byte]{}, weak.Pointer[byte]{}
 	}
 }
 
-func (g *guard) bindWindowCall(data []byte) {
-	if !bytes.Contains(data, []byte("Window")) {
-		return
-	}
-	c, _, ok := parseCommand(data)
-	if !ok || !windowReadMethods[c.method] || c.id >= relayIDBase {
+func (s *session) publishedPage() bool {
+	return s != nil && s.typ == "page" && s.target != "" && s.publication.target == s.target
+}
+
+func (g *guard) bindWindowCall(c *command) {
+	if c == nil || !windowReadMethods[c.method] {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	k := callKey{c.session, c.id}
-	if g.windowBound == nil {
-		g.windowBound = map[callKey]*session{}
-	}
-	if _, twice := g.windowBound[k]; twice || len(g.windowBound) >= maxWindowPending {
-		g.windowBound[k] = nil
-		return
-	}
-	s := g.sessions[c.session]
-	if s == nil || g.published[c.session] != s {
-		s = nil
-	}
-	g.windowBound[k] = s
-}
-
-func (g *guard) releaseWindowBindingLocked(c *command) {
-	if c != nil && windowReadMethods[c.method] {
-		delete(g.windowBound, callKey{c.session, c.id})
+	if s := g.sessions[c.session]; s.publishedPage() {
+		c.windowPage = s
 	}
 }
 
@@ -120,7 +115,7 @@ func (g *guard) livePageTargetLocked(id string, bound *session) (*session, *targ
 		return nil, nil, false
 	}
 	s := g.sessions[id]
-	if s == nil || s != bound || g.published[id] != s || s.refused {
+	if s != bound || !s.publishedPage() || s.refused {
 		return nil, nil, false
 	}
 	t := g.targets[s.target]
@@ -134,8 +129,8 @@ func (g *guard) livePageTargetLocked(id string, bound *session) (*session, *targ
 	return s, t, true
 }
 
-func (g *guard) ownWindowTargetLocked(c *command, bound *session) (*session, bool) {
-	s, t, ok := g.livePageTargetLocked(c.session, bound)
+func (g *guard) ownWindowTargetLocked(c *command) (*session, bool) {
+	s, t, ok := g.livePageTargetLocked(c.session, c.windowPage)
 	if !ok {
 		return nil, false
 	}
@@ -244,73 +239,103 @@ func (g *guard) windowRefusalLocked(c *command) []byte {
 	return refusal(c.id, c.session, protect.SurfaceReason())
 }
 
+type windowLookup struct {
+	command  *command
+	private  callKey
+	timer    *time.Timer
+	deadline time.Time
+}
+type windowAnswer struct {
+	lookup *windowLookup
+	result message
+}
+
 func (g *guard) startWindowLookupLocked(c *command) pageVerdict {
-	k := callKey{c.session, c.id}
-	s, ok := g.ownWindowTargetLocked(c, g.windowBound[k])
-	if !ok || len(g.windowWork) >= maxWindowPending {
+	s, ok := g.ownWindowTargetLocked(c)
+	if !ok || len(g.windowWork) >= maxWindowPending || g.relaySession == "" {
 		return pageVerdict{reply: g.windowRefusalLocked(c)}
 	}
 	if g.windowWork == nil {
-		g.windowWork = map[callKey]bool{}
+		g.windowWork = map[callKey]*windowLookup{}
 	}
-	g.windowWork[k] = true
-	lookup := g.callbackLocked(g.relaySession, "Browser.getWindowForTarget", map[string]any{"targetId": s.target}, func(m message) [][]byte {
-		delete(g.windowWork, k)
-		reply, send := g.finishWindowLocked(c, s, m)
-		if reply != nil {
-			g.pendingPage = append(g.pendingPage, reply)
-		}
-		return send
-	})
-	return pageVerdict{send: [][]byte{lookup}}
+	msg, call := g.newCallLocked(g.relaySession, "Browser.getWindowForTarget", map[string]any{"targetId": s.target}, false)
+	w := &windowLookup{command: c, private: callKey{g.relaySession, g.nextID}, deadline: time.Now().Add(HistoryTimeout)}
+	call.window = w
+	g.windowWork[callKey{c.session, c.id}] = w
+	w.timer = time.AfterFunc(time.Until(w.deadline), func() { g.expireWindow(w) })
+	return pageVerdict{send: [][]byte{msg}}
 }
-
-func (g *guard) finishWindowLocked(c *command, bound *session, m message) ([]byte, [][]byte) {
-	if m.Error != nil {
-		return g.windowRefusalLocked(c), nil
+func (g *guard) endWindowLocked(w *windowLookup) bool {
+	k := callKey{w.command.session, w.command.id}
+	if g.windowWork[k] != w {
+		return false
 	}
-	if s, ok := g.ownWindowTargetLocked(c, bound); !ok || s != bound {
-		return g.windowRefusalLocked(c), nil
+	delete(g.windowWork, k)
+	delete(g.relayCalls, w.private)
+	w.timer.Stop()
+	return true
+}
+func (g *guard) expireWindow(w *windowLookup) {
+	g.deliveryMu.Lock()
+	defer g.deliveryMu.Unlock()
+	g.mu.Lock()
+	if !g.endWindowLocked(w) {
+		g.mu.Unlock()
+		return
 	}
-	k := callKey{c.session, c.id}
-	if g.windowBound == nil {
-		g.windowBound = map[callKey]*session{}
+	reply := g.windowRefusalLocked(w.command)
+	flush := g.flushAsync
+	g.mu.Unlock()
+	if flush != nil {
+		flush(nil, [][]byte{reply})
 	}
-	g.windowBound[k] = bound
-	reason := g.checkLocked(c)
-	delete(g.windowBound, k)
-	if reason != "" {
-		if reason == missingSessionMessage {
-			return missingSession(c.id, c.session), nil
+}
+func (rl *relay) deliverWindow(a *windowAnswer) bool {
+	v := rl.g.windowVerdict(a)
+	if v.forward != nil {
+		if err := rl.forward(a.lookup.command.id, v.forward); err != nil {
+			rl.kill("ECONNRESET: browser socket closed")
+			return false
 		}
-		g.logf("cdp: refused %s: %s", c.method, reason)
-		return refusal(c.id, c.session, reason), nil
+	} else if v.reply != nil {
+		if err := rl.writePage(v.reply); err != nil {
+			_ = rl.conn.CloseNow()
+			return false
+		}
+	}
+	return true
+}
+func (g *guard) windowVerdict(a *windowAnswer) pageVerdict {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	w := a.lookup
+	if !g.endWindowLocked(w) {
+		return pageVerdict{}
+	}
+	c := w.command
+	if time.Now().After(w.deadline) || a.result.Error != nil {
+		return pageVerdict{reply: g.windowRefusalLocked(c)}
+	}
+	if reason := g.checkLocked(c); reason != "" {
+		return pageVerdict{reply: refusal(c.id, c.session, reason)}
 	}
 	if g.framesGateLocked(c.session) != nil || g.docConfirmWaitLocked(c.session) != nil {
-		return g.windowRefusalLocked(c), nil
+		return pageVerdict{reply: g.windowRefusalLocked(c)}
 	}
-	window, bounds, ok := lookedUpWindow(m.Result)
+	window, bounds, ok := lookedUpWindow(a.result.Result)
 	if !ok {
-		return g.windowRefusalLocked(c), nil
+		return pageVerdict{reply: g.windowRefusalLocked(c)}
 	}
-	if c.method != "Browser.getWindowForTarget" {
-		if want, _ := windowIDParam(c.params); want != window {
-			return g.windowRefusalLocked(c), nil
-		}
+	result := map[string]any{"bounds": bounds}
+	if c.method == "Browser.getWindowForTarget" {
+		result["windowId"] = window
+	} else if want, _ := windowIDParam(c.params); want != window {
+		return pageVerdict{reply: g.windowRefusalLocked(c)}
 	}
-	switch c.method {
-	case "Browser.getWindowForTarget":
-		return encode(map[string]any{"id": c.id, "sessionId": c.session, "result": map[string]any{"windowId": window, "bounds": bounds}}), nil
-	case "Browser.getWindowBounds":
-		return encode(map[string]any{"id": c.id, "sessionId": c.session, "result": map[string]any{"bounds": bounds}}), nil
-	case "Browser.setWindowBounds":
+	if c.method == "Browser.setWindowBounds" {
 		width, height, _ := sizeOnlyBounds(c.params["bounds"])
-		resize := &command{id: c.id, method: c.method, session: c.session, params: map[string]any{
-			"windowId": window,
-			"bounds":   map[string]any{"width": width, "height": height},
-		}}
-		v := g.admitBrowserCommandLocked(resize)
-		return nil, append(v.send, v.forward)
+		resize := &command{id: c.id, method: c.method, session: c.session, params: map[string]any{"windowId": window, "bounds": map[string]any{"width": width, "height": height}}}
+		return g.admitBrowserCommandLocked(resize)
 	}
-	return g.windowRefusalLocked(c), nil
+	return pageVerdict{reply: encode(map[string]any{"id": c.id, "sessionId": c.session, "result": result})}
 }

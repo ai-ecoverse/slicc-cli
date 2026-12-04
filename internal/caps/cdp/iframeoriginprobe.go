@@ -421,6 +421,8 @@ func (g *guard) sealedIframeContextLocked(t *target, m *message) browserVerdict 
 }
 
 func (g *guard) expireIframeOrigin(t *target, p *iframeOriginProbe) {
+	g.deliveryMu.Lock()
+	defer g.deliveryMu.Unlock()
 	g.mu.Lock()
 	if t.originProbe != p {
 		g.mu.Unlock()
