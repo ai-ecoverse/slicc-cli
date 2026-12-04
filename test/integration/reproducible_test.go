@@ -111,7 +111,7 @@ func TestReleaseBuildIsReproducibleFromAnyCheckout(t *testing.T) {
 	if err := os.MkdirAll(tagged, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"go.mod", "go.sum", "install.sh", "cmd", "internal", "scripts"} {
+	for _, p := range []string{"go.mod", "go.sum", "install.sh", "install.ps1", "cmd", "internal", "scripts"} {
 		from := filepath.Join(root, p)
 		info, err := os.Stat(from)
 		if err != nil {
@@ -159,8 +159,8 @@ func TestReleaseBuildIsReproducibleFromAnyCheckout(t *testing.T) {
 		sums[tree] = data
 	}
 	lines := strings.Split(strings.TrimSpace(string(sums[tagged])), "\n")
-	if len(lines) != 8 {
-		t.Fatalf("SHA256SUMS has %d lines, want 8:\n%s", len(lines), sums[tagged])
+	if len(lines) != 9 {
+		t.Fatalf("SHA256SUMS has %d lines, want 9:\n%s", len(lines), sums[tagged])
 	}
 	if !bytes.Equal(sums[tagged], sums[archived]) {
 		t.Fatalf("a checkout tagged after the build and a git archive of it, built with GOAMD64, GOARM64, GOFIPS140, GOFLAGS and a go env file set, build different bytes:\ntagged checkout:\n%s\ngit archive:\n%s", sums[tagged], sums[archived])

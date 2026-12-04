@@ -23,6 +23,17 @@ jobs:
           node-version: '26'
           cache: npm
       - run: npm ci
-      - run: go test -count=1 -v -run '^TestWindows(Args|SixLock|SixAttach|SixJunction|SixFenceJunction)$' ./test/integration/
+      - run: go test -count=1 -v -run '^TestWindows(Args|SixLock|SixAttach|SixJunction|SixFenceJunction|Installer)$' ./test/integration/
         env:
           SLICC_HEADLESS: '1'
+  installer-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 -v -run '^TestWindowsInstaller$' ./test/integration/
