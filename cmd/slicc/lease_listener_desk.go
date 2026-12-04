@@ -155,15 +155,22 @@ func (d *listenerDesk) ask(ctx context.Context, c listenerCard, apply func(strin
 	if !d.quiet {
 		go notifyListener(ctx)
 	}
+	var answer string
 	select {
-	case a := <-q.answer:
-		if a == "deny" {
-			return "", errNotApproved
-		}
-		return a, nil
+	case answer = <-q.answer:
 	case <-ctx.Done():
-		return "", errStaleReview
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		select {
+		case answer = <-q.answer:
+		default:
+			return "", errStaleReview
+		}
 	}
+	if answer == "deny" {
+		return "", errNotApproved
+	}
+	return answer, nil
 }
 func notifyListener(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
