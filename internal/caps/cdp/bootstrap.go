@@ -88,7 +88,7 @@ func (rl *relay) checkPage(data []byte) ([]byte, bool) {
 }
 
 func (v pageVerdict) blocks() bool {
-	return v.wait != nil || v.history != nil || v.extension != nil || v.closeProof != nil || v.window != nil
+	return v.wait != nil || v.history != nil || v.extension != nil || v.closeProof != nil
 }
 
 func (rl *relay) admit(c *command, id int64, ok bool) ([]byte, bool) {
@@ -105,9 +105,6 @@ func (rl *relay) finish(c *command, id int64, ok bool, v pageVerdict) ([]byte, b
 		}
 		if v.closeProof != nil {
 			v = rl.resolveCloseProof(v.closeProof)
-		}
-		if v.window != nil {
-			v = rl.resolveWindowRead(v.window)
 		}
 		if v.wait == nil {
 			break

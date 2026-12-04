@@ -287,6 +287,9 @@ type guard struct {
 	cookieLoss            map[requestKey]bool
 	cookieLossFull        bool
 	deliveryMu            sync.Mutex
+	windowBound           map[callKey]*session
+	windowWork            map[callKey]bool
+	published             map[string]*session
 	heldRecorded          map[requestKey]*recordedQueue
 	heldRecordedCount     int
 	handed                map[requestKey]int

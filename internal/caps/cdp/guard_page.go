@@ -40,7 +40,6 @@ type pageVerdict struct {
 	history    *command
 	extension  *command
 	closeProof *command
-	window     *command
 	cmd        *command
 	wait       <-chan struct{}
 }
@@ -86,7 +85,7 @@ func parseCommand(data []byte) (*command, int64, bool) {
 	return c, n, true
 }
 
-func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
+func (g *guard) fromCommand(c *command, id int64, ok bool) (v pageVerdict) {
 	if !ok {
 		if id < 0 {
 			return pageVerdict{}
@@ -96,6 +95,11 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.resolveHeldWaitsLocked()
+	defer func() {
+		if !v.blocks() {
+			g.releaseWindowBindingLocked(c)
+		}
+	}()
 	if r := g.sealedTabs[c.session]; r != nil {
 		return g.sealedTabCommandLocked(c, r)
 	}
@@ -152,7 +156,7 @@ func (g *guard) deferredLookupLocked(c *command) (pageVerdict, bool) {
 		}
 		return pageVerdict{history: c}, true
 	case windowReadMethods[c.method]:
-		return pageVerdict{window: c}, true
+		return g.startWindowLookupLocked(c), true
 	}
 	return pageVerdict{}, false
 }
@@ -569,6 +573,9 @@ func (g *guard) checkLocked(c *command) string {
 		return "id " + itoa(c.id) + " is in use"
 	}
 	if _, busy := g.relayCalls[k]; busy {
+		return "id " + itoa(c.id) + " is in use"
+	}
+	if g.windowWork[k] {
 		return "id " + itoa(c.id) + " is in use"
 	}
 	if rule, ok := methodRules[c.method]; ok {

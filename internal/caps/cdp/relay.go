@@ -497,6 +497,7 @@ func (rl *relay) writePage(data []byte) error {
 	if data == nil {
 		return nil
 	}
+	rl.g.notePublished(data)
 	reservation := rl.s.ReserveAllocation(len(data)+4, false)
 	if reservation == nil {
 		rl.kill("ENOBUFS: shared HTTP/CDP allocation limit")
@@ -583,6 +584,7 @@ func (rl *relay) toBrowser() {
 			rl.pageClosed(err)
 			return
 		}
+		rl.g.bindWindowCall(buf)
 		if rl.browserDone.Load() {
 			continue
 		}
