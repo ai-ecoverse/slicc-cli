@@ -44,6 +44,7 @@ func New(mounts []Mount, logf func(format string, args ...any)) *Server {
 		s.mounts = append(s.mounts, &m)
 		s.byName[m.Name] = &m
 	}
+	enlist(s)
 	return s
 }
 
@@ -86,6 +87,7 @@ func (s *Server) Close() error {
 	if s == nil {
 		return nil
 	}
+	delist(s)
 	s.mu.Lock()
 	s.closed = true
 	sessions := s.sessions
@@ -131,6 +133,9 @@ func (s *Server) mount(a args) (*Mount, error) {
 	m := s.lookup(name)
 	if m == nil {
 		return nil, fail("ENOENT", "no such folder")
+	}
+	if fenced().covers(m.Root) {
+		return nil, fail("EACCES", fencedMessage)
 	}
 	return m, nil
 }
@@ -199,9 +204,11 @@ type session struct {
 }
 
 type handle struct {
-	m    *Mount
-	path string
-	file *os.File
+	m       *Mount
+	path    string
+	full    string
+	file    *os.File
+	closing sync.Once
 }
 
 func (s *Server) session(l *link.Link) (*session, error) {
@@ -266,9 +273,7 @@ func (ss *session) close() {
 	ss.closed = true
 	ss.mu.Unlock()
 	for _, h := range handles {
-		if h.file != nil {
-			_ = h.file.Close()
-		}
+		h.shut()
 	}
 }
 
@@ -281,5 +286,12 @@ func (s *Server) handleOf(l *link.Link, m *Mount, a args, take bool) (*handle, e
 	if err != nil {
 		return nil, err
 	}
-	return ss.get(fh, m, take)
+	h, err := ss.get(fh, m, take)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.refused(); err != nil {
+		return nil, err
+	}
+	return h, nil
 }

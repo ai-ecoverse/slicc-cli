@@ -70,6 +70,9 @@ func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 	}
 	buf := make([]byte, min(int64(chunk), max(length, 1)))
 	for pos := offset; pos < end; {
+		if err := h.refused(); err != nil {
+			return err
+		}
 		n, rerr := f.ReadAt(buf[:min(int64(len(buf)), end-pos)], pos)
 		if n > 0 {
 			if _, err := st.Write(buf[:n]); err != nil {
@@ -88,7 +91,7 @@ func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 }
 
 type pwriter struct {
-	f     *os.File
+	h     *handle
 	pos   int64
 	total int64
 }
@@ -97,7 +100,10 @@ func (w *pwriter) Write(p []byte) (int, error) {
 	if w.total+int64(len(p)) > MaxIO {
 		return 0, fail("EINVAL")
 	}
-	n, err := w.f.WriteAt(p, w.pos)
+	if err := w.h.refused(); err != nil {
+		return 0, err
+	}
+	n, err := w.h.file.WriteAt(p, w.pos)
 	w.pos += int64(n)
 	w.total += int64(n)
 	return n, err
@@ -121,7 +127,7 @@ func (s *Server) write(st *link.Stream, m *Mount, a args, readonly bool) error {
 	if err := st.Accept(nil); err != nil {
 		return err
 	}
-	if _, err := st.WriteTo(&pwriter{f: h.file, pos: offset}); err != nil {
+	if _, err := st.WriteTo(&pwriter{h: h, pos: offset}); err != nil {
 		return err
 	}
 	return st.CloseWrite()
@@ -187,6 +193,9 @@ func (s *Server) nextListing(m *Mount, d *os.File, dir string) ([]byte, bool, er
 	rp, err := realpath(dir)
 	if err != nil || !within(m.Root, rp) {
 		return nil, true, fail("ESTALE", "the directory moved during the list")
+	}
+	if f := fenced(); f.covers(rp) || f.covers(longLeaf(rp)) {
+		return nil, true, fail("EACCES", fencedMessage)
 	}
 	a, err1 := d.Stat()
 	b, err2 := os.Stat(rp)

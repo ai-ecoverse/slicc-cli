@@ -216,24 +216,29 @@ func resize(p string, st info, size int64) error {
 }
 
 func openFile(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, error) {
+	f, st, _, err := openTarget(m, rel, fl, mode)
+	return f, st, err
+}
+
+func openTarget(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, string, error) {
 	t, err := m.resolve(rel)
 	if err != nil {
-		return nil, info{}, err
+		return nil, info{}, "", err
 	}
 	if leaf, err := lstatInfo(t.path); err == nil {
 		switch leaf.kind {
 		case KindSymlink:
-			return nil, info{}, fail("ELOOP", "is a symlink")
+			return nil, info{}, "", fail("ELOOP", "is a symlink")
 		case KindDirectory:
 			if fl.create && fl.exclusive {
-				return nil, info{}, fail("EEXIST", systemMessages["EEXIST"])
+				return nil, info{}, "", fail("EEXIST", systemMessages["EEXIST"])
 			}
-			return nil, info{}, fail("EISDIR")
+			return nil, info{}, "", fail("EISDIR")
 		}
 	}
 	f, err := openNoFollow(t.path, fl, mode)
 	if err != nil {
-		return nil, info{}, err
+		return nil, info{}, "", err
 	}
 	st, err := fstatInfo(f)
 	switch {
@@ -245,9 +250,9 @@ func openFile(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, 
 	}
 	if err != nil {
 		_ = f.Close()
-		return nil, info{}, err
+		return nil, info{}, "", err
 	}
-	return f, st, nil
+	return f, st, t.path, nil
 }
 
 type opened struct {
@@ -274,7 +279,7 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	} else {
 		s.ns.RLock()
 	}
-	f, st, err := openFile(m, p, fl, mode)
+	f, st, full, err := openTarget(m, p, fl, mode)
 	if writing {
 		s.ns.Unlock()
 	} else {
@@ -290,7 +295,7 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	ss, err := s.session(l)
 	var fh uint64
 	if err == nil {
-		fh, err = ss.add(&handle{m: m, path: p, file: f})
+		fh, err = ss.add(&handle{m: m, path: p, full: full, file: f})
 	}
 	if err != nil {
 		if f != nil {
@@ -312,7 +317,7 @@ func (s *Server) release(l *link.Link, m *Mount, a args) (any, error) {
 	if h.file == nil {
 		return empty{}, nil
 	}
-	defer func() { _ = h.file.Close() }()
+	defer h.shut()
 	st, err := fstatInfo(h.file)
 	if err != nil {
 		return nil, err

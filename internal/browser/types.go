@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"time"
 )
@@ -114,6 +115,7 @@ type Options struct {
 	Transport    http.RoundTripper
 	Dial         func(ctx context.Context, network, addr string) (net.Conn, error)
 	Status       func(format string, a ...any)
+	Lstat        func(name string) (os.FileInfo, error)
 }
 
 type Report struct {

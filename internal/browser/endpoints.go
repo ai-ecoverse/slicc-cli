@@ -130,6 +130,9 @@ func (o Options) withDefaults() Options {
 	if o.Timeout <= 0 {
 		o.Timeout = time.Second
 	}
+	if o.Lstat == nil {
+		o.Lstat = os.Lstat
+	}
 	return o
 }
 

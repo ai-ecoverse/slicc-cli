@@ -10,6 +10,15 @@ import (
 )
 
 func PrivateDirs(o Options) []string {
+	dirs := OwnPrivateDirs(o)
+	for _, root := range SixLinkRoots(o) {
+		linked, _ := linkedChildren(o, root)
+		dirs = append(dirs, linked...)
+	}
+	return uniqueStrings(dirs)
+}
+
+func OwnPrivateDirs(o Options) []string {
 	o = o.withDefaults()
 	p := o.platform(runtime.GOOS)
 	dirs := []string{o.profilesDir(p), p.profilesDir(), p.legacyProfilesDir()}
@@ -20,10 +29,6 @@ func PrivateDirs(o Options) []string {
 	for _, d := range six {
 		dirs = append(dirs, d, resolvedPath(d))
 	}
-	for _, root := range p.sixRoots() {
-		linked, _ := linkedChildren(root)
-		dirs = append(dirs, linked...)
-	}
 	for _, k := range knownBrowsers {
 		dirs = append(dirs, p.userDataDirs(k)...)
 		if p.goos == "linux" && k.linux.snap != "" {
@@ -33,26 +38,29 @@ func PrivateDirs(o Options) []string {
 	return uniqueStrings(dirs)
 }
 
-func SixLinkedTargets(o Options) ([]string, bool) {
+func SixLinkRoots(o Options) []string {
 	o = o.withDefaults()
-	p := o.platform(runtime.GOOS)
+	return o.platform(runtime.GOOS).sixRoots()
+}
+
+func SixLinkEnvDir(o Options) string {
+	o = o.withDefaults()
+	return o.platform(runtime.GOOS).sixEnvDir()
+}
+
+func linkedChildren(o Options, root string) ([]string, bool) {
+	entries, complete := SixLinkEntries(o, root)
 	var out []string
-	complete := true
-	add := func(found []string, ok bool) {
+	for _, child := range entries {
+		found, ok := SixLinkChain(o, child)
 		out = append(out, found...)
 		complete = complete && ok
 	}
-	for _, root := range p.sixRoots() {
-		add(linkChain(root))
-		add(linkedChildren(root))
-	}
-	if d := p.sixEnvDir(); d != "" {
-		add(linkChain(d))
-	}
-	return uniqueStrings(out), complete
+	return out, complete
 }
 
-func linkedChildren(root string) ([]string, bool) {
+func SixLinkEntries(o Options, root string) ([]string, bool) {
+	o = o.withDefaults()
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, true
@@ -61,26 +69,24 @@ func linkedChildren(root string) ([]string, bool) {
 		return nil, false
 	}
 	var out []string
-	complete := true
 	for _, e := range entries {
 		child := filepath.Join(root, e.Name())
-		fi, err := os.Lstat(child)
+		fi, err := o.Lstat(child)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err == nil && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
 			continue
 		}
-		found, ok := linkChain(child)
-		out = append(out, found...)
-		complete = complete && ok
+		out = append(out, child)
 	}
-	return out, complete
+	return out, true
 }
 
 const maxLinkHops = 40
 
-func linkChain(p string) ([]string, bool) {
+func SixLinkChain(o Options, p string) ([]string, bool) {
+	o = o.withDefaults()
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		return nil, false
@@ -100,7 +106,7 @@ func linkChain(p string) ([]string, bool) {
 			continue
 		}
 		next := filepath.Join(cur, name)
-		fi, err := os.Lstat(next)
+		fi, err := o.Lstat(next)
 		if errors.Is(err, fs.ErrNotExist) {
 			cur = next
 			continue

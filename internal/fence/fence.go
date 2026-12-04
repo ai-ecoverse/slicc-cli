@@ -59,21 +59,10 @@ func Paths() []string {
 	for _, p := range fnoxPaths(home) {
 		add(p)
 	}
-	for _, p := range browser.PrivateDirs(browser.Options{}) {
+	for _, p := range browser.OwnPrivateDirs(browser.Options{}) {
 		add(p)
 	}
 	return out
-}
-
-func Linked() ([]string, bool) {
-	found, complete := browser.SixLinkedTargets(browser.Options{})
-	var out []string
-	for _, p := range found {
-		if p != "" && filepath.IsAbs(p) {
-			out = append(out, filepath.Clean(p))
-		}
-	}
-	return out, complete
 }
 
 func cacheDir() (string, error) {

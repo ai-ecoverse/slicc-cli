@@ -350,6 +350,9 @@ func (s *Server) watchMounts(a args) ([]*Mount, error) {
 		if m == nil {
 			return nil, fail("ENOENT", "no such folder")
 		}
+		if fenced().covers(m.Root) {
+			return nil, fail("EACCES", fencedMessage)
+		}
 		dup := false
 		for _, x := range mounts {
 			dup = dup || x == m

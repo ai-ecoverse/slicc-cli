@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ai-ecoverse/slicc-cli/internal/browser"
 	"github.com/ai-ecoverse/slicc-cli/internal/fence"
 )
 
@@ -19,33 +20,198 @@ type fenceSet struct {
 
 var fixedFence = sync.OnceValue(func() *fenceSet { return newFence(fence.Paths()) })
 
-const linkedRefresh = 200 * time.Millisecond
+const (
+	linkedRefresh = 200 * time.Millisecond
+	linkedWait    = 250 * time.Millisecond
+)
 
-var current struct {
-	sync.Mutex
-	at     time.Time
-	linked []string
-	set    *fenceSet
+type LinkFence struct {
+	o     browser.Options
+	fixed func() *fenceSet
+	grown func(*fenceSet)
+
+	mu      sync.Mutex
+	set     *fenceSet
+	at      time.Time
+	learned map[string]bool
+	keys    []string
+	busy    chan struct{}
+	walks   map[string]*walk
 }
 
+type walk struct {
+	running bool
+	used    bool
+	last    []string
+}
+
+type pendingWalk struct {
+	w     *walk
+	done  chan struct{}
+	fresh bool
+}
+
+func NewLinkFence(o browser.Options) *LinkFence {
+	return &LinkFence{o: o, fixed: func() *fenceSet { return &fenceSet{} }, grown: func(*fenceSet) {}}
+}
+
+func (lf *LinkFence) Fenced(p string) bool {
+	return lf.current().covers(p)
+}
+
+var linked = &LinkFence{fixed: fixedFence, grown: revokeAll}
+
 func fenced() *fenceSet {
-	current.Lock()
-	defer current.Unlock()
-	if current.set == nil || time.Since(current.at) >= linkedRefresh {
-		found, complete := fence.Linked()
-		linked := newFence(found).keys
-		if !complete {
-			for _, k := range current.linked {
-				if !slices.Contains(linked, k) {
-					linked = append(linked, k)
-				}
+	return linked.current()
+}
+
+func (lf *LinkFence) current() *fenceSet {
+	asked := time.Now()
+	for {
+		lf.mu.Lock()
+		if lf.set != nil && asked.Sub(lf.at) < linkedRefresh {
+			set := lf.set
+			lf.mu.Unlock()
+			return set
+		}
+		busy := lf.busy
+		if busy == nil {
+			busy = make(chan struct{})
+			lf.busy = busy
+			go lf.scan(time.Now(), busy)
+		}
+		lf.mu.Unlock()
+		<-busy
+	}
+}
+
+func (lf *LinkFence) scan(started time.Time, busy chan struct{}) {
+	fixed := lf.fixed()
+	found := lf.walkLinks(started.Add(linkedWait))
+	lf.mu.Lock()
+	if lf.learned == nil {
+		lf.learned = map[string]bool{}
+	}
+	grown := false
+	for _, k := range found {
+		if !lf.learned[k] {
+			lf.learned[k] = true
+			lf.keys = append(lf.keys, k)
+			grown = true
+		}
+	}
+	if grown || lf.set == nil {
+		lf.set = &fenceSet{keys: slices.Concat(fixed.keys, lf.keys)}
+	}
+	lf.at = started
+	lf.busy = nil
+	set := lf.set
+	lf.mu.Unlock()
+	close(busy)
+	if grown {
+		lf.grown(set)
+	}
+}
+
+func (lf *LinkFence) walkLinks(deadline time.Time) []string {
+	roots := browser.SixLinkRoots(lf.o)
+	starts := slices.Clone(roots)
+	if d := browser.SixLinkEnvDir(lf.o); d != "" {
+		starts = append(starts, d)
+	}
+	lf.mu.Lock()
+	if lf.walks == nil {
+		lf.walks = map[string]*walk{}
+	}
+	for _, w := range lf.walks {
+		w.used = false
+	}
+	lists := make([]pendingWalk, len(roots))
+	for i, root := range roots {
+		lists[i] = lf.startLocked("list\x00"+root, func() []string {
+			entries, _ := browser.SixLinkEntries(lf.o, root)
+			return entries
+		})
+	}
+	lf.mu.Unlock()
+	for _, entries := range lf.await(lists, deadline) {
+		starts = append(starts, entries...)
+	}
+	lf.mu.Lock()
+	chains := make([]pendingWalk, 0, len(starts))
+	seen := map[string]bool{}
+	for _, p := range starts {
+		if !seen[p] {
+			seen[p] = true
+			chains = append(chains, lf.startLocked("walk\x00"+p, func() []string { return lf.chainKeys(p) }))
+		}
+	}
+	lf.mu.Unlock()
+	var keys []string
+	for _, found := range lf.await(chains, deadline) {
+		keys = append(keys, found...)
+	}
+	lf.mu.Lock()
+	for k, w := range lf.walks {
+		if !w.used && !w.running {
+			delete(lf.walks, k)
+		}
+	}
+	lf.mu.Unlock()
+	return keys
+}
+
+func (lf *LinkFence) chainKeys(p string) []string {
+	found, _ := browser.SixLinkChain(lf.o, p)
+	var abs []string
+	for _, q := range found {
+		if q != "" && filepath.IsAbs(q) {
+			abs = append(abs, filepath.Clean(q))
+		}
+	}
+	return newFence(abs).keys
+}
+
+func (lf *LinkFence) startLocked(key string, fn func() []string) pendingWalk {
+	w := lf.walks[key]
+	if w == nil {
+		w = &walk{}
+		lf.walks[key] = w
+	}
+	w.used = true
+	if w.running {
+		return pendingWalk{w: w}
+	}
+	w.running = true
+	done := make(chan struct{})
+	go func() {
+		out := fn()
+		lf.mu.Lock()
+		w.last, w.running = out, false
+		lf.mu.Unlock()
+		close(done)
+	}()
+	return pendingWalk{w: w, done: done, fresh: true}
+}
+
+func (lf *LinkFence) await(walks []pendingWalk, deadline time.Time) [][]string {
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	expired := false
+	out := make([][]string, 0, len(walks))
+	for _, pw := range walks {
+		if pw.fresh && !expired {
+			select {
+			case <-pw.done:
+			case <-timer.C:
+				expired = true
 			}
 		}
-		current.linked = linked
-		current.set = &fenceSet{keys: slices.Concat(fixedFence().keys, linked)}
-		current.at = time.Now()
+		lf.mu.Lock()
+		out = append(out, pw.w.last)
+		lf.mu.Unlock()
 	}
-	return current.set
+	return out
 }
 
 func newFence(paths []string) *fenceSet {
