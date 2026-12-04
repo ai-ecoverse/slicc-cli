@@ -579,6 +579,30 @@ func TestSixLaunchRemembersNothingInSixsProfile(t *testing.T) {
 	requireSameTree(t, "after the launch and exit", before, snapshotTree(t, dir, chromeOwn...))
 }
 
+func TestPrivateDirsHoldWhereSixsLinkedProfilesLive(t *testing.T) {
+	h := newFakeHome(t)
+	root := sixRootIn(h)
+	external, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(external, "six-data")
+	makeSixTree(t, linked, "")
+	symlinkOrSkip(t, linked, filepath.Join(root, "browser-coding-agent-chrome"))
+	unplugged := filepath.Join(external, "unplugged")
+	symlinkOrSkip(t, unplugged, filepath.Join(root, "browser-coding-agent-chrome-5720"))
+	makeSixTree(t, filepath.Join(root, "browser-coding-agent-chrome-5721"), "")
+	dirs := browser.PrivateDirs(h.options())
+	for _, want := range []string{root, linked, unplugged} {
+		if !slices.Contains(dirs, want) {
+			t.Errorf("the deny set leaves out %s", want)
+		}
+	}
+	if slices.Contains(dirs, external) {
+		t.Errorf("the deny set holds %s, which only holds six's profiles", external)
+	}
+}
+
 func TestSixAttachOpensSevenAndLeavesTheProfileAsItWas(t *testing.T) {
 	h, dir, b := launchSixChrome(t)
 	pageURL := pageServer(t).URL + "/"

@@ -3,8 +3,10 @@ package fs
 import (
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/fence"
 )
@@ -15,7 +17,36 @@ type fenceSet struct {
 	keys []string
 }
 
-var fenced = sync.OnceValue(func() *fenceSet { return newFence(fence.Paths()) })
+var fixedFence = sync.OnceValue(func() *fenceSet { return newFence(fence.Paths()) })
+
+const linkedRefresh = 200 * time.Millisecond
+
+var current struct {
+	sync.Mutex
+	at     time.Time
+	linked []string
+	set    *fenceSet
+}
+
+func fenced() *fenceSet {
+	current.Lock()
+	defer current.Unlock()
+	if current.set == nil || time.Since(current.at) >= linkedRefresh {
+		found, complete := fence.Linked()
+		linked := newFence(found).keys
+		if !complete {
+			for _, k := range current.linked {
+				if !slices.Contains(linked, k) {
+					linked = append(linked, k)
+				}
+			}
+		}
+		current.linked = linked
+		current.set = &fenceSet{keys: slices.Concat(fixedFence().keys, linked)}
+		current.at = time.Now()
+	}
+	return current.set
+}
 
 func newFence(paths []string) *fenceSet {
 	f := &fenceSet{}
