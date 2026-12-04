@@ -1083,6 +1083,106 @@ func TestCreatorTransitionReject(t *testing.T) {
 	}
 }
 
+func transitionRestore(c *ucChrome, dest, loader string) {
+	for _, s := range []string{ucClient, ucNav(ucPage)} {
+		c.feed(ucEvent(s, "Page.frameStartedNavigating", map[string]any{"url": dest, "frameId": ucPage, "loaderId": loader, "navigationType": "historyDifferentDocument"}))
+	}
+	c.feed(ucEvent(ucClient, "Network.requestWillBeSent", map[string]any{"requestId": loader, "loaderId": loader, "frameId": ucPage, "type": "Document", "request": map[string]any{"url": dest}}))
+	for _, s := range []string{ucNav(ucPage), ucClient} {
+		c.feed(ucEvent(s, "Network.loadingFailed", map[string]any{"requestId": loader, "type": "Document", "errorText": "net::ERR_ABORTED", "canceled": true}))
+	}
+}
+
+func transitionLift(t *testing.T, c *ucChrome, loader string) string {
+	t.Helper()
+	ordinary := ucOrdinary + "/lift"
+	id, v := c.send(ucClient, "Page.navigate", map[string]any{"url": ordinary})
+	if !strings.HasPrefix(v, "forward") {
+		t.Fatal("ordinary navigation refused")
+	}
+	c.feed(ucReply(id, ucClient, map[string]any{"frameId": ucPage, "loaderId": loader}))
+	f := ucFrame(ucPage, "", ordinary, ucOrigin, "")
+	f["loaderId"] = loader
+	c.frames[ucPage] = f
+	order := []string{ucNav(ucPage), ucClient}
+	for _, s := range order {
+		c.feed(ucEvent(s, "Page.frameStartedNavigating", map[string]any{"frameId": ucPage, "loaderId": loader, "url": ordinary, "navigationType": "differentDocument"}))
+	}
+	c.target(ucPage, "page", ordinary, nil)
+	for _, s := range order {
+		c.feed(ucEvent(s, "Page.frameNavigated", map[string]any{"frame": f}))
+	}
+	nt := c.g.navTargets[ucPage]
+	if c.g.historyLockActive(nt) || len(nt.protectedHistory) == 0 || c.g.sessionRefusedLocked(ucClient) {
+		t.Fatal("verified ordinary loader did not lift the history lock")
+	}
+	return ordinary
+}
+
+func TestCreatorTransitionRestoreBound(t *testing.T) {
+	for _, mode := range []string{"past-bound", "late-after-lift", "saturated"} {
+		t.Run(mode, func(t *testing.T) {
+			c, dest := transitionSeed(t)
+			mark := len(c.client)
+			var held []string
+			switch mode {
+			case "late-after-lift":
+				held = []string{"BACK"}
+				transitionRestore(c, dest, "BACK")
+			case "past-bound":
+				for i := range maxHeldAnswers + 64 {
+					id := fmt.Sprintf("BACK-%d", i)
+					held = append(held, id)
+					transitionRestore(c, dest, id)
+				}
+			case "saturated":
+				for i := range maxRestoreRequests + 1 {
+					id := fmt.Sprintf("FULL-%d", i)
+					held = append(held, id)
+					c.feed(ucEvent(ucClient, "Network.requestWillBeSent", map[string]any{"requestId": id, "loaderId": id, "frameId": ucPage, "type": "Document", "request": map[string]any{"url": dest}}))
+				}
+				held = held[len(held)-2:]
+			}
+			ordinary := transitionLift(t, c, "ORD")
+			host := strings.TrimPrefix(ucSevenOrig, "https://")
+			for _, id := range held {
+				for _, m := range []string{"Network.requestWillBeSentExtraInfo", "Network.responseReceivedExtraInfo", "Network.dataReceived", "Network.loadingFailed", "Network.loadingFinished"} {
+					c.feed(ucEvent(ucClient, m, map[string]any{"requestId": id, "headers": map[string]any{"Host": host}, "errorText": "net::ERR_ABORTED", "encodedDataLength": 4096}))
+				}
+			}
+			published := map[string]bool{}
+			for _, raw := range c.client[mark:] {
+				_, m, sid, p := ucFields([]byte(raw))
+				if id, _ := p["requestId"].(string); sid == ucClient && strings.HasPrefix(m, "Network.") {
+					published[id] = true
+				}
+			}
+			for _, id := range held {
+				if published[id] {
+					t.Errorf("Network event of protected restore %s published", id)
+				}
+			}
+			if mode == "late-after-lift" {
+				return
+			}
+			for _, e := range []struct {
+				method string
+				params map[string]any
+			}{
+				{"Network.requestWillBeSent", map[string]any{"requestId": "ORD", "loaderId": "ORD", "frameId": ucPage, "type": "Document", "request": map[string]any{"url": ordinary}}},
+				{"Network.responseReceived", map[string]any{"requestId": "ORD", "loaderId": "ORD", "frameId": ucPage, "type": "Document", "response": map[string]any{"url": ordinary}}},
+				{"Network.requestWillBeSent", map[string]any{"requestId": "SUB", "loaderId": "ORD", "frameId": ucPage, "type": "Script", "request": map[string]any{"url": ordinary + ".js"}}},
+				{"Network.loadingFinished", map[string]any{"requestId": "SUB", "encodedDataLength": 10}},
+				{"Network.loadingFinished", map[string]any{"requestId": "ORD", "encodedDataLength": 10}},
+			} {
+				if got := recoverySaw(c.feed(ucEvent(ucClient, e.method, e.params)), ucClient, e.method); got != (mode == "past-bound") {
+					t.Errorf("ordinary %s for %v: published=%t", e.method, e.params["requestId"], got)
+				}
+			}
+		})
+	}
+}
+
 func TestCreatorHostedAttach(t *testing.T) {
 	for _, mode := range []string{"executing", "origin", "wrong-url", "failed-read", "timeout", "stale", "matching"} {
 		t.Run(mode, func(t *testing.T) {
