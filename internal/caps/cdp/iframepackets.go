@@ -12,6 +12,7 @@ type iframeWalk struct {
 	event, drop bool
 	out         []byte
 	st          *childDocStripState
+	prior       frameEventState
 }
 
 type iframePacket struct {
@@ -19,9 +20,10 @@ type iframePacket struct {
 	session     *session
 	witness     *iframeOriginProbe
 	reservation *link.Reservation
+	prior       frameEventState
 }
 
-func (g *guard) queueIframePacketLocked(t *target, m *message, data []byte) [][]byte {
+func (g *guard) queueIframePacketLocked(t *target, m *message, data []byte, prior frameEventState) [][]byte {
 	s := g.sessions[m.SessionID]
 	if t == nil || t.originProbe == nil || t.protected || s == nil || s.refused || g.refused[s.id] || g.held[s.id] != nil {
 		return nil
@@ -31,7 +33,7 @@ func (g *guard) queueIframePacketLocked(t *target, m *message, data []byte) [][]
 		if r, ok := g.holdReservation(data); ok {
 			g.iframePacketCount++
 			g.iframePacketBytes += len(data)
-			p.events = append(p.events, iframePacket{data: append([]byte(nil), data...), reservation: r, session: s, witness: p})
+			p.events = append(p.events, iframePacket{data: append([]byte(nil), data...), reservation: r, session: s, witness: p, prior: prior})
 			return nil
 		}
 	}
@@ -72,26 +74,25 @@ func (g *guard) completeIframeDeliveryLocked(m *message, id string, prior frameE
 
 func (g *guard) replayIframePacketLocked(e iframePacket, out *browserVerdict) {
 	s := e.session
-	t := g.targets[s.target]
-	if g.sessions[s.id] != s || t == nil || t.originWitness != e.witness || g.gone[s.id] || g.sessionRefusedLocked(s.id) {
+	if g.sessions[s.id] != s || g.gone[s.id] || g.sessionRefusedLocked(s.id) {
 		return
 	}
 	var m message
-	if json.Unmarshal(e.data, &m) != nil {
+	if t := g.targets[s.target]; t == nil || t.originWitness != e.witness || json.Unmarshal(e.data, &m) != nil {
+		out.send = append(out.send, g.cutClientSessionLocked(s.id, s.target)...)
 		return
 	}
 	id := g.frameEventSubjectLocked(&m)
-	prior := g.frameEventStateLocked(id)
-	v := g.checkedIframePacketLocked(&m, e.data)
-	g.publishFrameEventLocked(&m, id, prior, &v)
+	v := g.checkedIframePacketLocked(&m, e.data, e.prior)
+	g.publishFrameEventLocked(&m, id, e.prior, &v)
 	out.appendIframeVerdict(v)
 }
 
-func (g *guard) checkedIframePacketLocked(m *message, data []byte) browserVerdict {
+func (g *guard) checkedIframePacketLocked(m *message, data []byte, prior frameEventState) browserVerdict {
 	if v, handled := g.subscriptionEventLocked(m, data); handled {
 		return v
 	}
-	var walk iframeWalk
+	walk := iframeWalk{prior: prior}
 	if childDocEventWalkMethods[m.Method] && childDocEventsStrip() && (m.Method != "DOM.childNodeInserted" || childDocChildInsertedStrip()) {
 		walk.event = true
 		walk.out, walk.drop, walk.st = applyChildDocOnSnapshot(data, m.Method, g.snapshotChildDocLocked(m.SessionID), nil)

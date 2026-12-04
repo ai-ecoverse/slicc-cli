@@ -42,6 +42,7 @@ func iframeOriginRestricted(t *target) bool {
 func (g *guard) sealIframeOriginLocked(t *target) {
 	t.originUnreadable = true
 	g.taintIframeCapturesLocked()
+	g.contextSettleSend = append(g.contextSettleSend, g.cutFrameCastsLocked()...)
 	g.contextSettleSend = append(g.contextSettleSend, g.detachTargetSessionsLocked(t, "sealed-child")...)
 	g.finishIframeOriginLocked(t, true)
 }
@@ -374,7 +375,7 @@ func (g *guard) iframeReaderEventLocked(t *target, m *message) browserVerdict {
 	return browserVerdict{send: send, page: g.takePendingPageLocked()}
 }
 
-func (g *guard) restrictedIframeEventLocked(m *message, data []byte) (browserVerdict, bool) {
+func (g *guard) restrictedIframeEventLocked(m *message, data []byte, prior frameEventState) (browserVerdict, bool) {
 	t := g.sessionTargetLocked(m.SessionID)
 	if !iframeOriginRestricted(t) && !g.sessionBelowIframeLocked(g.sessions[m.SessionID], nil) {
 		return browserVerdict{}, false
@@ -387,7 +388,7 @@ func (g *guard) restrictedIframeEventLocked(m *message, data []byte) (browserVer
 		return g.sealedPauseLocked(m), true
 	case "Runtime.executionContextCreated":
 		v := g.sealedIframeContextLocked(t, m)
-		v.send = append(v.send, g.queueIframePacketLocked(t, m, data)...)
+		v.send = append(v.send, g.queueIframePacketLocked(t, m, data, prior)...)
 		return v, true
 	case "Target.attachedToTarget":
 		return g.hideSealedChildAttachLocked(m), true
@@ -395,7 +396,7 @@ func (g *guard) restrictedIframeEventLocked(m *message, data []byte) (browserVer
 	if m.Method == "Page.screencastFrame" {
 		return g.screencastFrameEvent(m, data), true
 	}
-	return browserVerdict{send: g.queueIframePacketLocked(t, m, data)}, true
+	return browserVerdict{send: g.queueIframePacketLocked(t, m, data, prior)}, true
 }
 
 func (g *guard) hideSealedChildAttachLocked(m *message) browserVerdict {

@@ -153,15 +153,7 @@ func (g *guard) publishFrameEventLocked(m *message, id string, before frameEvent
 	if id != "" && v.forward != nil {
 		state := g.frameEventStateLocked(id)
 		if m.Method == "Page.frameDetached" {
-			state = before
-			if state == frameUnsettled && g.ordinaryRemovals[id] {
-				var p struct {
-					Reason string `json:"reason"`
-				}
-				if json.Unmarshal(m.Params, &p) == nil && p.Reason == "remove" {
-					state = frameVisible
-				}
-			}
+			state = g.removalStateLocked(m, id, before)
 		}
 		if state != frameVisible {
 			if state == frameUnsettled && !frameRemoved(m) {
@@ -178,6 +170,19 @@ func (g *guard) publishFrameEventLocked(m *message, id string, before frameEvent
 	g.settleRootCompletionsLocked(m, id, v)
 	g.settleRecoverySignalsLocked(m, v)
 	g.settleSealedTabsLocked(v)
+}
+
+func (g *guard) removalStateLocked(m *message, id string, before frameEventState) frameEventState {
+	if m.Method != "Page.frameDetached" || before != frameUnsettled || !g.ordinaryRemovals[id] {
+		return before
+	}
+	var p struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(m.Params, &p) == nil && p.Reason == "remove" {
+		return frameVisible
+	}
+	return before
 }
 
 func frameRemoved(m *message) bool {
