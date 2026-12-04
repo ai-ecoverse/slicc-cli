@@ -41,7 +41,15 @@ func (g *guard) windowReadRule(c *command) string {
 	return ""
 }
 
+type publicationWrite struct {
+	page      *session
+	target    string
+	ready     chan struct{}
+	published bool
+}
+
 type attachmentPublication struct {
+	writing      *publicationWrite
 	event, reply weak.Pointer[byte]
 	target       string
 }
@@ -57,9 +65,9 @@ func (s *session) issueAnnouncement(data []byte, reply bool) {
 	}
 }
 
-func (g *guard) notePublished(original, delivered []byte) {
+func (g *guard) beginPublication(original, delivered []byte) *publicationWrite {
 	if !bytes.Contains(original, []byte("Target.attachedToTarget")) && !bytes.Contains(original, []byte(`"result":{"sessionId":`)) {
-		return
+		return nil
 	}
 	var m struct {
 		ID                *int64
@@ -71,28 +79,48 @@ func (g *guard) notePublished(original, delivered []byte) {
 		Result struct{ SessionID string }
 	}
 	if json.Unmarshal(delivered, &m) != nil {
-		return
+		return nil
 	}
 	reply := m.ID != nil && m.Method == ""
 	sid := m.Result.SessionID
 	if !reply {
 		if m.Method != "Target.attachedToTarget" {
-			return
+			return nil
 		}
 		sid = m.Params.SessionID
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	s := g.sessions[sid]
-	if s == nil || s.typ != "page" || s.parent != m.SessionID {
-		return
+	if s == nil || s.typ != "page" || s.parent != m.SessionID || s.publishedPage() {
+		return nil
 	}
 	p := &s.publication
 	issued := weak.Make(&original[0])
 	if reply && p.reply == issued || !reply && p.event == issued && s.target == m.Params.TargetInfo.TargetID && m.Params.TargetInfo.Type == "page" {
-		p.target = s.target
-		p.event, p.reply = weak.Pointer[byte]{}, weak.Pointer[byte]{}
+		w := &publicationWrite{page: s, target: s.target, ready: make(chan struct{})}
+		p.writing = w
+		return w
 	}
+	return nil
+}
+
+func (g *guard) finishPublication(w *publicationWrite, written bool) {
+	if w == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := w.page
+	if s.publication.writing == w {
+		s.publication.writing = nil
+		if written && g.sessions[s.id] == s && s.target == w.target && s.typ == "page" {
+			s.publication.target = w.target
+			s.publication.event, s.publication.reply = weak.Pointer[byte]{}, weak.Pointer[byte]{}
+			w.published = true
+		}
+	}
+	close(w.ready)
 }
 
 func (s *session) publishedPage() bool {
@@ -107,6 +135,8 @@ func (g *guard) bindWindowCall(c *command) {
 	defer g.mu.Unlock()
 	if s := g.sessions[c.session]; s.publishedPage() {
 		c.windowPage = s
+	} else if s != nil && s.publication.writing != nil {
+		c.windowPage, c.windowWrite = s, s.publication.writing
 	}
 }
 
@@ -130,6 +160,9 @@ func (g *guard) livePageTargetLocked(id string, bound *session) (*session, *targ
 }
 
 func (g *guard) ownWindowTargetLocked(c *command) (*session, bool) {
+	if w := c.windowWrite; w != nil && !w.published {
+		return nil, false
+	}
 	s, t, ok := g.livePageTargetLocked(c.session, c.windowPage)
 	if !ok {
 		return nil, false

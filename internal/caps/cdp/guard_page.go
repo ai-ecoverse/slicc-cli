@@ -10,12 +10,13 @@ import (
 )
 
 type command struct {
-	windowPage *session
-	iframeRead *iframeOriginProbe
-	id         int64
-	method     string
-	session    string
-	params     map[string]any
+	windowPage  *session
+	windowWrite *publicationWrite
+	iframeRead  *iframeOriginProbe
+	id          int64
+	method      string
+	session     string
+	params      map[string]any
 }
 
 func (c *command) bytes() []byte {

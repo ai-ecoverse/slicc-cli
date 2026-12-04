@@ -765,6 +765,36 @@ func TestBrowserWindowReceiptBelongsToAnnouncement(t *testing.T) {
 	h.mustRefuse(955, "Browser.getWindowForTarget", "", bwPageSession)
 }
 
+func TestBrowserWindowFirstReadDuringPublication(t *testing.T) {
+	h := bwStart(t, bwGuard(t))
+	announcement := h.announcement(bwPageSession, bwPage, "page")
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	h.s.intercept = func() error { close(entered); <-release; return nil }
+	written := make(chan error, 1)
+	go func() { written <- h.rl.writePage(announcement) }()
+	<-entered
+	h.send(bwCall(970, "Browser.getWindowForTarget", "", bwPageSession))
+	go h.send(`{"id":971,"method":"Browser.getVersion"}`)
+	select {
+	case raw := <-h.browser:
+		if m := bwParse(raw); m.Method != "Browser.getVersion" || m.ID == nil || *m.ID != 971 {
+			t.Fatalf("before announcement delivery: %s", raw)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first page call blocked unrelated client input")
+	}
+	unblock()
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	h.answer(h.lookup(), bwSnapshot)
+	if m := h.clientReply(970, bwPageSession); m.Error != nil || m.Result == nil {
+		t.Fatal(m.raw)
+	}
+}
+
 func TestBrowserWindowPublicationAfterWrite(t *testing.T) {
 	h := bwStart(t, bwGuard(t))
 	data := h.announcement(bwPageSession, bwPage, "page")

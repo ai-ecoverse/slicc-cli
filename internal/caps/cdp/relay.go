@@ -505,13 +505,12 @@ func (rl *relay) writePage(data []byte) error {
 	}
 	defer reservation.Release()
 	msg := pageFrame(data)
+	w := rl.g.beginPublication(original, data)
 	n, err := rl.s.Write(msg)
 	if err == nil && n != len(msg) {
-		return io.ErrShortWrite
+		err = io.ErrShortWrite
 	}
-	if err == nil {
-		rl.g.notePublished(original, data)
-	}
+	rl.g.finishPublication(w, err == nil)
 	return err
 }
 

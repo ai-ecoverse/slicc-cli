@@ -44,6 +44,13 @@ func (g *guard) browserScope(sessionID string) bool {
 }
 
 func (g *guard) commandWait(c *command) <-chan struct{} {
+	if w := c.windowWrite; w != nil {
+		select {
+		case <-w.ready:
+		default:
+			return w.ready
+		}
+	}
 	if g.startsUnheld(c) {
 		return nil
 	}
