@@ -53,6 +53,24 @@ func TestStockClientsDriveThroughTheLinkGuard(t *testing.T) {
 	protected := env.seven + "/"
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
+	upstream := linkGuardUpstream(ctx, t, env)
+	for _, which := range []string{"playwright", "puppeteer"} {
+		cmd := exec.CommandContext(ctx, requireNode(t), "testdata/stockguard.mjs", upstream, ordinary, protected, which)
+		out, err := cmd.CombinedOutput()
+		text := string(out)
+		if err != nil || !strings.Contains(text, which+" ok") {
+			t.Fatalf("%s through the link guard: %v\n%s", which, err, text)
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, "STOCKPOPUP") || strings.Contains(line, "STOCKFRAME") {
+				t.Log(line)
+			}
+		}
+	}
+}
+
+func linkGuardUpstream(ctx context.Context, t *testing.T, env *protectEnv) string {
+	t.Helper()
 	var mu sync.Mutex
 	var host *websocket.Conn
 	clients := map[int]*websocket.Conn{}
@@ -140,18 +158,5 @@ func TestStockClientsDriveThroughTheLinkGuard(t *testing.T) {
 	if !ready {
 		t.Fatal("relay did not open")
 	}
-	upstream := strings.Replace(bridge.URL, "http", "ws", 1) + "/cdp"
-	for _, which := range []string{"playwright", "puppeteer"} {
-		cmd := exec.CommandContext(ctx, requireNode(t), "testdata/stockguard.mjs", upstream, ordinary, protected, which)
-		out, err := cmd.CombinedOutput()
-		text := string(out)
-		if err != nil || !strings.Contains(text, which+" ok") {
-			t.Fatalf("%s through the link guard: %v\n%s", which, err, text)
-		}
-		for _, line := range strings.Split(text, "\n") {
-			if strings.Contains(line, "STOCKPOPUP") || strings.Contains(line, "STOCKFRAME") {
-				t.Log(line)
-			}
-		}
-	}
+	return strings.Replace(bridge.URL, "http", "ws", 1) + "/cdp"
 }
