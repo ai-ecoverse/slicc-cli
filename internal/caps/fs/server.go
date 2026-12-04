@@ -44,6 +44,7 @@ func New(mounts []Mount, logf func(format string, args ...any)) *Server {
 		s.mounts = append(s.mounts, &m)
 		s.byName[m.Name] = &m
 	}
+	enlist(s)
 	return s
 }
 
@@ -86,6 +87,7 @@ func (s *Server) Close() error {
 	if s == nil {
 		return nil
 	}
+	delist(s)
 	s.mu.Lock()
 	s.closed = true
 	sessions := s.sessions
@@ -105,6 +107,7 @@ func (s *Server) Handle(st *link.Stream) {
 		return
 	}
 	op, opOK := a.str("op")
+	refresh()
 	var err error
 	if opOK && op == "watch" {
 		err = s.watch(st, a)
@@ -187,6 +190,8 @@ func (s *Server) call(l *link.Link, m *Mount, op string, a args, readonly bool) 
 		s.ns.RLock()
 		defer s.ns.RUnlock()
 	}
+	gate.RLock()
+	defer gate.RUnlock()
 	return pathOp(m, op, a)
 }
 
@@ -199,9 +204,13 @@ type session struct {
 }
 
 type handle struct {
-	m    *Mount
-	path string
-	file *os.File
+	m       *Mount
+	path    string
+	full    string
+	lex     string
+	long    string
+	file    *os.File
+	closing sync.Once
 }
 
 func (s *Server) session(l *link.Link) (*session, error) {
@@ -266,9 +275,7 @@ func (ss *session) close() {
 	ss.closed = true
 	ss.mu.Unlock()
 	for _, h := range handles {
-		if h.file != nil {
-			_ = h.file.Close()
-		}
+		h.shut()
 	}
 }
 

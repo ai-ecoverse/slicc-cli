@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/fence"
@@ -21,31 +22,64 @@ var fixedFence = sync.OnceValue(func() *fenceSet { return newFence(fence.Paths()
 
 const linkedRefresh = 200 * time.Millisecond
 
-var current struct {
-	sync.Mutex
-	at     time.Time
-	linked []string
-	set    *fenceSet
+var (
+	gate      sync.RWMutex
+	published atomic.Pointer[fenceSet]
+	scan      struct {
+		sync.Mutex
+		at      time.Time
+		learned map[string]bool
+		keys    []string
+	}
+)
+
+func refresh() {
+	scan.Lock()
+	defer scan.Unlock()
+	first := published.Load() == nil
+	if !first && time.Since(scan.at) < linkedRefresh {
+		return
+	}
+	at("scan", "")
+	found, _ := fence.Linked()
+	if scan.learned == nil {
+		scan.learned = map[string]bool{}
+	}
+	grown := false
+	for _, k := range newFence(found).keys {
+		if !scan.learned[k] {
+			scan.learned[k] = true
+			scan.keys = append(scan.keys, k)
+			grown = true
+		}
+	}
+	if grown || first {
+		set := &fenceSet{keys: slices.Concat(fixedFence().keys, scan.keys)}
+		at("publishing", "")
+		gate.Lock()
+		published.Store(set)
+		gate.Unlock()
+		if grown {
+			revokeAll(set)
+		}
+	}
+	scan.at = time.Now()
+}
+
+func current() *fenceSet {
+	if f := published.Load(); f != nil {
+		return f
+	}
+	return fixedFence()
 }
 
 func fenced() *fenceSet {
-	current.Lock()
-	defer current.Unlock()
-	if current.set == nil || time.Since(current.at) >= linkedRefresh {
-		found, complete := fence.Linked()
-		linked := newFence(found).keys
-		if !complete {
-			for _, k := range current.linked {
-				if !slices.Contains(linked, k) {
-					linked = append(linked, k)
-				}
-			}
-		}
-		current.linked = linked
-		current.set = &fenceSet{keys: slices.Concat(fixedFence().keys, linked)}
-		current.at = time.Now()
-	}
-	return current.set
+	refresh()
+	return current()
+}
+
+func Published(p string) bool {
+	return current().covers(p)
 }
 
 func newFence(paths []string) *fenceSet {
@@ -102,7 +136,11 @@ func fenceKey(p string) string {
 func (f *fenceSet) covers(p string) bool {
 	k := fenceKey(p)
 	for _, fk := range f.keys {
-		if k == fk || strings.HasPrefix(k, fk+string(filepath.Separator)) {
+		prefix := fk
+		if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+			prefix += string(filepath.Separator)
+		}
+		if k == fk || strings.HasPrefix(k, prefix) {
 			return true
 		}
 	}

@@ -13,6 +13,10 @@ import (
 var binary string
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == rootKeyHelperFlag {
+		os.Args = []string{os.Args[0], "-test.run=^TestSixLinkRootKeyHelper$", "-test.count=1", "-test.v", "-test.timeout=60s"}
+		os.Exit(m.Run())
+	}
 	if len(os.Args) > 1 && os.Args[1] == relayTLSHelperFlag {
 		if os.Getenv("SLICC_TEST_RELAY_ROOT") == "" || os.Getenv("SLICC_TEST_RELAY_URL") == "" {
 			fmt.Fprintln(os.Stderr, "TLS relay helper requires its parent's local fixture")

@@ -108,9 +108,7 @@ func (ss *session) drop(m *Mount) {
 	delete(ss.count, m)
 	ss.mu.Unlock()
 	for _, h := range files {
-		if h.file != nil {
-			_ = h.file.Close()
-		}
+		h.shut()
 	}
 }
 

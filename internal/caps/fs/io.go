@@ -23,14 +23,46 @@ type readHead struct {
 	Length int64  `json:"length"`
 }
 
-func (s *Server) pinned(m *Mount, h *handle) (*os.File, bool, error) {
-	if h.file != nil {
-		return h.file, false, nil
+type pin struct {
+	f     *os.File
+	owned bool
+	full  string
+	long  string
+	in    info
+}
+
+func (p pin) refused() error {
+	if p.owned && (current().covers(p.full) || current().covers(p.long)) {
+		return fail("EACCES", fencedMessage)
 	}
+	return nil
+}
+
+func (s *Server) pinned(m *Mount, h *handle) (pin, error) {
 	s.ns.RLock()
 	defer s.ns.RUnlock()
-	f, _, err := openFile(m, h.path, openFlags{}, 0)
-	return f, true, err
+	gate.RLock()
+	defer gate.RUnlock()
+	if err := h.refused(); err != nil {
+		return pin{}, err
+	}
+	p := pin{f: h.file}
+	if h.file == nil {
+		f, _, t, err := openTarget(m, h.path, openFlags{}, 0)
+		if err != nil {
+			return pin{}, err
+		}
+		p = pin{f: f, owned: true, full: t.path, long: longLeaf(t.path)}
+	}
+	in, err := fstatInfo(p.f)
+	if err != nil {
+		if p.owned {
+			_ = p.f.Close()
+		}
+		return pin{}, err
+	}
+	p.in = in
+	return p, nil
 }
 
 func (s *Server) read(st *link.Stream, m *Mount, a args) error {
@@ -46,17 +78,14 @@ func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 	if err != nil {
 		return err
 	}
-	f, owned, err := s.pinned(m, h)
+	p, err := s.pinned(m, h)
 	if err != nil {
 		return err
 	}
-	if owned {
-		defer func() { _ = f.Close() }()
+	if p.owned {
+		defer func() { _ = p.f.Close() }()
 	}
-	in, err := fstatInfo(f)
-	if err != nil {
-		return err
-	}
+	f, in := p.f, p.in
 	etag := in.etag()
 	if h.file == nil && a.has("ifMatch") {
 		if v, ok := a.str("ifMatch"); !ok || v != etag {
@@ -70,6 +99,13 @@ func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 	}
 	buf := make([]byte, min(int64(chunk), max(length, 1)))
 	for pos := offset; pos < end; {
+		refresh()
+		if err := h.refused(); err != nil {
+			return err
+		}
+		if err := p.refused(); err != nil {
+			return err
+		}
 		n, rerr := f.ReadAt(buf[:min(int64(len(buf)), end-pos)], pos)
 		if n > 0 {
 			if _, err := st.Write(buf[:n]); err != nil {
@@ -88,7 +124,7 @@ func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 }
 
 type pwriter struct {
-	f     *os.File
+	h     *handle
 	pos   int64
 	total int64
 }
@@ -97,7 +133,11 @@ func (w *pwriter) Write(p []byte) (int, error) {
 	if w.total+int64(len(p)) > MaxIO {
 		return 0, fail("EINVAL")
 	}
-	n, err := w.f.WriteAt(p, w.pos)
+	refresh()
+	if err := w.h.refused(); err != nil {
+		return 0, err
+	}
+	n, err := w.h.file.WriteAt(p, w.pos)
 	w.pos += int64(n)
 	w.total += int64(n)
 	return n, err
@@ -118,10 +158,13 @@ func (s *Server) write(st *link.Stream, m *Mount, a args, readonly bool) error {
 	if h.file == nil {
 		return fail("EBADF")
 	}
+	if err := h.refused(); err != nil {
+		return err
+	}
 	if err := st.Accept(nil); err != nil {
 		return err
 	}
-	if _, err := st.WriteTo(&pwriter{f: h.file, pos: offset}); err != nil {
+	if _, err := st.WriteTo(&pwriter{h: h, pos: offset}); err != nil {
 		return err
 	}
 	return st.CloseWrite()
@@ -151,42 +194,55 @@ func listBatchOf(d *os.File, dir string) ([]byte, bool, error) {
 	return buf.Bytes(), done, nil
 }
 
-func (s *Server) openListing(m *Mount, a args) (*os.File, string, []byte, bool, error) {
+type listing struct {
+	d   *os.File
+	dir string
+	lex string
+}
+
+func (s *Server) openListing(m *Mount, a args) (listing, []byte, bool, error) {
 	p, err := a.path()
 	if err != nil {
-		return nil, "", nil, true, err
+		return listing{}, nil, true, err
 	}
 	s.ns.RLock()
 	defer s.ns.RUnlock()
+	gate.RLock()
+	defer gate.RUnlock()
 	t, err := m.resolve(p)
 	if err != nil {
-		return nil, "", nil, true, err
+		return listing{}, nil, true, err
 	}
 	own, err := lstatInfo(t.path)
 	if err != nil {
-		return nil, "", nil, true, err
+		return listing{}, nil, true, err
 	}
 	if own.kind != KindDirectory {
-		return nil, "", nil, true, fail("ENOTDIR")
+		return listing{}, nil, true, fail("ENOTDIR")
 	}
 	d, err := openDir(t.path)
 	if err != nil {
-		return nil, "", nil, true, err
+		return listing{}, nil, true, err
 	}
 	lines, done, err := listBatchOf(d, t.path)
 	if err != nil {
 		_ = d.Close()
-		return nil, "", nil, true, err
+		return listing{}, nil, true, err
 	}
-	return d, t.path, lines, done, nil
+	return listing{d: d, dir: t.path, lex: t.lex}, lines, done, nil
 }
 
-func (s *Server) nextListing(m *Mount, d *os.File, dir string) ([]byte, bool, error) {
+func (s *Server) nextListing(m *Mount, ls listing) ([]byte, bool, error) {
+	d, dir := ls.d, ls.dir
+	refresh()
 	s.ns.RLock()
 	defer s.ns.RUnlock()
 	rp, err := realpath(dir)
 	if err != nil || !within(m.Root, rp) {
 		return nil, true, fail("ESTALE", "the directory moved during the list")
+	}
+	if f := current(); f.covers(rp) || f.covers(longLeaf(rp)) || f.covers(ls.lex) {
+		return nil, true, fail("EACCES", fencedMessage)
 	}
 	a, err1 := d.Stat()
 	b, err2 := os.Stat(rp)
@@ -197,11 +253,11 @@ func (s *Server) nextListing(m *Mount, d *os.File, dir string) ([]byte, bool, er
 }
 
 func (s *Server) list(st *link.Stream, m *Mount, a args) error {
-	d, dir, lines, done, err := s.openListing(m, a)
+	ls, lines, done, err := s.openListing(m, a)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = d.Close() }()
+	defer func() { _ = ls.d.Close() }()
 	if err := st.Accept(nil); err != nil {
 		return err
 	}
@@ -214,7 +270,7 @@ func (s *Server) list(st *link.Stream, m *Mount, a args) error {
 		if done {
 			return st.CloseWrite()
 		}
-		if lines, done, err = s.nextListing(m, d, dir); err != nil {
+		if lines, done, err = s.nextListing(m, ls); err != nil {
 			return err
 		}
 	}
