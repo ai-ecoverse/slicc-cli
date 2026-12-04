@@ -163,7 +163,10 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 		}
 	}
 	if port == 0 {
-		t.Fatalf("Chrome did not write DevToolsActivePort in %s; %s\n%s%s", time.Since(started).Round(time.Millisecond), userDataFiles(dir), chromeOutput(stderr), chromeTree(cmd.Process.Pid))
+		t.Fatalf("Chrome (pid %d, %s) did not write DevToolsActivePort in %s; %s\n%s%s", cmd.Process.Pid, dir, time.Since(started).Round(time.Millisecond), userDataFiles(dir), chromeOutput(stderr), chromeTree(cmd.Process.Pid))
+	}
+	if took := time.Since(started); took > 5*time.Second {
+		t.Logf("Chrome took %s to write DevToolsActivePort", took.Round(time.Millisecond))
 	}
 	b := &chromeProc{endpoint: fmt.Sprintf("http://127.0.0.1:%d", port), port: port, cmd: cmd, life: life, stderr: stderr}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
