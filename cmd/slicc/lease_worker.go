@@ -84,6 +84,9 @@ func workerWord(ctx context.Context, out io.Writer, prompt string) string {
 	}
 	return word
 }
+
+var errWorkerJobGone = errors.New("worker request is no longer pending")
+
 func dialWorker(ctx context.Context, u *url.URL, cert tls.Certificate) (*tls.Conn, error) {
 	if u.Scheme == "https" {
 		u.Scheme = "wss"
@@ -95,8 +98,11 @@ func dialWorker(ctx context.Context, u *url.URL, cert tls.Certificate) (*tls.Con
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	defer tr.CloseIdleConnections()
-	ws, _, e := websocket.Dial(dial, u.String(), &websocket.DialOptions{HTTPClient: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, Subprotocols: []string{lease.WorkerProtocol}, HTTPHeader: http.Header{"Slicc-Lease-Certificate": {base64.RawURLEncoding.EncodeToString(cert.Certificate[0])}}})
+	ws, res, e := websocket.Dial(dial, u.String(), &websocket.DialOptions{HTTPClient: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, Subprotocols: []string{lease.WorkerProtocol}, HTTPHeader: http.Header{"Slicc-Lease-Certificate": {base64.RawURLEncoding.EncodeToString(cert.Certificate[0])}}})
 	if e != nil {
+		if res != nil && res.StatusCode == http.StatusGone {
+			return nil, errWorkerJobGone
+		}
 		return nil, errors.New("worker did not accept the paired connection")
 	}
 	success := false

@@ -28,14 +28,15 @@ export async function waitingJourney({
 	const cli = (thread, ...args) => call(thread, "/cone", args);
 	const list = () =>
 		execFileSync(native, ["lease", "trust", "list"], { env, encoding: "utf8" });
-	async function open(thread, choice, rotate = false) {
+	async function open(thread, choice, rotate = false, pickBrowser = false) {
 		const info = await call(thread, "/listen", { thread, rotate });
 		assert.equal(info.waiting, false);
 		const owner = spawn(
 			"python3",
 			[
 				"-c",
-				"import os,pty,sys;sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
+				"import os,pty,sys;sys.exit(os.waitstatus_to_exitcode(pty.spawn([sys.executable,'-c',*sys.argv[1:]])))",
+				"import fcntl,termios,struct,os,sys;fcntl.ioctl(1,termios.TIOCSWINSZ,struct.pack('HHHH',32,100,0,0));os.execv(sys.argv[1],sys.argv[1:])",
 				native,
 				"lease",
 				"listen",
@@ -45,8 +46,7 @@ export async function waitingJourney({
 				thread,
 				"--label",
 				"Local " + thread,
-				"--browser",
-				"http://127.0.0.1:" + cdpPort,
+				...(pickBrowser ? [] : ["--browser", "http://127.0.0.1:" + cdpPort]),
 			],
 			{ env, stdio: ["pipe", "pipe", "pipe"] },
 		);
@@ -116,10 +116,20 @@ export async function waitingJourney({
 	);
 	for (const name of ["bin/slicc.wasm", "host/slicc-host.mjs", "package.json"])
 		await req("b", "/put?f=" + name, await readFile(join(pkg, name)));
-	const b = await open("b", "ONCE");
+	const b = await open("b", "ONCE", false, true);
 	assert.notEqual(b.info.fingerprint, a.info.fingerprint);
 	assert.ok(!list().includes(b.info.fingerprint));
 	assert.match((await action("b", h, "snapshot")).stderr, /E_REVOKED/);
+	const beforeOpen = await start("b", "10m");
+	await b.see(/Local browser address/);
+	assert.equal((await cli("b", "stop")).status, 0);
+	b.owner.stdin.write("\x1b[200~http://127.0.0.1:" + cdpPort + "\x1b[201~\r");
+	await b.see(/Request no longer pending/);
+	await until(
+		async () => (await call("b", "/listener-state", {})).waiting,
+		"pre-connect withdrawal retired the listener",
+	);
+	assert.match((await action("b", beforeOpen, "snapshot")).stderr, /E_REVOKED/);
 	const bh = await start("b", "10m");
 	const [, withdrawn] = await b.see(/Type (APPROVE [\w-]{6}) to continue/);
 	assert.match((await action("b", bh, "snapshot")).stderr, /E_PENDING/);

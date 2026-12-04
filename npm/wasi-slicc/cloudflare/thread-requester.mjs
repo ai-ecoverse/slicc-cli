@@ -131,6 +131,8 @@ export function createWaitingWorkerRequester(opts) {
 				a.job = { id, jkt: view.jkt };
 				void announce(a, a.job, ++a.seq).catch(() => a.raw.close());
 			}
+			if (view.phase === "ended" && active?.job?.jkt === view.jkt)
+				active.job.retired = true;
 			opts.onJob?.(view);
 		},
 	});
@@ -183,7 +185,15 @@ export function createWaitingWorkerRequester(opts) {
 			active.job &&
 			req.url === endpoint + "/job/" + active.job.id
 		) {
-			return child.fetchBroker(new Request(endpoint, req));
+			const job = active.job;
+			const gone = () =>
+				new Response(null, {
+					status: 410,
+					headers: { "Cache-Control": "no-store" },
+				});
+			if (job.retired) return gone();
+			const response = await child.fetchBroker(new Request(endpoint, req));
+			return response.status === 403 && job.retired ? gone() : response;
 		}
 		if (
 			req.url !== endpoint ||
