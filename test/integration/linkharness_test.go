@@ -115,9 +115,45 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 	if runtime.GOOS == "linux" {
 		args = append([]string{"--no-sandbox"}, args...)
 	}
-	cmd := exec.Command(chrome, args...)
-	cmd.Env = chromeEnv
+	if owned {
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	}
 	stderr := filepath.Join(logDir, "slicc-it-chrome.log")
+	cmd, life := startChrome(t, chrome, args, chromeEnv, stderr, prep)
+	port, waited := waitDevTools(dir, debugPort)
+	if port == 0 && prep == nil && startupStalled(cmd.Process.Pid, dir, stderr) {
+		fmt.Fprintf(os.Stderr, "%s: Chrome (pid %d, %s) stalled in its own startup: in %s it created no profile and wrote no output before the harness touched it; relaunching it once:\n%s%s\n", t.Name(), cmd.Process.Pid, dir, waited.Round(time.Millisecond), userDataFiles(dir), chromeTree(cmd.Process.Pid))
+		life.cut()
+		reap(t, cmd, "Chrome")
+		stderr = filepath.Join(logDir, "slicc-it-chrome-relaunch.log")
+		cmd, life = startChrome(t, chrome, args, chromeEnv, stderr, prep)
+		port, waited = waitDevTools(dir, debugPort)
+		if port != 0 {
+			fmt.Fprintf(os.Stderr, "%s: the relaunched Chrome (pid %d) wrote DevToolsActivePort in %s\n", t.Name(), cmd.Process.Pid, waited.Round(time.Millisecond))
+		}
+	}
+	if port == 0 {
+		t.Fatalf("Chrome (pid %d, %s) did not write DevToolsActivePort in %s; %s\n%s%s", cmd.Process.Pid, dir, waited.Round(time.Millisecond), userDataFiles(dir), chromeOutput(stderr), chromeTree(cmd.Process.Pid))
+	}
+	if waited > 5*time.Second {
+		t.Logf("Chrome took %s to write DevToolsActivePort", waited.Round(time.Millisecond))
+	}
+	b := &chromeProc{endpoint: fmt.Sprintf("http://127.0.0.1:%d", port), port: port, cmd: cmd, life: life, stderr: stderr}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	client, err := cdp.Dial(ctx, b.endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.client = client
+	t.Cleanup(func() { _ = b.client.Close() })
+	return b
+}
+
+func startChrome(t *testing.T, chrome string, args, env []string, stderr string, prep func(cmd *exec.Cmd) func()) (*exec.Cmd, *lifeline) {
+	t.Helper()
+	cmd := exec.Command(chrome, args...)
+	cmd.Env = env
 	logFile, err := os.Create(stderr)
 	if err != nil {
 		t.Fatal(err)
@@ -145,10 +181,11 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 	t.Cleanup(func() {
 		life.cut()
 		reap(t, cmd, "Chrome")
-		if owned {
-			_ = os.RemoveAll(dir)
-		}
 	})
+	return cmd, life
+}
+
+func waitDevTools(dir string, debugPort int) (int, time.Duration) {
 	port := 0
 	started := time.Now()
 	for deadline := time.Now().Add(30 * time.Second); debugPort != 0 && time.Now().Before(deadline) && port == 0; time.Sleep(100 * time.Millisecond) {
@@ -162,21 +199,26 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 			port, _ = strconv.Atoi(strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0]))
 		}
 	}
-	if port == 0 {
-		t.Fatalf("Chrome (pid %d, %s) did not write DevToolsActivePort in %s; %s\n%s%s", cmd.Process.Pid, dir, time.Since(started).Round(time.Millisecond), userDataFiles(dir), chromeOutput(stderr), chromeTree(cmd.Process.Pid))
+	return port, time.Since(started)
+}
+
+func startupStalled(pid int, dir, stderr string) bool {
+	if runtime.GOOS != "windows" || !processAlive(pid) {
+		return false
 	}
-	if took := time.Since(started); took > 5*time.Second {
-		t.Logf("Chrome took %s to write DevToolsActivePort", took.Round(time.Millisecond))
+	if out, err := os.ReadFile(stderr); err != nil || len(out) != 0 {
+		return false
 	}
-	b := &chromeProc{endpoint: fmt.Sprintf("http://127.0.0.1:%d", port), port: port, cmd: cmd, life: life, stderr: stderr}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	b.client, err = cdp.Dial(ctx, b.endpoint)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatal(err)
+		return false
 	}
-	t.Cleanup(func() { _ = b.client.Close() })
-	return b
+	for _, e := range entries {
+		if e.Name() != "Crashpad" && e.Name() != filepath.Base(stderr) {
+			return false
+		}
+	}
+	return true
 }
 
 type page struct {
