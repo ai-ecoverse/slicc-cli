@@ -326,6 +326,24 @@ func guardPageServer(t *testing.T, pkg string, fixturePort int) *httptest.Server
 	root := filepath.Join("testdata", "link")
 	files := http.FileServer(http.Dir(root))
 	vendor := http.StripPrefix("/vendor/slicc-browsers/", http.FileServer(http.Dir(pkg)))
+	dir := t.TempDir()
+	runner := filepath.Join(dir, "guard-runner.mjs")
+	patch, err := filepath.Abs(filepath.Join("testdata", "guard", "subject-context.patch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile(filepath.Join(pkg, "guard-runner.mjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(runner, source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	apply := exec.Command("git", "apply", patch)
+	apply.Dir = dir
+	if out, err := apply.CombinedOutput(); err != nil {
+		t.Fatalf("fixture context setup: %v: %s", err, out)
+	}
 	upstream := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(fixturePort)}
 	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(upstream)
@@ -333,6 +351,11 @@ func guardPageServer(t *testing.T, pkg string, fixturePort int) *httptest.Server
 	}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if serveStockPuppeteer(w, r) {
+			return
+		}
+		if r.URL.Path == "/vendor/slicc-browsers/guard-runner.mjs" {
+			w.Header().Set("Content-Type", "text/javascript")
+			http.ServeFile(w, r, runner)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/vendor/slicc-browsers/") {
