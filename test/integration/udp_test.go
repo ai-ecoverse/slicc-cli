@@ -45,12 +45,9 @@ type udpSession struct {
 	local netip.AddrPort
 }
 
-func udpEcho(t *testing.T, network, addr string) netip.AddrPort {
+func udpEcho(t *testing.T, network, host string, offered int) netip.AddrPort {
 	t.Helper()
-	c, ok := udpListen(t, network, addr)
-	if !ok {
-		t.Fatalf("listen %s %s failed", network, addr)
-	}
+	c := upstreamUDP(t, network, host, offered)
 	go func() {
 		buf := make([]byte, 1<<16)
 		for {
@@ -173,7 +170,7 @@ func udpRaw(t byte, host string, port uint16, length uint32, payload []byte) str
 
 func TestLinkUDP(t *testing.T) {
 	env := setupLink(t, false)
-	echo := udpEcho(t, "udp4", "127.0.0.1:0")
+	echo := udpEcho(t, "udp4", "127.0.0.1", 0)
 	t.Run("hello caps", func(t *testing.T) {
 		var h struct {
 			Caps []string `json:"caps"`
@@ -188,10 +185,15 @@ func TestLinkUDP(t *testing.T) {
 		if !udpHasIPv6(t) {
 			t.Skip("no IPv6 loopback on this runner")
 		}
-		env.testUDPRoundTrip(t, 6, udpEcho(t, "udp6", "[::1]:0"))
+		env.testUDPRoundTrip(t, 6, udpEcho(t, "udp6", "::1", 0))
 	})
 	t.Run("several destinations", func(t *testing.T) { env.testUDPSeveral(t, echo) })
 	t.Run("a refused destination", func(t *testing.T) { env.testUDPRefused(t, echo) })
+	t.Run("an echo offered the browser's debugging port moves off it", func(t *testing.T) {
+		moved := udpEcho(t, "udp4", "127.0.0.1", env.b.port)
+		env.testUDPRoundTrip(t, 4, moved)
+		env.testUDPRefused(t, moved)
+	})
 	t.Run("broadcast and multicast", func(t *testing.T) { env.testUDPBroadcast(t, echo) })
 	t.Run("unsolicited sources", func(t *testing.T) { env.testUDPUnsolicited(t, echo) })
 	t.Run("unreachable ports", func(t *testing.T) { env.testUDPUnreachable(t, echo) })
@@ -225,7 +227,7 @@ func (e *linkEnv) testUDPRoundTrip(t *testing.T, family int, echo netip.AddrPort
 }
 
 func (e *linkEnv) testUDPSeveral(t *testing.T, echo netip.AddrPort) {
-	other := udpEcho(t, "udp4", "127.0.0.1:0")
+	other := udpEcho(t, "udp4", "127.0.0.1", 0)
 	s := e.udpSocket(t, 4)
 	s.send(t, udpTo(echo, "one"), udpTo(other, "two"), udpTo(echo, "three"))
 	st := s.wait(t, 3)
@@ -339,7 +341,7 @@ func (e *linkEnv) testUDPUnsolicited(t *testing.T, echo netip.AddrPort) {
 }
 
 func (e *linkEnv) testUDPUnreachable(t *testing.T, echo netip.AddrPort) {
-	gone, _ := udpListen(t, "udp4", "127.0.0.1:0")
+	gone := upstreamUDP(t, "udp4", "127.0.0.1", 0)
 	closed := netip.MustParseAddrPort(gone.LocalAddr().String())
 	_ = gone.Close()
 	s := e.udpSocket(t, 4)
@@ -500,7 +502,7 @@ func TestLinkUDPIdleTimeout(t *testing.T) {
 	if !slices.Equal(h.Caps, []string{"udp"}) {
 		t.Fatalf("caps %v", h.Caps)
 	}
-	echo := udpEcho(t, "udp4", "127.0.0.1:0")
+	echo := udpEcho(t, "udp4", "127.0.0.1", 0)
 	s := env.udpSocket(t, 4)
 	for i := 0; i < 5; i++ {
 		s.send(t, udpTo(echo, "keepalive"))

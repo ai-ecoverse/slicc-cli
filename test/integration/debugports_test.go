@@ -39,6 +39,7 @@ type debugPorts struct {
 func serveFakeDebug(t *testing.T, ln net.Listener) int {
 	t.Helper()
 	port := ln.Addr().(*net.TCPAddr).Port
+	debugBook.add(port)
 	var conns, requests atomic.Int32
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

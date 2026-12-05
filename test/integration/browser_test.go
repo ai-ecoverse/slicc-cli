@@ -194,13 +194,7 @@ func writeFile(t *testing.T, path, contents string) {
 
 func closedPort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	_ = l.Close()
-	return port
+	return debugPort(t)
 }
 
 func runWithEnv(t *testing.T, env []string, args ...string) (string, string, int) {
