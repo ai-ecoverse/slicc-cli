@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -232,7 +231,12 @@ func (p *page) echoOK(t *testing.T, addr string, size int) {
 
 func loopEcho(t *testing.T) string {
 	t.Helper()
-	return serveTCP(t, func(c net.Conn) {
+	return loopEchoOffered(t, 0)
+}
+
+func loopEchoOffered(t *testing.T, offered int) string {
+	t.Helper()
+	return serveTCPOffered(t, offered, func(c net.Conn) {
 		_, _ = io.Copy(c, c)
 		_ = c.(*net.TCPConn).CloseWrite()
 	})
@@ -338,8 +342,7 @@ func TestLoopbackLinksSevenWithoutCDP(t *testing.T) {
 
 	t.Run("net, http, fs and kernel streams", func(t *testing.T) {
 		p.echoOK(t, echo, 300000)
-		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hello over http") }))
-		t.Cleanup(up.Close)
+		up := upstreamHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hello over http") }), 0)
 		var hr httpResult
 		p.eval("linkTest.http("+jsArgs(map[string]any{"url": up.URL + "/x", "method": "GET", "headers": [][2]string{}})+")", &hr)
 		if hr.Status != 200 || hr.body(t) != "hello over http" {
@@ -357,6 +360,21 @@ func TestLoopbackLinksSevenWithoutCDP(t *testing.T) {
 		k := &kernelEnv{port: kport, addr: fmt.Sprintf("127.0.0.1:%d", kport)}
 		if kr := decodeReply(t, k.get(t, k.host(5173), "/via-loopback")); kr.Port != 5173 || kr.Path != "/via-loopback" {
 			t.Fatalf("kernel: %+v", kr)
+		}
+	})
+
+	t.Run("upstreams offered a debugging port move off it", func(t *testing.T) {
+		p.echoOK(t, loopEchoOffered(t, devPort), 1000)
+		up := upstreamHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "moved") }), devPort)
+		var hr httpResult
+		p.eval("linkTest.http("+jsArgs(map[string]any{"url": up.URL + "/x", "method": "GET", "headers": [][2]string{}})+")", &hr)
+		if hr.Status != 200 || hr.body(t) != "moved" {
+			t.Fatalf("http to an upstream offered %d: %+v", devPort, hr)
+		}
+		var res echoResult
+		p.eval("linkTest.open("+jsArgs(map[string]any{"kind": "tcp", "host": "127.0.0.1", "port": devPort})+")", &res)
+		if res.Reset != "EACCES" {
+			t.Fatalf("tcp to the debugging port %d: %+v", devPort, res)
 		}
 	})
 

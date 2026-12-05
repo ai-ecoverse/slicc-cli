@@ -628,10 +628,12 @@ func relayStdio(t *testing.T, p *page, a *attachProc) {
 
 func serveTCP(t *testing.T, serve func(net.Conn)) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	return serveTCPOffered(t, 0, serve)
+}
+
+func serveTCPOffered(t *testing.T, offered int, serve func(net.Conn)) string {
+	t.Helper()
+	ln := upstreamListener(t, offered)
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
