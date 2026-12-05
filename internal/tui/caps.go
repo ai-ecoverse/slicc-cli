@@ -150,6 +150,7 @@ type capsEditor struct {
 	editing inputKind
 	index   int
 	input   textinput.Model
+	shown   string
 	confirm bool
 	runner  []string
 	kernel  int
@@ -358,6 +359,7 @@ func (m Model) startInput(kind inputKind, index int, value string) (tea.Model, t
 	in.SetValue(value)
 	in.CursorEnd()
 	m.caps.input = in
+	m.caps.shown = strings.TrimSpace(value)
 	m.caps.editing = kind
 	m.caps.index = index
 	m.message = ""
@@ -417,6 +419,9 @@ func (m *Model) commitInput() error {
 		m.caps.kernel = port
 		d.Kernel = port
 	case inputFolder:
+		if m.caps.index >= 0 && value == m.caps.shown {
+			return nil
+		}
 		f, err := m.parseFolder(value, m.caps.index)
 		if err != nil {
 			return err
@@ -483,24 +488,28 @@ func (m Model) shared(root, name string, readonly bool) bool {
 }
 
 func (m Model) applyCaps() (tea.Model, tea.Cmd) {
-	cs := m.pending()
-	relink := relinks(cs)
+	before, live := m.settings, m.liveMounts()
+	relink := relinks(changes(before, m.caps.draft, live))
 	m.settings = m.caps.draft.clone()
 	m.mode = m.caps.back
-	texts := make([]string, len(cs))
-	for i, c := range cs {
-		texts[i] = c.text
-	}
-	how := "live"
-	if relink {
-		how = "relinking seven"
-	}
-	m.dash.log(m.cfg.Now(), how+": "+strings.Join(texts, ", "))
 	if relink {
 		m.dash.setState(StateRelinking, m.cfg.Now())
 	}
 	if m.cfg.Apply != nil {
 		m.settings = m.cfg.Apply(m.settings.clone(), relink).clone()
+	}
+	cs := changes(before, m.settings, live)
+	texts := make([]string, len(cs))
+	for i, c := range cs {
+		texts[i] = c.text
+	}
+	switch {
+	case len(texts) > 0 && relink:
+		m.dash.log(m.cfg.Now(), "relinking seven: "+strings.Join(texts, ", "))
+	case len(texts) > 0:
+		m.dash.log(m.cfg.Now(), "live: "+strings.Join(texts, ", "))
+	case relink:
+		m.dash.log(m.cfg.Now(), "relinking seven")
 	}
 	return m, nil
 }
