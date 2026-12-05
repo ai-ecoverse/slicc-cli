@@ -26,6 +26,20 @@ type guardRow struct {
 	Diagnostics json.RawMessage `json:"diagnostics,omitempty"`
 }
 
+type guardExitKey struct {
+	Target  string `json:"target"`
+	Leg     string `json:"leg"`
+	Variant string `json:"variant"`
+}
+
+type guardRetirement struct {
+	guardExitKey
+	PID            int   `json:"pid"`
+	DurationMS     int64 `json:"durationMs"`
+	GroupEmpty     bool  `json:"groupEmpty"`
+	ProfileRemoved bool  `json:"profileRemoved"`
+}
+
 type guardSummary struct {
 	Retirements     []guardRetirement `json:"retirements,omitempty"`
 	Set             string            `json:"set"`

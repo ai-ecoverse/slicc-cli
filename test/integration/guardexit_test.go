@@ -16,23 +16,9 @@ type guardSlot struct {
 	Gate     string `json:"gate"`
 }
 
-type guardExitKey struct {
-	Target  string `json:"target"`
-	Leg     string `json:"leg"`
-	Variant string `json:"variant"`
-}
-
 type guardExitLaunch struct {
 	guardExitKey
 	*chromeProc
-}
-
-type guardRetirement struct {
-	guardExitKey
-	PID            int   `json:"pid"`
-	DurationMS     int64 `json:"durationMs"`
-	GroupEmpty     bool  `json:"groupEmpty"`
-	ProfileRemoved bool  `json:"profileRemoved"`
 }
 
 type guardExitSlot struct {

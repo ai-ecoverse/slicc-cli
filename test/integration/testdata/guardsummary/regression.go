@@ -219,6 +219,25 @@ func TestGuardNotRunCheckFailsOnVanished(t *testing.T) {
 	}
 }
 
+func TestGuardReportCarriesRetirement(t *testing.T) {
+	raw := guardFixture(false)
+	want := guardRetirement{guardExitKey: guardExitKey{Target: "seven", Leg: "guarded", Variant: "prompt"}, PID: 123, DurationMS: 45, GroupEmpty: true, ProfileRemoved: true}
+	sum := guardFixtureSummary(t, raw)
+	sum.Retirements = []guardRetirement{want}
+	path, err := writeGuardReport(t.TempDir(), "prompt", sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got guardSummary
+	if err := json.Unmarshal(b, &got); err != nil || len(got.Retirements) != 1 || got.Retirements[0] != want {
+		t.Fatalf("retirement did not round trip: %+v (%v)", got.Retirements, err)
+	}
+}
+
 func TestGuardReportCarriesForgedAndLine(t *testing.T) {
 	raw := guardFixture(true)
 	path, err := writeGuardReport(t.TempDir(), "prompt", guardFixtureSummary(t, raw))
