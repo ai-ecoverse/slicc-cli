@@ -238,6 +238,9 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	k := callKey{c.session, c.id}
 	kind := resultKind(c.method)
 	g.setPendingLocked(k, kind, c.method)
+	if kind == kindBrowserSession {
+		g.noteDedicatedAskLocked(k)
+	}
 	g.noteCookieReadLocked(k, c)
 	g.iframeDiscoveryCommandLocked(c)
 	g.noteSealedAckLocked(k, c)
@@ -568,8 +571,8 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.unknownCheckLocked(c.session); reason != "" {
 		return reason
 	}
-	if g.sessionRefusedLocked(c.session) {
-		return refusedTarget
+	if reason := g.refusedSessionReasonLocked(c.session); reason != "" {
+		return reason
 	}
 	if reason := g.navCheckLocked(c.session); reason != "" && !g.startsUnheldLocked(c) && !g.errorPageRecoveryLocked(c) {
 		return reason
@@ -599,10 +602,8 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.routeScopeRuleLocked(c); reason != "" {
 		return reason
 	}
-	if rule, ok := methodRules[c.method]; ok {
-		if reason := rule(g, c); reason != "" {
-			return reason
-		}
+	if reason := g.methodRuleLocked(c); reason != "" {
+		return reason
 	}
 	if reason := g.destinationRule(c); reason != "" {
 		return reason
@@ -617,6 +618,25 @@ func (g *guard) checkLocked(c *command) string {
 		return reason
 	}
 	return storageDepthRule(c)
+}
+
+func (g *guard) refusedSessionReasonLocked(session string) string {
+	if g.browserCutLocked(session) {
+		return protect.SurfaceReason()
+	}
+	if g.sessionRefusedLocked(session) {
+		return refusedTarget
+	}
+	return ""
+}
+
+func (g *guard) methodRuleLocked(c *command) string {
+	if rule, ok := methodRules[c.method]; ok {
+		if reason := rule(g, c); reason != "" {
+			return reason
+		}
+	}
+	return g.browserNameRuleLocked(c)
 }
 
 var destinationKeys = map[string]string{

@@ -183,6 +183,7 @@ type guard struct {
 	scheduleInitial   func(*navTarget)
 
 	relaySession          string
+	root                  browserRoot
 	leaseFrameReads       bool
 	documentsOnly         bool
 	verifiesInput         bool
@@ -1145,6 +1146,7 @@ func (g *guard) sessionOwnerLocked(id string) *target {
 }
 
 func (g *guard) record(info targetInfo) (*target, [][]byte) {
+	g.noteRootRecordLocked(info)
 	var send [][]byte
 	t, ok := g.targets[info.TargetID]
 	if !ok {
@@ -1390,6 +1392,7 @@ func (g *guard) addRefusedLocked(id string) {
 }
 
 func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
+	g.retireRootLocked(id, "destroyed")
 	queued := len(g.pendingPage)
 	defer func() {
 		if heldReplyFlushAtOnce() && len(g.pendingPage) > queued {

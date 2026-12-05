@@ -54,6 +54,13 @@ func (g *guard) scrub(data []byte) []byte {
 	if drop {
 		return nil
 	}
+	replace, drop, browsers := g.scrubBrowserRecords(m)
+	if drop {
+		return nil
+	}
+	if replace != nil {
+		return replace
+	}
 	childDocs, refuse := g.scrubChildDocuments(m)
 	if refuse {
 		if refused := childDocRefuseMessage(m, nil, ""); refused != nil {
@@ -73,7 +80,7 @@ func (g *guard) scrub(data []byte) []byte {
 	}
 	marked := g.markExtensionFramePlacement(m)
 	routed := g.markSliccRoute(m)
-	if !sealed && !carriers && !stripped && !worlds && !assets && !failed && !frames && !value && !childDocs && !marked && !routed {
+	if !sealed && !browsers && !carriers && !stripped && !worlds && !assets && !failed && !frames && !value && !childDocs && !marked && !routed {
 		return data
 	}
 	return encode(m)

@@ -367,8 +367,32 @@ func TestBrowserTargetOrdinaryAttachForwarded(t *testing.T) {
 	}
 }
 
+func (w *btWire) verifyRoot(target string) {
+	w.t.Helper()
+	var call struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(w.g.beginRootRead(), &call); err != nil {
+		w.t.Fatal(err)
+	}
+	w.in(`{"id":` + itoa(call.ID) + `,"result":{"targetInfo":{"targetId":"` + target + `","type":"browser","url":"","title":"","attached":true}}}`)
+	w.g.endRootRead()
+	w.reset()
+}
+
+func TestBrowserTargetRootAttachNeedsVerifiedRoot(t *testing.T) {
+	w := btNew(t)
+	w.mustRefuseRaw(169, btAttach(169, btBrowserTarget, ""), "", btSurface(t))
+	w.g.mu.Lock()
+	defer w.g.mu.Unlock()
+	if len(w.g.browserSessions) != 0 {
+		t.Fatalf("a refused attach left browser sessions: %v", w.g.browserSessions)
+	}
+}
+
 func TestBrowserTargetRootAttachRegistersBrowserSession(t *testing.T) {
 	w := btNew(t)
+	w.verifyRoot(btBrowserTarget)
 	w.mustForwardAttach(170, btBrowserTarget, "")
 	w.g.mu.Lock()
 	before := w.g.browserSessions[btBrowserSession]

@@ -379,6 +379,9 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 }
 
 func (g *guard) staleResponseLocked(m *message, meta responseMeta) (browserVerdict, bool) {
+	if v, refused := g.browserReplyLocked(meta.kind, meta.attached, m); refused {
+		return v, true
+	}
 	if !g.debuggerReplyLocked(meta.k, m) {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget)}, true
 	}
@@ -521,7 +524,7 @@ func (g *guard) applyResultKindLocked(kind callKind, attached, session string, r
 	case kindTargetInfo:
 		info, _ := toInfo(res["targetInfo"])
 		send := g.infoLocked(res["targetInfo"])
-		hide := g.listingHiddenLocked(info)
+		hide := g.listingHiddenLocked(info) || !g.browserInfoShownLocked(info)
 		if !hide {
 			g.noteWorkerShownLocked(info)
 		}
@@ -567,7 +570,7 @@ func (g *guard) applyTargetsResultLocked(res map[string]any) [][]byte {
 			}
 		}
 		send = append(send, g.infoLocked(item)...)
-		if g.listedLocked(info) && !g.listingHiddenLocked(info) {
+		if g.listedLocked(info) && !g.listingHiddenLocked(info) && g.browserInfoShownLocked(info) {
 			kept = append(kept, item)
 			g.noteWorkerShownLocked(info)
 		}
@@ -777,7 +780,7 @@ func (g *guard) targetEvent(m *message, data []byte) browserVerdict {
 		if t := g.targets[info.TargetID]; t != nil && t.originProbe != nil {
 			g.retainIframeDiscoveryLocked(t, m, data)
 		}
-		if g.listingHiddenLocked(info) {
+		if g.listingHiddenLocked(info) || !g.browserInfoShownLocked(info) {
 			return false, false, send
 		}
 		keep := g.listedLocked(info)
@@ -840,8 +843,10 @@ func (g *guard) targetGoneEvent(m *message, data []byte) browserVerdict {
 	var page [][]byte
 	if m.Method == "Target.targetDestroyed" {
 		page, send = g.destroyedLocked(p.TargetID)
+	} else {
+		g.retireRootLocked(p.TargetID, "crashed")
 	}
-	if g.hiddenTargetLocked(p.TargetID) || (m.Method == "Target.targetDestroyed" && (g.protectedWorkerIDLocked(p.TargetID) || g.workerConcealedLocked(p.TargetID) || g.workerUnshownLocked(p.TargetID) || g.protectedIframeIDLocked(p.TargetID) || g.iframeConcealedLocked(p.TargetID) || g.iframeUnshownLocked(p.TargetID))) {
+	if !g.browserGoneShownLocked(p.TargetID) || g.hiddenTargetLocked(p.TargetID) || (m.Method == "Target.targetDestroyed" && (g.protectedWorkerIDLocked(p.TargetID) || g.workerConcealedLocked(p.TargetID) || g.workerUnshownLocked(p.TargetID) || g.protectedIframeIDLocked(p.TargetID) || g.iframeConcealedLocked(p.TargetID) || g.iframeUnshownLocked(p.TargetID))) {
 		return browserVerdict{send: send, page: page}
 	}
 	return browserVerdict{forward: data, send: send, page: page}
@@ -976,6 +981,10 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 		send = append(send, g.noteIframeAttachParentLocked(info)...)
 	}
 	send = append(send, g.observeLocked(info)...)
+	if cut, refused := g.browserAttachEventLocked(m.SessionID, p.SessionID, info); refused {
+		g.attachParent = ""
+		return browserVerdict{send: append(send, cut...)}
+	}
 	resumed, workerSend := g.resumeDedicatedLocked(g.targets[info.TargetID], m, p.SessionID, p.WaitingForDebugger)
 	send = append(send, workerSend...)
 	if resumed != nil {
