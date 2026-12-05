@@ -55,6 +55,7 @@ type browserContexts struct {
 	listings uint64
 	current  string
 	latest   uint64
+	defGen   uint64
 	seq      uint64
 	full     bool
 }
@@ -343,10 +344,14 @@ func (g *guard) noteCurrentDefaultLocked(call *contextCall, def string) {
 	if call.order <= cx.latest {
 		return
 	}
-	cx.latest, cx.current = call.order, ""
+	next := ""
 	if def != "" && cx.defaults[def] {
-		cx.current = def
+		next = def
 	}
+	if next != cx.current {
+		cx.defGen++
+	}
+	cx.latest, cx.current = call.order, next
 }
 
 func (g *guard) noteBrowserParentLocked(id, parent string) {

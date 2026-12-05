@@ -588,3 +588,57 @@ func TestCookieContextNonObjectAnswerRefused(t *testing.T) {
 	w.in(`{"id":20,"sessionId":"` + ccPageSession + `"}`)
 	w.delivered(ccRefusal(20, ccPageSession, ccUnchecked))
 }
+
+func TestCookieContextReadRefusedAfterLoss(t *testing.T) {
+	own := `{"browserContextId":"` + ccOwn + `"}`
+	lose := `{"method":"Target.detachedFromTarget","params":{"sessionId":"RELAY","targetId":"` + ccBrowserTarget + `"}}`
+	for _, route := range []string{"", ccBrowserSession} {
+		w := ccNew(t)
+		w.browserSession(1)
+		w.create(5, "", ccOwn)
+		w.forwarded(ccCall(10, "Storage.getCookies", own, route))
+		w.forwarded(ccCall(11, "Storage.getCookies", own, route))
+		w.forwarded(ccCall(12, "Storage.getCookies", "", route))
+		w.in(lose)
+		w.in(ccAnswer(10, ccOrdinary, route))
+		w.delivered(ccRefusal(10, route, "slicc: refused: "+refusedLost))
+		w.in(`{"id":11,"error":{"code":-32000,"message":"gone"}` + ccSession(route) + `}`)
+		w.delivered(`{"id":11,"error":{"code":-32000,"message":"gone"}` + ccSession(route) + `}`)
+		w.in(ccAnswer(12, ccOrdinary, route))
+		w.delivered(ccAnswer(12, ccOrdinary, route))
+	}
+}
+
+func TestCookieContextDefaultGeneration(t *testing.T) {
+	read := ccCall(10, "Storage.getCookies", `{"browserContextId":"`+ccDefault+`"}`, "")
+	withdraw := func(w *ccWire, id int64) {
+		w.cmd(ccCall(id, "Target.getBrowserContexts", "", ""))
+		p := w.private("Target.getBrowserContexts", "")
+		w.in(ccAnswer(p, `{"browserContextIds":[]}`, ""))
+	}
+	for _, c := range []struct {
+		name    string
+		between func(w *ccWire)
+		kept    bool
+	}{
+		{"confirmed", func(w *ccWire) { w.listDefault(20, "", ccDefault) }, true},
+		{"withdrawn-and-regranted", func(w *ccWire) { withdraw(w, 20); w.listDefault(21, "", ccDefault) }, false},
+		{"replaced-and-regranted", func(w *ccWire) { w.listDefault(20, "", "CTX-CC-OTHER"); w.listDefault(21, "", ccDefault) }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := ccNew(t)
+			w.listDefault(5, "", ccDefault)
+			w.forwarded(read)
+			c.between(w)
+			w.in(ccAnswer(10, ccOrdinary, ""))
+			if c.kept {
+				w.delivered(ccAnswer(10, ccOrdinary, ""))
+			} else {
+				w.delivered(ccRefusal(10, "", ccChanged))
+			}
+			w.forwarded(ccCall(30, "Storage.getCookies", `{"browserContextId":"`+ccDefault+`"}`, ""))
+			w.in(ccAnswer(30, ccOrdinary, ""))
+			w.delivered(ccAnswer(30, ccOrdinary, ""))
+		})
+	}
+}

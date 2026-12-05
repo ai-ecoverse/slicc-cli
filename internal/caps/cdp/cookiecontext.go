@@ -20,6 +20,7 @@ var cookieDefaultMethods = commandSet(
 type cookieRead struct {
 	ctx string
 	seq uint64
+	gen uint64
 	def bool
 }
 
@@ -54,7 +55,7 @@ func (g *guard) noteCookieReadLocked(k callKey, c *command) {
 	if live, ok := g.contexts.live[id]; ok && id != "" {
 		r.seq = live.seq
 	} else {
-		r.def = true
+		r.def, r.gen = true, g.contexts.defGen
 	}
 	if g.cookieReads == nil {
 		g.cookieReads = map[callKey]cookieRead{}
@@ -68,8 +69,11 @@ func (g *guard) cookieReadAnswerLocked(k callKey, m *message) string {
 	if !ok || m.Error != nil {
 		return ""
 	}
+	if g.lost {
+		return refusedLost
+	}
 	route := &command{session: k.session, sessionSet: k.session != ""}
-	held := r.def && g.contexts.current == r.ctx || !r.def && g.contexts.live[r.ctx].seq == r.seq && g.liveContextLocked(r.ctx)
+	held := r.def && g.contexts.current == r.ctx && g.contexts.defGen == r.gen || !r.def && g.contexts.live[r.ctx].seq == r.seq && g.liveContextLocked(r.ctx)
 	if !held || !g.browserRouteLocked(route) {
 		return refusedCookieChanged
 	}
@@ -82,10 +86,13 @@ func (g *guard) scopedAnswerLocked(kind callKind, m *message, cookieReason strin
 		return g.disposeAnswerLocked(m)
 	case cookieReason != "":
 		return refusal(*m.ID, m.SessionID, cookieReason)
-	case kind == kindCookies && m.Error == nil:
-		if _, ok := decodeObject(m.Result); !ok {
-			return refusal(*m.ID, m.SessionID, refusedCookieAnswer)
-		}
 	}
 	return nil
+}
+
+func undecodedAnswer(kind callKind, m *message, data []byte) []byte {
+	if kind == kindCookies {
+		return refusal(*m.ID, m.SessionID, refusedCookieAnswer)
+	}
+	return data
 }

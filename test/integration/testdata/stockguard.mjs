@@ -151,6 +151,7 @@ async function playwrightCookies(browser, url) {
   const mine = await own.cookies(url);
   if (!mine.some((c) => c.name === 'stock-own' && c.value === 'o')) throw new Error('owned context cookie missing');
   if (mine.some((c) => c.name === 'stock-default')) throw new Error('default context cookie in an owned context');
+  if ((await shared.cookies(url)).some((c) => c.name === 'stock-own')) throw new Error('owned context cookie in the default context');
   const page = await own.newPage();
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.evaluate(() => localStorage.setItem('stock-state', 's'));
@@ -160,6 +161,7 @@ async function playwrightCookies(browser, url) {
   if (!state.origins.some((o) => o.localStorage.some((e) => e.name === 'stock-state'))) throw new Error(`storageState lost localStorage: ${JSON.stringify(state.origins)}`);
   await own.clearCookies();
   if ((await own.cookies(url)).some((c) => c.name === 'stock-own')) throw new Error('owned context clear left the cookie');
+  if (!(await shared.cookies(url)).some((c) => c.name === 'stock-default' && c.value === 'd')) throw new Error('default context cookie lost after the refused and owned clears');
   await own.close();
   const restored = await browser.newContext({ storageState: state });
   if (!(await restored.cookies(url)).some((c) => c.name === 'stock-own' && c.value === 'o')) throw new Error('restored context lacks the cookie');
@@ -181,8 +183,10 @@ async function puppeteerCookies(browser, url) {
   const mine = await own.cookies();
   if (!mine.some((c) => c.name === 'stock-pown' && c.value === 'o')) throw new Error('owned context cookie missing');
   if (mine.some((c) => c.name === 'stock-pdefault')) throw new Error('default context cookie in an owned context');
+  if ((await shared.cookies()).some((c) => c.name === 'stock-pown')) throw new Error('owned context cookie in the default context');
   await own.deleteCookie({ name: 'stock-pown', domain, path: '/' });
   if ((await own.cookies()).some((c) => c.name === 'stock-pown')) throw new Error('owned context delete left the cookie');
+  if (!(await shared.cookies()).some((c) => c.name === 'stock-pdefault' && c.value === 'd')) throw new Error('default context cookie lost after the owned delete');
   await own.close();
   await shared.deleteCookie({ name: 'stock-pdefault', domain, path: '/' });
   if ((await shared.cookies()).some((c) => c.name === 'stock-pdefault')) throw new Error('default context delete left the cookie');

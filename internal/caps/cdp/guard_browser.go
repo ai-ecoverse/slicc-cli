@@ -455,7 +455,7 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	}
 	res, ok := decodeObject(m.Result)
 	if !ok {
-		return browserVerdict{forward: data, send: treeSend, page: treePage}
+		return browserVerdict{forward: undecodedAnswer(meta.kind, m, data), send: treeSend, page: treePage}
 	}
 	if meta.kind == kindAttach {
 		if v, handled, accepted := g.attachReplyHoldLocked(meta.attached, m, res, treeSend, treePage); handled {
