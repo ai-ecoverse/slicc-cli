@@ -128,7 +128,7 @@ func TestCDPIframeProtectionFollowsRootDocument(t *testing.T) {
 						return "{}", commit("Navigation")
 					case "Target.getBrowserContexts":
 						loader = "old"
-						return "{}", commit("BackForwardCacheRestore")
+						return `{"browserContextIds":[]}`, commit("BackForwardCacheRestore")
 					case "DOM.getFrameOwner":
 						switch mode {
 						case "unknown":

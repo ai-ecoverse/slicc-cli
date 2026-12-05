@@ -535,11 +535,8 @@ func (g *guard) applyResultKindLocked(kind callKind, attached, session string, r
 	case kindBrowserSession:
 		if s, _ := res["sessionId"].(string); s != "" {
 			g.browserSessions[s] = true
+			g.noteBrowserParentLocked(s, session)
 		}
-	case kindContext:
-		g.contextCreatedLocked(session, res)
-	case kindContexts:
-		g.contextsListedLocked(res)
 	case kindCreate:
 		id, _ := res["targetId"].(string)
 		return g.touchLocked(id, "page"), false

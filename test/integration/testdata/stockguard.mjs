@@ -121,6 +121,12 @@ function openRaw() {
   return { call, close: () => ws.close() };
 }
 
+function contextIds(answer, what) {
+  const ids = answer.result?.browserContextIds;
+  if (answer.error || !Array.isArray(ids)) throw new Error(`${what} did not list browser contexts: ${JSON.stringify(answer)}`);
+  return ids;
+}
+
 function refusedAnswer(answer, what) {
   if (!String(answer.error?.message ?? '').includes('slicc: refused')) throw new Error(`${what} was not refused: ${JSON.stringify(answer)}`);
 }
@@ -136,9 +142,12 @@ async function contextLifecycle(browser, url) {
     const rawId = made.result?.browserContextId;
     if (!rawId) throw new Error(`raw createBrowserContext failed: ${JSON.stringify(made)}`);
     const mine = await raw.call('Target.getBrowserContexts', {});
-    if (!mine.result?.browserContextIds?.includes(rawId) || mine.result.browserContextIds.includes(own.id)) throw new Error(`own listing wrong: ${JSON.stringify(mine)}`);
+    const mineIds = contextIds(mine, 'the creating connection');
+    if (!mineIds.includes(rawId) || mineIds.includes(own.id)) throw new Error(`own listing wrong: ${JSON.stringify(mine)}`);
     const theirs = await other.call('Target.getBrowserContexts', {});
-    if (!Array.isArray(theirs.result?.browserContextIds) || theirs.result.browserContextIds.some((id) => id === rawId || id === own.id)) throw new Error(`another connection lists these contexts: ${JSON.stringify(theirs)}`);
+    const theirIds = contextIds(theirs, 'another connection');
+    if (theirIds.some((id) => id === rawId || id === own.id)) throw new Error(`another connection lists these contexts: ${JSON.stringify(theirs)}`);
+    refusedAnswer(await raw.call('Target.createBrowserContext', { originsWithUniversalNetworkAccess: [new URL(url).origin] }), 'a context with universal network access');
     refusedAnswer(await other.call('Target.disposeBrowserContext', { browserContextId: own.id }), 'disposing another connection\'s context');
     refusedAnswer(await other.call('Target.disposeBrowserContext', { browserContextId: rawId }), 'disposing another connection\'s context');
     if ((await page.evaluate(() => 6 * 7)) !== 42) throw new Error('own context page gone after a refused disposal');
@@ -146,8 +155,8 @@ async function contextLifecycle(browser, url) {
     if (disposed.error) throw new Error(`own disposal failed: ${JSON.stringify(disposed)}`);
     refusedAnswer(await raw.call('Target.disposeBrowserContext', { browserContextId: rawId }), 'a second disposal');
     const after = await raw.call('Target.getBrowserContexts', {});
-    if (after.result?.browserContextIds?.includes(rawId)) throw new Error(`disposed context still listed: ${JSON.stringify(after)}`);
-    console.log(`STOCKCONTEXT puppeteer own=${mine.result.browserContextIds.length} other=${theirs.result.browserContextIds.length} default=${typeof theirs.result.defaultBrowserContextId}`);
+    if (contextIds(after, 'the creating connection after disposal').includes(rawId)) throw new Error(`disposed context still listed: ${JSON.stringify(after)}`);
+    console.log(`STOCKCONTEXT puppeteer own=${mineIds.length} other=${theirIds.length} default=${typeof theirs.result.defaultBrowserContextId}`);
   } finally {
     raw.close();
     other.close();

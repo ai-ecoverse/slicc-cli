@@ -54,7 +54,6 @@ const (
 	kindTargetInfo
 	kindCookies
 	kindBrowserSession
-	kindContext
 	kindCreate
 	kindAttach
 	kindStreams
@@ -63,7 +62,6 @@ const (
 	kindTrustTokens
 	kindAffectedURLs
 	kindHistory
-	kindContexts
 )
 
 type relayCall struct {

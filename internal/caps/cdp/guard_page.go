@@ -12,6 +12,7 @@ import (
 type command struct {
 	windowPage  *session
 	windowWrite *publicationWrite
+	sessionSet  bool
 	iframeRead  *iframeOriginProbe
 	id          int64
 	method      string
@@ -76,6 +77,8 @@ func parseCommand(data []byte) (*command, int64, bool) {
 	}
 	if raw, ok := top["sessionId"]; ok && json.Unmarshal(raw, &c.session) != nil {
 		return nil, n, false
+	} else if ok {
+		c.sessionSet = true
 	}
 	if raw, ok := top["params"]; ok && string(raw) != "null" {
 		p, ok := decodeObject(raw)
@@ -202,15 +205,16 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 	if reason := g.bindHistoryCommandLocked(c); reason != "" {
 		return pageVerdict{reply: refusal(c.id, c.session, reason)}
 	}
+	if contextMethods[c.method] {
+		return g.contextCommandLocked(c)
+	}
 	switch c.method {
 	case "Runtime.addBinding":
 		return g.addBindingLocked(c)
 	case "Runtime.removeBinding":
 		g.removeBindingLocked(c.session, c.str("name"))
-	case "Target.disposeBrowserContext":
-		if reason := g.beginDisposeLocked(c); reason != "" {
-			return pageVerdict{reply: refusal(c.id, c.session, reason)}
-		}
+	case "Target.detachFromTarget":
+		g.retireDetachLocked(c)
 	}
 	return g.admitBrowserCommandLocked(c)
 }
@@ -368,10 +372,6 @@ func resultKind(method string) callKind {
 		return kindCookies
 	case "Target.attachToBrowserTarget":
 		return kindBrowserSession
-	case "Target.createBrowserContext":
-		return kindContext
-	case "Target.getBrowserContexts":
-		return kindContexts
 	case "Target.createTarget":
 		return kindCreate
 	case "Target.attachToTarget":
@@ -578,7 +578,7 @@ func (g *guard) checkLocked(c *command) string {
 	if _, busy := g.relayCalls[k]; busy {
 		return "id " + itoa(c.id) + " is in use"
 	}
-	if g.windowWork[k] != nil {
+	if g.windowWork[k] != nil || g.contextCallBusyLocked(k) {
 		return "id " + itoa(c.id) + " is in use"
 	}
 	if rule, ok := methodRules[c.method]; ok {
@@ -651,9 +651,9 @@ var methodRules = map[string]func(g *guard, c *command) string{
 		return protect.SurfaceReason()
 	},
 	"Target.attachToBrowserTarget": (*guard).browserCallerRule,
-	"Target.createBrowserContext":  (*guard).browserCallerRule,
-	"Target.getBrowserContexts":    (*guard).browserCallerRule,
-	"Target.disposeBrowserContext": (*guard).disposeContextRule,
+	"Target.createBrowserContext":  (*guard).contextRule,
+	"Target.getBrowserContexts":    (*guard).contextRule,
+	"Target.disposeBrowserContext": (*guard).contextRule,
 	"Browser.setDownloadBehavior":  (*guard).browserCallerRule,
 	"Browser.cancelDownload":       (*guard).browserCallerRule,
 	"Target.attachToTarget": func(g *guard, c *command) string {
