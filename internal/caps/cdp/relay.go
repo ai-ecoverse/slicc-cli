@@ -525,15 +525,27 @@ func (rl *relay) browserClosed(err error) {
 	case errors.Is(err, errAllocation):
 		rl.kill(errAllocation.Error())
 	case rl.pageEnded.Load():
-		_ = rl.s.CloseWrite()
+		rl.endPage()
 	case errors.Is(err, websocket.ErrMessageTooBig):
 		rl.kill("EMSGSIZE: a browser message over 64 MiB")
 	case websocket.CloseStatus(err) == websocket.StatusNormalClosure:
-		_ = rl.s.CloseWrite()
+		rl.endPage()
 	default:
 		rl.logf("cdp %s: browser socket: %v", rl.id, err)
 		rl.kill("ECONNRESET: browser socket closed")
 	}
+}
+
+func (rl *relay) endPage() {
+	rl.g.deliveryMu.Lock()
+	defer rl.g.deliveryMu.Unlock()
+	for _, msg := range rl.g.closedContextCalls() {
+		if rl.writePage(msg) != nil {
+			rl.kill("ECONNRESET: browser socket closed")
+			return
+		}
+	}
+	_ = rl.s.CloseWrite()
 }
 
 func filtered(data []byte) bool {

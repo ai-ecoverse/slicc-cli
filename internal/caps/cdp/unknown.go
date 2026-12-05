@@ -187,7 +187,7 @@ func (g *guard) takePendingMissingLocked(session string) [][]byte {
 	for _, k := range keys {
 		out = append(out, missingSession(k.id, k.session))
 	}
-	return out
+	return append(out, g.missingContextCallsLocked(session)...)
 }
 
 func (g *guard) detachEventLocked(id, target, envelope string) []byte {

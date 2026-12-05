@@ -1012,11 +1012,14 @@ func TestBrowserWindowNoRawAdmit(t *testing.T) {
 func TestBrowserWindowOwnedContextDisposal(t *testing.T) {
 	h := bwReady(t)
 	h.send(`{"id":1100,"method":"Target.createBrowserContext","params":{"disposeOnDetach":true}}`)
-	h.browserWhere(func(m bwMessage) bool {
-		return m.ID != nil && *m.ID == 1100 && m.Method == "Target.createBrowserContext"
-	})
-	h.emit(`{"id":1100,"result":{"browserContextId":"OWN-CTX"}}`)
-	h.clientReply(1100, "")
+	created := h.browserWhere(func(m bwMessage) bool { return m.Method == "Target.createBrowserContext" })
+	if created.ID == nil || *created.ID < relayIDBase || created.raw != `{"id":`+itoa(*created.ID)+`,"method":"Target.createBrowserContext","params":{"disposeOnDetach":true}}` {
+		t.Fatalf("the creation reached the browser as %s", created.raw)
+	}
+	h.emit(`{"id":` + itoa(*created.ID) + `,"result":{"browserContextId":"OWN-CTX"}}`)
+	if got := h.clientReply(1100, ""); got.raw != `{"id":1100,"result":{"browserContextId":"OWN-CTX"}}` {
+		t.Fatalf("the creation answer reached the client as %s", got.raw)
+	}
 	dispose := `{"id":1101,"method":"Target.disposeBrowserContext","params":{"browserContextId":"OWN-CTX"}}`
 	h.send(dispose)
 	if got := h.browserWhere(func(m bwMessage) bool { return m.ID != nil && *m.ID == 1101 }); got.raw != dispose {

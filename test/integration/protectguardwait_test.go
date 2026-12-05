@@ -67,6 +67,8 @@ func guardWaitScriptAt(networkEnable, url string) fakeScript {
 			return networkEnable, nil
 		case "Browser.getVersion":
 			return `{"product":"Chrome/154.0.8037.98","protocolVersion":"1.3"}`, nil
+		case "Target.getBrowserContexts":
+			return `{"browserContextIds":[]}`, nil
 		}
 		return "{}", nil
 	}

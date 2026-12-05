@@ -423,6 +423,9 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	if v, stop := g.staleResponseLocked(m, meta); stop {
 		return v
 	}
+	if meta.kind == kindDispose {
+		return browserVerdict{forward: g.disposeAnswerLocked(m)}
+	}
 	data = g.plainErrorLocked(m, data)
 	if stripped, drop, handled := g.stripChildDocReplyBeforeHoldLocked(m, data, meta.childMethod); handled {
 		if drop {
@@ -533,12 +536,9 @@ func (g *guard) applyResultKindLocked(kind callKind, attached, session string, r
 	case kindStreams:
 		g.recordStreamsLocked(res)
 	case kindBrowserSession:
-		if s, _ := res["sessionId"].(string); s != "" {
+		if s, _ := res["sessionId"].(string); s != "" && !g.gone[s] {
 			g.browserSessions[s] = true
-		}
-	case kindContext:
-		if s, _ := res["browserContextId"].(string); s != "" {
-			g.ownContexts[s] = true
+			g.noteBrowserParentLocked(s, session)
 		}
 	case kindCreate:
 		id, _ := res["targetId"].(string)
@@ -1036,7 +1036,7 @@ func (g *guard) workerEndedEvent(m *message, data []byte) browserVerdict {
 
 func (g *guard) attachAnsweredLocked(parent string, res map[string]any, t *target) {
 	sid, _ := res["sessionId"].(string)
-	if sid == "" || sid == g.relaySession || g.sessions[sid] != nil || g.held[sid] != nil || g.hidden[sid] {
+	if sid == "" || sid == g.relaySession || g.sessions[sid] != nil || g.held[sid] != nil || g.hidden[sid] || g.gone[sid] {
 		return
 	}
 	g.sessions[sid] = &session{id: sid, target: t.id, parent: parent, typ: t.typ}
@@ -1056,13 +1056,14 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 	}
 	if p.SessionID != "" && p.SessionID == g.relaySession {
 		g.lost = true
-		return browserVerdict{lost: true}
+		return browserVerdict{lost: true, page: g.lostContextCallsLocked()}
 	}
 	if p.SessionID != "" && g.gone[p.SessionID] {
 		return browserVerdict{}
 	}
+	settled := g.missingContextCallsLocked(p.SessionID)
 	page, send := g.cascadeOrphansLocked(p.SessionID)
-	page = append(page, g.takePendingMissingLocked(p.SessionID)...)
+	page = append(append(settled, page...), g.takePendingMissingLocked(p.SessionID)...)
 	g.navDetachedLocked(p.SessionID)
 	if h, ok := g.held[p.SessionID]; ok {
 		g.logf("cdp: Chrome detached a held auto-attached session target=%s session=%s parent=%s waiting=%t", h.target, h.id, h.parent, h.waiting)

@@ -54,7 +54,6 @@ const (
 	kindTargetInfo
 	kindCookies
 	kindBrowserSession
-	kindContext
 	kindCreate
 	kindAttach
 	kindStreams
@@ -63,6 +62,7 @@ const (
 	kindTrustTokens
 	kindAffectedURLs
 	kindHistory
+	kindDispose
 )
 
 type relayCall struct {
@@ -210,7 +210,7 @@ type guard struct {
 	attachCut             map[string]bool
 	attachCutOrder        []string
 	browserSessions       map[string]bool
-	ownContexts           map[string]bool
+	contexts              browserContexts
 	pending               map[callKey]callKind
 	bindingRequests       map[callKey]*bindingRequest
 	bindingPending        map[*bindingInstall]bool
@@ -389,7 +389,6 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		hiddenOwner:           map[string]string{},
 		refused:               map[string]bool{},
 		browserSessions:       map[string]bool{},
-		ownContexts:           map[string]bool{},
 		pending:               map[callKey]callKind{},
 		relayCalls:            map[callKey]*relayCall{},
 		retiredCalls:          map[callKey]time.Time{},
@@ -1478,6 +1477,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	g.releaseExtensionPaintsForSessionLocked(id)
 	delete(g.sessions, id)
 	delete(g.browserSessions, id)
+	g.forgetSessionContextsLocked(id)
 	for k := range g.sealedRequests {
 		if k.session == id {
 			delete(g.sealedRequests, k)
