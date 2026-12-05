@@ -724,11 +724,18 @@ func (rl *relay) debuggerRead(p *debuggerPause) message {
 }
 
 func (rl *relay) writeDebugger(msg []byte) bool {
+	if rl.sendDebugger(msg) {
+		return true
+	}
+	rl.kill("ECONNRESET: browser socket closed")
+	return false
+}
+
+func (rl *relay) sendDebugger(msg []byte) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), debuggerReadLimit)
 	defer cancel()
 	if rl.conn.Write(ctx, websocket.MessageText, msg) != nil {
-		rl.browserDone.Store(true)
-		rl.kill("ECONNRESET: browser socket closed")
+		rl.browserWriteFailed()
 		return false
 	}
 	return true
@@ -738,13 +745,13 @@ func (rl *relay) verifyDebugger(p *debuggerPause) {
 	v := rl.g.publishDebugger(p, rl.g.waitDebuggerPlacement(p, func() message { return rl.debuggerRead(p) }, rl.s.Done()))
 	defer releaseReservations(v.releases)
 	for _, msg := range v.send {
-		rl.writeDebugger(msg)
+		rl.sendDebugger(msg)
 	}
 	if len(v.page) == 0 {
 		return
 	}
 	if resume := rl.publishDebuggerFrames(p, v.page); resume != nil {
-		rl.writeDebugger(resume)
+		rl.sendDebugger(resume)
 	}
 }
 
@@ -836,7 +843,7 @@ func (g *guard) cancelDebuggerPublication(p *debuggerPause) []byte {
 func (rl *relay) expireDebuggerLater(p *debuggerPause) {
 	time.AfterFunc(time.Until(p.deadline), func() {
 		if msg := rl.g.expireDebugger(p); msg != nil {
-			rl.writeDebugger(msg)
+			rl.sendDebugger(msg)
 		}
 	})
 }

@@ -272,6 +272,11 @@ func (rl *relay) kill(reason string) {
 	})
 }
 
+func (rl *relay) browserWriteFailed() {
+	rl.browserDone.Store(true)
+	_ = rl.conn.CloseNow()
+}
+
 func (rl *relay) run() {
 	done := make(chan struct{})
 	stop := make(chan struct{})
@@ -616,12 +621,10 @@ func (rl *relay) toBrowser() {
 			continue
 		}
 		if err := rl.forward(id, out); err != nil {
-			if rl.browserDone.Load() {
-				continue
+			if !rl.browserDone.Load() {
+				rl.logf("cdp %s: write: %v", rl.id, err)
 			}
-			rl.logf("cdp %s: write: %v", rl.id, err)
-			rl.kill("ECONNRESET: browser socket closed")
-			return
+			rl.browserWriteFailed()
 		}
 	}
 }

@@ -134,7 +134,7 @@ func (rl *relay) sendBrowser(send [][]byte) bool {
 	defer cancel()
 	for _, msg := range send {
 		if err := rl.conn.Write(ctx, websocket.MessageText, msg); err != nil {
-			_ = rl.conn.CloseNow()
+			rl.browserWriteFailed()
 			return false
 		}
 	}
