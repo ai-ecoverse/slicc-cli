@@ -16,7 +16,9 @@ const (
 )
 
 var browserControlMethods = commandSet(
-	"Browser.close", "Browser.setContentsSize", "Browser.crash", "Browser.crashGpuProcess", "Browser.executeBrowserCommand",
+	"Browser.close", "Browser.setContentsSize", "Browser.crash", "Browser.crashGpuProcess", "Browser.executeBrowserCommand", "Browser.setDockTile",
+	"Security.setIgnoreCertificateErrors", "Security.setOverrideCertificateErrors",
+	"PWA.changeAppUserSettings", "PWA.install", "PWA.launch", "PWA.launchFilesInApp", "PWA.openCurrentPageInApp", "PWA.uninstall",
 	"Target.setRemoteLocations",
 	"Memory.setPressureNotificationsSuppressed", "Memory.simulatePressureNotification", "Memory.forciblyPurgeJavaScriptMemory",
 	"Memory.prepareForLeakDetection", "Memory.getDOMCountersForLeakDetection",
@@ -25,7 +27,7 @@ var browserControlMethods = commandSet(
 )
 
 func browserControlMethod(method string) bool {
-	return browserControlMethods[method] || strings.HasPrefix(method, "Tethering.")
+	return browserControlMethods[method] || strings.HasPrefix(method, "Tethering.") || strings.HasPrefix(method, "Extensions.")
 }
 
 var windowReadMethods = map[string]bool{

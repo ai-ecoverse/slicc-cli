@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	sliccbrowsers "github.com/ai-ecoverse/slicc-browsers"
 )
 
 const refusedParseText = "slicc: refused: slicc can't parse this URL, so it could be a protected page"
@@ -410,6 +412,8 @@ func (e *unparsedEnv) testOtherDestinations(t *testing.T) {
 		var o cdpOutcome
 		want := refusedText
 		switch k {
+		case "pwaInstall", "pwaLaunch":
+			want = sliccbrowsers.Default().Refusals["surface.protected"]
 		case "getCookies", "pageGetCookies":
 			want = refusedParseText
 		case "setCookie", "deleteCookies", "setCookies", "storageSetCookies":

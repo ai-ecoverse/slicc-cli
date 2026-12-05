@@ -449,7 +449,7 @@ func TestBrowserTargetDownloadBehaviorBrowserRouteUnchanged(t *testing.T) {
 }
 
 func TestBrowserTargetProcessControls(t *testing.T) {
-	forms := []struct{ method, params string }{
+	btCheckSurfaceControls(t, []struct{ method, params string }{
 		{"Browser.crash", ""}, {"Browser.crashGpuProcess", ""},
 		{"Browser.executeBrowserCommand", `,"params":{"commandId":"closeTabSearch"}`},
 		{"Target.setRemoteLocations", `,"params":{"locations":[]}`},
@@ -459,7 +459,33 @@ func TestBrowserTargetProcessControls(t *testing.T) {
 		{"Memory.forciblyPurgeJavaScriptMemory", ""}, {"Memory.prepareForLeakDetection", ""}, {"Memory.getDOMCountersForLeakDetection", ""},
 		{"Memory.startSampling", ""}, {"Memory.stopSampling", ""}, {"Memory.getBrowserSamplingProfile", ""},
 		{"Memory.getSamplingProfile", ""}, {"Memory.getAllTimeSamplingProfile", ""}, {"Tracing.requestMemoryDump", ""},
-	}
+	})
+}
+
+func TestBrowserTargetManagementControls(t *testing.T) {
+	const app = `,"params":{"manifestId":"https://page.ordinary.test/app"}`
+	const storage = `,"params":{"id":"BT-EXT","storageArea":"local"}`
+	btCheckSurfaceControls(t, []struct{ method, params string }{
+		{"Browser.setDockTile", `,"params":{"badgeLabel":"test"}`},
+		{"Security.setIgnoreCertificateErrors", `,"params":{"ignore":true}`}, {"Security.setIgnoreCertificateErrors", `,"params":{"ignore":false}`},
+		{"Security.setOverrideCertificateErrors", `,"params":{"override":true}`}, {"Security.setOverrideCertificateErrors", `,"params":{"override":false}`},
+		{"Extensions.getExtensions", ""}, {"Extensions.loadUnpacked", `,"params":{"path":"fixture"}`}, {"Extensions.uninstall", `,"params":{"id":"BT-EXT"}`},
+		{"Extensions.triggerAction", `,"params":{"id":"BT-EXT","targetId":"BT-OTHER"}`}, {"Extensions.getStorageItems", storage}, {"Extensions.clearStorageItems", storage},
+		{"Extensions.setStorageItems", `,"params":{"id":"BT-EXT","storageArea":"local","values":{}}`}, {"Extensions.removeStorageItems", `,"params":{"id":"BT-EXT","storageArea":"local","keys":[]}`},
+		{"Extensions.unknown", ""},
+		{"PWA.changeAppUserSettings", app}, {"PWA.install", app}, {"PWA.launch", app}, {"PWA.uninstall", app}, {"PWA.openCurrentPageInApp", app},
+		{"PWA.launchFilesInApp", `,"params":{"manifestId":"https://page.ordinary.test/app","files":["fixture"]}`},
+	})
+}
+
+func TestBrowserTargetManagementNeighbors(t *testing.T) {
+	w := btNew(t)
+	w.mustForward(btScoped(1, "PWA.getOsAppState", `,"params":{"manifestId":"https://page.ordinary.test/app"}`, ""))
+	w.mustForward(btCommand(2, "Security.enable", btPageSession))
+}
+
+func btCheckSurfaceControls(t *testing.T, forms []struct{ method, params string }) {
+	t.Helper()
 	for _, caller := range btCallers() {
 		for i, f := range forms {
 			t.Run(caller.name+"/"+f.method, func(t *testing.T) {

@@ -601,8 +601,6 @@ var destinationKeys = map[string]string{
 	"Fetch.continueRequest":              "url",
 	"Network.continueInterceptedRequest": "url",
 	"Network.loadNetworkResource":        "url",
-	"PWA.install":                        "installUrlOrOrigin",
-	"PWA.launch":                         "url",
 }
 
 var overrideKeys = map[string]bool{"Fetch.continueRequest": true, "Network.continueInterceptedRequest": true}
@@ -663,9 +661,6 @@ var methodRules = map[string]func(g *guard, c *command) string{
 	},
 	"Tracing.start": func(*guard, *command) string {
 		return "Tracing.start records every tab, seven's too"
-	},
-	"Extensions.loadUnpacked": func(*guard, *command) string {
-		return "Extensions.loadUnpacked could load an extension into seven's origin"
 	},
 	"Page.navigate": func(_ *guard, c *command) string {
 		if protect.Scheme(c.str("url")) == "javascript" {
