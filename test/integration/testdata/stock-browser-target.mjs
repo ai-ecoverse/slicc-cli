@@ -150,10 +150,16 @@ try {
 }
 const pw = await chromium.connectOverCDP(url, { timeout: STEP });
 try {
+  const own = selfOf(await roots[1], 'the Playwright stream\'s own target');
   const cdp = await pw.newBrowserCDPSession();
   const version = await cdp.send('Browser.getVersion');
   if (!version.product) throw new Error(`Playwright browser session gave ${JSON.stringify(version)}`);
+  const after = await backendBrowsers();
   await cdp.detach();
+  const text = transcripts[1].join('\n');
+  const leaked = [...after].filter((id) => id !== own && text.includes(id));
+  const records = transcripts[1].flatMap(browserRecords).filter((id) => id !== own);
+  if (leaked.length || records.length) throw new Error(`other browser targets reached Playwright: ${JSON.stringify({ leaked, records })}`);
 } finally {
   await pw.close();
 }

@@ -403,7 +403,7 @@ func (g *guard) deliverHeldLocked(h *heldSession) browserVerdict {
 	if g.targetProtectedLocked(h.target) {
 		return g.hideHeldPageAndTabsLocked(h, true, "protected hide")
 	}
-	if t := g.targets[h.target]; t != nil && t.originUnreadable {
+	if g.heldHiddenLocked(h) {
 		return browserVerdict{send: g.hideLocked(h)}
 	}
 	if g.awaitingWorkerWitnessLocked(g.targets[h.target]) {

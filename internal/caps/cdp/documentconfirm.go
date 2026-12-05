@@ -334,6 +334,13 @@ func (g *guard) passDocConfirmLocked(dc *docConfirm) [][]byte {
 		if g.passCutHoldLocked(sid, h) {
 			continue
 		}
+		if g.browserTypedLocked(dc.target, h.typ) && !g.browserGrantLocked(dc.target, h.parent) {
+			send = append(send, g.cutBrowserSessionLocked(h.parent, sid, dc.target)...)
+			if h.hasReply {
+				g.pendingPage = append(g.pendingPage, scrubbedRefusal(map[string]any{"id": json.Number(itoa(h.replyID)), "sessionId": h.replySid}))
+			}
+			continue
+		}
 		g.docPassed[sid] = true
 		typ := h.typ
 		if typ == "" {
@@ -371,8 +378,8 @@ func (g *guard) installConfirmedAttachmentLocked(sid, target, typ string, h *doc
 		s.issueAnnouncement(h.event, false)
 		s.issueAnnouncement(h.reply, true)
 	}
-	if typ == "browser" {
-		g.browserSessions[sid] = true
+	if typ == "browser" && g.browserGrantLocked(target, h.parent) {
+		g.grantRootSessionLocked(sid)
 	}
 }
 

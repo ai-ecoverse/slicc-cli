@@ -1453,6 +1453,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 }
 
 func (g *guard) forgetSessionLocked(id string) {
+	g.forgetRootSessionLocked(id)
 	g.forgetIframeSubscriberLocked(id)
 	g.failTabRepliesLocked(g.sealedTabs[id])
 	g.forgetSealedTabLocked(g.sealedTabs[id])

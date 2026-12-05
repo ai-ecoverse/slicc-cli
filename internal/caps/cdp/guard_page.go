@@ -185,6 +185,9 @@ func (g *guard) refusedCommandLocked(c *command, reason string) pageVerdict {
 }
 
 func (g *guard) attachReadyLocked(c *command) (pageVerdict, bool) {
+	if v, wait := g.targetProofLocked(c); wait {
+		return v, true
+	}
 	if c.method == "Target.attachToTarget" {
 		if nt := g.navTargets[c.str("targetId")]; nt != nil && nt.sealSetup {
 			if !nt.done {
@@ -633,6 +636,11 @@ func (g *guard) refusedSessionReasonLocked(session string) string {
 func (g *guard) methodRuleLocked(c *command) string {
 	if rule, ok := methodRules[c.method]; ok {
 		if reason := rule(g, c); reason != "" {
+			return reason
+		}
+	}
+	if c.method == "Target.attachToBrowserTarget" {
+		if reason := g.dedicatedRuleLocked(); reason != "" {
 			return reason
 		}
 	}

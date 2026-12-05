@@ -62,6 +62,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	childMethod, childOut, childDrop, childSt, childEvent := g.childDocWalkOutsideMu(data, &m)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.noteRootEnvelopeLocked(&m, data)
 	g.docIdentitySeq++
 	defer func() { verdict.releases = g.takeReleasesLocked() }()
 	defer func() { verdict.page = append(verdict.page, g.takeAnsweredHeldLocked()...) }()
@@ -379,7 +380,7 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 }
 
 func (g *guard) staleResponseLocked(m *message, meta responseMeta) (browserVerdict, bool) {
-	if v, refused := g.browserReplyLocked(meta.kind, meta.attached, m); refused {
+	if v, refused := g.browserReplyLocked(meta.kind, meta.k, meta.attached, m); refused {
 		return v, true
 	}
 	if !g.debuggerReplyLocked(meta.k, m) {
@@ -476,8 +477,8 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	}
 	m.Result = encode(res)
 	out := encode(m)
-	if newAttach {
-		g.sessions[sid].issueAnnouncement(out, true)
+	if g.announceAttachReplyLocked(newAttach, meta.attached, sid, out) {
+		return browserVerdict{send: send, page: treePage}
 	}
 	return browserVerdict{forward: out, send: send, page: treePage}
 }
@@ -692,6 +693,8 @@ func (g *guard) relayEventLocked(m *message) browserVerdict {
 	case "Target.targetDestroyed":
 		page, goneSend := g.destroyedLocked(p.TargetID)
 		return browserVerdict{send: goneSend, page: page}
+	case "Target.targetCrashed":
+		g.retireRootLocked(p.TargetID, "crashed")
 	case "Target.detachedFromTarget":
 		g.iframeReaderLostLocked(p.SessionID)
 		g.navDetachedLocked(p.SessionID)
@@ -846,7 +849,7 @@ func (g *guard) targetGoneEvent(m *message, data []byte) browserVerdict {
 	} else {
 		g.retireRootLocked(p.TargetID, "crashed")
 	}
-	if !g.browserGoneShownLocked(p.TargetID) || g.hiddenTargetLocked(p.TargetID) || (m.Method == "Target.targetDestroyed" && (g.protectedWorkerIDLocked(p.TargetID) || g.workerConcealedLocked(p.TargetID) || g.workerUnshownLocked(p.TargetID) || g.protectedIframeIDLocked(p.TargetID) || g.iframeConcealedLocked(p.TargetID) || g.iframeUnshownLocked(p.TargetID))) {
+	if !g.browserGoneShownLocked(m.Method, p.TargetID, false) || g.hiddenTargetLocked(p.TargetID) || (m.Method == "Target.targetDestroyed" && (g.protectedWorkerIDLocked(p.TargetID) || g.workerConcealedLocked(p.TargetID) || g.workerUnshownLocked(p.TargetID) || g.protectedIframeIDLocked(p.TargetID) || g.iframeConcealedLocked(p.TargetID) || g.iframeUnshownLocked(p.TargetID))) {
 		return browserVerdict{send: send, page: page}
 	}
 	return browserVerdict{forward: data, send: send, page: page}
@@ -983,7 +986,7 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 	send = append(send, g.observeLocked(info)...)
 	if cut, refused := g.browserAttachEventLocked(m.SessionID, p.SessionID, info); refused {
 		g.attachParent = ""
-		return browserVerdict{send: append(send, cut...)}
+		return browserVerdict{send: append(send, cut...), lost: g.lost}
 	}
 	resumed, workerSend := g.resumeDedicatedLocked(g.targets[info.TargetID], m, p.SessionID, p.WaitingForDebugger)
 	send = append(send, workerSend...)
@@ -1007,8 +1010,8 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 	g.attachParent = ""
 	g.noteWorkerShownLocked(info)
 	g.sessions[p.SessionID] = &session{id: p.SessionID, target: info.TargetID, parent: m.SessionID, typ: info.Type, waiting: p.WaitingForDebugger, emptyAtAnnounce: info.Type == "tab" && info.URL == "", at: time.Now()}
-	if info.Type == "browser" {
-		g.browserSessions[p.SessionID] = true
+	if info.Type == "browser" && g.browserGrantLocked(info.TargetID, m.SessionID) {
+		g.grantRootSessionLocked(p.SessionID)
 	}
 	if info.Type == "tab" {
 		g.adoptHeldFlatPageLocked(p.SessionID, info.OpenerID)
@@ -1027,7 +1030,7 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 		data = bytes.Clone(data)
 		g.sessions[p.SessionID].issueAnnouncement(data, false)
 	}
-	return browserVerdict{forward: data, send: send}
+	return browserVerdict{forward: data, send: send, page: g.takeRootReplyLocked(p.SessionID)}
 }
 
 func (g *guard) workerEndedEvent(m *message, data []byte) browserVerdict {
@@ -1050,8 +1053,8 @@ func (g *guard) attachAnsweredLocked(parent string, res map[string]any, t *targe
 		return
 	}
 	g.sessions[sid] = &session{id: sid, target: t.id, parent: parent, typ: t.typ}
-	if t.typ == "browser" {
-		g.browserSessions[sid] = true
+	if t.typ == "browser" && g.browserGrantLocked(t.id, parent) {
+		g.grantRootSessionLocked(sid)
 	}
 }
 
