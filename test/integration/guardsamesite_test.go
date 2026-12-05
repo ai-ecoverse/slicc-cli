@@ -22,19 +22,35 @@ func guardCatalogSameSitePair(t *testing.T) map[string]string {
 	if err := json.Unmarshal(sliccbrowsers.GuardVectorsJSON(), &set); err != nil {
 		t.Fatal(err)
 	}
-	apex := set.Targets[sliccbrowsers.GuardTargetApex].Host
-	pair := map[string]string{}
-	for _, name := range []string{sliccbrowsers.GuardTargetSeven, sliccbrowsers.GuardSameSite} {
-		host := set.Targets[name].Host
-		if apex == "" || !strings.HasSuffix(host, "."+apex) || strings.Contains(strings.TrimSuffix(host, "."+apex), ".") {
-			t.Fatalf("the catalog's %s host %q is not one label below %q", name, host, apex)
+	origins := sliccbrowsers.Default().ProtectedOrigins
+	seven := set.Targets[sliccbrowsers.GuardTargetSeven].Host
+	same := set.Targets[sliccbrowsers.GuardSameSite].Host
+	for _, z := range origins.Zones {
+		label := func(host string) (string, bool) {
+			l, ok := strings.CutSuffix(host, "."+z.Domain)
+			return l, ok && l != "" && !strings.Contains(l, ".")
 		}
-		pair[name] = host
+		sevenLabel, sevenOK := label(seven)
+		sameLabel, sameOK := label(same)
+		if !sevenOK || !sameOK {
+			continue
+		}
+		if !origins.ProtectsHost(seven) || origins.ProtectsHost(same) || !slices.Contains(z.UnprotectedLabels, sameLabel) || sevenLabel == sameLabel {
+			t.Fatalf("the catalog's pair %s/%s in zone %s is not protected/ordinary", seven, same, z.Domain)
+		}
+		for _, l := range z.UnprotectedLabels {
+			plain := l + "." + z.Domain
+			if _, ok := label(plain); !ok || l == sameLabel || origins.ProtectsHost(plain) {
+				continue
+			}
+			pair := map[string]string{sliccbrowsers.GuardTargetSeven: seven, sliccbrowsers.GuardSameSite: same, "plain": plain}
+			t.Logf("catalog same-site pair in zone %s: protected %s, ordinary parent %s, ordinary control %s", z.Domain, seven, same, plain)
+			return pair
+		}
+		t.Fatalf("zone %s has no ordinary sibling besides %s for the control", z.Domain, same)
 	}
-	if pair[sliccbrowsers.GuardTargetSeven] == pair[sliccbrowsers.GuardSameSite] {
-		t.Fatalf("the catalog's same-site pair is one host: %v", pair)
-	}
-	return pair
+	t.Fatalf("no catalog zone holds both %s and %s one label below it", seven, same)
+	return nil
 }
 
 func TestCDPGuardSameSiteCatalogPair(t *testing.T) {

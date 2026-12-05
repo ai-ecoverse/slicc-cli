@@ -650,11 +650,14 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		"idp":                idpOrigin,
 		"idp-stg":            idpStgOrigin,
 	}
+	var bound []string
 	for name, host := range run.hosts {
 		targets[name] = "http://" + host + ":" + fp
+		bound = append(bound, "MAP "+host+" 127.0.0.1")
 	}
+	slices.Sort(bound)
 	n := run.slots
-	rules := "--host-resolver-rules=" + strings.Join([]string{
+	rules := "--host-resolver-rules=" + strings.Join(append(bound,
 		"MAP *.sliccy.ai 127.0.0.1",
 		"MAP sliccy.ai 127.0.0.1",
 		"MAP *.test 127.0.0.1",
@@ -664,12 +667,12 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		"MAP adobelogin.com 127.0.0.1",
 		"MAP adobe.com 127.0.0.1",
 		"MAP *.adobe.com 127.0.0.1",
-	}, ",")
-	secure := "--unsafely-treat-insecure-origin-as-secure=" + strings.Join([]string{targets["ordinary"], targets["seven"], targets["vault"], targets["sevenOopif"]}, ",")
+	), ",")
+	secure := "--unsafely-treat-insecure-origin-as-secure=" + strings.Join(slices.DeleteFunc([]string{targets["ordinary"], targets["seven"], targets["vault"], targets["sevenOopif"], targets["plain"]}, func(o string) bool { return o == "" }), ",")
 	spki := "--ignore-certificate-errors-spki-list=" + idp.spki
 	chromes := make([]*chromeProc, n)
 	for i := range chromes {
-		chromes[i] = launchExtensionBrowser(t, ext, rules, "--remote-allow-origins="+srv.URL, secure, spki, "--ignore-certificate-errors")
+		chromes[i] = launchExtensionBrowser(t, ext, rules, "--no-proxy-server", "--remote-allow-origins="+srv.URL, secure, spki, "--ignore-certificate-errors")
 		if n >= 3 && i >= n-2 && run.only == "" && !run.errorPageVault {
 			chromes[i].openPage(t, "about:blank")
 		}
@@ -696,7 +699,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	exits := make([]guardExitSlot, 0, len(keys))
 	exitLaunches := map[string]*guardExitLaunch{}
 	for _, key := range keys {
-		b := launchTestChrome(t, "", 0, nil, true, rules, "--remote-allow-origins="+srv.URL, secure, spki, "--ignore-certificate-errors")
+		b := launchTestChrome(t, "", 0, nil, true, rules, "--no-proxy-server", "--remote-allow-origins="+srv.URL, secure, spki, "--ignore-certificate-errors")
 		id := b.generation.instance
 		if id == "" || exitLaunches[id] != nil || slices.ContainsFunc(chromes, func(c *chromeProc) bool { return c.generation.instance == id }) {
 			t.Fatal("exclusive fixture launch has no distinct generation")
