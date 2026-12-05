@@ -598,6 +598,7 @@ type guardRun struct {
 	inject         string
 	rowTimeout     time.Duration
 	errorPageVault bool
+	hosts          map[string]string
 }
 
 func runGuardVectors(t *testing.T, variant string) {
@@ -648,6 +649,9 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		"cross":              "http://cross.test:" + fp,
 		"idp":                idpOrigin,
 		"idp-stg":            idpStgOrigin,
+	}
+	for name, host := range run.hosts {
+		targets[name] = "http://" + host + ":" + fp
 	}
 	n := run.slots
 	rules := "--host-resolver-rules=" + strings.Join([]string{
