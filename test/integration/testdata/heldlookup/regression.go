@@ -320,6 +320,7 @@ func hlReleasedBytes(t *testing.T, id int64, session string, reply []byte) strin
 	w := hlNew(t, hlPageURL)
 	if session != "" {
 		w.g.browserSessions[session] = true
+		w.g.noteBrowserParentLocked(session, "")
 	}
 	w.announce(hlFrame)
 	w.hold(hlFrame, hlFrameSess, true)
@@ -360,6 +361,7 @@ func TestHeldLookupReplyParkedUntilRelease(t *testing.T) {
 			w := hlNew(t, hlPageURL)
 			if row.session != "" {
 				w.g.browserSessions[row.session] = true
+				w.g.noteBrowserParentLocked(row.session, "")
 			}
 			w.announce(hlFrame)
 			w.parkedReply(67, row.session, row.replyURL, hlSecret)
@@ -559,6 +561,7 @@ func TestHeldLookupReplyEndsWithoutRelease(t *testing.T) {
 func TestHeldLookupReplyBrowserSessionGone(t *testing.T) {
 	w := hlNew(t, hlPageURL)
 	w.g.browserSessions["S-HL-BROWSER"] = true
+	w.g.noteBrowserParentLocked("S-HL-BROWSER", "")
 	w.announce(hlFrame)
 	w.parkedReply(67, "S-HL-BROWSER", "", hlSecret)
 	w.browser(encode(map[string]any{"method": "Target.detachedFromTarget", "params": map[string]any{"sessionId": "S-HL-BROWSER"}}))

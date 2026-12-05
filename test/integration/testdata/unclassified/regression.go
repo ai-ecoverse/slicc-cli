@@ -155,10 +155,14 @@ func (c *ucChrome) feed(raw []byte) []string {
 func (c *ucChrome) take(v browserVerdict) []string {
 	var got []string
 	if v.forward != nil {
-		got = append(got, string(c.g.scrub(v.forward)))
+		out := c.g.scrub(v.forward)
+		c.g.finishPublication(c.g.beginPublication(v.forward, out), len(out) != 0)
+		got = append(got, string(out))
 	}
 	for _, p := range v.page {
-		got = append(got, string(c.g.scrub(p)))
+		out := c.g.scrub(p)
+		c.g.finishPublication(c.g.beginPublication(p, out), len(out) != 0)
+		got = append(got, string(out))
 	}
 	c.client = append(c.client, got...)
 	c.outbound(v.send)
@@ -477,9 +481,10 @@ func (c *ucChrome) requireProtectedRecovery() {
 			c.t.Errorf("%s: recovery not forwarded: %s", row.method, v.reply)
 		}
 	}
-	for _, method := range []string{"Page.getNavigationHistory", "Page.enable", "Runtime.enable", "Network.enable", "Fetch.enable", "Target.getTargetInfo", "Target.closeTarget", "Target.detachFromTarget"} {
+	for _, method := range []string{"Page.getNavigationHistory", "Page.enable", "Runtime.enable", "Network.enable", "Fetch.enable", "Target.getTargetInfo", "Target.detachFromTarget"} {
 		c.forwarded(ucClient, method, nil)
 	}
+	c.forwarded(ucClient, "Target.closeTarget", map[string]any{"targetId": ucPage})
 	for _, method := range []string{"Runtime.evaluate", "Page.captureScreenshot", "DOM.getDocument"} {
 		c.refused(ucClient, method, refusedErrorPage)
 	}

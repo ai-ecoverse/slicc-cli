@@ -208,6 +208,9 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 	if browserControlMethod(c.method) || windowReadMethods[c.method] {
 		return pageVerdict{reply: refusal(c.id, c.session, protect.SurfaceReason())}
 	}
+	if reason := g.targetScopeRule(c); reason != "" {
+		return pageVerdict{reply: refusal(c.id, c.session, reason)}
+	}
 	if reason := g.bindHistoryCommandLocked(c); reason != "" {
 		return pageVerdict{reply: refusal(c.id, c.session, reason)}
 	}
@@ -359,6 +362,9 @@ func (g *guard) afterCloseProof(c *command, res message, ok bool) pageVerdict {
 	}
 	if reason := g.closeTargetFinalLocked(id); reason != "" {
 		return pageVerdict{reply: refusal(c.id, c.session, reason)}
+	}
+	if reason := g.checkLocked(c); reason != "" && reason != closeProofPending {
+		return g.refusedCommandLocked(c, reason)
 	}
 	if gate := g.framesGateLocked(c.session); gate != nil {
 		return pageVerdict{wait: gate}
@@ -589,6 +595,9 @@ func (g *guard) checkLocked(c *command) string {
 	if g.windowWork[k] != nil || g.contextCallBusyLocked(k) {
 		return "id " + itoa(c.id) + " is in use"
 	}
+	if reason := g.targetScopeRule(c); reason != "" {
+		return reason
+	}
 	if rule, ok := methodRules[c.method]; ok {
 		if reason := rule(g, c); reason != "" {
 			return reason
@@ -665,6 +674,9 @@ var methodRules = map[string]func(g *guard, c *command) string{
 	"Browser.setDownloadBehavior":  (*guard).browserCallerRule,
 	"Browser.cancelDownload":       (*guard).browserCallerRule,
 	"Target.attachToTarget": func(g *guard, c *command) string {
+		if s := g.sessions[c.session]; s != nil && s.typ == "tab" {
+			return protect.SurfaceReason()
+		}
 		if c.session == "" || g.browserSessions[c.session] {
 			return ""
 		}
