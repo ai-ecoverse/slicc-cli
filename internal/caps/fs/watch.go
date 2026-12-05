@@ -46,6 +46,7 @@ type folder struct {
 	stop      func()
 	lost      bool
 	gen       int
+	quit      chan struct{}
 	closed    bool
 	ready     chan struct{}
 }
@@ -99,9 +100,17 @@ func (h *hub) close() {
 	}
 }
 
+func (f *folder) bumpLocked() {
+	f.gen++
+	if f.quit != nil {
+		close(f.quit)
+		f.quit = nil
+	}
+}
+
 func (f *folder) closeLocked() {
 	f.closed = true
-	f.gen++
+	f.bumpLocked()
 	if f.h.folders[f.root] == f {
 		delete(f.h.folders, f.root)
 	}
@@ -126,11 +135,16 @@ func (f *folder) closeReady() {
 }
 
 func (f *folder) startLocked() {
-	f.gen++
+	f.bumpLocked()
 	gen := f.gen
+	quit := make(chan struct{})
+	f.quit = quit
 	note := func(rel string, known bool) {
-		if known && fenced().covers(filepath.Join(f.root, filepath.FromSlash(rel))) {
-			return
+		if known {
+			set, ok := settled(quit)
+			if !ok || set.covers(filepath.Join(f.root, filepath.FromSlash(rel))) {
+				return
+			}
 		}
 		f.h.mu.Lock()
 		defer f.h.mu.Unlock()
@@ -142,7 +156,7 @@ func (f *folder) startLocked() {
 		f.h.mu.Lock()
 		defer f.h.mu.Unlock()
 		if f.gen == gen && !f.closed {
-			f.gen++
+			f.bumpLocked()
 			f.lostLocked()
 		}
 	}
@@ -158,7 +172,7 @@ func (f *folder) startLocked() {
 			return
 		}
 		if err != nil {
-			f.gen++
+			f.bumpLocked()
 			f.lostLocked()
 			return
 		}

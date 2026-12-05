@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -44,6 +45,7 @@ func ParseSpec(spec string) (path, name string, readonly bool) {
 const (
 	RejectNotFolder = "not-a-folder"
 	RejectFenced    = "fenced"
+	RejectUnchecked = "unchecked"
 	RejectName      = "invalid-name"
 	RejectTaken     = "name-taken"
 )
@@ -73,9 +75,10 @@ func LoadAll(specs []string, warn func(format string, args ...any)) ([]Mount, []
 			reject(path, RejectNotFolder)
 			continue
 		}
-		if Fenced(root) {
-			warn("--mount %s: slicc never shares this folder, which holds its own keys or a credential tool's files, skipping", spec)
-			reject(path, RejectFenced)
+		if err := Check(root); err != nil {
+			reason, why := Refusal(err)
+			warn("--mount %s: %s, skipping", spec, why)
+			reject(path, reason)
 			continue
 		}
 		if name == "" {
@@ -91,21 +94,51 @@ func LoadAll(specs []string, warn func(format string, args ...any)) ([]Mount, []
 			reject(path, RejectTaken)
 			continue
 		}
-		mounts = append(mounts, Mount{
-			Name:     name,
-			Root:     root,
-			ReadOnly: readonly,
-			Capabilities: link.FSCapabilities{
-				MaxIO:           MaxIO,
-				Symlinks:        symlinksSupported,
-				Chmod:           chmodSupported,
-				CaseInsensitive: probeCase(root),
-				Normalization:   normalization(),
-				Ranges:          true,
-			},
-		})
+		mounts = append(mounts, newMount(name, root, readonly))
 	}
 	return mounts, rejected
+}
+
+func PrepareFolder(path, name string, readonly bool) (Mount, string) {
+	root, err := rootOf(path)
+	if err != nil {
+		return Mount{}, RejectNotFolder
+	}
+	if name == "" {
+		name = filepath.Base(root)
+	}
+	if !validName.MatchString(name) || name == "." || name == ".." {
+		return Mount{}, RejectName
+	}
+	return newMount(name, root, readonly), ""
+}
+
+func newMount(name, root string, readonly bool) Mount {
+	return Mount{
+		Name:     name,
+		Root:     root,
+		ReadOnly: readonly,
+		Capabilities: link.FSCapabilities{
+			MaxIO:           MaxIO,
+			Symlinks:        symlinksSupported,
+			Chmod:           chmodSupported,
+			CaseInsensitive: probeCase(root),
+			Normalization:   normalization(),
+			Ranges:          true,
+		},
+	}
+}
+
+const (
+	fencedWhy    = "slicc never shares this folder, which holds its own keys or a credential tool's files"
+	uncheckedWhy = "slicc is still scanning SLICC six's profile links, so it can't tell whether it may share this folder"
+)
+
+func Refusal(err error) (reason, why string) {
+	if errors.Is(err, ErrFenced) {
+		return RejectFenced, fencedWhy
+	}
+	return RejectUnchecked, uncheckedWhy
 }
 
 func taken(mounts []Mount, name string) bool {

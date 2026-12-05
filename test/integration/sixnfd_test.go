@@ -150,7 +150,7 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 			s.waitFenced(filepath.Join(share, c.fenced, "notes.txt"))
 			s.want("EACCES", map[string]any{"mount": "share", "op": "open", "path": c.fenced + "/notes.txt"})
 			if !foldedFenced(alias) {
-				if hostfs.Fenced(filepath.Join(share, c.asked)) {
+				if isFenced(t, filepath.Join(share, c.asked)) {
 					t.Errorf("%+q, a folder of its own next to the fenced %+q, is fenced", c.asked, c.fenced)
 					continue
 				}
@@ -165,7 +165,7 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 				s.want("", map[string]any{"mount": "share", "op": "rename", "from": c.asked, "to": "moved"})
 				continue
 			}
-			if !hostfs.Fenced(filepath.Join(share, c.asked, "notes.txt")) {
+			if !isFenced(t, filepath.Join(share, c.asked, "notes.txt")) {
 				t.Errorf("%+q, spelled like %+q after folding (same entry: %v), is not fenced", c.asked, c.fenced, alias)
 				continue
 			}
@@ -279,7 +279,7 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 		s.linkSix("browser-coding-agent-chrome", data)
 		s.waitFenced(data)
 		if !foldedFenced(alias) {
-			if hostfs.Fenced(asked) {
+			if isFenced(t, asked) {
 				t.Fatalf("%+q, a folder of its own, is fenced", asked)
 			}
 			s.want("", map[string]any{"mount": "six", "op": "stat", "path": ""})
@@ -292,7 +292,7 @@ func TestSixLinkFenceFollowsTheVolumesNameMatching(t *testing.T) {
 			}
 			return
 		}
-		if !hostfs.Fenced(asked) {
+		if !isFenced(t, asked) {
 			t.Fatalf("%+q is not fenced once six links %+q", asked, data)
 		}
 		s.want("EACCES", map[string]any{"mount": "six", "op": "list", "path": ""})

@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	hostfs "github.com/ai-ecoverse/slicc-cli/internal/caps/fs"
 )
 
 const (
@@ -51,16 +49,16 @@ func TestSixLinkRootKeyHelper(t *testing.T) {
 	}
 	top := filepath.VolumeName(ext) + string(filepath.Separator)
 	child := filepath.Join(ext, "elsewhere", "file.txt")
-	if hostfs.Fenced(child) {
+	if isFenced(t, child) {
 		t.Fatalf("%s is fenced before six links to %s", child, top)
 	}
 	symlinkOrSkip(t, top, filepath.Join(root, "browser-coding-agent-chrome"))
-	for deadline := time.Now().Add(10 * time.Second); !hostfs.Fenced(top); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); !isFenced(t, top); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s, where six's profile is linked, isn't fenced", top)
 		}
 	}
-	if !hostfs.Fenced(child) {
+	if !isFenced(t, child) {
 		t.Fatalf("%s, inside %s where six's profile is linked, is shared", child, top)
 	}
 }

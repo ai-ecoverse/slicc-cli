@@ -23,7 +23,18 @@ type fenceSet struct {
 
 var fixedFence = sync.OnceValue(func() *fenceSet { return newFence(fence.Paths()) })
 
-const linkedRefresh = 200 * time.Millisecond
+const (
+	linkedRefresh  = 200 * time.Millisecond
+	linkedWait     = 5 * time.Second
+	pendingMessage = "slicc is still scanning SLICC six's profile links"
+)
+
+type walk struct {
+	done    chan struct{}
+	expired chan struct{}
+	lapsed  sync.Once
+	timer   *time.Timer
+}
 
 var (
 	gate      sync.RWMutex
@@ -31,33 +42,91 @@ var (
 	scan      struct {
 		sync.Mutex
 		at      time.Time
+		walk    *walk
 		learned map[string]bool
 		keys    []string
 	}
 )
 
-func refresh() {
+func pending() *walk {
 	scan.Lock()
 	defer scan.Unlock()
-	first := published.Load() == nil
-	if !first && time.Since(scan.at) < linkedRefresh {
-		return
+	if published.Load() != nil && time.Since(scan.at) < linkedRefresh {
+		return nil
 	}
+	if scan.walk == nil {
+		w := &walk{done: make(chan struct{}), expired: make(chan struct{})}
+		w.timer = time.AfterFunc(linkedWait, w.lapse)
+		scan.walk = w
+		go w.run()
+	}
+	return scan.walk
+}
+
+func (w *walk) lapse() {
+	w.lapsed.Do(func() { close(w.expired) })
+}
+
+func (w *walk) ended() bool {
+	select {
+	case <-w.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func refresh() error {
+	w := pending()
+	if w == nil || w.ended() {
+		return nil
+	}
+	select {
+	case <-w.done:
+		return nil
+	case <-w.expired:
+		if w.ended() {
+			return nil
+		}
+		return fail("EAGAIN", pendingMessage)
+	}
+}
+
+func settled(quit <-chan struct{}) (*fenceSet, bool) {
+	if w := pending(); w != nil && !w.ended() {
+		select {
+		case <-w.done:
+		case <-quit:
+			return nil, false
+		}
+	}
+	return current(), true
+}
+
+func (w *walk) run() {
 	at("scan", "")
 	found, _ := fence.Linked()
+	keys := newFence(found).keys
+	fixed := fixedFence().keys
+	scan.Lock()
+	first := published.Load() == nil
 	if scan.learned == nil {
 		scan.learned = map[string]bool{}
 	}
 	grown := false
-	for _, k := range newFence(found).keys {
+	for _, k := range keys {
 		if !scan.learned[k] {
 			scan.learned[k] = true
 			scan.keys = append(scan.keys, k)
 			grown = true
 		}
 	}
+	var set *fenceSet
 	if grown || first {
-		set := &fenceSet{keys: slices.Concat(fixedFence().keys, scan.keys)}
+		set = &fenceSet{keys: slices.Concat(fixed, scan.keys)}
+	}
+	scan.Unlock()
+	if set != nil {
 		at("publishing", "")
 		gate.Lock()
 		published.Store(set)
@@ -66,7 +135,12 @@ func refresh() {
 			revokeAll(set)
 		}
 	}
+	scan.Lock()
 	scan.at = time.Now()
+	scan.walk = nil
+	scan.Unlock()
+	w.timer.Stop()
+	close(w.done)
 }
 
 func current() *fenceSet {
@@ -74,11 +148,6 @@ func current() *fenceSet {
 		return f
 	}
 	return fixedFence()
-}
-
-func fenced() *fenceSet {
-	refresh()
-	return current()
 }
 
 func Published(p string) bool {
@@ -217,6 +286,12 @@ func (f *fenceSet) guards(p string) bool {
 	return false
 }
 
-func Fenced(root string) bool {
-	return fenced().covers(root)
+func Check(root string) error {
+	if refresh() != nil {
+		return ErrUnchecked
+	}
+	if current().covers(root) {
+		return ErrFenced
+	}
+	return nil
 }

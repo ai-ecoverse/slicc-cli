@@ -33,7 +33,7 @@ type Config struct {
 	Runner      []string
 	CheckRunner func([]string) error
 	LiveMounts  func() bool
-	Apply       func(s Settings, relink bool)
+	Apply       func(s Settings, relink bool) Settings
 	NewPairing  func()
 }
 

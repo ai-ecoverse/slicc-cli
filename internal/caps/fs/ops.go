@@ -308,6 +308,22 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	return opened{FH: fh, Attr: st.attr()}, nil
 }
 
+func (s *Server) forget(st *link.Stream, a args) error {
+	m, err := s.mount(a)
+	if err != nil {
+		return err
+	}
+	h, err := s.handleOf(st.Link(), m, a, true)
+	if err != nil {
+		return err
+	}
+	h.shut()
+	if err := st.Accept(empty{}); err != nil {
+		return err
+	}
+	return st.CloseWrite()
+}
+
 func (s *Server) release(l *link.Link, m *Mount, a args) (any, error) {
 	h, err := s.handleOf(l, m, a, true)
 	if err != nil {
