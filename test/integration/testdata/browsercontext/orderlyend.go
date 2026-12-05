@@ -29,6 +29,8 @@ type bcClient struct {
 	stop     sync.Once
 	reserved chan struct{}
 	failing  bool
+	hold     chan struct{}
+	held     chan struct{}
 	mu       sync.Mutex
 	frames   []string
 	ended    bool
@@ -37,7 +39,7 @@ type bcClient struct {
 }
 
 func newBCClient() *bcClient {
-	return &bcClient{in: make(chan []byte, 8), done: make(chan struct{}), reserved: make(chan struct{}, 64)}
+	return &bcClient{in: make(chan []byte, 8), done: make(chan struct{}), reserved: make(chan struct{}, 64), held: make(chan struct{}, 1)}
 }
 
 func (s *bcClient) send(raw string) { s.in <- pageFrame([]byte(raw)) }
@@ -60,6 +62,19 @@ func (s *bcClient) Read(p []byte) (int, error) {
 }
 
 func (s *bcClient) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	hold := s.hold
+	s.mu.Unlock()
+	if hold != nil {
+		select {
+		case s.held <- struct{}{}:
+		default:
+		}
+		select {
+		case <-hold:
+		case <-s.done:
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ended || s.reset != "" || s.failing {
@@ -211,6 +226,7 @@ func bcStart(t *testing.T, w *bcWire, held bool) *bcRelay {
 		_ = b.client.Reset("ECANCELED")
 		<-b.toBrowser
 		<-b.toPage
+		b.rl.reader.release()
 	})
 	return b
 }
@@ -271,8 +287,7 @@ func (b *bcRelay) privateResumeFails(w *bcWire) {
 	state.pause = pause
 	w.g.debuggers[bcPageSession] = state
 	w.g.mu.Unlock()
-	b.rl.expireDebuggerLater(pause)
-	b.writeFailed()
+	b.rl.verifyDebugger(pause)
 }
 
 func (b *bcRelay) writeFailed() {
@@ -391,5 +406,54 @@ func TestBrowserContextOrderlyEndRelay(t *testing.T) {
 		b.ledgerEmpty(w)
 		b.endInput()
 		b.wait(b.toBrowser, "the client reader finishing")
+	})
+}
+
+func (b *bcRelay) stallOnCredit() chan struct{} {
+	b.t.Helper()
+	hold := make(chan struct{})
+	b.client.mu.Lock()
+	b.client.hold = hold
+	b.client.mu.Unlock()
+	b.client.send(bcCall(20, "Browser.getVersion", "", bcBrowserSession))
+	b.privateCall("Browser.getVersion")
+	ctx, cancel := context.WithTimeout(b.t.Context(), 10*time.Second)
+	defer cancel()
+	if err := b.browser.Write(ctx, websocket.MessageText, []byte(bcAnswer(20, `{"product":"Chrome"}`, bcBrowserSession))); err != nil {
+		b.t.Fatal(err)
+	}
+	b.wait(b.client.held, "the browser reader waiting for client credit")
+	_ = b.browser.CloseNow()
+	b.client.send(bcCall(21, "Browser.getVersion", "", bcBrowserSession))
+	b.writeFailed()
+	return hold
+}
+
+func TestBrowserContextFailedWriteAbruptClose(t *testing.T) {
+	t.Run("client-end-after-the-failure", func(t *testing.T) {
+		w := bcNew(t)
+		w.browserSession(1)
+		b := bcStart(t, w, false)
+		hold := b.stallOnCredit()
+		b.endInput()
+		b.wait(b.toBrowser, "the client reader taking the client's end")
+		close(hold)
+		b.wait(b.toPage, "the browser reader finishing")
+		_, ended, reset, _ := b.client.seen()
+		if ended || reset != "ECONNRESET: browser socket closed" {
+			t.Fatalf("ended=%v, reset=%q; an abrupt browser close after a failed write wants a reset, not END", ended, reset)
+		}
+	})
+	t.Run("reader-waiting-for-credit", func(t *testing.T) {
+		w := bcNew(t)
+		w.browserSession(1)
+		b := bcStart(t, w, false)
+		b.stallOnCredit()
+		b.wait(b.client.done, "a reset while the browser reader waits for credit")
+		b.wait(b.toPage, "the browser reader finishing after the reset")
+		_, ended, reset, _ := b.client.seen()
+		if ended || reset != "ECONNRESET: browser socket closed" {
+			t.Fatalf("ended=%v, reset=%q; want a reset", ended, reset)
+		}
 	})
 }
