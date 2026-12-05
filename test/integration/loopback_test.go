@@ -244,7 +244,7 @@ func loopEchoOffered(t *testing.T, offered int) string {
 
 func writeLoopActivePort(t *testing.T, e *loopEnv) int {
 	t.Helper()
-	port := freePort(t)
+	port := debugPort(t)
 	dir := filepath.Join(e.config, "seven-profiles", "fake")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -314,7 +314,7 @@ func TestLoopbackLinksSevenWithoutCDP(t *testing.T) {
 			}
 		}
 		late := filepath.Join(e.config, "seven-profiles", "late")
-		latePort := freePort(t)
+		latePort := debugPort(t)
 		if err := os.MkdirAll(late, 0o700); err != nil {
 			t.Fatal(err)
 		}

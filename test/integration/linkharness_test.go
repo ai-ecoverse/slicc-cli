@@ -194,6 +194,7 @@ func launchTestChrome(t *testing.T, userDataDir string, debugPort int, prep func
 	if took := time.Since(started); took > 5*time.Second {
 		t.Logf("Chrome took %s to write DevToolsActivePort", took.Round(time.Millisecond))
 	}
+	debugBook.add(port)
 	b := &chromeProc{retire: retire, endpoint: fmt.Sprintf("http://127.0.0.1:%d", port), port: port, cmd: cmd, life: life, stderr: stderr}
 	if owned && debugPort == 0 {
 		b.generation = launchGeneration(b.endpoint, activePath)
@@ -652,13 +653,14 @@ func serveTCPOffered(t *testing.T, offered int, serve func(net.Conn)) string {
 
 func closedAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for try := 0; try < 50; try++ {
+		if port := releasedPort(t); !debugBook.has(port) {
+			upstreamBook.add(port)
+			return "127.0.0.1:" + strconv.Itoa(port)
+		}
 	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	return addr
+	t.Fatal("no closed port clear of the debugging ports")
+	return ""
 }
 
 type requestLog struct {
