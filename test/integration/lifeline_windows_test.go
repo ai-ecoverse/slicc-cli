@@ -58,7 +58,7 @@ func tieToTest(cmd *exec.Cmd, exclusive bool) func() (*lifeline, error) {
 				})
 			}
 		})
-		l.confirm = func() error { return stopped }
+		l.confirm = func(string) error { return stopped }
 		return l, nil
 	}
 }

@@ -47,14 +47,17 @@ func tieToTest(cmd *exec.Cmd, exclusive bool) func() (*lifeline, error) {
 			}
 		})
 		if exclusive {
-			l.confirm = func() error {
-				return waitExitTree(func() (bool, error) {
+			l.confirm = func(profile string) error {
+				if err := waitExitTree(func() (bool, error) {
 					err := syscall.Kill(-cmd.Process.Pid, 0)
 					if errors.Is(err, syscall.ESRCH) {
 						return true, nil
 					}
 					return false, err
-				})
+				}); err != nil {
+					return err
+				}
+				return confirmExitProfile(profile)
 			}
 		}
 		return l, nil

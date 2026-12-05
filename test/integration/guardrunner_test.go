@@ -690,7 +690,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	}
 	keys := exitLegsFor(run)
 	exits := make([]guardExitSlot, 0, len(keys))
-	exitLaunches := map[string]*chromeProc{}
+	exitLaunches := map[string]*guardExitLaunch{}
 	for _, key := range keys {
 		b := launchTestChrome(t, "", 0, nil, true, rules, "--remote-allow-origins="+srv.URL, secure, spki, "--ignore-certificate-errors")
 		id := b.generation.instance
@@ -698,7 +698,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 			t.Fatal("exclusive fixture launch has no distinct generation")
 		}
 		g := startGuardGate(t, &guardGate{endpoint: b.endpoint, origin: srv.URL, generation: &b.generation})
-		exitLaunches[id] = b
+		exitLaunches[id] = &guardExitLaunch{guardExitKey: key, chromeProc: b}
 		gates = append(gates, g)
 		exits = append(exits, guardExitSlot{guardExitKey: key})
 	}
@@ -761,13 +761,14 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	var sum *guardSummary
 	seen := 0
 	retired := map[string]bool{}
+	var retirements []guardRetirement
 	said := begin
 	moved := begin
 	for deadline := begin.Add(11 * time.Minute); sum == nil; time.Sleep(2 * time.Second) {
 		var p guardProgress
 		env.p.eval("linkTest.guard.progress("+strconv.Itoa(seen)+")", &p)
 		for _, id := range p.Retiring {
-			acknowledgeExitLeg(env.p, id, exitLaunches, retired)
+			retirements = append(retirements, acknowledgeExitLeg(env.p, id, exitLaunches, retired))
 		}
 		seen += len(p.Rows)
 		if len(p.Rows) > 0 {
@@ -800,6 +801,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		}
 	}
 	checkExitLegs(t, sum, exits, retired)
+	sum.Retirements = retirements
 	logAttachRefusalSightings(t, sum.Results, gates[:n])
 	t.Logf("%d rows in %s with %d slots on %s", len(sum.Results), time.Since(begin).Round(time.Second), n, runtime.GOOS)
 	return sum

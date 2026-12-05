@@ -160,6 +160,9 @@ func launchTestChrome(t *testing.T, userDataDir string, debugPort int, prep func
 		if retire != nil {
 			if err := retire(); err != nil {
 				t.Error(err)
+				if os.RemoveAll(dir) != nil {
+					t.Error("exclusive fixture profile cleanup failed")
+				}
 			}
 			return
 		}

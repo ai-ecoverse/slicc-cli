@@ -22,6 +22,19 @@ type guardExitKey struct {
 	Variant string `json:"variant"`
 }
 
+type guardExitLaunch struct {
+	guardExitKey
+	*chromeProc
+}
+
+type guardRetirement struct {
+	guardExitKey
+	PID            int   `json:"pid"`
+	DurationMS     int64 `json:"durationMs"`
+	GroupEmpty     bool  `json:"groupEmpty"`
+	ProfileRemoved bool  `json:"profileRemoved"`
+}
+
 type guardExitSlot struct {
 	guardExitKey
 	guardSlot
@@ -51,7 +64,7 @@ func waitExitTree(empty func() (bool, error)) error {
 		}
 		select {
 		case <-timeout.C:
-			return errors.New("exclusive fixture tree still present")
+			return errors.New("exclusive fixture process group or job still present")
 		case <-tick.C:
 		}
 	}
@@ -70,30 +83,41 @@ func retireGuardLaunch(cmd *exec.Cmd, life *lifeline, profile string) error {
 	case <-time.After(reapTimeout):
 		return errors.New("exclusive fixture process retirement timed out")
 	}
-	if life.confirm == nil || life.confirm() != nil {
-		return errors.New("exclusive fixture tree retirement unconfirmed")
+	if life.confirm == nil {
+		return errors.New("exclusive fixture process confirmation unavailable")
+	}
+	if err := life.confirm(profile); err != nil {
+		return err
 	}
 	if err := os.RemoveAll(profile); err != nil {
 		return errors.New("exclusive fixture profile removal failed")
 	}
+	if _, err := os.Lstat(profile); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("exclusive fixture profile absence unconfirmed")
+	}
 	return nil
 }
 
-func acknowledgeExitLeg(p *page, id string, launches map[string]*chromeProc, retired map[string]bool) {
+func acknowledgeExitLeg(p *page, id string, launches map[string]*guardExitLaunch, retired map[string]bool) guardRetirement {
 	p.t.Helper()
 	b := launches[id]
 	if b == nil || b.retire == nil || retired[id] {
 		p.t.Fatal("unknown or already retired exclusive fixture generation")
 	}
+	start := time.Now()
+	pid := b.cmd.Process.Pid
 	if err := b.retire(); err != nil {
-		p.t.Fatal(err)
+		p.t.Fatalf("X1 %s/%s/%s pid=%d retirement unconfirmed: %v", b.Target, b.Variant, b.Leg, pid, err)
 	}
-	retired[id] = true
 	var accepted bool
-	p.eval("linkTest.guard.retired("+jsArgs(id)+")", &accepted)
+	p.evalWithin("linkTest.guard.retired("+jsArgs(id)+")", &accepted, 5*time.Second)
 	if !accepted {
 		p.t.Fatal("runner did not acknowledge exclusive fixture retirement")
 	}
+	retired[id] = true
+	r := guardRetirement{guardExitKey: b.guardExitKey, PID: pid, DurationMS: time.Since(start).Milliseconds(), GroupEmpty: true, ProfileRemoved: true}
+	p.t.Logf("X1 retirement target=%s variant=%s leg=%s pid=%d duration_ms=%d group_empty=%t profile_removed=%t", r.Target, r.Variant, r.Leg, r.PID, r.DurationMS, r.GroupEmpty, r.ProfileRemoved)
+	return r
 }
 
 func checkExitLegs(t *testing.T, sum *guardSummary, slots []guardExitSlot, retired map[string]bool) {
