@@ -1024,6 +1024,7 @@ Only browsers the user named are listed: the one seven runs in, `--cdp` and `--c
 **Closing.**
 - The browser closes the socket with a normal close (1000): the node sends END, then discards whatever the page still sends until its END.
 - The browser socket fails or closes any other way: `RESET ECONNRESET`.
+- A write toward the browser that fails doesn't preempt these: the node closes the socket and ends the stream by what it read from the browser, so a normal close it had already received still gives END. A page END the node reads after that failure doesn't make the end orderly. If the stream isn't ended 2 s after the failure, for example because the page isn't crediting the window, the node resets it with `ECONNRESET`.
 - END from the page: the node closes the socket with a normal close, then sends END.
 - RESET from the page, or the link going down: the socket is closed at once.
 
@@ -1085,7 +1086,9 @@ Only browsers the user named are listed: the one seven runs in, `--cdp` and `--c
     - A detach naming a `targetId` does the same for every such browser session.
     - When the browser reports the session detached, each of its unanswered creation and listing calls gets the usual missing-session answer before any detach event the node delivers for it or below it.
     - If the node loses its own view of the browser, those calls get `slicc: refused: slicc lost track of the browser's targets`.
-    - When the browser ends its connection cleanly, or ends it after the client has ended its side, and the node's handling of that close runs first, each unanswered call on the stream gets `slicc: refused: the browser closed its connection before answering` before the stream ends. If a write toward the browser fails at the same moment, the node resets the link instead, which ends every pending call without an answer of its own.
+    - When the browser ends its connection cleanly, or ends it after the client has ended its side, each unanswered call on the stream gets `slicc: refused: the browser closed its connection before answering` before the stream ends. A write toward the browser failing at the same moment doesn't change that.
+    - A creation or listing that would otherwise be admitted after those answers, such as one that was waiting for a page's check, is not sent and gets no answer of its own; the end of the stream ends it.
+    - If the client is gone, or writing to it fails, the stream just ends or resets, and the remaining answers are not guaranteed.
     - Contexts created on the root connection are not affected by a detach, and a new stream starts with none.
   - **Documents-only.** If documents-only mode starts while a creation or listing waits, a browser error reaches the client with only its `code` and `message`, and a success gets the documents-only refusal and is not recorded. A disposal's error is shown the same way, and its empty success is passed on.
   - **Unchanged.** `Browser.setDownloadBehavior`, `Browser.cancelDownload`, permission writes with an `origin`, and other commands that name a `browserContextId` are not affected.
@@ -2249,6 +2252,7 @@ On a [§1.3](#13-local-setup-without-cdp-loopback-signalling) loopback link, `un
 - **Closing:**
   - A **clean** browser close (close frame 1000) gives END. After it, the node discards page bytes until the page's END.
   - Any other browser close gives `RESET ECONNRESET`.
+  - A failed write toward the browser only closes the socket; what the node read from the browser decides between END and RESET, and a page END read after the failure doesn't count. A stream not ended 2 s after the failure is reset with `ECONNRESET`.
   - A page END closes the socket with 1000, then the node sends END. A page RESET closes it at once.
 - **Kernel side:** seven maps its port-9222 facade to these streams. `playwright-cli --runtime <id>` (slicc-cdp) picks the browser.
 - **Which browsers:**

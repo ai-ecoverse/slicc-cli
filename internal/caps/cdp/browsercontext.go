@@ -58,6 +58,7 @@ type browserContexts struct {
 	defGen   uint64
 	seq      uint64
 	full     bool
+	closed   bool
 }
 
 func (g *guard) browserRouteLocked(c *command) bool {
@@ -114,6 +115,9 @@ func (g *guard) contextCommandLocked(c *command) pageVerdict {
 	if c.method == "Target.disposeBrowserContext" {
 		delete(cx.live, c.str("browserContextId"))
 		return g.admitBrowserCommandLocked(c)
+	}
+	if cx.closed {
+		return pageVerdict{}
 	}
 	create := c.method == "Target.createBrowserContext"
 	if len(cx.calls) >= maxContextCalls || create && (cx.full || len(cx.live)+cx.creating >= maxContexts) {
@@ -209,6 +213,7 @@ func (g *guard) endContextCallsLocked(reason string) [][]byte {
 func (g *guard) closedContextCalls() [][]byte {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.contexts.closed = true
 	return g.endContextCallsLocked(refusedContextClosed)
 }
 
