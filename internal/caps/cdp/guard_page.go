@@ -596,10 +596,7 @@ func (g *guard) checkLocked(c *command) string {
 	if g.windowWork[k] != nil || g.contextCallBusyLocked(k) {
 		return "id " + itoa(c.id) + " is in use"
 	}
-	if reason := g.targetScopeRule(c); reason != "" {
-		return reason
-	}
-	if reason := g.cookieContextRuleLocked(c); reason != "" {
+	if reason := g.routeScopeRuleLocked(c); reason != "" {
 		return reason
 	}
 	if rule, ok := methodRules[c.method]; ok {

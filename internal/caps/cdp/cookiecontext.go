@@ -96,3 +96,10 @@ func undecodedAnswer(kind callKind, m *message, data []byte) []byte {
 	}
 	return data
 }
+
+func (g *guard) routeScopeRuleLocked(c *command) string {
+	if reason := g.targetScopeRule(c); reason != "" {
+		return reason
+	}
+	return g.cookieContextRuleLocked(c)
+}
