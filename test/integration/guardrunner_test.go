@@ -669,7 +669,10 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	}
 	gates := make([]*guardGate, n)
 	for i, b := range chromes {
-		gates[i] = newGuardGate(t, b.endpoint, srv.URL)
+		if b.generation.instance == "" {
+			t.Fatal("fixture browser launch has no generation")
+		}
+		gates[i] = startGuardGate(t, &guardGate{endpoint: b.endpoint, origin: srv.URL, generation: &b.generation})
 		if i == n-1 && (run.only == "C8.sealed-attach.puppeteer" || n >= 3 && run.only == "" && !run.errorPageVault) {
 			gates[i].stock = newStockGateTrace()
 		}
@@ -699,13 +702,14 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		t.Fatalf("the link lists %d browsers, want %d: %+v", len(hello.Browsers), n, hello.Browsers)
 	}
 	type slot struct {
-		ID   string `json:"id"`
-		WS   string `json:"ws"`
-		Gate string `json:"gate"`
+		Instance string `json:"instance"`
+		ID       string `json:"id"`
+		WS       string `json:"ws"`
+		Gate     string `json:"gate"`
 	}
 	slots := make([]slot, n)
 	for i := range chromes {
-		slots[i] = slot{ID: hello.Browsers[i].ID, WS: strings.Replace(gates[i].srv.URL, "http", "ws", 1) + "/browser", Gate: gates[i].srv.URL + "/gate"}
+		slots[i] = slot{Instance: chromes[i].generation.instance, ID: hello.Browsers[i].ID, WS: strings.Replace(gates[i].srv.URL, "http", "ws", 1) + "/browser", Gate: gates[i].srv.URL + "/gate"}
 	}
 	sha := guardSHA()
 	if run.errorPageVault {

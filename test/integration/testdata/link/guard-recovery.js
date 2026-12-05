@@ -14,6 +14,20 @@ export function stockPool(size, dedicated) {
   };
 }
 
+export function guardBrowserRoutes(browsers, dedicated) {
+  const pool = stockPool(browsers.length, dedicated);
+  const selected = ({ slot, vector }) => browsers[pool.index(vector.id, slot)];
+  return {
+    parallel: pool.parallel,
+    selected,
+    browserInstance(route) {
+      const token = selected(route)?.instance;
+      if (typeof token !== 'string' || !token.length) throw new Error('missing fixture browser generation');
+      return token;
+    },
+  };
+}
+
 export function bindStockRoutes(guarded, control, open, trace) {
   guarded[routeKey] = { leg: 'guarded', trace };
   control[routeKey] = { leg: 'control', open };

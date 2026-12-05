@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {stockTrace} from './link/stocktrace.js';
-import {bindStockRoutes, burstWitness, stockLeg, stockPool} from './link/guard-recovery.js';
+import {bindStockRoutes, burstWitness, guardBrowserRoutes, stockLeg, stockPool} from './link/guard-recovery.js';
 
 for (const size of [4, 8, 10]) {
   const pool = stockPool(size, true);
@@ -11,6 +11,33 @@ for (const size of [4, 8, 10]) {
 }
 assert.equal(stockPool(1, false).parallel, 1);
 assert.equal(stockPool(1, false).index('C8.sealed-attach.puppeteer', 0), 0);
+
+const backends = ['first', 'neighbor', 'history', 'sealed'].map(instance => ({instance, id: 'logical-' + instance}));
+const routes = guardBrowserRoutes(backends, true);
+const route = (slot, id = 'ordinary', leg = 'control') => ({slot, vector: {id}, leg});
+const connections = new Set();
+const blocked = new Set();
+const openReader = r => {
+  const instance = routes.browserInstance(r);
+  if (blocked.has(instance)) throw new Error('generation unavailable');
+  const reader = {instance: routes.selected(r).instance, socket: {}};
+  assert.equal(reader.instance, instance);
+  connections.add(reader.socket);
+  return reader;
+};
+const first = openReader(route(0));
+const reconnect = openReader(route(0, 'ordinary', 'guarded'));
+assert.equal(connections.size, 2);
+assert.equal(first.instance, reconnect.instance);
+blocked.add(first.instance);
+assert.throws(() => openReader(route(0)), /generation unavailable/);
+assert.equal(openReader(route(1)).instance, 'neighbor');
+assert.equal(openReader(route(1, 'C8.history-lock.stock')).instance, 'history');
+assert.equal(openReader(route(0, 'C8.sealed-attach.puppeteer')).instance, 'sealed');
+backends[0] = {...backends[0], instance: 'replacement'};
+assert.equal(openReader(route(0)).instance, 'replacement');
+delete backends[0].instance;
+assert.throws(() => routes.browserInstance(route(0)), /missing fixture browser generation/);
 
 const guarded = {}, control = {};
 const tracked = (client) => new Proxy(client, { get: (base, key) => Reflect.get(base, key) });
