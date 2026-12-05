@@ -598,6 +598,9 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.targetScopeRule(c); reason != "" {
 		return reason
 	}
+	if reason := g.cookieContextRuleLocked(c); reason != "" {
+		return reason
+	}
 	if rule, ok := methodRules[c.method]; ok {
 		if reason := rule(g, c); reason != "" {
 			return reason

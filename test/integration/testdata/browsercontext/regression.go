@@ -33,7 +33,7 @@ const (
 	bcLimit          = "slicc: refused: this connection has too many browser contexts or calls about them"
 	bcUnchecked      = "slicc: refused: slicc can't check the browser's answer about browser contexts"
 	bcEnded          = "slicc: refused: the session that created this browser context is ending"
-	bcCookies        = "slicc: refused: " + refusedCookies
+	bcCookies        = "slicc: refused: a cookie command may name only a live browser context this connection created, on the root connection or a browser session it attached"
 	bcMaxCalls       = 64
 	bcMaxContexts    = 256
 	bcMaxDefaults    = 16
