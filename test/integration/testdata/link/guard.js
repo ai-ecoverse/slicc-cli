@@ -2,7 +2,7 @@ import { run } from '/vendor/slicc-browsers/guard-runner.mjs';
 import { CdpClient } from './cdp.js';
 import { SocketClient } from './observer.js';
 import { connectPuppeteer } from './guard-stock.js';
-import { bindStockRoutes, burstWitness, stockLeg, stockPool } from './guard-recovery.js';
+import { bindStockRoutes, burstWitness, guardBrowserRoutes, stockLeg } from './guard-recovery.js';
 import { stockTrace } from './stocktrace.js';
 import { failureEvidence, foregroundMouseCall } from './foreground.js';
 import { answerLog, attachAnswers } from './answers.js';
@@ -533,10 +533,12 @@ export function guardStart(getLink, opts) {
     const answersByRow = new Map();
     const bursts = new Map();
     const stockTraces = new Map();
-    const pool = stockPool(browsers.length, opts.dedicatedStock);
+    const pool = guardBrowserRoutes(browsers, opts.dedicatedStock);
     const running = run(set, {
-      clientFactory: async ({ slot, vector, target, variant }) => {
-        const b = browsers[pool.index(vector.id, slot)];
+      browserInstance: pool.browserInstance,
+      clientFactory: async (route) => {
+        const { vector, target, variant } = route;
+        const b = pool.selected(route);
         const client = await retried(() => CdpClient.open(getLink(), b.id));
         client.transport = 'cli';
         client.callTimeout = callTimeout;

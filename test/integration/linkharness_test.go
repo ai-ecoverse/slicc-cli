@@ -61,12 +61,13 @@ func findChrome() string {
 }
 
 type chromeProc struct {
-	endpoint string
-	port     int
-	client   *cdp.Client
-	cmd      *exec.Cmd
-	life     *lifeline
-	stderr   string
+	generation guardGeneration
+	endpoint   string
+	port       int
+	client     *cdp.Client
+	cmd        *exec.Cmd
+	life       *lifeline
+	stderr     string
 }
 
 func launchBrowser(t *testing.T) *chromeProc {
@@ -150,6 +151,7 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 		}
 	})
 	port := 0
+	var activePath string
 	started := time.Now()
 	for deadline := time.Now().Add(30 * time.Second); debugPort != 0 && time.Now().Before(deadline) && port == 0; time.Sleep(100 * time.Millisecond) {
 		if _, err := getVersion(fmt.Sprintf("http://127.0.0.1:%d", debugPort)); err == nil {
@@ -159,7 +161,9 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 	for deadline := time.Now().Add(devToolsBudget(runtime.GOOS)); time.Now().Before(deadline) && port == 0; time.Sleep(100 * time.Millisecond) {
 		b, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort"))
 		if err == nil {
-			port, _ = strconv.Atoi(strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0]))
+			p, path, _ := strings.Cut(string(b), "\n")
+			port, _ = strconv.Atoi(strings.TrimSpace(p))
+			activePath = strings.TrimSpace(path)
 		}
 	}
 	if port == 0 {
@@ -169,6 +173,9 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 		t.Logf("Chrome took %s to write DevToolsActivePort", took.Round(time.Millisecond))
 	}
 	b := &chromeProc{endpoint: fmt.Sprintf("http://127.0.0.1:%d", port), port: port, cmd: cmd, life: life, stderr: stderr}
+	if owned && debugPort == 0 {
+		b.generation = launchGeneration(b.endpoint, activePath)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	b.client, err = cdp.Dial(ctx, b.endpoint)

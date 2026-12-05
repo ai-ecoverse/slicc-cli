@@ -55,6 +55,7 @@ type gateConnection struct {
 }
 
 type guardGate struct {
+	generation  *guardGeneration
 	mu          sync.Mutex
 	connections []*gateConnection
 	srv         *httptest.Server
@@ -70,7 +71,11 @@ func gateKey(session string, id int64) string { return fmt.Sprintf("%s/%d", sess
 
 func newGuardGate(t *testing.T, endpoint, origin string) *guardGate {
 	t.Helper()
-	g := &guardGate{endpoint: endpoint, origin: origin}
+	return startGuardGate(t, &guardGate{endpoint: endpoint, origin: origin})
+}
+
+func startGuardGate(t *testing.T, g *guardGate) *guardGate {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/json/version", g.version)
 	mux.HandleFunc("/json/list", g.list)
@@ -92,8 +97,16 @@ func (g *guardGate) browserVersion(ctx context.Context) (map[string]any, error) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var v map[string]any
-	err = json.NewDecoder(resp.Body).Decode(&v)
-	return v, err
+	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
+		return nil, err
+	}
+	if g.generation != nil {
+		upstream, _ := v["webSocketDebuggerUrl"].(string)
+		if !g.generation.matches(upstream) {
+			return nil, fmt.Errorf("fixture browser generation changed")
+		}
+	}
+	return v, nil
 }
 
 func (g *guardGate) version(w http.ResponseWriter, r *http.Request) {
