@@ -621,6 +621,103 @@ func TestTUIRunnerKeepsArgumentBoundaries(t *testing.T) {
 	}
 }
 
+func newCapsTUI(t *testing.T, s tui.Settings, live bool, apply func(tui.Settings, bool) tui.Settings) *tuiHarness {
+	h := &tuiHarness{t: t, now: time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)}
+	h.m = tui.New(tui.Config{
+		Entries:     tuiEntries(),
+		Start:       func(c tui.Choice) { h.started = append(h.started, c) },
+		Now:         func() time.Time { return h.now },
+		Settings:    s,
+		CheckRunner: func([]string) error { return nil },
+		LiveMounts:  func() bool { return live },
+		Apply:       apply,
+	})
+	h.keys("down", "down", "enter", "c")
+	return h
+}
+
+func (h *tuiHarness) recent() []string {
+	var out []string
+	for _, l := range strings.Split(h.view(), "\n") {
+		if t, ok := strings.CutPrefix(strings.TrimSpace(l), "12:00:00"); ok {
+			out = append(out, strings.TrimSpace(t))
+		}
+	}
+	return out
+}
+
+func TestTUICapabilitiesLogWhatWasApplied(t *testing.T) {
+	dir := t.TempDir()
+	folder := func(name string, off bool) tui.Folder {
+		return tui.Folder{Path: filepath.Join(dir, name), Name: name, Off: off}
+	}
+	refuse := func(names ...string) func(tui.Settings, bool) tui.Settings {
+		return func(s tui.Settings, _ bool) tui.Settings {
+			s.Folders = slices.Clone(s.Folders)
+			for i, f := range s.Folders {
+				if slices.Contains(names, f.Name) {
+					s.Folders[i].Off = true
+				}
+			}
+			return s
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		s       tui.Settings
+		live    bool
+		refused []string
+		rows    []string
+		want    []string
+	}{
+		{"live", tui.Settings{Folders: []tui.Folder{folder("a", false), folder("b", true), folder("c", true)}}, true, []string{"b"}, []string{"b", "c"}, []string{"live: + folder c"}},
+		{"nothing live", tui.Settings{Folders: []tui.Folder{folder("a", false), folder("b", true)}}, true, []string{"b"}, []string{"b"}, nil},
+		{"relinking", tui.Settings{Kernel: 80, Folders: []tui.Folder{folder("b", true)}}, false, []string{"b"}, []string{"kernel", "b"}, []string{"relinking seven: - kernel"}},
+		{"relinking for nothing", tui.Settings{Folders: []tui.Folder{folder("b", true)}}, false, []string{"b"}, []string{"b"}, []string{"relinking seven"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newCapsTUI(t, c.s, c.live, refuse(c.refused...))
+			for _, r := range c.rows {
+				h.capRow(r)
+				h.keys("space")
+			}
+			h.keys("s")
+			if h.model().Mode() != tui.ModeDashboard {
+				t.Fatalf("after s: mode %s\n%s", h.model().Mode(), h.view())
+			}
+			if got := h.recent(); !slices.Equal(got, c.want) {
+				t.Fatalf("recent %q, want %q:\n%s", got, c.want, h.view())
+			}
+		})
+	}
+}
+
+func TestTUIFolderEditorKeepsAnUnchangedFolder(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := newCapsTUI(t, tui.Settings{Folders: []tui.Folder{{Path: data, Name: "ro"}}}, true, func(s tui.Settings, _ bool) tui.Settings { return s })
+	h.capRow("ro")
+	h.keys("enter")
+	if !strings.Contains(h.view(), string(filepath.Separator)+"data:ro") {
+		t.Fatalf("the folder editor:\n%s", h.view())
+	}
+	h.keys("enter")
+	if v := h.view(); !strings.Contains(v, "nothing pending") || !strings.Contains(v, "ro       read-write") {
+		t.Fatalf("confirming a writable folder named ro unchanged:\n%s", v)
+	}
+	h.keys("s")
+	if !strings.Contains(h.view(), "nothing to apply") {
+		t.Fatalf("s after an unchanged edit:\n%s", h.view())
+	}
+	h.capRow("ro")
+	h.keys("enter", ":ro", "enter")
+	if v := h.view(); !strings.Contains(v, "1 change pending") || !strings.Contains(v, "folder ro read-only") {
+		t.Fatalf("adding :ro to a writable folder named ro:\n%s", v)
+	}
+}
+
 func newEntriesTUI(t *testing.T, entries []browser.Entry) *tuiHarness {
 	h := &tuiHarness{t: t, now: time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)}
 	h.m = tui.New(tui.Config{
