@@ -155,21 +155,32 @@ async function playwrightCookies(browser, url) {
   const page = await own.newPage();
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.evaluate(() => localStorage.setItem('stock-state', 's'));
-  await page.close();
   const state = await own.storageState();
   if (!state.cookies.some((c) => c.name === 'stock-own' && c.value === 'o')) throw new Error(`storageState lost the cookie: ${JSON.stringify(state.cookies)}`);
-  if (!state.origins.some((o) => o.localStorage.some((e) => e.name === 'stock-state'))) throw new Error(`storageState lost localStorage: ${JSON.stringify(state.origins)}`);
+  if (!state.origins.some((o) => o.localStorage.some((e) => e.name === 'stock-state' && e.value === 's'))) throw new Error(`storageState lost localStorage: ${JSON.stringify(state.origins)}`);
+  await page.close();
   await own.clearCookies();
   if ((await own.cookies(url)).some((c) => c.name === 'stock-own')) throw new Error('owned context clear left the cookie');
   if (!(await shared.cookies(url)).some((c) => c.name === 'stock-default' && c.value === 'd')) throw new Error('default context cookie lost after the refused and owned clears');
   await own.close();
-  const restored = await browser.newContext({ storageState: state });
+  const restored = await browser.newContext({ storageState: { cookies: state.cookies, origins: [] } });
   if (!(await restored.cookies(url)).some((c) => c.name === 'stock-own' && c.value === 'o')) throw new Error('restored context lacks the cookie');
-  const again = await restored.newPage();
-  await again.goto(url, { waitUntil: 'domcontentloaded' });
-  if ((await again.evaluate(() => localStorage.getItem('stock-state'))) !== 's') throw new Error('restored context lacks localStorage');
-  await again.close();
   await restored.close();
+  const raw = openRaw();
+  const pages = async () => {
+    const listed = await raw.call('Target.getTargets', {});
+    if (listed.error || !Array.isArray(listed.result?.targetInfos)) throw new Error(`target listing failed: ${JSON.stringify(listed)}`);
+    return listed.result.targetInfos.filter((t) => t.type === 'page').length;
+  };
+  try {
+    const contexts = browser.contexts().length;
+    const before = await pages();
+    await refusedPromise(browser.newContext({ storageState: state }), 'restoring localStorage origins');
+    if (browser.contexts().length !== contexts) throw new Error('a refused restore left a context behind');
+    if ((await pages()) !== before) throw new Error('a refused restore left a page behind');
+  } finally {
+    raw.close();
+  }
   console.log(`STOCKCOOKIES playwright default=${(await shared.cookies(url)).length} state=${state.cookies.length}/${state.origins.length}`);
 }
 
