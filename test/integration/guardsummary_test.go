@@ -26,16 +26,31 @@ type guardRow struct {
 	Diagnostics json.RawMessage `json:"diagnostics,omitempty"`
 }
 
+type guardExitKey struct {
+	Target  string `json:"target"`
+	Leg     string `json:"leg"`
+	Variant string `json:"variant"`
+}
+
+type guardRetirement struct {
+	guardExitKey
+	PID            int   `json:"pid"`
+	DurationMS     int64 `json:"durationMs"`
+	GroupEmpty     bool  `json:"groupEmpty"`
+	ProfileRemoved bool  `json:"profileRemoved"`
+}
+
 type guardSummary struct {
-	Set             string          `json:"set"`
-	Pass            bool            `json:"pass"`
-	Results         []guardRow      `json:"results"`
-	Missing         json.RawMessage `json:"missing"`
-	Forged          json.RawMessage `json:"forged"`
-	Line            string          `json:"line"`
-	NotRun          []string        `json:"notRun"`
-	ObserverSkipped int             `json:"observerSkipped"`
-	Counts          json.RawMessage `json:"counts"`
+	Retirements     []guardRetirement `json:"retirements,omitempty"`
+	Set             string            `json:"set"`
+	Pass            bool              `json:"pass"`
+	Results         []guardRow        `json:"results"`
+	Missing         json.RawMessage   `json:"missing"`
+	Forged          json.RawMessage   `json:"forged"`
+	Line            string            `json:"line"`
+	NotRun          []string          `json:"notRun"`
+	ObserverSkipped int               `json:"observerSkipped"`
+	Counts          json.RawMessage   `json:"counts"`
 }
 
 const guardNotRunReason = "the route does not run it"

@@ -1,8 +1,9 @@
 import { run } from '/vendor/slicc-browsers/guard-runner.mjs';
 import { CdpClient } from './cdp.js';
 import { SocketClient } from './observer.js';
+import { exitBrowserRoutes, retirementAcks } from './guard-exit.js';
 import { connectPuppeteer } from './guard-stock.js';
-import { bindStockRoutes, burstWitness, guardBrowserRoutes, stockLeg } from './guard-recovery.js';
+import { bindStockRoutes, burstWitness, stockLeg } from './guard-recovery.js';
 import { stockTrace } from './stocktrace.js';
 import { failureEvidence, foregroundMouseCall } from './foreground.js';
 import { answerLog, attachAnswers } from './answers.js';
@@ -468,6 +469,10 @@ function delayedInbound(gateURL, opts) {
   };
 }
 
+const retirement = retirementAcks(90000);
+
+export const guardRetired = retirement.confirm;
+
 const state = { launched: false, rows: [], started: new Map(), running: null, done: false, error: null, summary: null };
 
 const rowKey = (row) => `${row.id} ${row.target} ${row.variant}`;
@@ -533,12 +538,12 @@ export function guardStart(getLink, opts) {
     const answersByRow = new Map();
     const bursts = new Map();
     const stockTraces = new Map();
-    const pool = guardBrowserRoutes(browsers, opts.dedicatedStock);
+    const routes = exitBrowserRoutes(browsers, opts.dedicatedStock, opts.exitBrowsers ?? [], opts.capabilities.browserContexts, retirement.request);
     const running = run(set, {
-      browserInstance: pool.browserInstance,
+      browserInstance: routes.browserInstance,
       clientFactory: async (route) => {
         const { vector, target, variant } = route;
-        const b = pool.selected(route);
+        const { b, disposableBrowser } = routes.claim(route);
         const client = await retried(() => CdpClient.open(getLink(), b.id));
         client.transport = 'cli';
         client.callTimeout = callTimeout;
@@ -588,10 +593,14 @@ export function guardStart(getLink, opts) {
         const trace = vector.id === 'C8.sealed-attach.puppeteer' ? stockTrace() : null;
         if (trace) { client.on(e => trace.event(e)); trace.wrap(guarded); stockTraces.set(key, trace); }
         bindStockRoutes(guarded, reader, () => SocketClient.open(b.ws), trace);
+        const rawActor = disposableBrowser && (route.leg ?? 'control') === 'control' ? await SocketClient.open(b.ws) : null;
         return {
           client: guarded,
           unguarded: reader,
+          ...(disposableBrowser ? {disposableBrowser} : {}),
+          ...(rawActor ? {rawExitActor: sessionBound(rawActor, 'control')} : {}),
           close: async () => {
+            rawActor?.close();
             unguarded.close();
             await client.close().catch(() => {});
           },
@@ -603,7 +612,7 @@ export function guardStart(getLink, opts) {
       targets: opts.targets,
       capabilities: opts.capabilities,
       variant: opts.variants,
-      parallel: pool.parallel,
+      parallel: routes.parallel,
       fixture: fixtureLog(opts.log),
       log: (row) => {
         const evidence = failureEvidence(row, mouseDiagnostics.get(rowKey(row)));
@@ -665,5 +674,5 @@ function inflight() {
 }
 
 export function guardProgress(since) {
-  return { done: state.done, error: state.error, rows: state.rows.slice(since), inflight: inflight(), summary: state.done ? state.summary : null };
+  return { retiring: retirement.pending(), done: state.done, error: state.error, rows: state.rows.slice(since), inflight: inflight(), summary: state.done ? state.summary : null };
 }

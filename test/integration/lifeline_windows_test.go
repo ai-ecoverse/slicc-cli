@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func tieToTest(cmd *exec.Cmd) func() (*lifeline, error) {
+func tieToTest(cmd *exec.Cmd, exclusive bool) func() (*lifeline, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
@@ -40,7 +40,26 @@ func tieToTest(cmd *exec.Cmd) func() (*lifeline, error) {
 			_ = windows.CloseHandle(job)
 			return nil, err
 		}
-		return holdLifeline(func() { _ = windows.CloseHandle(job) }), nil
+		if !exclusive {
+			return holdLifeline(func() { _ = windows.CloseHandle(job) }), nil
+		}
+		var stopped error
+		l := holdLifeline(func() {
+			defer windows.CloseHandle(job)
+			stopped = windows.TerminateJobObject(job, 1)
+			if stopped == nil {
+				stopped = waitExitTree(func() (bool, error) {
+					var accounting struct {
+						Times                             [4]int64
+						Faults, Total, Active, Terminated uint32
+					}
+					err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil)
+					return accounting.Active == 0, err
+				})
+			}
+		})
+		l.confirm = func(string) error { return stopped }
+		return l, nil
 	}
 }
 

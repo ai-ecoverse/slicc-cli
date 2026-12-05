@@ -61,6 +61,7 @@ func findChrome() string {
 }
 
 type chromeProc struct {
+	retire     func() error
 	generation guardGeneration
 	endpoint   string
 	port       int
@@ -87,6 +88,14 @@ func launchBrowserWith(t *testing.T, debugPort int, prep func(cmd *exec.Cmd) fun
 
 func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(cmd *exec.Cmd) func(), extra ...string) *chromeProc {
 	t.Helper()
+	return launchTestChrome(t, userDataDir, debugPort, prep, false, extra...)
+}
+
+func launchTestChrome(t *testing.T, userDataDir string, debugPort int, prep func(cmd *exec.Cmd) func(), exclusive bool, extra ...string) *chromeProc {
+	t.Helper()
+	if exclusive && (userDataDir != "" || debugPort != 0) {
+		t.Fatal("exclusive launch requires a new private profile and ephemeral port")
+	}
 	chrome := findChrome()
 	if chrome == "" {
 		if os.Getenv("CI") != "" {
@@ -124,7 +133,7 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 		t.Fatal(err)
 	}
 	cmd.Stdout, cmd.Stderr = logFile, logFile
-	tie := tieToTest(cmd)
+	tie := tieToTest(cmd, exclusive)
 	var afterStart func()
 	if prep != nil {
 		afterStart = prep(cmd)
@@ -143,7 +152,20 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 		_ = cmd.Wait()
 		t.Fatalf("tie Chrome's life to the test binary: %v", err)
 	}
+	var retire func() error
+	if exclusive {
+		retire = sync.OnceValue(func() error { return retireGuardLaunch(cmd, life, dir) })
+	}
 	t.Cleanup(func() {
+		if retire != nil {
+			if err := retire(); err != nil {
+				t.Error(err)
+				if os.RemoveAll(dir) != nil {
+					t.Error("exclusive fixture profile cleanup failed")
+				}
+			}
+			return
+		}
 		life.cut()
 		reap(t, cmd, "Chrome")
 		if owned {
@@ -172,7 +194,7 @@ func launchBrowserIn(t *testing.T, userDataDir string, debugPort int, prep func(
 	if took := time.Since(started); took > 5*time.Second {
 		t.Logf("Chrome took %s to write DevToolsActivePort", took.Round(time.Millisecond))
 	}
-	b := &chromeProc{endpoint: fmt.Sprintf("http://127.0.0.1:%d", port), port: port, cmd: cmd, life: life, stderr: stderr}
+	b := &chromeProc{retire: retire, endpoint: fmt.Sprintf("http://127.0.0.1:%d", port), port: port, cmd: cmd, life: life, stderr: stderr}
 	if owned && debugPort == 0 {
 		b.generation = launchGeneration(b.endpoint, activePath)
 	}
