@@ -262,6 +262,8 @@ type relay struct {
 
 	pageEnded   atomic.Bool
 	browserDone atomic.Bool
+	pageDecided atomic.Bool
+	writeFailed atomic.Bool
 	killOnce    sync.Once
 }
 
@@ -275,6 +277,13 @@ func (rl *relay) kill(reason string) {
 func (rl *relay) browserWriteFailed() {
 	rl.browserDone.Store(true)
 	_ = rl.conn.CloseNow()
+	if rl.writeFailed.CompareAndSwap(false, true) {
+		time.AfterFunc(LostGrace, func() {
+			if !rl.pageDecided.Load() {
+				rl.kill("ECONNRESET: browser socket closed")
+			}
+		})
+	}
 }
 
 func (rl *relay) run() {
@@ -314,6 +323,7 @@ func (rl *relay) sendGuardVerdict(ctx context.Context, v browserVerdict) bool {
 }
 
 func (rl *relay) toPage() {
+	defer rl.pageDecided.Store(true)
 	ctx := context.Background()
 	for {
 		typ, data, err := rl.readBrowser(ctx)
@@ -631,10 +641,10 @@ func (rl *relay) toBrowser() {
 
 func (rl *relay) pageClosed(err error) {
 	if errors.Is(err, io.EOF) {
-		rl.pageEnded.Store(true)
 		if rl.browserDone.Load() {
 			return
 		}
+		rl.pageEnded.Store(true)
 		_ = rl.conn.Close(websocket.StatusNormalClosure, "")
 		return
 	}
