@@ -478,16 +478,27 @@ func (g *guard) heldBrowserRefusedLocked(h *heldSession) bool {
 }
 
 func (g *guard) docConfirmBrowserLocked(dc *docConfirm) bool {
-	for sid, h := range dc.holds {
-		typ := h.typ
-		if t := g.targets[dc.target]; t != nil && t.typ != "" {
-			typ = t.typ
-		}
-		if g.browserTypedLocked(dc.target, h.typ) || g.bindingLocked(sid, h.parent, dc.target, typ) == bindConflict {
+	for _, h := range dc.holds {
+		if g.browserTypedLocked(dc.target, h.typ) {
 			return true
 		}
 	}
 	return g.browserTypedLocked(dc.target, "")
+}
+
+func (g *guard) docHoldConflictLocked(dc *docConfirm, sid string, h *docHold) bool {
+	typ := h.typ
+	if t := g.targets[dc.target]; t != nil && t.typ != "" {
+		typ = t.typ
+	}
+	if g.bindingLocked(sid, h.parent, dc.target, typ) != bindConflict {
+		return false
+	}
+	g.logf("cdp: dropped a held attachment whose session is bound otherwise session=%s", sid)
+	if h.hasReply {
+		g.pendingPage = append(g.pendingPage, refusal(h.replyID, h.replySid, protect.SurfaceReason()))
+	}
+	return true
 }
 
 func (g *guard) heldHiddenLocked(h *heldSession) bool {

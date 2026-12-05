@@ -334,7 +334,7 @@ func (g *guard) passDocConfirmLocked(dc *docConfirm) [][]byte {
 	}
 	var send [][]byte
 	for sid, h := range dc.holds {
-		if g.passCutHoldLocked(sid, h) {
+		if g.passCutHoldLocked(sid, h) || g.docHoldConflictLocked(dc, sid, h) {
 			continue
 		}
 		g.docPassed[sid] = true

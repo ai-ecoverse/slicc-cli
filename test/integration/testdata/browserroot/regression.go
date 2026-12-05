@@ -1334,3 +1334,83 @@ func TestBrowserRootQueuedWaitersShareTheRead(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserRootReservationNotOwnerUntilConfirmed(t *testing.T) {
+	const doc = "BR-DOC"
+	w := brStream(t, brRootA, brRelayA, brHosts)
+	w.g.observeAll([]targetInfo{{TargetID: doc, Type: "page", URL: "https://other.ordinary.test/doc", BrowserContextID: "CTX"}})
+	w.g.mu.Lock()
+	nt := &navTarget{target: doc, session: "S-BR-DOC-NAV", ready: make(chan struct{}), done: true}
+	w.g.navTargets[doc] = nt
+	w.g.navSessions[nt.session] = nt
+	w.g.mu.Unlock()
+	w.sent(brAttach(9, doc, ""))
+	w.in(`{"id":9,"result":{"sessionId":"S-BR-DOC"}}`)
+	asked := ""
+	for _, m := range w.chrome {
+		if strings.Contains(m, `"method":"Target.getTargetInfo"`) && strings.Contains(m, doc) {
+			asked = m
+		}
+	}
+	var read struct {
+		ID int64 `json:"id"`
+	}
+	if json.Unmarshal([]byte(asked), &read) != nil {
+		t.Fatalf("no confirmation read: %q", w.chrome)
+	}
+	w.reset()
+	early := `{"method":"Runtime.executionContextsCleared","params":{},"sessionId":"S-BR-DOC"}`
+	w.in(early)
+	if len(w.client) != 0 || len(w.chrome) != 0 {
+		t.Fatalf("a message on a reserved session before confirmation: client=%q chrome=%q", w.client, w.chrome)
+	}
+	w.in(`{"id":` + itoa(read.ID) + `,"result":{"targetInfo":` + brInfo(doc, "page", "https://other.ordinary.test/doc", true) + `},"sessionId":"S-RELAY-` + brRelayA + `"}`)
+	if len(w.client) != 1 || !strings.Contains(w.client[0], `"id":9`) || strings.Contains(strings.Join(w.client, ""), "executionContextsCleared") {
+		t.Fatalf("the confirmed attachment: %q", w.client)
+	}
+	w.reset()
+	w.in(early)
+	if len(w.client) != 1 || !strings.Contains(w.client[0], "executionContextsCleared") {
+		t.Fatalf("the first message after confirmation: %q", w.client)
+	}
+}
+
+func TestBrowserRootReservedPrivateHoldDropped(t *testing.T) {
+	const doc = "BR-DOC-2"
+	w := brStream(t, brRootA, brRelayA, brHosts)
+	w.g.observeAll([]targetInfo{{TargetID: doc, Type: "page", URL: "https://other.ordinary.test/doc", BrowserContextID: "CTX"}})
+	w.g.mu.Lock()
+	nt := &navTarget{target: doc, session: "S-BR-DOC2-NAV", ready: make(chan struct{}), done: true}
+	w.g.navTargets[doc] = nt
+	w.g.navSessions[nt.session] = nt
+	w.g.mu.Unlock()
+	w.sent(brAttach(9, doc, ""))
+	w.in(brAttached("", "S-BR-LATER-NAV", brInfo(doc, "page", "https://other.ordinary.test/doc", true)))
+	w.in(`{"id":9,"result":{"sessionId":"S-BR-CLIENT"}}`)
+	asked := ""
+	for _, m := range w.chrome {
+		if strings.Contains(m, `"method":"Target.getTargetInfo"`) && strings.Contains(m, doc) {
+			asked = m
+		}
+	}
+	var read struct {
+		ID int64 `json:"id"`
+	}
+	if json.Unmarshal([]byte(asked), &read) != nil {
+		t.Fatalf("no confirmation read: %q", w.chrome)
+	}
+	w.g.mu.Lock()
+	later := &navTarget{target: doc, session: "S-BR-LATER-NAV", ready: make(chan struct{}), done: true}
+	w.g.navSessions[later.session] = later
+	w.g.mu.Unlock()
+	w.reset()
+	w.in(`{"id":` + itoa(read.ID) + `,"result":{"targetInfo":` + brInfo(doc, "page", "https://other.ordinary.test/doc", true) + `},"sessionId":"S-RELAY-` + brRelayA + `"}`)
+	joined := strings.Join(w.client, "")
+	w.g.mu.Lock()
+	installed := w.g.sessions["S-BR-LATER-NAV"] != nil
+	client := w.g.sessions["S-BR-CLIENT"] != nil
+	w.g.mu.Unlock()
+	if strings.Contains(joined, "S-BR-LATER-NAV") || installed || !client || !strings.Contains(joined, `"id":9`) {
+		t.Fatalf("a held attachment on a private session: client=%q installed=%t", w.client, installed)
+	}
+}

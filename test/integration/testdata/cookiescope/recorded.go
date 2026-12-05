@@ -182,6 +182,12 @@ func (s *recordedOrderStream) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+func csOtherSession(g *guard) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sessions["other"] = &session{id: "other", target: "P", typ: "page"}
+}
+
 func TestCookieScopeRecordedQueue(t *testing.T) {
 	t.Run("delivery", func(t *testing.T) {
 		g := csGuard(t)
@@ -264,6 +270,7 @@ func TestCookieScopeRecordedQueue(t *testing.T) {
 	})
 	t.Run("other-session", func(t *testing.T) {
 		g := csGuard(t)
+		csOtherSession(g)
 		first, p, _, _, _ := recordedMessage("response", csEcho)
 		p["hasExtraInfo"] = true
 		csNone(t, csSend(t, g, first, p), first)
@@ -508,6 +515,7 @@ func TestCookieScopeRecorded(t *testing.T) {
 	})
 	t.Run("ordinary/other-session", func(t *testing.T) {
 		g := csGuard(t)
+		csOtherSession(g)
 		csSend(t, g, requestExtraInfo, recordedExtra("R", "sent"))
 		p := csResponse("R", csEcho)
 		p["response"].(map[string]any)["requestHeaders"] = map[string]any{"Cookie": "sample=blue"}

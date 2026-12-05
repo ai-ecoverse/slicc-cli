@@ -779,8 +779,8 @@ func TestFrameCarrierDocumentOpenedDefaultParity(t *testing.T) {
 		}
 	}
 	other := encode(map[string]any{"method": "Page.documentOpened", "sessionId": "NOPE", "params": map[string]any{"frame": carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared)}})
-	if v := g.fromBrowser(other); string(v.forward) != string(other) || len(v.send) != 0 {
-		t.Fatalf("documentOpened on an unknown session must forward as before: %s send=%q", v.forward, v.send)
+	if v := g.fromBrowser(other); v.forward != nil || len(v.send) != 0 || len(v.page) != 0 {
+		t.Fatalf("documentOpened on a session the guard never issued must not reach the client or the browser: %s send=%q page=%q", v.forward, v.send, v.page)
 	}
 	carrierArmErrorPage(g)
 	f := carrierFrame("P", "", carrierErrorDoc, "://", carrierText)

@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func unresolvedWorkerScript(seven, allowed string) fakeScript {
 	frame := func(id, raw string) string {
 		return on("S-page", "Page.frameNavigated", map[string]any{"frame": map[string]any{"id": id, "parentId": "P-ordinary", "url": raw, "securityOrigin": raw}})
 	}
-	armed := false
+	armed, explicit := false, 0
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
 		case "Fixture.step":
@@ -76,7 +77,8 @@ func unresolvedWorkerScript(seven, allowed string) fakeScript {
 				return string(raw), nil
 			}
 		case "Target.attachToTarget":
-			return `{"sessionId":"S-explicit"}`, nil
+			explicit++
+			return `{"sessionId":"S-explicit-` + strconv.Itoa(explicit) + `"}`, nil
 		case "Target.detachFromTarget", "Runtime.runIfWaitingForDebugger":
 			return "{}", nil
 		}
@@ -306,7 +308,7 @@ func unshownWorkerScript(seven, allowed string) fakeScript {
 	destroyed := func(id string) string {
 		return on("Target.targetDestroyed", map[string]any{"targetId": id})
 	}
-	armed := false
+	armed, explicit := false, 0
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
 		case "Fixture.step":
@@ -340,7 +342,8 @@ func unshownWorkerScript(seven, allowed string) fakeScript {
 			raw, _ := json.Marshal(map[string]any{"targetInfos": []any{page, late, plain}})
 			return string(raw), nil
 		case "Target.attachToTarget":
-			return `{"sessionId":"S-explicit"}`, nil
+			explicit++
+			return `{"sessionId":"S-explicit-` + strconv.Itoa(explicit) + `"}`, nil
 		}
 		return "{}", nil
 	}
