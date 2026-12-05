@@ -33,7 +33,7 @@ func worldParkScript(seven, allowed string) fakeScript {
 		}
 		_ = json.Unmarshal(params, &p)
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			if p.Name != "arm-world-park" || armed {
 				return "{}", nil
 			}

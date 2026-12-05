@@ -14,7 +14,7 @@ func TestCDPInheritedDocumentSequencing(t *testing.T) {
 		frame := blank
 		return func(method string, params json.RawMessage) (string, []string) {
 			switch method {
-			case "Browser.getBrowserCommandLine":
+			case "Fixture.barrier":
 				return "{}", []string{`{"method":"Page.frameNavigated","sessionId":"S2","params":{"type":"Navigation","frame":` + blank + `}}`}
 			case "Schema.getDomains":
 				frame = plain
@@ -57,7 +57,7 @@ func TestCDPInheritedDocumentSequencing(t *testing.T) {
 			Session string `json:"sessionId"`
 		}
 		_ = json.Unmarshal([]byte(raw), &m)
-		committed = committed || m.Method == "Browser.getBrowserCommandLine"
+		committed = committed || m.Method == "Fixture.barrier"
 		if m.Method == "Page.getFrameTree" && m.Session == "S1" {
 			if committed {
 				confirmed++

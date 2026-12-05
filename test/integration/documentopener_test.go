@@ -12,7 +12,7 @@ func TestCDPOriginFrameSequencing(t *testing.T) {
 		popupAttached := false
 		return func(method string, params json.RawMessage) (string, []string) {
 			switch method {
-			case "Browser.getBrowserCommandLine":
+			case "Fixture.barrier":
 				return "{}", []string{
 					fmt.Sprintf(`{"method":"Target.attachedToTarget","params":{"sessionId":"FRAME","targetInfo":{"targetId":"T2","type":"iframe","url":%q,"parentFrameId":"T1"},"waitingForDebugger":false}}`, ordinary+"/frame"),
 					fmt.Sprintf(`{"method":"Target.attachedToTarget","params":{"sessionId":"POPUP","targetInfo":{"targetId":"T3","type":"page","url":%q,"openerId":"T1","openerFrameId":"T2"},"waitingForDebugger":false}}`, ordinary+"/popup"),

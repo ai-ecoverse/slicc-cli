@@ -17,6 +17,8 @@ const (
 
 var browserControlMethods = commandSet(
 	"Browser.close", "Browser.setContentsSize", "Browser.crash", "Browser.crashGpuProcess", "Browser.executeBrowserCommand", "Browser.setDockTile",
+	"Browser.getBrowserCommandLine", "Browser.getHistograms", "Browser.getHistogram",
+	"SystemInfo.getInfo", "SystemInfo.getProcessInfo",
 	"Security.setIgnoreCertificateErrors", "Security.setOverrideCertificateErrors",
 	"PWA.changeAppUserSettings", "PWA.install", "PWA.launch", "PWA.launchFilesInApp", "PWA.openCurrentPageInApp", "PWA.uninstall",
 	"Target.setRemoteLocations",

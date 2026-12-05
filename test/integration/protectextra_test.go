@@ -268,12 +268,12 @@ func (f *fakeCDPBrowser) serve(w http.ResponseWriter, r *http.Request) {
 			if result == "{}" {
 				result = `{"targetInfos":[]}`
 			}
-		case "Browser.getHistogram":
-			var hist struct {
+		case "Fixture.step":
+			var step struct {
 				Name string `json:"name"`
 			}
-			_ = json.Unmarshal(m.Params, &hist)
-			if tag, ok := strings.CutPrefix(hist.Name, "flush:"); ok && tag != "" {
+			_ = json.Unmarshal(m.Params, &step)
+			if tag, ok := strings.CutPrefix(step.Name, "flush:"); ok && tag != "" {
 				flushTag = tag
 			}
 			result, after = f.script(m.Method, m.Params)

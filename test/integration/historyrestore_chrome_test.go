@@ -1013,7 +1013,7 @@ func historyChromeEligibleChild(t *testing.T, hold bool) {
 				return fmt.Sprintf(`{"currentIndex":1,"entries":[{"id":1,"url":%q},{"id":2,"url":%q}]}`, seven+"/past", ordinary+"/page"), nil
 			case "Page.getFrameTree":
 				return fmt.Sprintf(`{"frameTree":{"frame":{"id":"$TARGET","loaderId":"HR-L","url":%q,"securityOrigin":%q}}}`, ordinary+"/page", ordinary), nil
-			case "Browser.getHistogram":
+			case "Fixture.step":
 				if p.Name == "hr-auto" {
 					return "{}", []string{localNestEvent("", "Target.attachedToTarget", map[string]any{"sessionId": "HR-AUTO", "targetInfo": infos["HR-A"], "waitingForDebugger": false})}
 				}

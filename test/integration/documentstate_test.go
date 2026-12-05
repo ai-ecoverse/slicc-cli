@@ -11,7 +11,7 @@ func TestCDPSubtargetStateSequencing(t *testing.T) {
 		base := guardWaitScript("{}")
 		return func(method string, params json.RawMessage) (string, []string) {
 			switch method {
-			case "Browser.getBrowserCommandLine":
+			case "Fixture.barrier":
 				return "{}", []string{
 					`{"method":"Target.attachedToTarget","params":{"sessionId":"CHILD","targetInfo":{"targetId":"T2","type":"iframe","url":""},"waitingForDebugger":false}}`,
 					`{"method":"Target.targetInfoChanged","sessionId":"RELAY","params":{"targetInfo":{"targetId":"T2","type":"iframe","url":"chrome-error://chromewebdata/"}}}`,
@@ -64,7 +64,7 @@ func TestCDPDocumentStateSequencing(t *testing.T) {
 		}
 		return func(method string, params json.RawMessage) (string, []string) {
 			switch method {
-			case "Browser.getBrowserCommandLine":
+			case "Fixture.barrier":
 				committed = true
 				return "{}", []string{event("S2")}
 			case "Schema.getDomains":

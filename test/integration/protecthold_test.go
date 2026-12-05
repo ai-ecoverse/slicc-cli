@@ -10,7 +10,7 @@ import (
 func emptyURLPageHoldScript() fakeScript {
 	return func(method string, _ json.RawMessage) (string, []string) {
 		switch method {
-		case "Browser.getBrowserCommandLine":
+		case "Fixture.barrier":
 			return "{}", []string{
 				`{"method":"Target.targetCreated","sessionId":"RELAY","params":{"targetInfo":{"targetId":"H1","type":"page","url":"","title":"","attached":false}}}`,
 				`{"method":"Target.attachedToTarget","params":{"sessionId":"HELD","targetInfo":{"targetId":"H1","type":"page","url":"","title":"","attached":true},"waitingForDebugger":false}}`,

@@ -56,7 +56,7 @@ func protectedIframeShapesScript(seven, vault, allowed string, blindSevenFrame b
 	armed := false
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			var p struct {
 				Name string `json:"name"`
 			}
@@ -312,7 +312,7 @@ func lateIframeParentScript(seven, vault, allowed string) fakeScript {
 	revealed := false
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			var p struct {
 				Name string `json:"name"`
 			}
@@ -444,7 +444,7 @@ func lateIframeWorkerCascadeScript(seven, vault, allowed string) fakeScript {
 	revealed := false
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			var p struct {
 				Name string `json:"name"`
 			}
