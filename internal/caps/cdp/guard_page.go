@@ -196,7 +196,7 @@ func (g *guard) attachReadyLocked(c *command) (pageVerdict, bool) {
 }
 
 func (g *guard) admitLocked(c *command) pageVerdict {
-	if browserControlMethods[c.method] || windowReadMethods[c.method] {
+	if browserControlMethod(c.method) || windowReadMethods[c.method] {
 		return pageVerdict{reply: refusal(c.id, c.session, protect.SurfaceReason())}
 	}
 	if reason := g.bindHistoryCommandLocked(c); reason != "" {

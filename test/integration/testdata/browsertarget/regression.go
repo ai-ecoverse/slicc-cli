@@ -28,6 +28,7 @@ var btChildren = []struct{ name, target, session, typ, url string }{
 	{"iframe", "BT-IFRAME", "S-BT-IFRAME", "iframe", "https://frame.other.test/inner"},
 	{"service_worker", "BT-SW", "S-BT-SW", "service_worker", "https://page.ordinary.test/sw.js"},
 	{"worker", "BT-WORKER", "S-BT-WORKER", "worker", "https://page.ordinary.test/w.js"},
+	{"shared_worker", "BT-SHARED", "S-BT-SHARED", "shared_worker", "https://page.ordinary.test/shared.js"},
 }
 
 type btWire struct {
@@ -443,6 +444,31 @@ func TestBrowserTargetDownloadBehaviorBrowserRouteUnchanged(t *testing.T) {
 			w.browserSession(1)
 			id := 400 + 10*i + j
 			w.mustForward(btScoped(id, "Browser.setDownloadBehavior", p, session))
+		}
+	}
+}
+
+func TestBrowserTargetProcessControls(t *testing.T) {
+	forms := []struct{ method, params string }{
+		{"Browser.crash", ""}, {"Browser.crashGpuProcess", ""},
+		{"Browser.executeBrowserCommand", `,"params":{"commandId":"closeTabSearch"}`},
+		{"Target.setRemoteLocations", `,"params":{"locations":[]}`},
+		{"Tethering.bind", `,"params":{"port":12345}`}, {"Tethering.unbind", `,"params":{"port":12345}`}, {"Tethering.unknown", ""},
+		{"Memory.setPressureNotificationsSuppressed", `,"params":{"suppressed":false}`},
+		{"Memory.simulatePressureNotification", `,"params":{"level":"moderate"}`},
+		{"Memory.forciblyPurgeJavaScriptMemory", ""}, {"Memory.prepareForLeakDetection", ""}, {"Memory.getDOMCountersForLeakDetection", ""},
+		{"Memory.startSampling", ""}, {"Memory.stopSampling", ""}, {"Memory.getBrowserSamplingProfile", ""},
+		{"Memory.getSamplingProfile", ""}, {"Memory.getAllTimeSamplingProfile", ""}, {"Tracing.requestMemoryDump", ""},
+	}
+	for _, caller := range btCallers() {
+		for i, f := range forms {
+			t.Run(caller.name+"/"+f.method, func(t *testing.T) {
+				w := btNew(t)
+				w.browserSession(1)
+				id := 10 + i
+				w.mustRefuseRaw(id, btScoped(id, f.method, f.params, caller.session), caller.session, btSurface(t))
+				w.mustForward(btCommand(id+1, "Browser.getVersion", caller.session))
+			})
 		}
 	}
 }
