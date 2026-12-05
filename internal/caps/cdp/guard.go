@@ -211,6 +211,7 @@ type guard struct {
 	attachCutOrder        []string
 	browserSessions       map[string]bool
 	contexts              browserContexts
+	cookieReads           map[callKey]cookieRead
 	pending               map[callKey]callKind
 	bindingRequests       map[callKey]*bindingRequest
 	bindingPending        map[*bindingInstall]bool
