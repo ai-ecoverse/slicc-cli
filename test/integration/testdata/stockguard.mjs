@@ -195,11 +195,11 @@ async function puppeteerCookies(browser, url) {
   if (!mine.some((c) => c.name === 'stock-pown' && c.value === 'o')) throw new Error('owned context cookie missing');
   if (mine.some((c) => c.name === 'stock-pdefault')) throw new Error('default context cookie in an owned context');
   if ((await shared.cookies()).some((c) => c.name === 'stock-pown')) throw new Error('owned context cookie in the default context');
-  await own.deleteCookie({ name: 'stock-pown', domain, path: '/' });
+  await own.deleteMatchingCookies({ name: 'stock-pown' });
   if ((await own.cookies()).some((c) => c.name === 'stock-pown')) throw new Error('owned context delete left the cookie');
   if (!(await shared.cookies()).some((c) => c.name === 'stock-pdefault' && c.value === 'd')) throw new Error('default context cookie lost after the owned delete');
   await own.close();
-  await shared.deleteCookie({ name: 'stock-pdefault', domain, path: '/' });
+  await shared.deleteMatchingCookies({ name: 'stock-pdefault' });
   if ((await shared.cookies()).some((c) => c.name === 'stock-pdefault')) throw new Error('default context delete left the cookie');
   console.log('STOCKCOOKIES puppeteer ok');
 }
