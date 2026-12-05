@@ -1221,3 +1221,37 @@ func TestBrowserContextCreateIDBounded(t *testing.T) {
 	w.create(4, "", "", edge)
 	w.disposed(5, edge, "")
 }
+
+func TestBrowserContextStaleAttachNotRegistered(t *testing.T) {
+	const late = "S-BC-LATE"
+	for i, method := range []string{"Target.attachToBrowserTarget", "Target.attachToTarget"} {
+		w := bcNew(t)
+		params := ""
+		if method == "Target.attachToTarget" {
+			params = `{"targetId":"` + bcBrowserTarget + `","flatten":true}`
+		}
+		id := int64(10 + 10*i)
+		w.reset()
+		w.cmd(bcCall(id, method, params, ""))
+		if len(w.chrome) != 1 || len(w.client) != 0 {
+			t.Fatalf("%s was not forwarded: chrome=%q client=%q", method, w.chrome, w.client)
+		}
+		w.in(bcDetachEvent(late))
+		w.in(bcAnswer(id, `{"sessionId":"`+late+`"}`, ""))
+		w.g.mu.Lock()
+		browser := w.g.browserSessions[late]
+		w.g.mu.Unlock()
+		if browser {
+			t.Fatalf("%s answered after %s detached registered it as a browser session", method, late)
+		}
+		for j, m := range []string{"Target.createBrowserContext", "Target.getBrowserContexts"} {
+			w.reset()
+			w.cmd(bcCall(id+1+int64(j), m, "", late))
+			if len(w.chrome) != 0 || len(w.client) != 1 {
+				t.Fatalf("%s on a detached session: chrome=%q client=%q", m, w.chrome, w.client)
+			}
+		}
+		w.create(id+5, "", "", bcOwn)
+		w.disposed(id+6, bcOwn, "")
+	}
+}

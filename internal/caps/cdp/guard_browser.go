@@ -536,7 +536,7 @@ func (g *guard) applyResultKindLocked(kind callKind, attached, session string, r
 	case kindStreams:
 		g.recordStreamsLocked(res)
 	case kindBrowserSession:
-		if s, _ := res["sessionId"].(string); s != "" {
+		if s, _ := res["sessionId"].(string); s != "" && !g.gone[s] {
 			g.browserSessions[s] = true
 			g.noteBrowserParentLocked(s, session)
 		}
@@ -1036,7 +1036,7 @@ func (g *guard) workerEndedEvent(m *message, data []byte) browserVerdict {
 
 func (g *guard) attachAnsweredLocked(parent string, res map[string]any, t *target) {
 	sid, _ := res["sessionId"].(string)
-	if sid == "" || sid == g.relaySession || g.sessions[sid] != nil || g.held[sid] != nil || g.hidden[sid] {
+	if sid == "" || sid == g.relaySession || g.sessions[sid] != nil || g.held[sid] != nil || g.hidden[sid] || g.gone[sid] {
 		return
 	}
 	g.sessions[sid] = &session{id: sid, target: t.id, parent: parent, typ: t.typ}
