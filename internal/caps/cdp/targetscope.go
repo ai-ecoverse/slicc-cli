@@ -25,14 +25,7 @@ func (g *guard) targetScopeRule(c *command) string {
 		if g.lost || id == "" || len(c.params) != 1 {
 			return protect.SurfaceReason()
 		}
-		t := g.targets[id]
-		if g.browserRouteLocked(c) {
-			if t == nil || t.gone || t.typ != "page" && t.typ != "tab" {
-				return refusedTarget
-			}
-			return ""
-		}
-		if !g.controlsAttachedPageLocked(c, id) {
+		if !g.browserRouteLocked(c) && !g.controlsAttachedPageLocked(c, id) {
 			return protect.SurfaceReason()
 		}
 	}
