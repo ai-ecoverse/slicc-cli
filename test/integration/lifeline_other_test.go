@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func tieToTest(cmd *exec.Cmd) func() (*lifeline, error) {
+func tieToTest(cmd *exec.Cmd, exclusive bool) func() (*lifeline, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
@@ -32,7 +32,7 @@ func tieToTest(cmd *exec.Cmd) func() (*lifeline, error) {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			return nil, err
 		}
-		return holdLifeline(func() {
+		l := holdLifeline(func() {
 			_ = w.Close()
 			done := make(chan struct{})
 			go func() {
@@ -45,7 +45,19 @@ func tieToTest(cmd *exec.Cmd) func() (*lifeline, error) {
 				_ = watch.Process.Kill()
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			}
-		}), nil
+		})
+		if exclusive {
+			l.confirm = func() error {
+				return waitExitTree(func() (bool, error) {
+					err := syscall.Kill(-cmd.Process.Pid, 0)
+					if errors.Is(err, syscall.ESRCH) {
+						return true, nil
+					}
+					return false, err
+				})
+			}
+		}
+		return l, nil
 	}
 }
 

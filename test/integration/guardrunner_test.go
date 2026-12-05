@@ -328,10 +328,6 @@ func guardPageServer(t *testing.T, pkg string, fixturePort int) *httptest.Server
 	vendor := http.StripPrefix("/vendor/slicc-browsers/", http.FileServer(http.Dir(pkg)))
 	dir := t.TempDir()
 	runner := filepath.Join(dir, "guard-runner.mjs")
-	patch, err := filepath.Abs(filepath.Join("testdata", "guard", "subject-context.patch"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	source, err := os.ReadFile(filepath.Join(pkg, "guard-runner.mjs"))
 	if err != nil {
 		t.Fatal(err)
@@ -339,10 +335,16 @@ func guardPageServer(t *testing.T, pkg string, fixturePort int) *httptest.Server
 	if err := os.WriteFile(runner, source, 0600); err != nil {
 		t.Fatal(err)
 	}
-	apply := exec.Command("git", "apply", patch)
-	apply.Dir = dir
-	if out, err := apply.CombinedOutput(); err != nil {
-		t.Fatalf("fixture context setup: %v: %s", err, out)
+	for _, name := range []string{"subject-context.patch", "exit-launch.patch"} {
+		patch, err := filepath.Abs(filepath.Join("testdata", "guard", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply := exec.Command("git", "apply", patch)
+		apply.Dir = dir
+		if out, err := apply.CombinedOutput(); err != nil {
+			t.Fatalf("fixture setup %s: %v: %s", name, err, out)
+		}
 	}
 	upstream := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(fixturePort)}
 	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
@@ -433,6 +435,7 @@ type guardProgress struct {
 	Rows     []guardRow      `json:"rows"`
 	Inflight []guardInflight `json:"inflight"`
 	Summary  *guardSummary   `json:"summary"`
+	Retiring []string        `json:"retiring"`
 }
 
 func guardSHA() string {
@@ -685,6 +688,20 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 			}
 		})
 	}
+	keys := exitLegsFor(run)
+	exits := make([]guardExitSlot, 0, len(keys))
+	exitLaunches := map[string]*chromeProc{}
+	for _, key := range keys {
+		b := launchTestChrome(t, "", 0, nil, true, rules, "--remote-allow-origins="+srv.URL, secure, spki, "--ignore-certificate-errors")
+		id := b.generation.instance
+		if id == "" || exitLaunches[id] != nil || slices.ContainsFunc(chromes, func(c *chromeProc) bool { return c.generation.instance == id }) {
+			t.Fatal("exclusive fixture launch has no distinct generation")
+		}
+		g := startGuardGate(t, &guardGate{endpoint: b.endpoint, origin: srv.URL, generation: &b.generation})
+		exitLaunches[id] = b
+		gates = append(gates, g)
+		exits = append(exits, guardExitSlot{guardExitKey: key})
+	}
 	args := []string{"--cdp", gates[0].srv.URL}
 	for _, g := range gates[1:] {
 		args = append(args, "--cdp-extra", g.srv.URL)
@@ -698,18 +715,19 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		Browsers []helloBrowser `json:"browsers"`
 	}
 	env.p.eval("linkTest.ready()", &hello)
-	if len(hello.Browsers) != n {
-		t.Fatalf("the link lists %d browsers, want %d: %+v", len(hello.Browsers), n, hello.Browsers)
+	if len(hello.Browsers) != len(gates) {
+		t.Fatalf("the link lists %d browsers, want %d", len(hello.Browsers), len(gates))
 	}
-	type slot struct {
-		Instance string `json:"instance"`
-		ID       string `json:"id"`
-		WS       string `json:"ws"`
-		Gate     string `json:"gate"`
+	slot := func(i int) guardSlot {
+		g := gates[i]
+		return guardSlot{Instance: g.generation.instance, ID: hello.Browsers[i].ID, WS: strings.Replace(g.srv.URL, "http", "ws", 1) + "/browser", Gate: g.srv.URL + "/gate"}
 	}
-	slots := make([]slot, n)
-	for i := range chromes {
-		slots[i] = slot{Instance: chromes[i].generation.instance, ID: hello.Browsers[i].ID, WS: strings.Replace(gates[i].srv.URL, "http", "ws", 1) + "/browser", Gate: gates[i].srv.URL + "/gate"}
+	slots := make([]guardSlot, n)
+	for i := range slots {
+		slots[i] = slot(i)
+	}
+	for i := range exits {
+		exits[i].guardSlot = slot(n + i)
 	}
 	sha := guardSHA()
 	if run.errorPageVault {
@@ -717,6 +735,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	}
 	opts := map[string]any{
 		"browsers":       slots,
+		"exitBrowsers":   exits,
 		"targets":        targets,
 		"capabilities":   guardCapabilities(),
 		"variants":       []string{run.variant},
@@ -741,11 +760,15 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 	begin := time.Now()
 	var sum *guardSummary
 	seen := 0
+	retired := map[string]bool{}
 	said := begin
 	moved := begin
 	for deadline := begin.Add(11 * time.Minute); sum == nil; time.Sleep(2 * time.Second) {
 		var p guardProgress
 		env.p.eval("linkTest.guard.progress("+strconv.Itoa(seen)+")", &p)
+		for _, id := range p.Retiring {
+			acknowledgeExitLeg(env.p, id, exitLaunches, retired)
+		}
 		seen += len(p.Rows)
 		if len(p.Rows) > 0 {
 			moved = time.Now()
@@ -776,7 +799,8 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 			addStockGateTrace(t, r, gates[n-1].stock, env.a.stderr.String())
 		}
 	}
-	logAttachRefusalSightings(t, sum.Results, gates)
+	checkExitLegs(t, sum, exits, retired)
+	logAttachRefusalSightings(t, sum.Results, gates[:n])
 	t.Logf("%d rows in %s with %d slots on %s", len(sum.Results), time.Since(begin).Round(time.Second), n, runtime.GOOS)
 	return sum
 }

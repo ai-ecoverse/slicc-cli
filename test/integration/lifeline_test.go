@@ -24,6 +24,7 @@ const (
 type lifeline struct {
 	once    sync.Once
 	release func()
+	confirm func() error
 }
 
 var lifelines = struct {
