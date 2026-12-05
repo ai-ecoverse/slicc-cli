@@ -18,55 +18,30 @@ const (
 )
 
 const (
-	maxRootWork = 64
-	maxLiveCuts = 256
+	maxTargetProofs = 64
+	maxProofID      = 256
 )
 
-type dedicatedCandidate struct {
-	parent string
-	target string
-}
-
 type targetProof struct {
+	id    string
+	key   callKey
 	ready chan struct{}
+	timer *time.Timer
 	done  bool
+	ended bool
 }
 
 type browserRoot struct {
-	state      rootState
-	id         string
-	call       callKey
-	envelope   bool
-	ended      map[string]bool
-	endedOrder []string
-	terminal   map[string]bool
-	asks       map[callKey]bool
-	candidates map[string]dedicatedCandidate
-	issued     map[string]string
-	sessions   map[string]bool
-	revoked    map[string]bool
-	revOrder   []string
-	cut        map[string]bool
-	cutOrder   []string
-	liveCuts   int
-	held       map[string][]byte
-	proofs     map[string]*targetProof
-}
-
-func boundedSet(set map[string]bool, order []string, id string) (map[string]bool, []string) {
-	if set == nil {
-		set = map[string]bool{}
-	}
-	if id == "" || set[id] {
-		return set, order
-	}
-	set[id] = true
-	order = append(order, id)
-	if len(order) > maxTombstones {
-		delete(set, order[0])
-		order = order[1:]
-	}
-	return set, order
+	state    rootState
+	id       string
+	call     callKey
+	envelope bool
+	ended    map[string]bool
+	overflow bool
+	sessions map[string]bool
+	revoked  map[string]bool
+	revOrder []string
+	proofs   map[string]*targetProof
 }
 
 func (g *guard) beginRootRead() []byte {
@@ -86,6 +61,7 @@ func (g *guard) endRootRead() {
 		return
 	}
 	g.root.state = rootFailed
+	g.root.ended = nil
 	if _, ok := g.relayCalls[g.root.call]; ok {
 		delete(g.relayCalls, g.root.call)
 		g.retireCallLocked(g.root.call, time.Now())
@@ -108,7 +84,9 @@ func (g *guard) rootAnswerLocked(m message) [][]byte {
 		return nil
 	}
 	g.root.state = rootFailed
-	if m.Error != nil || g.root.envelope || m.SessionID != "" {
+	ended, overflow := g.root.ended, g.root.overflow
+	g.root.ended = nil
+	if m.Error != nil || g.root.envelope || m.SessionID != "" || overflow {
 		g.logf("cdp: the browser didn't name its own target on this socket; no browser target is shown")
 		return nil
 	}
@@ -120,12 +98,11 @@ func (g *guard) rootAnswerLocked(m message) [][]byte {
 		return nil
 	}
 	id := r.TargetInfo.TargetID
-	if t := g.targets[id]; t != nil && (t.gone || t.typ != "browser") || g.root.ended[id] {
+	if t := g.targets[id]; t != nil && (t.gone || t.typ != "browser") || ended[id] {
 		g.logf("cdp: the browser's own target on this socket contradicts its record; no browser target is shown")
 		return nil
 	}
 	g.root.state, g.root.id = rootLive, id
-	g.root.ended, g.root.endedOrder = nil, nil
 	return g.observeLocked(*r.TargetInfo)
 }
 
@@ -133,15 +110,24 @@ func (g *guard) retireRootLocked(id, why string) {
 	if id == "" {
 		return
 	}
+	if p := g.root.proofs[id]; p != nil {
+		p.ended = true
+	}
 	if g.root.state == rootReading {
-		g.root.ended, g.root.endedOrder = boundedSet(g.root.ended, g.root.endedOrder, id)
+		if len(g.root.ended) >= maxTombstones {
+			g.root.overflow = true
+			return
+		}
+		if g.root.ended == nil {
+			g.root.ended = map[string]bool{}
+		}
+		g.root.ended[id] = true
 		return
 	}
 	if g.root.state != rootLive || id != g.root.id {
 		return
 	}
 	g.root.state = rootRetired
-	g.root.terminal = map[string]bool{"Target.targetDestroyed": true, "Target.targetCrashed": true}
 	for sid := range g.root.sessions {
 		g.revokeRootSessionLocked(sid)
 	}
@@ -154,7 +140,17 @@ func (g *guard) revokeRootSessionLocked(sid string) {
 	if s := g.sessions[sid]; s != nil {
 		s.refused = true
 	}
-	g.root.revoked, g.root.revOrder = boundedSet(g.root.revoked, g.root.revOrder, sid)
+	if g.root.revoked == nil {
+		g.root.revoked = map[string]bool{}
+	}
+	if !g.root.revoked[sid] {
+		g.root.revoked[sid] = true
+		g.root.revOrder = append(g.root.revOrder, sid)
+		if len(g.root.revOrder) > maxTombstones {
+			delete(g.root.revoked, g.root.revOrder[0])
+			g.root.revOrder = g.root.revOrder[1:]
+		}
+	}
 }
 
 func (g *guard) noteRootRecordLocked(info targetInfo) {
@@ -171,12 +167,13 @@ func (g *guard) rootLiveLocked(id string) bool {
 	return t == nil || !t.gone && t.typ == "browser"
 }
 
-func (g *guard) visibleRootLocked(id string) bool {
-	return !g.lost && id != "" && id == g.root.id && (g.root.state == rootLive || g.root.state == rootRetired)
+func (g *guard) browserRecordLocked(id string) bool {
+	t := g.targets[id]
+	return id != "" && (id == g.root.id || t != nil && t.typ == "browser")
 }
 
 func (g *guard) publishableIDLocked(id string) bool {
-	if id == "" || g.visibleRootLocked(id) {
+	if id == "" || g.rootLiveLocked(id) {
 		return true
 	}
 	t := g.targets[id]
@@ -194,18 +191,9 @@ func (g *guard) browserInfoShownLocked(info targetInfo) bool {
 	return t == nil || t.typ != "browser"
 }
 
-func (g *guard) browserGoneShownLocked(method, id string, consume bool) bool {
-	if id != "" && id == g.root.id {
-		if g.lost || g.root.state != rootRetired || !g.root.terminal[method] {
-			return false
-		}
-		if consume {
-			delete(g.root.terminal, method)
-		}
-		return true
-	}
+func (g *guard) browserGoneShownLocked(id string) bool {
 	t := g.targets[id]
-	return t != nil && t.typ != "" && t.typ != "browser"
+	return id != g.root.id && t != nil && t.typ != "" && t.typ != "browser"
 }
 
 func (g *guard) browserNameRuleLocked(c *command) string {
@@ -213,7 +201,7 @@ func (g *guard) browserNameRuleLocked(c *command) string {
 	if id == "" || g.rootLiveLocked(id) {
 		return ""
 	}
-	if t := g.targets[id]; id == g.root.id || t != nil && t.typ == "browser" {
+	if g.browserRecordLocked(id) {
 		g.logf("cdp: refused %s naming a browser target other than this socket's own", c.method)
 		return protect.SurfaceReason()
 	}
@@ -225,82 +213,81 @@ func (g *guard) targetProofLocked(c *command) (pageVerdict, bool) {
 	if id == "" || g.rootLiveLocked(id) {
 		return pageVerdict{}, false
 	}
-	if t := g.targets[id]; t != nil && t.typ != "" {
+	t := g.targets[id]
+	if p := c.proof; p != nil && p.done {
+		if t != nil && t.typ != "" && !t.gone {
+			return pageVerdict{}, false
+		}
+		return pageVerdict{reply: missingTarget(c.id, c.session)}, true
+	}
+	if t != nil && t.typ != "" {
 		if t.gone {
 			return pageVerdict{reply: missingTarget(c.id, c.session)}, true
 		}
 		return pageVerdict{}, false
 	}
 	if p := g.root.proofs[id]; p != nil {
-		if !p.done {
-			return pageVerdict{wait: p.ready}, true
-		}
-		delete(g.root.proofs, id)
-		return pageVerdict{reply: missingTarget(c.id, c.session)}, true
+		c.proof = p
+		return pageVerdict{wait: p.ready}, true
 	}
-	if g.relaySession == "" || g.lost || len(g.root.proofs) >= maxRootWork {
+	if len(id) > maxProofID || g.relaySession == "" || g.lost || len(g.root.proofs) >= maxTargetProofs {
 		return pageVerdict{reply: refusal(c.id, c.session, protect.SurfaceReason())}, true
 	}
+	return g.startTargetProofLocked(c, id)
+}
+
+func (g *guard) startTargetProofLocked(c *command, id string) (pageVerdict, bool) {
 	if g.root.proofs == nil {
 		g.root.proofs = map[string]*targetProof{}
 	}
-	p := &targetProof{ready: make(chan struct{})}
+	p := &targetProof{id: id, ready: make(chan struct{})}
 	g.root.proofs[id] = p
+	c.proof = p
 	msg, call := g.newCallLocked(g.relaySession, "Target.getTargetInfo", map[string]any{"targetId": id}, false)
-	k := callKey{g.relaySession, g.nextID}
+	p.key = callKey{g.relaySession, g.nextID}
 	call.fn = func(m message) [][]byte {
-		if p.done {
-			return nil
-		}
-		p.done = true
-		close(p.ready)
 		var r struct {
 			TargetInfo *targetInfo `json:"targetInfo"`
 		}
 		if m.Error != nil || json.Unmarshal(m.Result, &r) != nil || r.TargetInfo == nil || r.TargetInfo.TargetID != id || r.TargetInfo.Type == "" {
-			return nil
+			return g.settleTargetProofLocked(p, nil)
 		}
-		return g.observeLocked(*r.TargetInfo)
+		return g.settleTargetProofLocked(p, r.TargetInfo)
 	}
-	time.AfterFunc(HistoryTimeout, func() {
+	p.timer = time.AfterFunc(HistoryTimeout, func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		if !p.done {
-			p.done = true
-			close(p.ready)
-			delete(g.relayCalls, k)
-			g.retireCallLocked(k, time.Now())
-		}
+		g.settleTargetProofLocked(p, nil)
 	})
 	return pageVerdict{wait: p.ready, send: [][]byte{msg}}, true
 }
 
-func (g *guard) dedicatedRuleLocked() string {
-	for k := range g.root.asks {
-		if g.pending[k] != kindBrowserSession {
-			delete(g.root.asks, k)
-		}
+func (g *guard) settleTargetProofLocked(p *targetProof, info *targetInfo) [][]byte {
+	if p.done {
+		return nil
 	}
-	if len(g.root.asks) >= maxRootWork {
-		return "this connection has too many browser session requests outstanding"
+	p.done = true
+	close(p.ready)
+	if p.timer != nil {
+		p.timer.Stop()
 	}
-	return ""
+	if g.root.proofs[p.id] == p {
+		delete(g.root.proofs, p.id)
+	}
+	if _, waiting := g.relayCalls[p.key]; waiting {
+		delete(g.relayCalls, p.key)
+		g.retireCallLocked(p.key, time.Now())
+	}
+	if info == nil || p.ended || g.targets[p.id] != nil {
+		return nil
+	}
+	return g.observeLocked(*info)
 }
 
-func (g *guard) noteDedicatedAskLocked(k callKey) {
-	if g.root.asks == nil {
-		g.root.asks = map[callKey]bool{}
+func (g *guard) closeTargetProofsLocked() {
+	for _, p := range g.root.proofs {
+		g.settleTargetProofLocked(p, nil)
 	}
-	g.root.asks[k] = true
-}
-
-func (g *guard) askingLocked(parent string) bool {
-	for k := range g.root.asks {
-		if k.session == parent {
-			return true
-		}
-	}
-	return false
 }
 
 func (g *guard) grantRootSessionLocked(sid string) {
@@ -311,149 +298,98 @@ func (g *guard) grantRootSessionLocked(sid string) {
 	g.root.sessions[sid] = true
 }
 
-func (g *guard) browserCutLocked(session string) bool {
-	return session != "" && (g.root.cut[session] || g.root.revoked[session])
-}
-
-func (g *guard) cutBrowserSessionLocked(parent, session, target string) [][]byte {
-	if session == "" || g.root.cut[session] || g.hidden[session] {
-		return nil
-	}
-	g.root.cut, g.root.cutOrder = boundedSet(g.root.cut, g.root.cutOrder, session)
-	g.root.liveCuts++
-	g.noteHiddenLocked(session, target)
-	g.addRefusedLocked(session)
-	delete(g.browserSessions, session)
-	delete(g.root.candidates, session)
-	if s := g.sessions[session]; s != nil {
-		s.refused = true
-	}
-	if g.root.liveCuts > maxLiveCuts {
-		g.lost = true
-		g.logf("cdp: too many browser attachments to detach; slicc stops watching this browser")
-	}
-	g.logf("cdp: detached a session on a browser target other than this socket's own target=%s session=%s", target, session)
-	msg, _ := g.newCallLocked(parent, "Target.detachFromTarget", map[string]any{"sessionId": session}, false)
-	return [][]byte{msg}
+func (g *guard) browserRevokedLocked(session string) bool {
+	return session != "" && g.root.revoked[session]
 }
 
 func (g *guard) forgetRootSessionLocked(id string) {
-	if g.root.cut[id] && g.hidden[id] {
-		g.root.liveCuts--
-	}
-	delete(g.root.candidates, id)
-	delete(g.root.issued, id)
 	delete(g.root.sessions, id)
-	delete(g.root.held, id)
-	for k := range g.root.asks {
-		if k.session == id {
-			delete(g.root.asks, k)
-		}
-	}
-	for sid, c := range g.root.candidates {
-		if c.parent == id {
-			delete(g.root.candidates, sid)
-		}
-	}
 }
 
-func (g *guard) browserAttachEventLocked(parent, sid string, info targetInfo) ([][]byte, bool) {
-	if info.Type != "browser" || sid == "" {
-		return nil, false
+func (g *guard) liveBrowserParentLocked(parent string) bool {
+	if parent == "" {
+		return !g.lost
 	}
-	if parent == "" && g.relaySession == "" {
-		return nil, false
-	}
-	if g.browserGrantLocked(info.TargetID, parent) {
-		return nil, false
-	}
-	if _, issued := g.root.issued[sid]; issued || g.browserSessions[sid] && !g.root.sessions[sid] {
-		if g.sessions[sid] == nil {
-			g.sessions[sid] = &session{id: sid, target: info.TargetID, parent: g.root.issued[sid], typ: "browser", at: time.Now()}
-		}
-		return nil, true
-	}
-	if !g.rootLiveLocked(info.TargetID) && g.askingLocked(parent) && len(g.root.candidates) < maxRootWork && !g.root.cut[sid] {
-		if g.root.candidates == nil {
-			g.root.candidates = map[string]dedicatedCandidate{}
-		}
-		g.root.candidates[sid] = dedicatedCandidate{parent: parent, target: info.TargetID}
-		return nil, true
-	}
-	return g.cutBrowserSessionLocked(parent, sid, info.TargetID), true
+	return g.browserSessions[parent] && !g.gone[parent] && !g.sessionRefusedLocked(parent)
 }
 
-func (g *guard) sweepCandidatesLocked(parent string) [][]byte {
-	if g.askingLocked(parent) {
-		return nil
+type binding int
+
+const (
+	bindConflict binding = iota
+	bindFresh
+	bindSame
+)
+
+func (g *guard) browserBindingLocked(sid, parent, target string) binding {
+	if sid == "" || sid == g.relaySession || g.gone[sid] || g.hidden[sid] || g.refused[sid] || g.held[sid] != nil || g.navSessions[sid] != nil || g.sealedTabs[sid] != nil || g.iframeReaders[sid] != nil || g.docFailed[sid] || !g.liveBrowserParentLocked(parent) {
+		return bindConflict
 	}
-	var send [][]byte
-	for sid, c := range g.root.candidates {
-		if c.parent == parent {
-			send = append(send, g.cutBrowserSessionLocked(c.parent, sid, c.target)...)
+	s := g.sessions[sid]
+	if s == nil {
+		if g.browserSessions[sid] {
+			return bindConflict
 		}
+		return bindFresh
 	}
-	return send
+	if s.typ == "browser" && s.parent == parent && !s.refused && g.browserSessions[sid] && (target == "" || s.target == "" || s.target == target) {
+		return bindSame
+	}
+	return bindConflict
+}
+
+func (g *guard) browserAnnouncementLocked(m *message, sid string, waiting bool, info targetInfo, data []byte, send [][]byte) browserVerdict {
+	if g.relaySession == "" || !g.rootLiveLocked(info.TargetID) {
+		return browserVerdict{send: send}
+	}
+	switch g.browserBindingLocked(sid, m.SessionID, info.TargetID) {
+	case bindFresh:
+		g.sessions[sid] = &session{id: sid, target: info.TargetID, parent: m.SessionID, typ: "browser", waiting: waiting, at: time.Now()}
+		g.grantRootSessionLocked(sid)
+		send = append(send, g.touchLocked(info.TargetID, info.Type)...)
+	case bindSame:
+	default:
+		g.logf("cdp: dropped an announcement of this socket's browser target with a session that is already bound session=%s", sid)
+		return browserVerdict{send: send}
+	}
+	return browserVerdict{forward: data, send: send}
 }
 
 func (g *guard) browserReplyLocked(kind callKind, k callKey, attached string, m *message) (browserVerdict, bool) {
-	if kind != kindBrowserSession && kind != kindAttach {
+	if m.Error != nil || kind != kindBrowserSession && kind != kindAttach {
 		return browserVerdict{}, false
 	}
 	res, ok := decodeObject(m.Result)
+	if !ok {
+		return browserVerdict{}, false
+	}
 	sid, _ := res["sessionId"].(string)
-	if kind == kindBrowserSession {
-		delete(g.root.asks, k)
-		v, refused := g.dedicatedReplyLocked(k, m, sid, m.Error == nil && ok)
-		g.contextSettleSend = append(g.contextSettleSend, g.sweepCandidatesLocked(k.session)...)
-		return v, refused
-	}
-	if m.Error != nil || !ok || sid == "" || sid == g.relaySession {
-		return browserVerdict{}, false
-	}
-	return g.browserAttachReplyLocked(attached, m, sid)
-}
-
-func (g *guard) dedicatedReplyLocked(k callKey, m *message, sid string, success bool) (browserVerdict, bool) {
-	if !success || sid == "" {
-		return browserVerdict{}, false
-	}
 	refuse := browserVerdict{forward: refusal(*m.ID, m.SessionID, protect.SurfaceReason())}
-	if g.browserCutLocked(sid) || g.root.sessions[sid] || g.gone[sid] {
-		return refuse, true
-	}
-	if c, ok := g.root.candidates[sid]; ok {
-		delete(g.root.candidates, sid)
-		if c.parent != k.session {
-			refuse.send = g.cutBrowserSessionLocked(c.parent, sid, c.target)
+	if kind == kindAttach {
+		if !g.browserRecordLocked(attached) {
+			return browserVerdict{}, false
+		}
+		if !g.rootLiveLocked(attached) || g.browserBindingLocked(sid, m.SessionID, attached) == bindConflict {
 			return refuse, true
 		}
-		g.sessions[sid] = &session{id: sid, target: c.target, parent: k.session, typ: "browser", at: time.Now()}
+		return browserVerdict{}, false
 	}
-	if g.root.issued == nil {
-		g.root.issued = map[string]string{}
+	switch g.browserBindingLocked(sid, k.session, "") {
+	case bindFresh:
+		g.sessions[sid] = &session{id: sid, parent: k.session, typ: "browser", at: time.Now()}
+	case bindSame:
+	default:
+		return refuse, true
 	}
-	g.root.issued[sid] = k.session
 	return browserVerdict{}, false
 }
 
-func (g *guard) browserAttachReplyLocked(attached string, m *message, sid string) (browserVerdict, bool) {
-	refuse := browserVerdict{forward: refusal(*m.ID, m.SessionID, protect.SurfaceReason())}
-	if g.browserCutLocked(sid) {
-		return refuse, true
-	}
-	t := g.targets[attached]
-	if g.rootLiveLocked(attached) || attached != g.root.id && (t == nil || t.typ != "browser") {
-		return browserVerdict{}, false
-	}
-	if !g.gone[sid] {
-		refuse.send = g.cutBrowserSessionLocked(m.SessionID, sid, attached)
-	}
-	return refuse, true
+func (g *guard) browserUnknownDetachLocked(session, target string) bool {
+	return session != "" && !g.sessionKnownLocked(session) && g.iframeReaders[session] == nil && g.browserRecordLocked(target) && !g.rootLiveLocked(target)
 }
 
 func (g *guard) browserGrantLocked(target, parent string) bool {
-	return g.rootLiveLocked(target) && (parent == "" || g.browserSessions[parent] && !g.sessionRefusedLocked(parent))
+	return g.rootLiveLocked(target) && g.liveBrowserParentLocked(parent)
 }
 
 func (g *guard) browserTypedLocked(target, typ string) bool {
@@ -469,49 +405,20 @@ func (g *guard) heldBrowserRefusedLocked(h *heldSession) bool {
 	return t == nil || t.typ != h.typ || !g.browserGrantLocked(h.target, h.parent)
 }
 
+func (g *guard) docConfirmBrowserLocked(dc *docConfirm) bool {
+	for _, h := range dc.holds {
+		if g.browserTypedLocked(dc.target, h.typ) {
+			return true
+		}
+	}
+	return g.browserTypedLocked(dc.target, "")
+}
+
 func (g *guard) heldHiddenLocked(h *heldSession) bool {
 	if t := g.targets[h.target]; t != nil && t.originUnreadable {
 		return true
 	}
 	return g.heldBrowserRefusedLocked(h)
-}
-
-func (g *guard) announceAttachReplyLocked(newAttach bool, target, sid string, out []byte) bool {
-	if !newAttach {
-		return false
-	}
-	g.sessions[sid].issueAnnouncement(out, true)
-	return g.holdRootReplyLocked(target, sid, out)
-}
-
-func (g *guard) holdRootReplyLocked(target, sid string, out []byte) bool {
-	if !g.rootLiveLocked(target) || sid == "" || len(g.root.held) >= maxRootWork {
-		return false
-	}
-	if g.root.held == nil {
-		g.root.held = map[string][]byte{}
-	}
-	g.root.held[sid] = out
-	time.AfterFunc(LostGrace, func() {
-		g.mu.Lock()
-		out, ok := g.root.held[sid]
-		delete(g.root.held, sid)
-		flush := g.flushAsync
-		g.mu.Unlock()
-		if ok && flush != nil {
-			flush(nil, [][]byte{out})
-		}
-	})
-	return true
-}
-
-func (g *guard) takeRootReplyLocked(sid string) [][]byte {
-	out, ok := g.root.held[sid]
-	if !ok {
-		return nil
-	}
-	delete(g.root.held, sid)
-	return [][]byte{out}
 }
 
 func (g *guard) scrubBrowserRecords(m map[string]any) (replace []byte, drop, changed bool) {
@@ -556,7 +463,7 @@ func (g *guard) scrubBrowserLocked(m map[string]any, depth int) (replace []byte,
 		return nil, !shown, edited
 	case "Target.targetDestroyed", "Target.targetCrashed":
 		id, _ := params["targetId"].(string)
-		return nil, !g.browserGoneShownLocked(method, id, true), false
+		return nil, !g.browserGoneShownLocked(id), false
 	case "Target.detachedFromTarget":
 		return nil, false, g.scrubIdentityLocked(params, "targetId")
 	case "Target.receivedMessageFromTarget":
@@ -565,7 +472,10 @@ func (g *guard) scrubBrowserLocked(m map[string]any, depth int) (replace []byte,
 	if result == nil {
 		return nil, false, false
 	}
-	if sid, _ := result["sessionId"].(string); g.browserCutLocked(sid) {
+	if sid, _ := result["sessionId"].(string); g.browserRevokedLocked(sid) {
+		return scrubbedRefusal(m), false, false
+	}
+	if id, _ := result["targetId"].(string); id != "" && g.browserRecordLocked(id) && !g.rootLiveLocked(id) {
 		return scrubbedRefusal(m), false, false
 	}
 	if info, present := result["targetInfo"]; present {
@@ -623,10 +533,11 @@ func browserRecordCarrier(m map[string]any) bool {
 	case "Target.targetCreated", "Target.targetInfoChanged", "Target.attachedToTarget", "Target.targetDestroyed", "Target.targetCrashed", "Target.detachedFromTarget", "Target.receivedMessageFromTarget":
 		return params != nil
 	case "":
-		_, info := result["targetInfo"]
-		_, infos := result["targetInfos"]
-		_, sid := result["sessionId"]
-		return info || infos || sid
+		for _, key := range []string{"targetInfo", "targetInfos", "sessionId", "targetId"} {
+			if _, ok := result[key]; ok {
+				return true
+			}
+		}
 	}
 	return false
 }

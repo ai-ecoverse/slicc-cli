@@ -14,6 +14,7 @@ type command struct {
 	windowWrite *publicationWrite
 	sessionSet  bool
 	iframeRead  *iframeOriginProbe
+	proof       *targetProof
 	id          int64
 	method      string
 	session     string
@@ -241,9 +242,6 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	k := callKey{c.session, c.id}
 	kind := resultKind(c.method)
 	g.setPendingLocked(k, kind, c.method)
-	if kind == kindBrowserSession {
-		g.noteDedicatedAskLocked(k)
-	}
 	g.noteCookieReadLocked(k, c)
 	g.iframeDiscoveryCommandLocked(c)
 	g.noteSealedAckLocked(k, c)
@@ -624,7 +622,7 @@ func (g *guard) checkLocked(c *command) string {
 }
 
 func (g *guard) refusedSessionReasonLocked(session string) string {
-	if g.browserCutLocked(session) {
+	if g.browserRevokedLocked(session) {
 		return protect.SurfaceReason()
 	}
 	if g.sessionRefusedLocked(session) {
@@ -636,11 +634,6 @@ func (g *guard) refusedSessionReasonLocked(session string) string {
 func (g *guard) methodRuleLocked(c *command) string {
 	if rule, ok := methodRules[c.method]; ok {
 		if reason := rule(g, c); reason != "" {
-			return reason
-		}
-	}
-	if c.method == "Target.attachToBrowserTarget" {
-		if reason := g.dedicatedRuleLocked(); reason != "" {
 			return reason
 		}
 	}
