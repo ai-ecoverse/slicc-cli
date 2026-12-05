@@ -107,6 +107,9 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 		return pageVerdict{reply: reply}
 	}
 	if c.method == "Slicc.action" && c.id < relayIDBase {
+		if g.contextCallBusyLocked(callKey{c.session, c.id}) {
+			return pageVerdict{reply: refusal(c.id, c.session, "id "+itoa(c.id)+" is in use")}
+		}
 		g.verifiesInput = true
 		return pageVerdict{reply: acknowledgement(c.id, c.session)}
 	}
@@ -199,6 +202,9 @@ func (g *guard) attachReadyLocked(c *command) (pageVerdict, bool) {
 }
 
 func (g *guard) admitLocked(c *command) pageVerdict {
+	if g.contextCallBusyLocked(callKey{c.session, c.id}) {
+		return pageVerdict{reply: refusal(c.id, c.session, "id "+itoa(c.id)+" is in use")}
+	}
 	if browserControlMethod(c.method) || windowReadMethods[c.method] {
 		return pageVerdict{reply: refusal(c.id, c.session, protect.SurfaceReason())}
 	}

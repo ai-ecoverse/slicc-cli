@@ -1053,7 +1053,7 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 	}
 	if p.SessionID != "" && p.SessionID == g.relaySession {
 		g.lost = true
-		return browserVerdict{lost: true}
+		return browserVerdict{lost: true, page: g.lostContextCallsLocked()}
 	}
 	if p.SessionID != "" && g.gone[p.SessionID] {
 		return browserVerdict{}

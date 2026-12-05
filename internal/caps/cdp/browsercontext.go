@@ -1,12 +1,19 @@
 package cdp
 
-import "github.com/ai-ecoverse/slicc-cli/internal/protect"
+import (
+	"encoding/json"
+	"math"
+	"sort"
+
+	"github.com/ai-ecoverse/slicc-cli/internal/protect"
+)
 
 const (
 	maxContexts        = 256
 	maxContextCalls    = 64
 	maxDefaultContexts = 16
 	maxContextDepth    = 64
+	maxWireID          = math.MaxInt32
 
 	refusedContext        = "Target.disposeBrowserContext disposes only a live browser context this connection created"
 	refusedContextOptions = "Target.createBrowserContext takes only disposeOnDetach, proxyServer and proxyBypassList"
@@ -29,28 +36,29 @@ type contextReceipt struct {
 }
 
 type contextCall struct {
-	client  *command
-	private callKey
-	creator string
-	target  string
+	id      int64
+	session string
+	private int64
+	create  bool
 	asked   uint64
-	void    bool
 }
 
 type browserContexts struct {
 	live     map[string]contextReceipt
 	defaults map[string]bool
 	parents  map[string]string
+	ending   map[string]bool
 	calls    map[callKey]*contextCall
-	clients  map[callKey]*contextCall
-	send     [][]byte
 	creating int
 	seq      uint64
 	full     bool
 }
 
 func (g *guard) browserRouteLocked(c *command) bool {
-	return !c.sessionSet && c.session == "" || c.session != "" && g.browserSessions[c.session]
+	if c.session == "" {
+		return !c.sessionSet
+	}
+	return g.browserSessions[c.session] && !g.endingLocked(c.session)
 }
 
 func (g *guard) liveContextLocked(id string) bool {
@@ -79,7 +87,7 @@ func (g *guard) contextRule(c *command) string {
 }
 
 func (g *guard) contextCallBusyLocked(k callKey) bool {
-	return g.contexts.clients[k] != nil
+	return g.contexts.calls[k] != nil
 }
 
 func (g *guard) contextCommandLocked(c *command) pageVerdict {
@@ -87,108 +95,155 @@ func (g *guard) contextCommandLocked(c *command) pageVerdict {
 		return pageVerdict{reply: refusal(c.id, c.session, reason)}
 	}
 	cx := &g.contexts
-	if len(cx.calls) >= maxContextCalls || c.method == "Target.createBrowserContext" && (cx.full || len(cx.live)+cx.creating >= maxContexts) {
+	if c.method == "Target.disposeBrowserContext" {
+		delete(cx.live, c.str("browserContextId"))
+		return g.admitBrowserCommandLocked(c)
+	}
+	create := c.method == "Target.createBrowserContext"
+	if len(cx.calls) >= maxContextCalls || create && (cx.full || len(cx.live)+cx.creating >= maxContexts) {
 		return pageVerdict{reply: refusal(c.id, c.session, refusedContextLimit)}
 	}
-	call := &contextCall{client: c, creator: c.session, asked: cx.seq}
-	var msg []byte
-	switch c.method {
-	case "Target.createBrowserContext":
-		params := map[string]any{}
+	if g.nextID >= maxWireID {
+		g.logf("cdp: the guard ran out of call ids")
+		g.lost = true
+		return pageVerdict{reply: refusal(c.id, c.session, refusedLost)}
+	}
+	var params any
+	if create {
+		p := map[string]any{}
 		for k := range contextOptions {
 			if v, ok := c.params[k]; ok {
-				params[k] = v
+				p[k] = v
 			}
 		}
-		msg = g.contextCallLocked(call, c.method, params, g.contextCreatedLocked)
+		if len(p) > 0 {
+			params = p
+		}
 		cx.creating++
-	case "Target.getBrowserContexts":
-		msg = g.contextCallLocked(call, c.method, nil, g.contextsListedLocked)
-	default:
-		call.target = c.str("browserContextId")
-		delete(cx.live, call.target)
-		msg = g.contextCallLocked(call, "Target.getBrowserContexts", nil, g.disposeCheckedLocked)
 	}
-	return pageVerdict{send: [][]byte{msg}}
-}
-
-func (g *guard) contextCallLocked(call *contextCall, method string, params map[string]any, done func(*contextCall, message) []byte) []byte {
-	cx := &g.contexts
+	call := &contextCall{id: c.id, session: c.session, create: create, asked: cx.seq}
 	if cx.calls == nil {
-		cx.calls, cx.clients = map[callKey]*contextCall{}, map[callKey]*contextCall{}
+		cx.calls = map[callKey]*contextCall{}
 	}
-	var p any
-	if len(params) > 0 {
-		p = params
-	}
-	msg := g.callbackLocked(call.client.session, method, p, func(m message) [][]byte {
-		if cx.calls[call.private] != call {
+	msg := g.callbackLocked(c.session, c.method, params, func(m message) [][]byte {
+		if cx.calls[callKey{call.session, call.id}] != call {
 			return nil
 		}
 		g.endContextCallLocked(call)
-		if out := done(call, m); out != nil {
-			g.pendingPage = append(g.pendingPage, out)
-		}
-		return g.takeContextSendLocked()
+		g.pendingPage = append(g.pendingPage, g.contextAnswerLocked(call, m))
+		return nil
 	})
-	call.private = callKey{call.client.session, g.nextID}
-	cx.calls[call.private] = call
-	cx.clients[callKey{call.client.session, call.client.id}] = call
-	return msg
+	call.private = g.nextID
+	cx.calls[callKey{c.session, c.id}] = call
+	return pageVerdict{send: [][]byte{msg}}
 }
 
 func (g *guard) endContextCallLocked(call *contextCall) {
-	cx := &g.contexts
-	delete(cx.calls, call.private)
-	delete(cx.clients, callKey{call.client.session, call.client.id})
-	delete(g.relayCalls, call.private)
-	if call.client.method == "Target.createBrowserContext" {
-		cx.creating--
+	delete(g.contexts.calls, callKey{call.session, call.id})
+	delete(g.relayCalls, callKey{call.session, call.private})
+	if call.create {
+		g.contexts.creating--
 	}
 }
 
-func (g *guard) takeContextSendLocked() [][]byte {
-	out := g.contexts.send
-	g.contexts.send = nil
+func (g *guard) settleContextCallsLocked(ends func(*contextCall) bool, answer func(*contextCall) []byte) [][]byte {
+	var due []*contextCall
+	for _, call := range g.contexts.calls {
+		if ends(call) {
+			due = append(due, call)
+		}
+	}
+	sort.Slice(due, func(i, j int) bool {
+		if due[i].session != due[j].session {
+			return due[i].session < due[j].session
+		}
+		return due[i].id < due[j].id
+	})
+	out := make([][]byte, 0, len(due))
+	for _, call := range due {
+		g.endContextCallLocked(call)
+		out = append(out, answer(call))
+	}
 	return out
 }
 
-func contextError(c *command, m message) []byte {
-	out := map[string]any{"id": c.id, "error": m.Error}
-	if c.session != "" {
-		out["sessionId"] = c.session
+func (g *guard) missingContextCallsLocked(session string) [][]byte {
+	if session == "" || len(g.contexts.calls) == 0 {
+		return nil
+	}
+	return g.settleContextCallsLocked(func(call *contextCall) bool {
+		return call.session != "" && g.descendsLocked(call.session, session)
+	}, func(call *contextCall) []byte { return missingSession(call.id, call.session) })
+}
+
+func (g *guard) lostContextCallsLocked() [][]byte {
+	return g.settleContextCallsLocked(func(*contextCall) bool { return true }, func(call *contextCall) []byte {
+		return refusal(call.id, call.session, refusedLost)
+	})
+}
+
+func contextEnvelope(call *contextCall, key string, value any) []byte {
+	out := map[string]any{"id": call.id, key: value}
+	if call.session != "" {
+		out["sessionId"] = call.session
 	}
 	return encode(out)
 }
 
-func contextResult(c *command, result map[string]any) []byte {
-	out := map[string]any{"id": c.id, "result": result}
-	if c.session != "" {
-		out["sessionId"] = c.session
+func (g *guard) contextAnswerLocked(call *contextCall, m message) []byte {
+	switch {
+	case g.lost:
+		return refusal(call.id, call.session, refusedLost)
+	case g.documentsOnly:
+		if m.Error != nil {
+			if e, ok := contextError(m.Error); ok {
+				return contextEnvelope(call, "error", map[string]any{"code": e["code"], "message": e["message"]})
+			}
+		}
+		return refusal(call.id, call.session, refusedDocumentsCommand)
+	case m.Error != nil:
+		if e, ok := contextError(m.Error); ok {
+			return contextEnvelope(call, "error", e)
+		}
+		return refusal(call.id, call.session, refusedContextAnswer)
+	case call.create:
+		return g.contextCreatedLocked(call, m)
 	}
-	return encode(out)
+	return g.contextsListedLocked(call, m)
+}
+
+func contextError(raw json.RawMessage) (map[string]any, bool) {
+	e, ok := decodeObject(raw)
+	if !ok {
+		return nil, false
+	}
+	code, isNumber := e["code"].(json.Number)
+	_, isText := e["message"].(string)
+	if _, err := code.Int64(); !isNumber || err != nil || !isText {
+		return nil, false
+	}
+	return e, true
 }
 
 func (g *guard) contextCreatedLocked(call *contextCall, m message) []byte {
-	c := call.client
-	if m.Error != nil {
-		return contextError(c, m)
-	}
-	if call.void || !g.browserRouteLocked(c) {
-		return refusal(c.id, c.session, refusedContextEnded)
+	cx := &g.contexts
+	if call.session != "" && (!g.browserSessions[call.session] || g.endingLocked(call.session)) {
+		return refusal(call.id, call.session, refusedContextEnded)
 	}
 	res, ok := decodeObject(m.Result)
 	id, _ := res["browserContextId"].(string)
-	if !ok || id == "" || g.contexts.defaults[id] || g.liveContextLocked(id) || g.targetContextLocked(id) {
-		return refusal(c.id, c.session, refusedContextAnswer)
+	if !ok || id == "" || cx.defaults[id] || g.liveContextLocked(id) || g.targetContextLocked(id) {
+		return refusal(call.id, call.session, refusedContextAnswer)
 	}
-	cx := &g.contexts
+	if cx.full {
+		return refusal(call.id, call.session, refusedContextLimit)
+	}
 	if cx.live == nil {
 		cx.live = map[string]contextReceipt{}
 	}
 	cx.seq++
-	cx.live[id] = contextReceipt{creator: call.creator, seq: cx.seq}
-	return contextResult(c, map[string]any{"browserContextId": id})
+	cx.live[id] = contextReceipt{creator: call.session, seq: cx.seq}
+	return contextEnvelope(call, "result", map[string]any{"browserContextId": id})
 }
 
 func (g *guard) targetContextLocked(id string) bool {
@@ -200,21 +255,18 @@ func (g *guard) targetContextLocked(id string) bool {
 	return false
 }
 
-func (g *guard) inventoryLocked(call *contextCall, m message) ([]string, map[string]bool, string, bool) {
-	if m.Error != nil {
-		return nil, nil, "", false
-	}
+func (g *guard) contextsListedLocked(call *contextCall, m message) []byte {
 	res, ok := decodeObject(m.Result)
 	list, isList := res["browserContextIds"].([]any)
 	if !ok || !isList {
-		return nil, nil, "", false
+		return refusal(call.id, call.session, refusedContextAnswer)
 	}
 	listed := make(map[string]bool, len(list))
 	var order []string
 	for _, item := range list {
 		id, _ := item.(string)
 		if id == "" {
-			return nil, nil, "", false
+			return refusal(call.id, call.session, refusedContextAnswer)
 		}
 		if !listed[id] {
 			order = append(order, id)
@@ -224,7 +276,7 @@ func (g *guard) inventoryLocked(call *contextCall, m message) ([]string, map[str
 	def := ""
 	if raw, present := res["defaultBrowserContextId"]; present {
 		if def, _ = raw.(string); def == "" {
-			return nil, nil, "", false
+			return refusal(call.id, call.session, refusedContextAnswer)
 		}
 	}
 	cx := &g.contexts
@@ -243,47 +295,17 @@ func (g *guard) inventoryLocked(call *contextCall, m message) ([]string, map[str
 			delete(cx.live, id)
 		}
 	}
-	return order, listed, def, true
-}
-
-func (g *guard) contextsListedLocked(call *contextCall, m message) []byte {
-	c := call.client
-	order, _, def, ok := g.inventoryLocked(call, m)
-	if !ok {
-		if m.Error != nil {
-			return contextError(c, m)
-		}
-		return refusal(c.id, c.session, refusedContextAnswer)
-	}
 	kept := []any{}
 	for _, id := range order {
 		if g.liveContextLocked(id) {
 			kept = append(kept, id)
 		}
 	}
-	res := map[string]any{"browserContextIds": kept}
+	out := map[string]any{"browserContextIds": kept}
 	if def != "" {
-		res["defaultBrowserContextId"] = def
+		out["defaultBrowserContextId"] = def
 	}
-	return contextResult(c, res)
-}
-
-func (g *guard) disposeCheckedLocked(call *contextCall, m message) []byte {
-	c := call.client
-	_, listed, def, ok := g.inventoryLocked(call, m)
-	if !ok || !listed[call.target] || call.target == def || !g.browserRouteLocked(c) || len(g.contexts.calls) >= maxContextCalls {
-		return refusal(c.id, c.session, refusedContext)
-	}
-	next := &contextCall{client: c, creator: call.creator, target: call.target}
-	g.contexts.send = append(g.contexts.send, g.contextCallLocked(next, "Target.disposeBrowserContext", map[string]any{"browserContextId": call.target}, g.disposedLocked))
-	return nil
-}
-
-func (g *guard) disposedLocked(call *contextCall, m message) []byte {
-	if m.Error != nil {
-		return contextError(call.client, m)
-	}
-	return contextResult(call.client, map[string]any{})
+	return contextEnvelope(call, "result", out)
 }
 
 func (g *guard) noteBrowserParentLocked(id, parent string) {
@@ -296,6 +318,14 @@ func (g *guard) noteBrowserParentLocked(id, parent string) {
 	}
 }
 
+func (g *guard) parentLocked(id string) (string, bool) {
+	if s := g.sessions[id]; s != nil {
+		return s.parent, true
+	}
+	p, ok := g.contexts.parents[id]
+	return p, ok
+}
+
 func (g *guard) descendsLocked(id, from string) bool {
 	for range maxContextDepth {
 		if id == from {
@@ -304,13 +334,31 @@ func (g *guard) descendsLocked(id, from string) bool {
 		if id == "" {
 			return false
 		}
-		if s := g.sessions[id]; s != nil {
-			id = s.parent
-		} else if p, ok := g.contexts.parents[id]; ok {
-			id = p
-		} else {
+		p, ok := g.parentLocked(id)
+		if !ok {
 			return true
 		}
+		id = p
+	}
+	return true
+}
+
+func (g *guard) endingLocked(id string) bool {
+	if len(g.contexts.ending) == 0 {
+		return false
+	}
+	for range maxContextDepth {
+		if id == "" {
+			return false
+		}
+		if g.contexts.ending[id] {
+			return true
+		}
+		p, ok := g.parentLocked(id)
+		if !ok {
+			return true
+		}
+		id = p
 	}
 	return true
 }
@@ -322,38 +370,46 @@ func (g *guard) retireContextsLocked(ending func(creator string) bool) {
 			delete(cx.live, id)
 		}
 	}
-	for _, call := range cx.calls {
-		if call.client.method == "Target.createBrowserContext" && call.creator != "" && ending(call.creator) {
-			call.void = true
-		}
+}
+
+func (g *guard) markEndingLocked(id string) {
+	if !g.browserSessions[id] {
+		return
 	}
+	if g.contexts.ending == nil {
+		g.contexts.ending = map[string]bool{}
+	}
+	g.contexts.ending[id] = true
 }
 
 func (g *guard) retireDetachLocked(c *command) {
-	if len(g.contexts.live) == 0 && g.contexts.creating == 0 {
-		return
-	}
 	if sid := c.str("sessionId"); sid != "" {
+		g.markEndingLocked(sid)
 		g.retireContextsLocked(func(creator string) bool { return g.descendsLocked(creator, sid) })
 		return
 	}
 	if _, named := c.params["targetId"]; named {
+		for id := range g.browserSessions {
+			g.markEndingLocked(id)
+		}
 		g.retireContextsLocked(func(string) bool { return true })
 	}
 }
 
 func (g *guard) forgetSessionContextsLocked(id string) {
-	cx := &g.contexts
 	if id == "" {
 		return
 	}
-	if len(cx.live) > 0 || cx.creating > 0 {
-		g.retireContextsLocked(func(creator string) bool { return g.descendsLocked(creator, id) })
-	}
-	for _, call := range cx.calls {
-		if call.client.session == id {
-			g.endContextCallLocked(call)
+	cx := &g.contexts
+	g.retireContextsLocked(func(creator string) bool { return g.descendsLocked(creator, id) })
+	g.contextSettlePage = append(g.contextSettlePage, g.missingContextCallsLocked(id)...)
+	for child := range cx.parents {
+		if child != id && g.sessions[child] == nil && g.descendsLocked(child, id) {
+			delete(g.browserSessions, child)
+			delete(cx.parents, child)
+			delete(cx.ending, child)
 		}
 	}
 	delete(cx.parents, id)
+	delete(cx.ending, id)
 }

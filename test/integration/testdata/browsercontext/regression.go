@@ -273,35 +273,25 @@ func (w *bcWire) create(id int64, session, params, ctx string) {
 	w.made[ctx] = true
 }
 
-func (w *bcWire) disposing(id int64, ctx, session string) int64 {
-	w.t.Helper()
-	w.reset()
-	w.cmd(bcDispose(id, ctx, session))
-	return w.sent("Target.getBrowserContexts", session, "")
-}
-
-func (w *bcWire) disposeChecked(lookup int64, ctx, session, listing string) int64 {
-	w.t.Helper()
-	w.in(bcAnswer(lookup, listing, session))
-	return w.sent("Target.disposeBrowserContext", session, `{"browserContextId":"`+ctx+`"}`)
-}
-
 func (w *bcWire) disposed(id int64, ctx, session string) {
 	w.t.Helper()
-	d := w.disposeChecked(w.disposing(id, ctx, session), ctx, session, w.liveList(ctx))
-	w.in(bcAnswer(d, `{}`, session))
+	w.forwarded(bcDispose(id, ctx, session))
+	w.in(bcAnswer(id, `{}`, session))
 	w.delivered(bcAnswer(id, `{}`, session))
 	delete(w.made, ctx)
 }
 
-func (w *bcWire) liveList(also string) string {
-	ids := []string{also}
-	for id := range w.made {
-		if id != also {
-			ids = append(ids, id)
+func (w *bcWire) answered(want []byte) {
+	w.t.Helper()
+	n := 0
+	for _, m := range w.client {
+		if bcSameJSON(m, string(want)) {
+			n++
 		}
 	}
-	return bcList(ids...)
+	if n != 1 {
+		w.t.Fatalf("the client got %q, want %s exactly once", w.client, want)
+	}
 }
 
 func (w *bcWire) notOwned(id int64, ctx, session string) {
@@ -574,11 +564,8 @@ func TestBrowserContextRegistrationNeedsMatchingSuccess(t *testing.T) {
 		{"session-detached-before-answer", func(w *bcWire) {
 			p := w.creating(50, bcBrowserSession, "")
 			w.in(`{"method":"Target.detachedFromTarget","params":{"sessionId":"` + bcBrowserSession + `","targetId":"` + bcBrowserTarget + `"}}`)
-			w.reset()
-			w.in(bcAnswer(p, `{"browserContextId":"`+bcOwn+`"}`, bcBrowserSession))
-			if len(w.client) != 0 {
-				w.t.Fatalf("an answer on a detached session reached the client: %q", w.client)
-			}
+			w.answered(missingSession(50, bcBrowserSession))
+			w.quiet(bcAnswer(p, `{"browserContextId":"`+bcOwn+`"}`, bcBrowserSession))
 		}},
 	}
 	for _, c := range cases {
@@ -616,13 +603,10 @@ func TestBrowserContextReusedClientID(t *testing.T) {
 	w.in(bcAnswer(secondList, bcList(bcSecond, bcForeign), ""))
 	w.delivered(bcAnswer(20, bcList(bcSecond), ""))
 
-	lookup := w.disposing(30, bcSecond, "")
-	d := w.disposeChecked(lookup, bcSecond, "", bcList(bcSecond))
-	w.in(bcAnswer(d, `{}`, ""))
+	w.forwarded(bcDispose(30, bcSecond, ""))
+	w.in(bcAnswer(30, `{}`, ""))
 	w.delivered(bcAnswer(30, `{}`, ""))
-	w.create(30, "", "", bcOwn+"-3")
-	w.quiet(bcAnswer(lookup, bcList(bcSecond), ""), bcAnswer(d, `{}`, ""), bcAnswer(30, `{}`, ""))
-	w.disposed(31, bcOwn+"-3", "")
+	w.notOwned(31, bcSecond, "")
 }
 
 func TestBrowserContextDuplicateAnswerDoesNotRevive(t *testing.T) {
@@ -640,61 +624,42 @@ func TestBrowserContextAuthorityEndsWhenDisposalStarts(t *testing.T) {
 	w := bcNew(t)
 	w.browserSession(1)
 	w.create(5, "", "", bcOwn)
-	lookup := w.disposing(6, bcOwn, "")
+	w.forwarded(bcDispose(6, bcOwn, ""))
 	w.notOwned(7, bcOwn, "")
 	w.notOwned(8, bcOwn, bcBrowserSession)
 	w.cookiesRefused(9, bcOwn)
 	w.refused(10, bcCall(10, "Browser.resetPermissions", `{"browserContextId":"`+bcOwn+`"}`, ""), "", "slicc: refused: Browser.resetPermissions resets seven's permissions too")
 	w.refused(11, bcCall(11, "Browser.grantPermissions", `{"browserContextId":"`+bcOwn+`","permissions":["geolocation"]}`, ""), "", "slicc: refused: Browser.grantPermissions without an origin reaches seven's origin too")
 	w.listed(12, "", bcList(bcOwn), bcAnswer(12, bcList(), ""))
-	d := w.disposeChecked(lookup, bcOwn, "", bcList(bcOwn))
-	w.notOwned(13, bcOwn, "")
-	w.in(bcAnswer(d, `{}`, ""))
+	w.in(bcAnswer(6, `{}`, ""))
 	w.delivered(bcAnswer(6, `{}`, ""))
-	w.notOwned(14, bcOwn, "")
+	w.notOwned(13, bcOwn, "")
 }
 
 func TestBrowserContextSimultaneousDisposals(t *testing.T) {
 	w := bcNew(t)
 	w.browserSession(1)
 	w.create(5, "", "", bcOwn)
-	lookup := w.disposing(6, bcOwn, "")
+	w.forwarded(bcDispose(6, bcOwn, ""))
 	w.notOwned(6, bcOwn, bcBrowserSession)
-	d := w.disposeChecked(lookup, bcOwn, "", bcList(bcOwn))
-	w.in(bcAnswer(d, `{}`, ""))
+	w.notOwned(7, bcOwn, "")
+	w.in(bcAnswer(6, `{}`, ""))
 	w.delivered(bcAnswer(6, `{}`, ""))
 }
 
 func TestBrowserContextFailedDisposalDoesNotRevive(t *testing.T) {
 	for i, session := range []string{"", bcBrowserSession} {
-		for j, fail := range []string{"dispose-error", "lookup-error", "lookup-malformed", "lookup-omits"} {
-			t.Run(itoa(int64(i))+"/"+fail, func(t *testing.T) {
-				w := bcNew(t)
-				w.browserSession(1)
-				w.create(5, "", "", bcOwn)
-				id := int64(10 + j)
-				lookup := w.disposing(id, bcOwn, session)
-				switch fail {
-				case "dispose-error":
-					d := w.disposeChecked(lookup, bcOwn, session, bcList(bcOwn))
-					w.in(bcFailure(d, session))
-					w.delivered(bcFailure(id, session))
-				case "lookup-error":
-					w.in(bcFailure(lookup, session))
-					w.delivered(bcRefusal(id, session, bcRefused))
-				case "lookup-malformed":
-					w.in(bcAnswer(lookup, `{"browserContextIds":"`+bcOwn+`"}`, session))
-					w.delivered(bcRefusal(id, session, bcRefused))
-				case "lookup-omits":
-					w.in(bcAnswer(lookup, bcList(bcForeign), session))
-					w.delivered(bcRefusal(id, session, bcRefused))
-				}
-				w.notOwned(20, bcOwn, "")
-				w.notOwned(21, bcOwn, bcBrowserSession)
-				w.cookiesRefused(22, bcOwn)
-				w.listed(23, "", bcList(bcOwn), bcAnswer(23, bcList(), ""))
-			})
-		}
+		w := bcNew(t)
+		w.browserSession(1)
+		w.create(5, "", "", bcOwn)
+		id := int64(10 + i)
+		w.forwarded(bcDispose(id, bcOwn, session))
+		w.in(bcFailure(id, session))
+		w.delivered(bcFailure(id, session))
+		w.notOwned(20, bcOwn, "")
+		w.notOwned(21, bcOwn, bcBrowserSession)
+		w.cookiesRefused(22, bcOwn)
+		w.listed(23, "", bcList(bcOwn), bcAnswer(23, bcList(), ""))
 	}
 }
 
@@ -712,9 +677,9 @@ func TestBrowserContextInventoryRevokesOmitted(t *testing.T) {
 	w.listed(11, "", bcList(bcOwn, bcSecond, bcOwn+"-LATE"), bcAnswer(11, bcList(bcSecond, bcOwn+"-LATE"), ""))
 	w.disposed(12, bcOwn+"-LATE", "")
 
-	lookup := w.disposing(13, bcSecond, bcBrowserSession)
-	w.in(bcAnswer(lookup, bcList(bcOwn), bcBrowserSession))
-	w.delivered(bcRefusal(13, bcBrowserSession, bcRefused))
+	omitted := w.listing(13, bcBrowserSession)
+	w.in(bcAnswer(omitted, bcList(bcOwn+"-KEPT-NOT-YET"), bcBrowserSession))
+	w.delivered(bcAnswer(13, bcList(), bcBrowserSession))
 	w.notOwned(14, bcSecond, "")
 
 	w.create(15, "", "", bcOwn+"-KEPT")
@@ -748,7 +713,7 @@ func TestBrowserContextDetachRetiresAtAdmission(t *testing.T) {
 			w.forwarded(bcCall(20, "Target.detachFromTarget", c.params, ""))
 			w.notOwned(21, bcOwn, "")
 			w.notOwned(22, bcOwn+"-NESTED", "")
-			w.notOwned(23, bcOwn, nested)
+			w.refused(23, bcDispose(23, bcOwn, nested), nested, bcSurface(t))
 			w.cookiesRefused(24, bcOwn)
 			w.listed(25, "", bcList(bcOwn, bcOwn+"-NESTED", bcSecond), bcAnswer(25, bcList(bcSecond), ""))
 			w.in(bcAnswer(pending, `{"browserContextId":"`+bcOwn+`-PENDING"}`, bcBrowserSession))
@@ -896,4 +861,188 @@ func TestBrowserContextPermanentBrowserRouteUnchanged(t *testing.T) {
 		}
 		w.disposed(id+20, bcOwn, session)
 	}
+}
+
+func bcDetachEvent(session string) string {
+	return `{"method":"Target.detachedFromTarget","params":{"sessionId":"` + session + `","targetId":"` + bcBrowserTarget + `"}}`
+}
+
+func (w *bcWire) nestedSession(id int64, parent, session string) {
+	w.t.Helper()
+	w.forwarded(bcCall(id, "Target.attachToBrowserTarget", "", parent))
+	w.in(bcAnswer(id, `{"sessionId":"`+session+`"}`, parent))
+}
+
+func TestBrowserContextEndingRouteTakesNoNewProof(t *testing.T) {
+	const nested = "S-BC-NESTED"
+	for _, c := range []struct{ name, params string }{
+		{"session", `{"sessionId":"` + bcBrowserSession + `"}`},
+		{"target", `{"targetId":"` + bcBrowserTarget + `"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := bcNew(t)
+			w.browserSession(1)
+			w.nestedSession(3, bcBrowserSession, nested)
+			w.create(5, bcBrowserSession, "", bcOwn)
+			w.forwarded(bcCall(20, "Target.detachFromTarget", c.params, ""))
+			for i, session := range []string{bcBrowserSession, nested} {
+				id := int64(30 + 10*i)
+				w.refused(id, bcCall(id, "Target.createBrowserContext", "", session), session, bcSurface(t))
+				w.refused(id+1, bcCall(id+1, "Target.getBrowserContexts", "", session), session, bcSurface(t))
+				w.refused(id+2, bcDispose(id+2, bcOwn, session), session, bcSurface(t))
+			}
+			w.in(bcFailure(20, ""))
+			w.refused(50, bcCall(50, "Target.createBrowserContext", "", bcBrowserSession), bcBrowserSession, bcSurface(t))
+			w.notOwned(51, bcOwn, "")
+			w.create(52, "", "", bcSecond)
+			w.disposed(53, bcSecond, "")
+		})
+	}
+}
+
+func TestBrowserContextDetachSettlesRemappedCalls(t *testing.T) {
+	const nested = "S-BC-NESTED"
+	w := bcNew(t)
+	w.browserSession(1)
+	w.nestedSession(3, bcBrowserSession, nested)
+	created := w.creating(10, bcBrowserSession, "")
+	listed := w.listing(11, bcBrowserSession)
+	nestedCreate := w.creating(12, nested, "")
+	nestedList := w.listing(13, nested)
+	root := w.creating(14, "", "")
+	w.in(bcDetachEvent(bcBrowserSession))
+	w.answered(missingSession(10, bcBrowserSession))
+	w.answered(missingSession(11, bcBrowserSession))
+	w.answered(missingSession(12, nested))
+	w.answered(missingSession(13, nested))
+	w.answered(missingSession(2, bcBrowserSession))
+	if len(w.client) == 0 || !bcSameJSON(w.client[len(w.client)-1], bcDetachEvent(bcBrowserSession)) {
+		t.Fatalf("the detach delivered %q, want the answers before the event", w.client)
+	}
+	if len(w.client) != 6 {
+		t.Fatalf("the detach delivered %q, want the event and five answers", w.client)
+	}
+	w.quiet(
+		bcAnswer(created, `{"browserContextId":"`+bcOwn+`"}`, bcBrowserSession),
+		bcAnswer(listed, bcList(bcOwn), bcBrowserSession),
+		bcAnswer(nestedCreate, `{"browserContextId":"`+bcOwn+`-NESTED"}`, nested),
+		bcAnswer(nestedList, bcList(bcOwn), nested),
+	)
+	w.reset()
+	w.cmd(bcCall(15, "Target.createBrowserContext", "", nested))
+	if len(w.chrome) != 0 || len(w.client) != 1 {
+		t.Fatalf("a create on a session below the detached one: chrome=%q client=%q", w.chrome, w.client)
+	}
+	w.notOwned(16, bcOwn, "")
+	w.notOwned(17, bcOwn+"-NESTED", "")
+	w.in(bcAnswer(root, `{"browserContextId":"`+bcSecond+`"}`, ""))
+	w.delivered(bcAnswer(14, `{"browserContextId":"`+bcSecond+`"}`, ""))
+	w.made[bcSecond] = true
+	w.disposed(18, bcSecond, "")
+}
+
+func TestBrowserContextLostSettlesRemappedCalls(t *testing.T) {
+	w := bcNew(t)
+	w.browserSession(1)
+	created := w.creating(10, "", "")
+	listed := w.listing(11, bcBrowserSession)
+	w.in(`{"method":"Target.detachedFromTarget","params":{"sessionId":"RELAY","targetId":"` + bcBrowserTarget + `"}}`)
+	w.answered(bcRefusalBytes(10, "", "slicc: refused: "+refusedLost))
+	w.answered(bcRefusalBytes(11, bcBrowserSession, "slicc: refused: "+refusedLost))
+	if len(w.client) != 2 {
+		t.Fatalf("losing the guard delivered %q, want two answers", w.client)
+	}
+	w.quiet(bcAnswer(created, `{"browserContextId":"`+bcOwn+`"}`, ""), bcAnswer(listed, bcList(bcOwn), bcBrowserSession))
+	w.refused(12, bcCall(12, "Target.createBrowserContext", "", ""), "", "slicc: refused: "+refusedLost)
+}
+
+func bcRefusalBytes(id int64, session, message string) []byte {
+	return []byte(bcRefusal(id, session, message))
+}
+
+func TestBrowserContextDefaultOverflowBlocksOutstandingCreate(t *testing.T) {
+	w := bcNew(t)
+	for i := range bcMaxDefaults {
+		id := int64(10 + i)
+		result := `{"browserContextIds":[],"defaultBrowserContextId":"DEF-` + itoa(int64(i)) + `"}`
+		w.listed(id, "", result, bcAnswer(id, result, ""))
+	}
+	pending := w.creating(40, "", "")
+	over := `{"browserContextIds":[],"defaultBrowserContextId":"DEF-OVER"}`
+	w.listed(41, "", over, bcAnswer(41, over, ""))
+	w.in(bcAnswer(pending, `{"browserContextId":"DEF-OVER"}`, ""))
+	w.delivered(bcRefusal(40, "", bcLimit))
+	w.notOwned(42, "DEF-OVER", "")
+	w.cookiesRefused(43, "DEF-OVER")
+}
+
+func TestBrowserContextErrorShapes(t *testing.T) {
+	bad := []string{`null`, `[]`, `"no"`, `7`, `{}`, `{"message":"x"}`, `{"code":"-32000","message":"x"}`, `{"code":-32000}`, `{"code":-32000,"message":7}`, `{"code":1.5,"message":"x"}`}
+	for i, e := range bad {
+		for j, method := range []string{"create", "list"} {
+			w := bcNew(t)
+			id := int64(10 + 10*i + j)
+			var p int64
+			if method == "create" {
+				p = w.creating(id, "", "")
+			} else {
+				p = w.listing(id, "")
+			}
+			w.in(`{"id":` + itoa(p) + `,"error":` + e + `,"result":{"browserContextId":"` + bcOwn + `","browserContextIds":["` + bcOwn + `"]}}`)
+			w.delivered(bcRefusal(id, "", bcUnchecked))
+			w.notOwned(id+500, bcOwn, "")
+		}
+	}
+	w := bcNew(t)
+	p := w.creating(1, "", "")
+	w.in(`{"id":` + itoa(p) + `,"error":{"code":-32000,"message":"no","data":"detail"}}`)
+	w.delivered(`{"id":1,"error":{"code":-32000,"message":"no","data":"detail"}}`)
+}
+
+func TestBrowserContextDocumentsOnlyProjection(t *testing.T) {
+	w := bcNew(t)
+	failed := w.creating(1, "", "")
+	created := w.creating(2, "", "")
+	listed := w.listing(3, "")
+	w.g.mu.Lock()
+	w.g.documentsOnly = true
+	w.g.mu.Unlock()
+	w.in(`{"id":` + itoa(failed) + `,"error":{"code":-32000,"message":"no","data":"detail"}}`)
+	w.delivered(`{"id":1,"error":{"code":-32000,"message":"no"}}`)
+	w.in(bcAnswer(created, `{"browserContextId":"`+bcOwn+`"}`, ""))
+	w.delivered(bcRefusal(2, "", "slicc: refused: "+refusedDocumentsCommand))
+	w.in(bcAnswer(listed, bcList(bcOwn), ""))
+	w.delivered(bcRefusal(3, "", "slicc: refused: "+refusedDocumentsCommand))
+	w.g.mu.Lock()
+	w.g.documentsOnly = false
+	w.g.mu.Unlock()
+	w.notOwned(4, bcOwn, "")
+}
+
+func TestBrowserContextOverlappingClientKey(t *testing.T) {
+	w := bcNew(t)
+	p := w.creating(10, "", "")
+	w.refused(10, bcCall(10, "Slicc.action", `{"type":"click"}`, ""), "", "slicc: refused: id 10 is in use")
+	c, _, ok := parseCommand([]byte(bcCall(10, "Target.closeTarget", `{"targetId":"`+bcPage+`"}`, "")))
+	if !ok {
+		t.Fatal("parse")
+	}
+	w.g.mu.Lock()
+	v := w.g.admitLocked(c)
+	w.g.mu.Unlock()
+	if v.forward != nil || len(v.send) != 0 || !bcSameJSON(string(v.reply), bcRefusal(10, "", "slicc: refused: id 10 is in use")) {
+		t.Fatalf("a late admission on a busy key: forward=%s reply=%s", v.forward, v.reply)
+	}
+	w.in(bcAnswer(p, `{"browserContextId":"`+bcOwn+`"}`, ""))
+	w.delivered(bcAnswer(10, `{"browserContextId":"`+bcOwn+`"}`, ""))
+}
+
+func TestBrowserContextWireIDExhaustion(t *testing.T) {
+	w := bcNew(t)
+	w.g.mu.Lock()
+	w.g.nextID = 2147483647
+	w.g.mu.Unlock()
+	w.refused(1, bcCall(1, "Target.createBrowserContext", "", ""), "", "slicc: refused: "+refusedLost)
+	w.refused(2, bcCall(2, "Target.getBrowserContexts", "", ""), "", "slicc: refused: "+refusedLost)
+	w.refused(3, bcCall(3, "Browser.getVersion", "", ""), "", "slicc: refused: "+refusedLost)
 }

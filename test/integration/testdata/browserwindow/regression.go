@@ -1013,24 +1013,19 @@ func TestBrowserWindowOwnedContextDisposal(t *testing.T) {
 	h := bwReady(t)
 	h.send(`{"id":1100,"method":"Target.createBrowserContext","params":{"disposeOnDetach":true}}`)
 	created := h.browserWhere(func(m bwMessage) bool { return m.Method == "Target.createBrowserContext" })
-	if created.ID == nil || *created.ID < relayIDBase || created.SessionID != "" || len(created.Params) != 1 || created.Params["disposeOnDetach"] != true {
+	if created.ID == nil || *created.ID < relayIDBase || created.raw != `{"id":`+itoa(*created.ID)+`,"method":"Target.createBrowserContext","params":{"disposeOnDetach":true}}` {
 		t.Fatalf("the creation reached the browser as %s", created.raw)
 	}
 	h.emit(`{"id":` + itoa(*created.ID) + `,"result":{"browserContextId":"OWN-CTX"}}`)
 	if got := h.clientReply(1100, ""); got.raw != `{"id":1100,"result":{"browserContextId":"OWN-CTX"}}` {
 		t.Fatalf("the creation answer reached the client as %s", got.raw)
 	}
-	h.send(`{"id":1101,"method":"Target.disposeBrowserContext","params":{"browserContextId":"OWN-CTX"}}`)
-	listed := h.browserWhere(func(m bwMessage) bool { return m.Method == "Target.getBrowserContexts" })
-	if listed.ID == nil || *listed.ID < relayIDBase || listed.SessionID != "" {
-		t.Fatalf("the disposal check reached the browser as %s", listed.raw)
+	dispose := `{"id":1101,"method":"Target.disposeBrowserContext","params":{"browserContextId":"OWN-CTX"}}`
+	h.send(dispose)
+	if got := h.browserWhere(func(m bwMessage) bool { return m.ID != nil && *m.ID == 1101 }); got.raw != dispose {
+		t.Fatalf("the disposal reached the browser as %s", got.raw)
 	}
-	h.emit(`{"id":` + itoa(*listed.ID) + `,"result":{"browserContextIds":["OWN-CTX"]}}`)
-	disposed := h.browserWhere(func(m bwMessage) bool { return m.Method == "Target.disposeBrowserContext" })
-	if disposed.ID == nil || *disposed.ID < relayIDBase || disposed.SessionID != "" || len(disposed.Params) != 1 || disposed.Params["browserContextId"] != "OWN-CTX" {
-		t.Fatalf("the disposal reached the browser as %s", disposed.raw)
-	}
-	h.emit(`{"id":` + itoa(*disposed.ID) + `,"result":{}}`)
+	h.emit(`{"id":1101,"result":{}}`)
 	if got := h.clientReply(1101, ""); got.raw != `{"id":1101,"result":{}}` {
 		t.Fatalf("the disposal answer reached the client as %s", got.raw)
 	}
