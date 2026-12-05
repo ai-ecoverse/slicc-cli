@@ -62,6 +62,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	childMethod, childOut, childDrop, childSt, childEvent := g.childDocWalkOutsideMu(data, &m)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.noteRootEnvelopeLocked(&m, data)
 	g.docIdentitySeq++
 	defer func() { verdict.releases = g.takeReleasesLocked() }()
 	defer func() { verdict.page = append(verdict.page, g.takeAnsweredHeldLocked()...) }()
@@ -105,6 +106,9 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	}
 	if v, handled := g.privateEventLocked(&m, data); handled {
 		return v
+	}
+	if g.unownedEnvelopeLocked(&m) {
+		return browserVerdict{}
 	}
 	if v, handled := g.subscriptionEventLocked(&m, data); handled {
 		return v
@@ -379,6 +383,9 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 }
 
 func (g *guard) staleResponseLocked(m *message, meta responseMeta) (browserVerdict, bool) {
+	if v, refused := g.browserReplyLocked(meta.kind, meta.k, meta.attached, m); refused {
+		return v, true
+	}
 	if !g.debuggerReplyLocked(meta.k, m) {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget)}, true
 	}
@@ -521,7 +528,7 @@ func (g *guard) applyResultKindLocked(kind callKind, attached, session string, r
 	case kindTargetInfo:
 		info, _ := toInfo(res["targetInfo"])
 		send := g.infoLocked(res["targetInfo"])
-		hide := g.listingHiddenLocked(info)
+		hide := g.listingHiddenLocked(info) || !g.browserInfoShownLocked(info)
 		if !hide {
 			g.noteWorkerShownLocked(info)
 		}
@@ -567,7 +574,7 @@ func (g *guard) applyTargetsResultLocked(res map[string]any) [][]byte {
 			}
 		}
 		send = append(send, g.infoLocked(item)...)
-		if g.listedLocked(info) && !g.listingHiddenLocked(info) {
+		if g.listedLocked(info) && !g.listingHiddenLocked(info) && g.browserInfoShownLocked(info) {
 			kept = append(kept, item)
 			g.noteWorkerShownLocked(info)
 		}
@@ -689,6 +696,8 @@ func (g *guard) relayEventLocked(m *message) browserVerdict {
 	case "Target.targetDestroyed":
 		page, goneSend := g.destroyedLocked(p.TargetID)
 		return browserVerdict{send: goneSend, page: page}
+	case "Target.targetCrashed":
+		g.retireRootLocked(p.TargetID, "crashed")
 	case "Target.detachedFromTarget":
 		g.iframeReaderLostLocked(p.SessionID)
 		g.navDetachedLocked(p.SessionID)
@@ -777,7 +786,7 @@ func (g *guard) targetEvent(m *message, data []byte) browserVerdict {
 		if t := g.targets[info.TargetID]; t != nil && t.originProbe != nil {
 			g.retainIframeDiscoveryLocked(t, m, data)
 		}
-		if g.listingHiddenLocked(info) {
+		if g.listingHiddenLocked(info) || !g.browserInfoShownLocked(info) {
 			return false, false, send
 		}
 		keep := g.listedLocked(info)
@@ -840,8 +849,10 @@ func (g *guard) targetGoneEvent(m *message, data []byte) browserVerdict {
 	var page [][]byte
 	if m.Method == "Target.targetDestroyed" {
 		page, send = g.destroyedLocked(p.TargetID)
+	} else {
+		g.retireRootLocked(p.TargetID, "crashed")
 	}
-	if g.hiddenTargetLocked(p.TargetID) || (m.Method == "Target.targetDestroyed" && (g.protectedWorkerIDLocked(p.TargetID) || g.workerConcealedLocked(p.TargetID) || g.workerUnshownLocked(p.TargetID) || g.protectedIframeIDLocked(p.TargetID) || g.iframeConcealedLocked(p.TargetID) || g.iframeUnshownLocked(p.TargetID))) {
+	if !g.browserGoneShownLocked(p.TargetID) || g.hiddenTargetLocked(p.TargetID) || (m.Method == "Target.targetDestroyed" && (g.protectedWorkerIDLocked(p.TargetID) || g.workerConcealedLocked(p.TargetID) || g.workerUnshownLocked(p.TargetID) || g.protectedIframeIDLocked(p.TargetID) || g.iframeConcealedLocked(p.TargetID) || g.iframeUnshownLocked(p.TargetID))) {
 		return browserVerdict{send: send, page: page}
 	}
 	return browserVerdict{forward: data, send: send, page: page}
@@ -976,6 +987,15 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 		send = append(send, g.noteIframeAttachParentLocked(info)...)
 	}
 	send = append(send, g.observeLocked(info)...)
+	if info.Type == "browser" {
+		g.attachParent = ""
+		return g.browserAnnouncementLocked(m, p.SessionID, p.WaitingForDebugger, info, data, send)
+	}
+	if g.bindingLocked(p.SessionID, m.SessionID, info.TargetID, info.Type) == bindConflict {
+		g.attachParent = ""
+		g.logf("cdp: dropped an announcement whose session is bound to another target session=%s", p.SessionID)
+		return browserVerdict{send: send}
+	}
 	resumed, workerSend := g.resumeDedicatedLocked(g.targets[info.TargetID], m, p.SessionID, p.WaitingForDebugger)
 	send = append(send, workerSend...)
 	if resumed != nil {
@@ -998,9 +1018,6 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 	g.attachParent = ""
 	g.noteWorkerShownLocked(info)
 	g.sessions[p.SessionID] = &session{id: p.SessionID, target: info.TargetID, parent: m.SessionID, typ: info.Type, waiting: p.WaitingForDebugger, emptyAtAnnounce: info.Type == "tab" && info.URL == "", at: time.Now()}
-	if info.Type == "browser" {
-		g.browserSessions[p.SessionID] = true
-	}
 	if info.Type == "tab" {
 		g.adoptHeldFlatPageLocked(p.SessionID, info.OpenerID)
 	}
@@ -1041,8 +1058,8 @@ func (g *guard) attachAnsweredLocked(parent string, res map[string]any, t *targe
 		return
 	}
 	g.sessions[sid] = &session{id: sid, target: t.id, parent: parent, typ: t.typ}
-	if t.typ == "browser" {
-		g.browserSessions[sid] = true
+	if t.typ == "browser" && g.browserGrantLocked(t.id, parent) {
+		g.grantRootSessionLocked(sid)
 	}
 }
 
@@ -1051,6 +1068,7 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 		SessionID string `json:"sessionId"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
+	issued := g.issuedSessionLocked(p.SessionID)
 	if r := g.sealedTabs[p.SessionID]; r != nil && !r.live {
 		g.forgetSessionLocked(p.SessionID)
 		return browserVerdict{}
@@ -1084,7 +1102,9 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 		return browserVerdict{send: send, page: append(page, g.takePendingPageLocked()...)}
 	}
 	g.forgetSessionLocked(p.SessionID)
-	page = append(page, data)
+	if issued {
+		page = append(page, data)
+	}
 	return browserVerdict{send: send, page: append(page, g.takePendingPageLocked()...)}
 }
 
@@ -1093,7 +1113,7 @@ func (g *guard) innerMessageEvent(m *message, data []byte) browserVerdict {
 		SessionID string `json:"sessionId"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	if g.sessionRefusedLocked(p.SessionID) {
+	if g.sessionRefusedLocked(p.SessionID) || !g.issuedSessionLocked(p.SessionID) {
 		return browserVerdict{}
 	}
 	return browserVerdict{forward: data}

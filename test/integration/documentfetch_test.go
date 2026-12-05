@@ -347,6 +347,7 @@ func TestTheGuardFallsBackToDocumentsOnlyWhenTheBrowserSaysSo(t *testing.T) {
 	const notAllowed = "allows only the commands measured not to reach one"
 	const noSelector = "can't name a frame or an execution context"
 	const needsPage = "needs a page's session"
+	const unannounced = "Session with given id not found"
 	const locksTab = "history may restore a protected document"
 	evaluate := documentStep{Method: "Runtime.evaluate", Params: map[string]any{"expression": "1", "returnByValue": true}}
 	for _, c := range []struct {
@@ -413,7 +414,7 @@ func TestTheGuardFallsBackToDocumentsOnlyWhenTheBrowserSaysSo(t *testing.T) {
 		{
 			name: "an attachment reported as a browser's gets no page commands", signal: true, attest: true, enables: 2,
 			steps:  []documentStep{{Method: "Page.getLayoutMetrics"}, {Method: "Security.enable", Session: "evented"}},
-			want:   []documentResult{{Value: "sent"}, {Error: notAllowed}},
+			want:   []documentResult{{Value: "sent"}, {Error: unannounced}},
 			unseen: []string{"Security.enable"},
 		},
 		{

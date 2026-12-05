@@ -256,6 +256,7 @@ func (g *guard) resolveHeldWaitsLocked() {
 func (g *guard) closeHeldWaits() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.closeTargetProofsLocked()
 	for id, w := range g.heldWaits {
 		delete(g.heldWaits, id)
 		if !w.expired {

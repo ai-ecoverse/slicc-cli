@@ -321,6 +321,9 @@ func (g *guard) passDocConfirmLocked(dc *docConfirm) [][]byte {
 		dc.popup = true
 		return send
 	}
+	if g.docConfirmBrowserLocked(dc) {
+		return g.failDocConfirmLocked(dc)
+	}
 	dc.done = true
 	dc.failed = false
 	g.stopDocTimerLocked(dc)
@@ -331,7 +334,7 @@ func (g *guard) passDocConfirmLocked(dc *docConfirm) [][]byte {
 	}
 	var send [][]byte
 	for sid, h := range dc.holds {
-		if g.passCutHoldLocked(sid, h) {
+		if g.passCutHoldLocked(sid, h) || g.docHoldConflictLocked(dc, sid, h) {
 			continue
 		}
 		g.docPassed[sid] = true
@@ -371,8 +374,8 @@ func (g *guard) installConfirmedAttachmentLocked(sid, target, typ string, h *doc
 		s.issueAnnouncement(h.event, false)
 		s.issueAnnouncement(h.reply, true)
 	}
-	if typ == "browser" {
-		g.browserSessions[sid] = true
+	if typ == "browser" && g.browserGrantLocked(target, h.parent) {
+		g.grantRootSessionLocked(sid)
 	}
 }
 

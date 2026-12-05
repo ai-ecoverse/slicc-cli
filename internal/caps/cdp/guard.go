@@ -183,6 +183,7 @@ type guard struct {
 	scheduleInitial   func(*navTarget)
 
 	relaySession          string
+	root                  browserRoot
 	leaseFrameReads       bool
 	documentsOnly         bool
 	verifiesInput         bool
@@ -1145,11 +1146,16 @@ func (g *guard) sessionOwnerLocked(id string) *target {
 }
 
 func (g *guard) record(info targetInfo) (*target, [][]byte) {
+	g.noteRootRecordLocked(info)
 	var send [][]byte
 	t, ok := g.targets[info.TargetID]
 	if !ok {
 		t = &target{id: info.TargetID}
 		g.targets[info.TargetID] = t
+	}
+	if !t.gone && t.typ != "" && info.Type != "" && (t.typ == "browser") != (info.Type == "browser") {
+		g.logf("cdp: kept the type of a live target the browser reported with another type target=%s", t.id)
+		info.Type = t.typ
 	}
 	g.invalidateSealedTabLocked(t, info)
 	if nt := g.navTargets[t.id]; nt != nil && (t.url != info.URL || t.typ != info.Type) {
@@ -1390,6 +1396,7 @@ func (g *guard) addRefusedLocked(id string) {
 }
 
 func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
+	g.retireRootLocked(id, "destroyed")
 	queued := len(g.pendingPage)
 	defer func() {
 		if heldReplyFlushAtOnce() && len(g.pendingPage) > queued {
@@ -1450,6 +1457,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 }
 
 func (g *guard) forgetSessionLocked(id string) {
+	g.forgetRootSessionLocked(id)
 	g.forgetIframeSubscriberLocked(id)
 	g.failTabRepliesLocked(g.sealedTabs[id])
 	g.forgetSealedTabLocked(g.sealedTabs[id])

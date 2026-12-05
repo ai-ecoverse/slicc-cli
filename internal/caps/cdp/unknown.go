@@ -60,6 +60,9 @@ func (g *guard) commandWait(c *command) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	id := c.str("targetId")
+	if ch := g.proofWaitLocked(c); ch != nil {
+		return ch
+	}
 	if ch := g.heldIframeWaitLocked(c); ch != nil {
 		return ch
 	}

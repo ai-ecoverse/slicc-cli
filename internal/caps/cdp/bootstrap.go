@@ -15,6 +15,9 @@ const HistoryTimeout = 10 * time.Second
 var allTargets = map[string]any{"filter": []any{map[string]any{}}}
 
 func (rl *relay) bootstrap(ctx context.Context) error {
+	if err := rl.conn.Write(ctx, websocket.MessageText, rl.g.beginRootRead()); err != nil {
+		return fmt.Errorf("Target.getTargetInfo: %w", err)
+	}
 	res, err := rl.syncCall(ctx, "", "Target.attachToBrowserTarget", nil)
 	if err != nil {
 		return err
@@ -41,6 +44,7 @@ func (rl *relay) bootstrap(ctx context.Context) error {
 		return fmt.Errorf("Target.getTargets: %w", err)
 	}
 	rl.g.observeAll(list.TargetInfos)
+	rl.g.endRootRead()
 	rl.g.mu.Lock()
 	var send [][]byte
 	for _, info := range list.TargetInfos {

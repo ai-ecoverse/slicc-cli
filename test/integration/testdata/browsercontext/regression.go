@@ -76,6 +76,7 @@ func bcNew(t *testing.T) *bcWire {
 		infos = append(infos, info)
 	}
 	w.g.observeAll(infos)
+	bcVerifyRoot(w.g)
 	w.g.mu.Lock()
 	w.g.sessions[bcPageSession] = &session{id: bcPageSession, target: bcPage, typ: "page"}
 	nt := &navTarget{target: bcPage, session: bcGuardSession, ready: make(chan struct{}), done: true}
@@ -823,6 +824,15 @@ func TestBrowserContextPermanentBrowserRouteUnchanged(t *testing.T) {
 		}
 		w.disposed(id+20, bcOwn, session)
 	}
+}
+
+func bcVerifyRoot(g *guard) {
+	var call struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(g.beginRootRead(), &call)
+	g.fromBrowser([]byte(`{"id":` + itoa(call.ID) + `,"result":{"targetInfo":{"targetId":"` + bcBrowserTarget + `","type":"browser","url":"","title":"","attached":true}}}`))
+	g.endRootRead()
 }
 
 func bcDetachEvent(session string) string {

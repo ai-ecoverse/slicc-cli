@@ -14,6 +14,7 @@ type command struct {
 	windowWrite *publicationWrite
 	sessionSet  bool
 	iframeRead  *iframeOriginProbe
+	proof       *targetProof
 	id          int64
 	method      string
 	session     string
@@ -185,6 +186,9 @@ func (g *guard) refusedCommandLocked(c *command, reason string) pageVerdict {
 }
 
 func (g *guard) attachReadyLocked(c *command) (pageVerdict, bool) {
+	if v, wait := g.targetProofLocked(c); wait {
+		return v, true
+	}
 	if c.method == "Target.attachToTarget" {
 		if nt := g.navTargets[c.str("targetId")]; nt != nil && nt.sealSetup {
 			if !nt.done {
@@ -568,8 +572,8 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.unknownCheckLocked(c.session); reason != "" {
 		return reason
 	}
-	if g.sessionRefusedLocked(c.session) {
-		return refusedTarget
+	if reason := g.refusedSessionReasonLocked(c.session); reason != "" {
+		return reason
 	}
 	if reason := g.navCheckLocked(c.session); reason != "" && !g.startsUnheldLocked(c) && !g.errorPageRecoveryLocked(c) {
 		return reason
@@ -599,10 +603,8 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.routeScopeRuleLocked(c); reason != "" {
 		return reason
 	}
-	if rule, ok := methodRules[c.method]; ok {
-		if reason := rule(g, c); reason != "" {
-			return reason
-		}
+	if reason := g.methodRuleLocked(c); reason != "" {
+		return reason
 	}
 	if reason := g.destinationRule(c); reason != "" {
 		return reason
@@ -617,6 +619,25 @@ func (g *guard) checkLocked(c *command) string {
 		return reason
 	}
 	return storageDepthRule(c)
+}
+
+func (g *guard) refusedSessionReasonLocked(session string) string {
+	if g.browserRevokedLocked(session) {
+		return protect.SurfaceReason()
+	}
+	if g.sessionRefusedLocked(session) {
+		return refusedTarget
+	}
+	return ""
+}
+
+func (g *guard) methodRuleLocked(c *command) string {
+	if rule, ok := methodRules[c.method]; ok {
+		if reason := rule(g, c); reason != "" {
+			return reason
+		}
+	}
+	return g.browserNameRuleLocked(c)
 }
 
 var destinationKeys = map[string]string{
