@@ -150,6 +150,7 @@ async function contextLifecycle(browser, url) {
     refusedAnswer(await raw.call('Target.createBrowserContext', { originsWithUniversalNetworkAccess: [new URL(url).origin] }), 'a context with universal network access');
     refusedAnswer(await other.call('Target.disposeBrowserContext', { browserContextId: own.id }), 'disposing another connection\'s context');
     refusedAnswer(await other.call('Target.disposeBrowserContext', { browserContextId: rawId }), 'disposing another connection\'s context');
+    refusedAnswer(await other.call('Target.createTarget', { url: 'about:blank', browserContextId: rawId }), 'opening in another connection\'s context');
     if ((await page.evaluate(() => 6 * 7)) !== 42) throw new Error('own context page gone after a refused disposal');
     const disposed = await raw.call('Target.disposeBrowserContext', { browserContextId: rawId });
     if (disposed.error) throw new Error(`own disposal failed: ${JSON.stringify(disposed)}`);

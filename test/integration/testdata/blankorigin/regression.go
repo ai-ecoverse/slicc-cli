@@ -167,9 +167,11 @@ func (c *boChrome) answerFrame(id int64, session string) []byte {
 func (c *boChrome) take(v browserVerdict) []string {
 	var got []string
 	if v.forward != nil {
+		c.g.finishPublication(c.g.beginPublication(v.forward, v.forward), true)
 		got = append(got, string(v.forward))
 	}
 	for _, p := range v.page {
+		c.g.finishPublication(c.g.beginPublication(p, p), true)
 		got = append(got, string(p))
 	}
 	c.client = append(c.client, got...)

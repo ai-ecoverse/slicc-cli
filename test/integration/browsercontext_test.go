@@ -17,6 +17,7 @@ func TestCDPBrowserContextScope(t *testing.T) {
 	}
 	data, err := json.Marshal(map[string]any{"Replace": map[string]string{
 		filepath.Join(root, "internal/caps/cdp/browser_context_scope_test.go"): filepath.Join(root, "test/integration/testdata/browsercontext/regression.go"),
+		filepath.Join(root, "internal/caps/cdp/target_control_scope_test.go"):  filepath.Join(root, "test/integration/testdata/browsercontext/targetcontrol.go"),
 	}})
 	if err != nil {
 		t.Fatal(err)
