@@ -1,6 +1,10 @@
 package cdp
 
-import "github.com/ai-ecoverse/slicc-cli/internal/protect"
+import (
+	"strings"
+
+	"github.com/ai-ecoverse/slicc-cli/internal/protect"
+)
 
 var targetCreateKeys = commandSet("url", "browserContextId", "left", "top", "width", "height", "windowState", "enableBeginFrameControl", "newWindow", "background", "forTab", "hidden", "focus")
 
@@ -54,6 +58,10 @@ func (g *guard) createTargetRule(c *command) string {
 		return protect.SurfaceReason()
 	}
 	for key := range c.params {
+		if key != "url" && strings.EqualFold(key, "url") {
+			delete(c.params, key)
+			continue
+		}
 		if !targetCreateKeys[key] {
 			return protect.SurfaceReason()
 		}

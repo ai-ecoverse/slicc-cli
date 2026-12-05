@@ -14,6 +14,12 @@ func TestBrowserContextTargetCreation(t *testing.T) {
 			w.create(4, bcBrowserSession, "{}", bcOwn)
 			w.forwarded(bcCall(10, "Target.createTarget", `{"url":"about:blank"}`, route))
 			w.forwarded(bcNewPageCall(11, bcOwn, route))
+			w.reset()
+			w.cmd(bcCall(13, "Target.createTarget", `{"url":"`+bcPageURL+`","URL":"https://seven.sliccy.ai/"}`, route))
+			want := bcCall(13, "Target.createTarget", `{"url":"`+bcPageURL+`"}`, route)
+			if len(w.chrome) != 1 || w.chrome[0] != want || len(w.client) != 0 {
+				t.Fatalf("expected only the checked URL on the browser wire: chrome=%q client=%q", w.chrome, w.client)
+			}
 			w.listed(12, route, `{"browserContextIds":["`+bcOwn+`","`+bcForeign+`"],"defaultBrowserContextId":"`+bcDefault+`"}`, bcAnswer(12, `{"browserContextIds":["`+bcOwn+`"],"defaultBrowserContextId":"`+bcDefault+`"}`, route))
 			for i, selector := range []string{`"` + bcForeign + `"`, `"` + bcDefault + `"`, `"` + bcShared + `"`, `""`, `null`, `3`, `{}`} {
 				id := int64(20 + i)
