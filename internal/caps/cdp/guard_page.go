@@ -380,6 +380,8 @@ func resultKind(method string) callKind {
 		return kindBrowserSession
 	case "Target.createTarget":
 		return kindCreate
+	case "Target.disposeBrowserContext":
+		return kindDispose
 	case "Target.attachToTarget":
 		return kindAttach
 	case "Page.printToPDF", "Network.loadNetworkResource", "IO.resolveBlob":

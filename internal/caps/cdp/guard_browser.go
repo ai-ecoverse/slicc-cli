@@ -423,6 +423,9 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	if v, stop := g.staleResponseLocked(m, meta); stop {
 		return v
 	}
+	if meta.kind == kindDispose {
+		return browserVerdict{forward: g.disposeAnswerLocked(m)}
+	}
 	data = g.plainErrorLocked(m, data)
 	if stripped, drop, handled := g.stripChildDocReplyBeforeHoldLocked(m, data, meta.childMethod); handled {
 		if drop {
@@ -1058,8 +1061,9 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 	if p.SessionID != "" && g.gone[p.SessionID] {
 		return browserVerdict{}
 	}
+	settled := g.missingContextCallsLocked(p.SessionID)
 	page, send := g.cascadeOrphansLocked(p.SessionID)
-	page = append(page, g.takePendingMissingLocked(p.SessionID)...)
+	page = append(append(settled, page...), g.takePendingMissingLocked(p.SessionID)...)
 	g.navDetachedLocked(p.SessionID)
 	if h, ok := g.held[p.SessionID]; ok {
 		g.logf("cdp: Chrome detached a held auto-attached session target=%s session=%s parent=%s waiting=%t", h.target, h.id, h.parent, h.waiting)

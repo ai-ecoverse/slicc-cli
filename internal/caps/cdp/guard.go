@@ -62,6 +62,7 @@ const (
 	kindTrustTokens
 	kindAffectedURLs
 	kindHistory
+	kindDispose
 )
 
 type relayCall struct {
