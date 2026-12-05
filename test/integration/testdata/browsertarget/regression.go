@@ -478,6 +478,14 @@ func TestBrowserTargetManagementControls(t *testing.T) {
 	})
 }
 
+func TestBrowserTargetSharedDiagnostics(t *testing.T) {
+	btCheckSurfaceControls(t, []struct{ method, params string }{
+		{"Browser.getBrowserCommandLine", ""}, {"SystemInfo.getInfo", ""}, {"SystemInfo.getProcessInfo", ""},
+		{"Browser.getHistograms", ""}, {"Browser.getHistograms", `,"params":{"query":"Fixture","delta":true}`},
+		{"Browser.getHistogram", `,"params":{"name":"Fixture"}`}, {"Browser.getHistogram", `,"params":{"name":"Fixture","delta":true}`},
+	})
+}
+
 func TestBrowserTargetManagementNeighbors(t *testing.T) {
 	w := btNew(t)
 	w.mustForward(btScoped(1, "PWA.getOsAppState", `,"params":{"manifestId":"https://page.ordinary.test/app"}`, ""))
