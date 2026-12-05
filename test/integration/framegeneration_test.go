@@ -113,7 +113,7 @@ func TestCDPIframeProtectionFollowsRootDocument(t *testing.T) {
 				}
 				return func(method string, params json.RawMessage) (string, []string) {
 					switch method {
-					case "Browser.getBrowserCommandLine":
+					case "Fixture.barrier":
 						var events []string
 						if mode == "known" {
 							events = commit("Navigation")

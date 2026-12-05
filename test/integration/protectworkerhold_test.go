@@ -34,7 +34,7 @@ func unresolvedWorkerScript(seven, allowed string) fakeScript {
 	armed := false
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			var p struct {
 				Name string `json:"name"`
 			}
@@ -309,7 +309,7 @@ func unshownWorkerScript(seven, allowed string) fakeScript {
 	armed := false
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			var p struct {
 				Name string `json:"name"`
 			}
@@ -464,7 +464,7 @@ func releaseHeldScript(allowed string) fakeScript {
 	armed := false
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			var p struct {
 				Name string `json:"name"`
 			}
@@ -534,7 +534,7 @@ func dataWorkerScript(seven, allowed string) fakeScript {
 	armed := false
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			var p struct {
 				Name string `json:"name"`
 			}

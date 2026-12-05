@@ -165,9 +165,9 @@ export function protectTest(getLink, describe) {
       run(browser, async (c) => {
         const { targetId } = await c.send('Target.createTarget', { url });
         const attached = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'UNCONFIRMED');
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         const { params: { sessionId } } = await attached;
-        if (protectedOrigin) await c.send('Browser.getHistogram', { name: 'observe-current-origin' });
+        if (protectedOrigin) await c.send('Fixture.step', { name: 'observe-current-origin' });
         const [command, attach] = await Promise.all([
           outcome(c.send(method, params, sessionId)),
           outcome(c.send('Target.attachToTarget', { targetId, flatten: true })),
@@ -228,7 +228,7 @@ export function protectTest(getLink, describe) {
         c.pause();
         const start = Date.now();
         const enable = outcome(c.send('Page.enable', {}, sessionId)).then((r) => ({ ...r, ms: Date.now() - start }));
-        const flood = outcome(c.send('SystemInfo.getInfo'));
+        const flood = outcome(c.send('Fixture.emitEvents'));
         await sleep(ms);
         c.resume();
         return { enable: await enable, flood: (await flood).ok };
@@ -237,7 +237,7 @@ export function protectTest(getLink, describe) {
       run(browser, async (c) => {
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
         const attached = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'CHILD');
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         const { params: { sessionId } } = await attached;
         return {
           title: await outcome(c.send('Runtime.evaluate', { expression: 'document.title' }, sessionId)),
@@ -254,7 +254,7 @@ export function protectTest(getLink, describe) {
         }
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
         const attached = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'POPUP');
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         await attached;
         if (!setupFailure) {
           await c.send('Page.enable', {}, 'POPUP');
@@ -276,7 +276,7 @@ export function protectTest(getLink, describe) {
         await c.send('Page.enable', {}, sessionId);
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
         const attached = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'POPUP');
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         await attached;
         await c.send('Page.enable', {}, 'POPUP');
         const committed = c.waitEvent((e) => e.method === 'Page.frameNavigated' && e.sessionId === 'POPUP');
@@ -289,7 +289,7 @@ export function protectTest(getLink, describe) {
         await c.send('Target.createTarget', { url: 'about:blank' });
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
         const attached = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'CHILD');
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         await attached;
         await c.send('Page.enable', {}, 'CHILD');
         const committed = c.waitEvent((e) => e.method === 'Page.frameNavigated' && e.sessionId === 'CHILD');
@@ -306,7 +306,7 @@ export function protectTest(getLink, describe) {
         await c.send('Page.enable', {}, sessionId);
         const start = Date.now();
         const committed = c.waitEvent((e) => e.method === 'Page.frameNavigated' && e.sessionId === sessionId);
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         await committed;
         const blank = await outcome(c.send('Runtime.evaluate', { expression: 'document.title' }, sessionId));
         const loaded = c.waitEvent((e) => e.method === 'Page.loadEventFired' && e.sessionId === sessionId);
@@ -341,7 +341,7 @@ export function protectTest(getLink, describe) {
           ]) results.push(await outcome(c.send(method, params, sessionId)));
           return results;
         };
-        await barrier('Browser.getBrowserCommandLine');
+        await barrier('Fixture.barrier');
         const before = await reads();
         if (!['known', 'absent', 'pending'].includes(mode)) return { before };
         const start = Date.now();
@@ -358,7 +358,7 @@ export function protectTest(getLink, describe) {
         await c.send('Page.enable', {}, sessionId);
         const loaded = reload ? c.waitEvent((e) => e.method === 'Page.loadEventFired' && e.sessionId === sessionId, 5000) : null;
         const start = Date.now();
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         if (loaded) {
           await loaded;
           await c.send('Schema.getDomains');
@@ -382,7 +382,7 @@ export function protectTest(getLink, describe) {
         const shot = outcome(c.send('Page.captureScreenshot', {}, sessionId));
         await c.send('Page.enable', {}, sessionId);
         const restored = c.waitEvent((e) => e.method === 'Page.frameNavigated' && e.sessionId === sessionId && e.params.type === 'BackForwardCacheRestore');
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         await restored;
         const after = outcome(c.send('Runtime.evaluate', { expression: 'document.title' }, sessionId));
         await c.send('Schema.getDomains');
@@ -683,7 +683,7 @@ export function protectTest(getLink, describe) {
         const before = await outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true }, sessionId));
         const browserId = browserSession ? (await c.send('Target.attachToBrowserTarget')).sessionId : undefined;
         const outstanding = outcome(c.send('Runtime.callFunctionOn', { functionDeclaration: 'function() { return location.href; }' }, sessionId));
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         await c.send('Browser.getVersion');
         const pending = outcome(c.send('Page.reload', {}, sessionId));
         window.targetRacePending = pending.then((r) => { window.targetRaceSettled = r; return r; });
@@ -848,15 +848,15 @@ export function protectTest(getLink, describe) {
         let reserved;
         if (reuse) reserved = await outcome(c.sendRaw(id, JSON.stringify({ id, method: 'Page.enable', sessionId })));
         const ordinary = await outcome(c.send('Browser.getVersion'));
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         window.callResult = { history: window.callHistory, reserved, ordinary, messages: c.messages.map((m) => JSON.parse(m)) };
         return window.callResult;
       }),
     clientCallBookkeeping: (browser) =>
       run(browser, async (c) => {
         const raw = (id, method) => JSON.stringify({ id, method });
-        const reserved = await outcome(c.sendRaw(0x70000000, raw(0x70000000, 'Browser.getBrowserCommandLine')));
-        const aboveReserved = await outcome(c.sendRaw(0x70000001, raw(0x70000001, 'Browser.getBrowserCommandLine')));
+        const reserved = await outcome(c.sendRaw(0x70000000, raw(0x70000000, 'Fixture.barrier')));
+        const aboveReserved = await outcome(c.sendRaw(0x70000001, raw(0x70000001, 'Fixture.barrier')));
         const original = outcome(c.sendRaw(77, raw(77, 'Browser.getVersion')));
         const duplicate = new Promise((resolve) => {
           const off = c.onMessage((text) => {
@@ -869,8 +869,8 @@ export function protectTest(getLink, describe) {
         });
         await c.write(frameMessage(raw(77, 'Browser.getVersion')));
         const refused = await duplicate;
-        const ordinary = await outcome(c.send('Browser.getHistograms'));
-        await c.send('Browser.getBrowserCommandLine');
+        const ordinary = await outcome(c.send('Fixture.releaseReplies'));
+        await c.send('Fixture.barrier');
         const messages = c.messages.map((m) => JSON.parse(m));
         const replies = messages.filter((m) => m.id === 77 && m.result && !m.sessionId);
         const unmatched = messages.filter((m) => m.id === 88 || (m.id === 77 && m.sessionId)).length;
@@ -1333,7 +1333,7 @@ export function protectTest(getLink, describe) {
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: 'iframe' }, { exclude: true }] }, sessionId);
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, second.sessionId);
         const done = c.waitEvent((e) => e.method === 'Page.lifecycleEvent' && e.params.name === 'settled-child', 2000).then(() => true, () => false);
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         return { completed: await done, events: c.events.map((e) => JSON.stringify(e)) };
       }),
     holdTimeoutHide: (browser) =>
@@ -1341,7 +1341,7 @@ export function protectTest(getLink, describe) {
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
         const start = Date.now();
         const mark = c.events.length;
-        await c.send('Browser.getBrowserCommandLine');
+        await c.send('Fixture.barrier');
         await new Promise((resolve) => setTimeout(resolve, 1500));
         const attached = c.events
           .slice(mark)
@@ -1352,7 +1352,7 @@ export function protectTest(getLink, describe) {
       run(browser, async (c) => {
         const mark = c.events.length;
         const ordinary = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'S-ordinary', 5000);
-        await c.send('Browser.getHistogram', { name: 'arm-unresolved-worker' });
+        await c.send('Fixture.step', { name: 'arm-unresolved-worker' });
         await ordinary;
         const snapshot = (events) => events.map((e) => ({
           method: e.method,
@@ -1375,9 +1375,9 @@ export function protectTest(getLink, describe) {
           ordinaryInfo: await info('W-ordinary'),
         };
         const revealed = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'S-plain', 5000);
-        await c.send('Browser.getHistogram', { name: 'reveal-frame' });
+        await c.send('Fixture.step', { name: 'reveal-frame' });
         const plain = await revealed;
-        await c.send('Browser.getHistogram', { name: 'settle-worker' });
+        await c.send('Fixture.step', { name: 'settle-worker' });
         return {
           held,
           plainWaiting: plain.params.waitingForDebugger === true,
@@ -1395,7 +1395,7 @@ export function protectTest(getLink, describe) {
         const attach = async (targetId) => outcome(c.send('Target.attachToTarget', { targetId, flatten: true }));
         const page = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'S-page', 5000);
         const mark = c.events.length;
-        await c.send('Browser.getHistogram', { name: 'arm-unshown-worker' });
+        await c.send('Fixture.step', { name: 'arm-unshown-worker' });
         await page;
         const before = {
           events: snapshot(c.events.slice(mark)),
@@ -1405,13 +1405,13 @@ export function protectTest(getLink, describe) {
         };
         const revealed = c.waitEvent((e) => e.method === 'Target.targetInfoChanged' && e.params.targetInfo.title === 'revealed', 5000);
         const revealMark = c.events.length;
-        await c.send('Browser.getHistogram', { name: 'reveal-unshown-frame' });
+        await c.send('Fixture.step', { name: 'reveal-unshown-frame' });
         await revealed;
         const reveal = snapshot(c.events.slice(revealMark));
         const mid = { lateAttach: await attach('W-late'), plainAttach: await attach('W-plain') };
         const dropped = c.waitEvent((e) => e.method === 'Target.targetInfoChanged' && e.params.targetInfo.title === 'destroyed', 5000);
         const destroyMark = c.events.length;
-        await c.send('Browser.getHistogram', { name: 'destroy-unshown' });
+        await c.send('Fixture.step', { name: 'destroy-unshown' });
         await dropped;
         const destroyed = snapshot(c.events.slice(destroyMark));
         const after = {
@@ -1421,7 +1421,7 @@ export function protectTest(getLink, describe) {
         };
         const shown = c.waitEvent((e) => e.method === 'Target.targetInfoChanged' && e.params.targetInfo.title === 'after-list', 5000);
         const shownMark = c.events.length;
-        await c.send('Browser.getHistogram', { name: 'destroy-shown' });
+        await c.send('Fixture.step', { name: 'destroy-shown' });
         await shown;
         return { before, reveal, mid, destroyed, after, shownDestroyed: snapshot(c.events.slice(shownMark)) };
       }),
@@ -1429,7 +1429,7 @@ export function protectTest(getLink, describe) {
       run(browser, async (c) => {
         const ready = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'S-b', 5000);
         const mark = c.events.length;
-        await c.send('Browser.getHistogram', { name: 'arm-held-release' });
+        await c.send('Fixture.step', { name: 'arm-held-release' });
         await ready;
         const start = Date.now();
         await c.send('Target.detachFromTarget', { sessionId: 'S-a' });
@@ -1451,7 +1451,7 @@ export function protectTest(getLink, describe) {
           targetId: e.params?.targetInfo?.targetId || e.params?.targetId || '',
         }));
         const mark = c.events.length;
-        await c.send('Browser.getHistogram', { name: 'arm-data-worker' });
+        await c.send('Fixture.step', { name: 'arm-data-worker' });
         await new Promise((resolve) => setTimeout(resolve, 500));
         return {
           events: snapshot(c.events.slice(mark)),
@@ -1465,7 +1465,7 @@ export function protectTest(getLink, describe) {
       const { sessionId } = await c.send('Target.attachToTarget', { targetId: 'HR-P', flatten: true });
       const parent = await outcome(c.send('Runtime.evaluate', { expression: '1' }, sessionId));
       await c.send('Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false, filter: [{ type: 'other', exclude: false }, { exclude: true }] });
-      await c.send('Browser.getHistogram', { name: 'hr-auto' });
+      await c.send('Fixture.step', { name: 'hr-auto' });
       const event = await c.waitEvent((e) => e.method === 'Target.attachedToTarget' && !e.sessionId && e.params.targetInfo?.targetId === 'HR-A');
       const explicit = await outcome(c.send('Target.attachToTarget', { targetId: 'HR-E', flatten: true }));
       return { parent, auto: event.params.sessionId, explicit };
@@ -1495,7 +1495,7 @@ export function protectTest(getLink, describe) {
           }));
         const mark = c.events.length;
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-        await c.send('Browser.getHistogram', { name: 'arm-protected-iframe' });
+        await c.send('Fixture.step', { name: 'arm-protected-iframe' });
         await new Promise((resolve) => setTimeout(resolve, 500));
         const infos = {};
         const attach = {};
@@ -1532,10 +1532,10 @@ export function protectTest(getLink, describe) {
           return { list, infos, attach };
         };
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-        await c.send('Browser.getHistogram', { name: 'arm-late-iframe-parent' });
+        await c.send('Fixture.step', { name: 'arm-late-iframe-parent' });
         await new Promise((resolve) => setTimeout(resolve, 200));
         const before = await probe(['F-seven-x', 'F-seven-child', 'F-vault-x', 'F-vault-child', 'F-plain-x', 'F-plain-child']);
-        await c.send('Browser.getHistogram', { name: 'reveal-late-iframe-parent' });
+        await c.send('Fixture.step', { name: 'reveal-late-iframe-parent' });
         await new Promise((resolve) => setTimeout(resolve, 200));
         const after = await probe(['F-seven-x', 'F-seven-child', 'F-vault-x', 'F-vault-child', 'F-plain-x', 'F-plain-child']);
         return { before, after };
@@ -1555,10 +1555,10 @@ export function protectTest(getLink, describe) {
           return { list, infos, attach };
         };
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-        await c.send('Browser.getHistogram', { name: 'arm-late-iframe-worker' });
+        await c.send('Fixture.step', { name: 'arm-late-iframe-worker' });
         await new Promise((resolve) => setTimeout(resolve, 200));
         const before = await probe(['W-seven', 'W-seven-2', 'W-vault', 'W-vault-2', 'W-plain', 'W-plain-2']);
-        await c.send('Browser.getHistogram', { name: 'reveal-late-iframe-worker' });
+        await c.send('Fixture.step', { name: 'reveal-late-iframe-worker' });
         await new Promise((resolve) => setTimeout(resolve, 200));
         const after = await probe(['W-seven', 'W-seven-2', 'W-vault', 'W-vault-2', 'W-plain', 'W-plain-2']);
         return { before, after };
@@ -1568,7 +1568,7 @@ export function protectTest(getLink, describe) {
         const start = Date.now();
         const mark = c.events.length;
         const ordinarySeen = c.waitEvent((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'S-ordinary', 5000);
-        await c.send('Browser.getHistogram', { name: 'arm-unresolved-worker' });
+        await c.send('Fixture.step', { name: 'arm-unresolved-worker' });
         await ordinarySeen;
         await new Promise((resolve) => setTimeout(resolve, 1500));
         const events = c.events.slice(mark);
@@ -2915,7 +2915,7 @@ export function protectTest(getLink, describe) {
         const mark = c.events.length;
         await c.send('Target.setDiscoverTargets', { discover: true });
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-        await c.send('Browser.getHistogram', { name: 'arm-local-nest' });
+        await c.send('Fixture.step', { name: 'arm-local-nest' });
         await sleep(400);
         const pageAttach = await outcome(c.send('Target.attachToTarget', { targetId: 'P-top', flatten: true }));
         const pageSession = pageAttach.ok ? pageAttach.result.sessionId : '';
@@ -2955,7 +2955,7 @@ export function protectTest(getLink, describe) {
         const mark = c.events.length;
         await c.send('Target.setDiscoverTargets', { discover: true });
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-        await c.send('Browser.getHistogram', { name: 'arm-ordinary-nested' });
+        await c.send('Fixture.step', { name: 'arm-ordinary-nested' });
         await sleep(400);
         const midInfo = await outcome(c.send('Target.getTargetInfo', { targetId: 'F-mid' }));
         const midAttach = await outcome(c.send('Target.attachToTarget', { targetId: 'F-mid', flatten: true }));
@@ -2990,16 +2990,16 @@ export function protectTest(getLink, describe) {
         c.callTimeout = 8000;
         await c.send('Target.setDiscoverTargets', { discover: true });
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-        await c.send('Browser.getHistogram', { name: 'arm-refused-answer' });
+        await c.send('Fixture.step', { name: 'arm-refused-answer' });
         await sleep(300);
         const attached = await outcome(c.send('Target.attachToTarget', { targetId: 'F-mid', flatten: true }));
         const sessionId = attached.ok ? attached.result.sessionId : 'S-mid-client';
         const start = Date.now();
         const evalPromise = outcome(c.send('Runtime.evaluate', { expression: '1', returnByValue: true }, sessionId));
         await sleep(100);
-        await c.send('Browser.getHistogram', { name: 'commit-mid-protected' });
+        await c.send('Fixture.step', { name: 'commit-mid-protected' });
         await sleep(200);
-        await c.send('Browser.getHistogram', { name: 'flush:mid-eval' });
+        await c.send('Fixture.step', { name: 'flush:mid-eval' });
         const enable = await outcome(c.send('Page.enable', {}, sessionId));
         const evalResult = await evalPromise;
         return { enable, eval: evalResult, ms: Date.now() - start };
@@ -3009,7 +3009,7 @@ export function protectTest(getLink, describe) {
         c.callTimeout = 60000;
         await c.send('Target.setDiscoverTargets', { discover: true });
         await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-        await c.send('Browser.getHistogram', { name: 'arm-world-park' });
+        await c.send('Fixture.step', { name: 'arm-world-park' });
         await sleep(300);
         await c.send('Page.getFrameTree', {}, 'S-top');
         const start = Date.now();

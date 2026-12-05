@@ -16,7 +16,7 @@ func TestCDPDocumentSetupFailureSettlesImmediately(t *testing.T) {
 			env, fake := setupFakeProtectEnv(t, bounds, func(_, _ string) fakeScript {
 				return func(method string, _ json.RawMessage) (string, []string) {
 					switch method {
-					case "Browser.getBrowserCommandLine":
+					case "Fixture.barrier":
 						return "{}", []string{`{"method":"Target.attachedToTarget","params":{"sessionId":"POPUP","targetInfo":{"targetId":"T3","type":"iframe","url":"chrome-error://chromewebdata/"},"waitingForDebugger":false}}`}
 					case "Target.attachToTarget":
 						if failure == "attach" {
@@ -76,7 +76,7 @@ func TestCDPInheritedOpenerLifecycle(t *testing.T) {
 						}
 						_ = json.Unmarshal(params, &p)
 						return fmt.Sprintf(`{"targetInfo":{"targetId":%q,"type":"page","url":%q}}`, p.ID, ordinary), nil
-					case "Browser.getBrowserCommandLine":
+					case "Fixture.barrier":
 						openerFrame := "F1"
 						var events []string
 						if state == "untouched" || state == "gone" {

@@ -13,7 +13,7 @@ func TestCDPInheritedParentSequencing(t *testing.T) {
 		childAttaches := 0
 		return func(method string, params json.RawMessage) (string, []string) {
 			switch method {
-			case "Browser.getBrowserCommandLine":
+			case "Fixture.barrier":
 				return "{}", []string{fmt.Sprintf(`{"method":"Target.attachedToTarget","params":{"sessionId":"CHILD","targetInfo":{"targetId":"T2","type":"iframe","url":%q,"parentFrameId":"T1"},"waitingForDebugger":false}}`, ordinary+"/fixture")}
 			case "Target.attachToTarget":
 				var p struct {

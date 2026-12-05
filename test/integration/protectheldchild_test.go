@@ -271,7 +271,7 @@ func TestCDPSettlesHeldProtectedChildrenBeforeDetaching(t *testing.T) {
 			env, fake := setupFakeProtectEnvOn(t, b, nil, func(seven, _ string) fakeScript {
 				base := guardWaitScript("{}")
 				return func(method string, params json.RawMessage) (string, []string) {
-					if method == "Browser.getBrowserCommandLine" {
+					if method == "Fixture.barrier" {
 						url := ""
 						if order == "known" {
 							url = seven + "/child"

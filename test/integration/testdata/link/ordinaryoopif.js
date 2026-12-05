@@ -581,10 +581,10 @@ export async function measureURLLessIframes(getLink, opts) {
   try {
     await c.send('Target.setDiscoverTargets', { discover: true });
     await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
-    await c.send('Browser.getHistogram', { name: 'arm-urlless-pages' });
+    await c.send('Fixture.step', { name: 'arm-urlless-pages' });
     await sleep(300);
     const mark = c.events.length;
-    await c.send('Browser.getHistogram', { name: 'arm-urlless-iframes' });
+    await c.send('Fixture.step', { name: 'arm-urlless-iframes' });
     await sleep(300);
     const asked = {};
     for (const id of opts.frames) {
@@ -594,7 +594,7 @@ export async function measureURLLessIframes(getLink, opts) {
       };
     }
     await sleep(300);
-    await c.send('Browser.getHistogram', { name: 'commit-urlless-iframes' });
+    await c.send('Fixture.step', { name: 'commit-urlless-iframes' });
     const rows = {};
     for (const [id, p] of Object.entries(asked)) {
       const info = await p.info;
@@ -628,10 +628,10 @@ export async function measurePendingAncestorIframes(getLink, opts) {
   try {
     await c.send('Target.setDiscoverTargets', { discover: true });
     await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
-    await c.send('Browser.getHistogram', { name: 'arm-pending-pages' });
+    await c.send('Fixture.step', { name: 'arm-pending-pages' });
     await sleep(300);
     const mark = c.events.length;
-    await c.send('Browser.getHistogram', { name: 'arm-pending-iframes' });
+    await c.send('Fixture.step', { name: 'arm-pending-iframes' });
     await sleep(300);
     const asked = {};
     for (const id of opts.frames) {
@@ -642,23 +642,23 @@ export async function measurePendingAncestorIframes(getLink, opts) {
     }
     await sleep(300);
     if (settle === 'ordinary') {
-      await c.send('Browser.getHistogram', { name: 'commit-pending-iframes' });
+      await c.send('Fixture.step', { name: 'commit-pending-iframes' });
     } else if (settle === 'ordinary-confirm' || settle.endsWith('-confirm')) {
-      await c.send('Browser.getHistogram', { name: 'arm-page-confirm' });
+      await c.send('Fixture.step', { name: 'arm-page-confirm' });
       await sleep(300);
-      await c.send('Browser.getHistogram', { name: 'commit-pending-iframes' });
+      await c.send('Fixture.step', { name: 'commit-pending-iframes' });
       await sleep(300);
-      await c.send('Browser.getHistogram', { name: 'flush:page-confirm' });
+      await c.send('Fixture.step', { name: 'flush:page-confirm' });
     } else if (settle.endsWith('-url')) {
-      await c.send('Browser.getHistogram', { name: 'settle-owner-url' });
+      await c.send('Fixture.step', { name: 'settle-owner-url' });
       await sleep(300);
-      await c.send('Browser.getHistogram', { name: 'flush:page-confirm' });
+      await c.send('Fixture.step', { name: 'flush:page-confirm' });
     } else if (settle.endsWith('-nav')) {
-      await c.send('Browser.getHistogram', { name: 'settle-owner-nav' });
+      await c.send('Fixture.step', { name: 'settle-owner-nav' });
     } else {
       throw new Error(`unknown pending-ancestor settle ${settle}`);
     }
-    if (!settle.startsWith('ordinary')) await c.send('Browser.getHistogram', {name:'commit-pending-iframes'});
+    if (!settle.startsWith('ordinary')) await c.send('Fixture.step', {name:'commit-pending-iframes'});
     await sleep(300);
     const rows = {};
     for (const [id, p] of Object.entries(asked)) {

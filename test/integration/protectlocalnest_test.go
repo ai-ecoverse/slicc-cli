@@ -33,7 +33,7 @@ func localNestProtectedPageScript(midURL, allowed string) fakeScript {
 		}
 		_ = json.Unmarshal(params, &p)
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			if p.Name != "arm-local-nest" || armed {
 				return "{}", nil
 			}
@@ -132,7 +132,7 @@ func localNestOrdinaryNestedScript(seven, allowed string) fakeScript {
 		}
 		_ = json.Unmarshal(params, &p)
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			if p.Name != "arm-ordinary-nested" || armed {
 				return "{}", nil
 			}
@@ -197,7 +197,7 @@ func localNestRefusedAnswerScript(seven, allowed string) fakeScript {
 		}
 		_ = json.Unmarshal(params, &p)
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			switch p.Name {
 			case "arm-refused-answer":
 				if armed {

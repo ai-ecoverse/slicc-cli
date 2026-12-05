@@ -63,13 +63,13 @@ func TestCDPClientCallBookkeeping(t *testing.T) {
 	env, fake := setupFakeProtect(t, func(string, string) fakeScript {
 		base := guardWaitScript("{}")
 		return func(method string, params json.RawMessage) (string, []string) {
-			if method == "Browser.getHistograms" {
+			if method == "Fixture.releaseReplies" {
 				return "{}", []string{`{"id":77,"sessionId":"OTHER","result":{}}`, `{"id":88,"result":{}}`}
 			}
 			return base(method, params)
 		}
 	})
-	fake.gate("Browser.getVersion", "Browser.getHistograms")
+	fake.gate("Browser.getVersion", "Fixture.releaseReplies")
 	var result struct {
 		Reserved      cdpOutcome `json:"reserved"`
 		AboveReserved cdpOutcome `json:"aboveReserved"`

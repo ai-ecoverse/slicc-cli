@@ -118,7 +118,7 @@ func TestCDPProtectedErrorTargetUsesFreshBrowserState(t *testing.T) {
 				targetEvent := fmt.Sprintf(`{"method":"Target.targetInfoChanged","sessionId":"RELAY","params":{"targetInfo":{"targetId":"T1","type":"page","url":%q}}}`, failedURL)
 				return func(method string, params json.RawMessage) (string, []string) {
 					switch method {
-					case "Browser.getBrowserCommandLine":
+					case "Fixture.barrier":
 						if triggered.Swap(true) {
 							return "{}", nil
 						}
@@ -176,7 +176,7 @@ func TestCDPProtectedErrorTargetUsesFreshBrowserState(t *testing.T) {
 					return base(method, params)
 				}
 			})
-			fake.gate("Runtime.callFunctionOn", "Browser.getBrowserCommandLine")
+			fake.gate("Runtime.callFunctionOn", "Fixture.barrier")
 			detach := tc.state == "protected" || tc.state == "protected-origin" || tc.changes
 			if detach {
 				fake.delay("Target.detachFromTarget", 500*time.Millisecond)

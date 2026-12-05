@@ -114,12 +114,12 @@ func TestCDPBlankPageControlAndProtectedEvidence(t *testing.T) {
 					base = outlivedScript(seven)
 				}
 				return withoutFrameTree(func(method string, params json.RawMessage) (string, []string) {
-					if method == "Browser.getHistogram" && protected && strings.Contains(string(params), "observe-current-origin") {
+					if method == "Fixture.step" && protected && strings.Contains(string(params), "observe-current-origin") {
 						event := fmt.Sprintf(`{"method":"Page.documentOpened","sessionId":"UNCONFIRMED","params":{"frame":{"id":"T1","loaderId":"L1","url":"about:blank","securityOrigin":%q}}}`, seven)
 						ahead, _ := json.Marshal([]string{event})
 						return "#ahead:" + string(ahead) + "|{}", nil
 					}
-					if method == "Browser.getBrowserCommandLine" {
+					if method == "Fixture.barrier" {
 						return "{}", []string{`{"method":"Target.attachedToTarget","params":{"sessionId":"UNCONFIRMED","targetInfo":{"targetId":"T1","type":"page","url":"about:blank"},"waitingForDebugger":false}}`}
 					}
 					return base(method, params)
@@ -157,7 +157,7 @@ func TestCDPBlankPageControlAndProtectedEvidence(t *testing.T) {
 					Session string `json:"sessionId"`
 				}
 				_ = json.Unmarshal([]byte(raw), &m)
-				if m.Method == "Browser.getHistogram" && strings.Contains(raw, "observe-current-origin") {
+				if m.Method == "Fixture.step" && strings.Contains(raw, "observe-current-origin") {
 					observations++
 				}
 				if m.Session == "UNCONFIRMED" {
@@ -557,7 +557,7 @@ func slowPageScript() fakeScript {
 		flood = append(flood, `{"method":"Tracing.dataCollected","params":{"value":[{"pad":"`+pad+`"}]}}`)
 	}
 	return func(method string, params json.RawMessage) (string, []string) {
-		if method == "SystemInfo.getInfo" {
+		if method == "Fixture.emitEvents" {
 			return "{}", flood
 		}
 		return script(method, params)

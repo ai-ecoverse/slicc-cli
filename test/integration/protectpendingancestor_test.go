@@ -55,7 +55,7 @@ func pendingAncestorIframeScript(seven, allowed, settle string) fakeScript {
 		}
 		_ = json.Unmarshal(params, &p)
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			switch {
 			case p.Name == "arm-pending-pages" && !armed:
 				armed = true

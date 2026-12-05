@@ -126,7 +126,7 @@ func dualParentIframeScript(seven, vault, allowed string) fakeScript {
 		}
 		_ = json.Unmarshal(params, &p)
 		switch method {
-		case "Browser.getHistogram":
+		case "Fixture.step":
 			switch {
 			case p.Name == "arm-urlless-pages" && !armed:
 				armed = true

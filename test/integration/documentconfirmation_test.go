@@ -19,7 +19,7 @@ func TestCDPOrdinaryDocumentConfirmation(t *testing.T) {
 				}
 				return func(method string, params json.RawMessage) (string, []string) {
 					switch method {
-					case "Browser.getBrowserCommandLine":
+					case "Fixture.barrier":
 						committed = true
 						navType := "Navigation"
 						if mode == "restore" {
@@ -76,7 +76,7 @@ func TestCDPOrdinaryDocumentConfirmation(t *testing.T) {
 					Session string `json:"sessionId"`
 				}
 				_ = json.Unmarshal([]byte(raw), &m)
-				committed = committed || m.Method == "Browser.getBrowserCommandLine"
+				committed = committed || m.Method == "Fixture.barrier"
 				if m.Method == "Page.getFrameTree" && m.Session == "S1" {
 					if committed {
 						confirmed = true
