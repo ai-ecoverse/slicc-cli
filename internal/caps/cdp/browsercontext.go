@@ -42,6 +42,7 @@ type contextCall struct {
 	private int64
 	create  bool
 	asked   uint64
+	order   uint64
 }
 
 type browserContexts struct {
@@ -51,6 +52,9 @@ type browserContexts struct {
 	ending   map[string]bool
 	calls    map[callKey]*contextCall
 	creating int
+	listings uint64
+	current  string
+	latest   uint64
 	seq      uint64
 	full     bool
 }
@@ -133,6 +137,10 @@ func (g *guard) contextCommandLocked(c *command) pageVerdict {
 		cx.creating++
 	}
 	call := &contextCall{id: c.id, session: c.session, create: create, asked: cx.seq}
+	if !create {
+		cx.listings++
+		call.order = cx.listings
+	}
 	if cx.calls == nil {
 		cx.calls = map[callKey]*contextCall{}
 	}
@@ -311,6 +319,7 @@ func (g *guard) contextsListedLocked(call *contextCall, m message) []byte {
 			cx.defaults[def] = true
 		}
 	}
+	g.noteCurrentDefaultLocked(call, def)
 	for id, r := range cx.live {
 		if id == def || r.seq <= call.asked && !listed[id] {
 			delete(cx.live, id)
@@ -327,6 +336,17 @@ func (g *guard) contextsListedLocked(call *contextCall, m message) []byte {
 		out["defaultBrowserContextId"] = def
 	}
 	return contextEnvelope(call, "result", out)
+}
+
+func (g *guard) noteCurrentDefaultLocked(call *contextCall, def string) {
+	cx := &g.contexts
+	if call.order <= cx.latest {
+		return
+	}
+	cx.latest, cx.current = call.order, ""
+	if def != "" && cx.defaults[def] {
+		cx.current = def
+	}
 }
 
 func (g *guard) noteBrowserParentLocked(id, parent string) {
@@ -381,6 +401,11 @@ func (g *guard) forgetSessionContextsLocked(id string) {
 	g.contextSettlePage = append(g.contextSettlePage, g.missingContextCallsLocked(id)...)
 	delete(cx.direct, id)
 	delete(cx.ending, id)
+	for k := range g.cookieReads {
+		if k.session == id {
+			delete(g.cookieReads, k)
+		}
+	}
 }
 
 func (g *guard) disposeAnswerLocked(m *message) []byte {

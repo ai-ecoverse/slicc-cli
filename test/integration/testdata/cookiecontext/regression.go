@@ -20,7 +20,11 @@ const (
 	ccDefault        = "CTX-CC-DEFAULT"
 	ccOwn            = "CTX-CC-OWN"
 	ccForeign        = "CTX-CC-FOREIGN"
-	ccRefused        = "slicc: refused: a cookie command may name only a live browser context this connection created, on the root connection or a browser session it attached"
+	ccRefused        = "slicc: refused: a cookie command may name only a live browser context this connection created, or the browser's current default context for a read or write, on the root connection or a browser session it attached"
+	ccChanged        = "slicc: refused: the browser context this cookie read named stopped being this connection's before the answer arrived"
+	ccBatch          = "slicc: refused: a cookie batch must be an array of cookie objects"
+	ccUnchecked      = "slicc: refused: slicc can't check the browser's answer about cookies"
+	ccOrdinary       = `{"cookies":[{"name":"o","value":"1","domain":"page.ordinary.test","path":"/"}]}`
 	ccCookies        = "slicc: refused: " + refusedCookies
 )
 
@@ -227,6 +231,26 @@ var ccPageForms = []struct{ method, params string }{
 	{"Page.deleteCookie", `{"cookieName":"a","url":"https://page.ordinary.test/"}`},
 }
 
+func ccClear(method string) bool {
+	return method == "Storage.clearCookies" || method == "Network.clearBrowserCookies"
+}
+
+func TestCookieContextClearPolicyUnchangedControl(t *testing.T) {
+	for _, route := range []string{"", ccBrowserSession, ccPageSession, ccNestedSession} {
+		for i, method := range []string{"Storage.clearCookies", "Network.clearBrowserCookies"} {
+			for j, ctx := range []string{`"` + ccForeign + `"`, `"` + ccDefault + `"`, `""`, `null`} {
+				w := ccNew(t)
+				w.browserSession(1)
+				id := int64(10 + 10*i + j)
+				w.cmd(ccCall(id, method, ccWith("", ctx), route))
+				if len(w.chrome) != 0 || len(w.client) != 1 || !strings.Contains(w.client[0], "slicc: refused") {
+					t.Fatalf("%s %s on %q: chrome=%q client=%q", method, ctx, route, w.chrome, w.client)
+				}
+			}
+		}
+	}
+}
+
 func TestCookieContextBrowserRouteSelectorsRefused(t *testing.T) {
 	selectors := []struct{ name, value string }{
 		{"foreign", `"` + ccForeign + `"`},
@@ -241,6 +265,9 @@ func TestCookieContextBrowserRouteSelectorsRefused(t *testing.T) {
 	for _, route := range []string{"", ccBrowserSession} {
 		for i, f := range ccForms {
 			for j, s := range selectors {
+				if ccClear(f.method) {
+					continue
+				}
 				t.Run(route+"/"+f.method+"/"+s.name, func(t *testing.T) {
 					w := ccNew(t)
 					w.browserSession(1)
@@ -257,6 +284,9 @@ func TestCookieContextBrowserRouteSelectorsRefused(t *testing.T) {
 func TestCookieContextStaleSelectorRefused(t *testing.T) {
 	for _, c := range []string{"disposed", "omitted", "creator-detached", "other-connection"} {
 		for i, f := range ccForms {
+			if ccClear(f.method) {
+				continue
+			}
 			t.Run(c+"/"+f.method, func(t *testing.T) {
 				w := ccNew(t)
 				w.browserSession(1)
@@ -291,7 +321,7 @@ func TestCookieContextChildRoutesRefused(t *testing.T) {
 	for _, caller := range callers {
 		for i, f := range append(append([]struct{ method, params string }{}, ccForms...), ccPageForms...) {
 			for j, ctx := range []string{ccOwn, ccShared, ccForeign} {
-				if caller.session == ccNestedSession && strings.HasPrefix(f.method, "Page.") {
+				if ccClear(f.method) || caller.session == ccNestedSession && strings.HasPrefix(f.method, "Page.") {
 					continue
 				}
 				t.Run(caller.name+"/"+f.method+"/"+ctx, func(t *testing.T) {
@@ -420,12 +450,141 @@ func TestCookieContextVerifiedDefault(t *testing.T) {
 	other.refused(60, ccCall(60, "Storage.getCookies", ccWith("", def), ""), "", ccRefused)
 }
 
-func TestCookieContextDefaultLimitUnverified(t *testing.T) {
-	w := ccNew(t)
-	for i := range 16 {
-		w.listDefault(int64(10+i), "", "CTX-CC-DEF-"+itoa(int64(i)))
+func TestCookieContextDefaultFromLatestListing(t *testing.T) {
+	read := func(id int64, ctx string) string {
+		return ccCall(id, "Storage.getCookies", `{"browserContextId":"`+ctx+`"}`, "")
 	}
-	w.listDefault(40, "", "CTX-CC-DEF-OVER")
-	w.forwarded(ccCall(41, "Storage.getCookies", `{"browserContextId":"CTX-CC-DEF-0"}`, ""))
-	w.refused(42, ccCall(42, "Storage.getCookies", `{"browserContextId":"CTX-CC-DEF-OVER"}`, ""), "", ccRefused)
+	w := ccNew(t)
+	w.listDefault(10, "", "CTX-CC-D1")
+	w.forwarded(read(11, "CTX-CC-D1"))
+	w.listDefault(12, "", "CTX-CC-D2")
+	w.refused(13, read(13, "CTX-CC-D1"), "", ccRefused)
+	w.forwarded(read(14, "CTX-CC-D2"))
+
+	w.cmd(ccCall(20, "Target.getBrowserContexts", "", ""))
+	older := w.private("Target.getBrowserContexts", "")
+	w.cmd(ccCall(21, "Target.getBrowserContexts", "", ""))
+	newer := w.private("Target.getBrowserContexts", "")
+	w.in(ccAnswer(newer, `{"browserContextIds":[],"defaultBrowserContextId":"CTX-CC-D3"}`, ""))
+	w.in(ccAnswer(older, `{"browserContextIds":[],"defaultBrowserContextId":"CTX-CC-D2"}`, ""))
+	w.refused(22, read(22, "CTX-CC-D2"), "", ccRefused)
+	w.forwarded(read(23, "CTX-CC-D3"))
+
+	w.cmd(ccCall(30, "Target.getBrowserContexts", "", ""))
+	p := w.private("Target.getBrowserContexts", "")
+	w.in(ccAnswer(p, `{"browserContextIds":[]}`, ""))
+	w.refused(31, read(31, "CTX-CC-D3"), "", ccRefused)
+
+	w.cmd(ccCall(32, "Target.getBrowserContexts", "", ""))
+	p = w.private("Target.getBrowserContexts", "")
+	w.in(ccAnswer(p, `{"browserContextIds":"bad","defaultBrowserContextId":"CTX-CC-D3"}`, ""))
+	w.refused(33, read(33, "CTX-CC-D3"), "", ccRefused)
+
+	full := ccNew(t)
+	for i := range 16 {
+		full.listDefault(int64(100+i), "", "CTX-CC-DEF-"+itoa(int64(i)))
+	}
+	full.forwarded(read(130, "CTX-CC-DEF-15"))
+	full.listDefault(131, "", "CTX-CC-DEF-OVER")
+	full.refused(132, read(132, "CTX-CC-DEF-OVER"), "", ccRefused)
+	full.refused(133, read(133, "CTX-CC-DEF-15"), "", ccRefused)
+}
+
+func TestCookieContextReadBoundToReceipt(t *testing.T) {
+	own := `{"browserContextId":"` + ccOwn + `"}`
+	cases := []struct {
+		name     string
+		creator  string
+		withdraw func(w *ccWire)
+	}{
+		{"uninterrupted", "", nil},
+		{"disposal", "", func(w *ccWire) {
+			w.forwarded(ccCall(50, "Target.disposeBrowserContext", own, ""))
+		}},
+		{"listing-omits", "", func(w *ccWire) {
+			w.cmd(ccCall(50, "Target.getBrowserContexts", "", ""))
+			p := w.private("Target.getBrowserContexts", "")
+			w.in(ccAnswer(p, `{"browserContextIds":[]}`, ""))
+		}},
+		{"creator-detach", ccBrowserSession, func(w *ccWire) {
+			w.forwarded(ccCall(50, "Target.detachFromTarget", `{"sessionId":"`+ccBrowserSession+`"}`, ""))
+		}},
+	}
+	for _, c := range cases {
+		for _, method := range []string{"Storage.getCookies", "Network.getAllCookies", "Network.getCookies"} {
+			t.Run(c.name+"/"+method, func(t *testing.T) {
+				w := ccNew(t)
+				w.browserSession(1)
+				w.create(5, c.creator, ccOwn)
+				w.forwarded(ccCall(10, method, own, ""))
+				if c.withdraw != nil {
+					c.withdraw(w)
+				}
+				w.in(ccAnswer(10, ccOrdinary, ""))
+				if c.withdraw == nil {
+					w.delivered(ccAnswer(10, ccOrdinary, ""))
+				} else {
+					w.delivered(ccRefusal(10, "", ccChanged))
+				}
+			})
+		}
+	}
+	t.Run("default-replaced", func(t *testing.T) {
+		w := ccNew(t)
+		w.listDefault(5, "", ccDefault)
+		w.forwarded(ccCall(10, "Storage.getCookies", `{"browserContextId":"`+ccDefault+`"}`, ""))
+		w.listDefault(11, "", "CTX-CC-OTHER-DEFAULT")
+		w.in(ccAnswer(10, ccOrdinary, ""))
+		w.delivered(ccRefusal(10, "", ccChanged))
+	})
+	t.Run("omitted-selector-unchanged", func(t *testing.T) {
+		w := ccNew(t)
+		w.create(5, "", ccOwn)
+		w.forwarded(ccCall(10, "Storage.getCookies", "", ""))
+		w.forwarded(ccCall(11, "Target.disposeBrowserContext", own, ""))
+		w.in(ccAnswer(10, ccOrdinary, ""))
+		w.delivered(ccAnswer(10, ccOrdinary, ""))
+	})
+	t.Run("error-passes", func(t *testing.T) {
+		w := ccNew(t)
+		w.create(5, "", ccOwn)
+		w.forwarded(ccCall(10, "Storage.getCookies", own, ""))
+		w.forwarded(ccCall(11, "Target.disposeBrowserContext", own, ""))
+		w.in(`{"id":10,"error":{"code":-32000,"message":"gone"}}`)
+		w.delivered(`{"id":10,"error":{"code":-32000,"message":"gone"}}`)
+	})
+}
+
+func TestCookieContextBatchShape(t *testing.T) {
+	bad := []string{`{}`, `{"cookies":null}`, `{"cookies":{}}`, `{"cookies":"a=1"}`, `{"cookies":[1]}`, `{"cookies":["a=1"]}`, `{"cookies":[null]}`,
+		`{"cookies":[{"name":"a","value":"1","domain":"page.ordinary.test","path":"/"},[]]}`,
+		`{"cookies":[{"name":"a","value":"1","domain":"page.ordinary.test","path":"/"},null]}`}
+	for _, route := range []string{"", ccBrowserSession, ccPageSession} {
+		for i, method := range []string{"Storage.setCookies", "Network.setCookies"} {
+			for j, params := range bad {
+				w := ccNew(t)
+				w.browserSession(1)
+				id := int64(10 + 20*i + j)
+				w.refused(id, ccCall(id, method, params, route), route, ccBatch)
+			}
+			w := ccNew(t)
+			w.browserSession(1)
+			w.forwarded(ccCall(99, method, `{"cookies":[]}`, route))
+			w.forwarded(ccCall(98, method, `{"cookies":[{"name":"a","value":"1","domain":"page.ordinary.test","path":"/"}]}`, route))
+		}
+	}
+}
+
+func TestCookieContextNonObjectAnswerRefused(t *testing.T) {
+	for i, result := range []string{`7`, `[]`, `null`, `"cookies"`} {
+		w := ccNew(t)
+		id := int64(10 + i)
+		w.forwarded(ccCall(id, "Storage.getCookies", "", ""))
+		w.in(`{"id":` + itoa(id) + `,"result":` + result + `}`)
+		w.delivered(ccRefusal(id, "", ccUnchecked))
+	}
+	w := ccNew(t)
+	w.forwarded(ccCall(20, "Network.getCookies", "", ccPageSession))
+	w.in(`{"id":20,"sessionId":"` + ccPageSession + `"}`)
+	w.delivered(ccRefusal(20, ccPageSession, ccUnchecked))
 }

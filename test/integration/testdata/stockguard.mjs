@@ -131,6 +131,64 @@ function refusedAnswer(answer, what) {
   if (!String(answer.error?.message ?? '').includes('slicc: refused')) throw new Error(`${what} was not refused: ${JSON.stringify(answer)}`);
 }
 
+async function refusedPromise(promise, what) {
+  try {
+    await promise;
+  } catch (error) {
+    if (String(error?.message ?? error).includes('slicc: refused')) return;
+    throw error;
+  }
+  throw new Error(`${what} was not refused`);
+}
+
+async function playwrightCookies(browser, url) {
+  const shared = browser.contexts()[0];
+  await shared.addCookies([{ name: 'stock-default', value: 'd', url }]);
+  if (!(await shared.cookies(url)).some((c) => c.name === 'stock-default' && c.value === 'd')) throw new Error('default context cookie missing');
+  await refusedPromise(shared.clearCookies(), 'clearing the default context');
+  const own = await browser.newContext();
+  await own.addCookies([{ name: 'stock-own', value: 'o', url }]);
+  const mine = await own.cookies(url);
+  if (!mine.some((c) => c.name === 'stock-own' && c.value === 'o')) throw new Error('owned context cookie missing');
+  if (mine.some((c) => c.name === 'stock-default')) throw new Error('default context cookie in an owned context');
+  const page = await own.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => localStorage.setItem('stock-state', 's'));
+  await page.close();
+  const state = await own.storageState();
+  if (!state.cookies.some((c) => c.name === 'stock-own' && c.value === 'o')) throw new Error(`storageState lost the cookie: ${JSON.stringify(state.cookies)}`);
+  if (!state.origins.some((o) => o.localStorage.some((e) => e.name === 'stock-state'))) throw new Error(`storageState lost localStorage: ${JSON.stringify(state.origins)}`);
+  await own.clearCookies();
+  if ((await own.cookies(url)).some((c) => c.name === 'stock-own')) throw new Error('owned context clear left the cookie');
+  await own.close();
+  const restored = await browser.newContext({ storageState: state });
+  if (!(await restored.cookies(url)).some((c) => c.name === 'stock-own' && c.value === 'o')) throw new Error('restored context lacks the cookie');
+  const again = await restored.newPage();
+  await again.goto(url, { waitUntil: 'domcontentloaded' });
+  if ((await again.evaluate(() => localStorage.getItem('stock-state'))) !== 's') throw new Error('restored context lacks localStorage');
+  await again.close();
+  await restored.close();
+  console.log(`STOCKCOOKIES playwright default=${(await shared.cookies(url)).length} state=${state.cookies.length}/${state.origins.length}`);
+}
+
+async function puppeteerCookies(browser, url) {
+  const domain = new URL(url).hostname;
+  const shared = browser.defaultBrowserContext();
+  await shared.setCookie({ name: 'stock-pdefault', value: 'd', domain, path: '/' });
+  if (!(await shared.cookies()).some((c) => c.name === 'stock-pdefault' && c.value === 'd')) throw new Error('default context cookie missing');
+  const own = await browser.createBrowserContext();
+  await own.setCookie({ name: 'stock-pown', value: 'o', domain, path: '/' });
+  const mine = await own.cookies();
+  if (!mine.some((c) => c.name === 'stock-pown' && c.value === 'o')) throw new Error('owned context cookie missing');
+  if (mine.some((c) => c.name === 'stock-pdefault')) throw new Error('default context cookie in an owned context');
+  await own.deleteCookie({ name: 'stock-pown', domain, path: '/' });
+  if ((await own.cookies()).some((c) => c.name === 'stock-pown')) throw new Error('owned context delete left the cookie');
+  await own.close();
+  await shared.deleteCookie({ name: 'stock-pdefault', domain, path: '/' });
+  if ((await shared.cookies()).some((c) => c.name === 'stock-pdefault')) throw new Error('default context delete left the cookie');
+  console.log('STOCKCOOKIES puppeteer ok');
+}
+
 async function contextLifecycle(browser, url) {
   const own = await browser.createBrowserContext();
   const page = await own.newPage();
@@ -306,6 +364,7 @@ async function viaPlaywright(url, expectProtected) {
     if (!expectProtected) {
       await windowControls(browser, url);
       await pageGeometry(browser, url);
+      await playwrightCookies(browser, url);
     }
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -407,6 +466,7 @@ async function viaPuppeteer(url, expectProtected) {
     if ((await cross.$eval('title', (el) => el.textContent)) !== 'inner') throw new Error('cross-site iframe unreadable');
     await page.close();
     await contextLifecycle(browser, url);
+    await puppeteerCookies(browser, url);
   } finally {
     await browser.disconnect();
   }

@@ -238,6 +238,7 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	k := callKey{c.session, c.id}
 	kind := resultKind(c.method)
 	g.setPendingLocked(k, kind, c.method)
+	g.noteCookieReadLocked(k, c)
 	g.iframeDiscoveryCommandLocked(c)
 	g.noteSealedAckLocked(k, c)
 	g.noteTreeCallLocked(k, c.method)
@@ -803,12 +804,17 @@ func (g *guard) cookieRule(c *command) string {
 }
 
 func (g *guard) cookiesRule(c *command) string {
-	list, _ := c.params["cookies"].([]any)
+	list, ok := c.params["cookies"].([]any)
+	if !ok {
+		return refusedCookieBatch
+	}
 	for _, item := range list {
-		if m, ok := item.(map[string]any); ok {
-			if reason := g.cookieParamReasonLocked(m); reason != "" {
-				return reason
-			}
+		m, ok := item.(map[string]any)
+		if !ok {
+			return refusedCookieBatch
+		}
+		if reason := g.cookieParamReasonLocked(m); reason != "" {
+			return reason
 		}
 	}
 	return ""

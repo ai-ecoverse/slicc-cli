@@ -414,6 +414,7 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	if !ok {
 		return browserVerdict{}
 	}
+	cookieReason := g.cookieReadAnswerLocked(meta.k, m)
 	acceptedAttach := false
 	defer func() {
 		if meta.kind == kindAttach && !acceptedAttach {
@@ -423,8 +424,8 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	if v, stop := g.staleResponseLocked(m, meta); stop {
 		return v
 	}
-	if meta.kind == kindDispose {
-		return browserVerdict{forward: g.disposeAnswerLocked(m)}
+	if out := g.scopedAnswerLocked(meta.kind, m, cookieReason); out != nil {
+		return browserVerdict{forward: out}
 	}
 	data = g.plainErrorLocked(m, data)
 	if stripped, drop, handled := g.stripChildDocReplyBeforeHoldLocked(m, data, meta.childMethod); handled {
