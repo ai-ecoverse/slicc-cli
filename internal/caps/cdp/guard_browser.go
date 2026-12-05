@@ -107,6 +107,9 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	if v, handled := g.privateEventLocked(&m, data); handled {
 		return v
 	}
+	if g.unownedEnvelopeLocked(&m) {
+		return browserVerdict{}
+	}
 	if v, handled := g.subscriptionEventLocked(&m, data); handled {
 		return v
 	}
@@ -988,6 +991,11 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 		g.attachParent = ""
 		return g.browserAnnouncementLocked(m, p.SessionID, p.WaitingForDebugger, info, data, send)
 	}
+	if g.bindingLocked(p.SessionID, m.SessionID, info.TargetID, info.Type) == bindConflict {
+		g.attachParent = ""
+		g.logf("cdp: dropped an announcement whose session is bound to another target session=%s", p.SessionID)
+		return browserVerdict{send: send}
+	}
 	resumed, workerSend := g.resumeDedicatedLocked(g.targets[info.TargetID], m, p.SessionID, p.WaitingForDebugger)
 	send = append(send, workerSend...)
 	if resumed != nil {
@@ -1058,12 +1066,9 @@ func (g *guard) attachAnsweredLocked(parent string, res map[string]any, t *targe
 func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 	var p struct {
 		SessionID string `json:"sessionId"`
-		TargetID  string `json:"targetId"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	if g.browserUnknownDetachLocked(p.SessionID, p.TargetID) {
-		return browserVerdict{}
-	}
+	issued := g.issuedSessionLocked(p.SessionID)
 	if r := g.sealedTabs[p.SessionID]; r != nil && !r.live {
 		g.forgetSessionLocked(p.SessionID)
 		return browserVerdict{}
@@ -1097,7 +1102,9 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 		return browserVerdict{send: send, page: append(page, g.takePendingPageLocked()...)}
 	}
 	g.forgetSessionLocked(p.SessionID)
-	page = append(page, data)
+	if issued {
+		page = append(page, data)
+	}
 	return browserVerdict{send: send, page: append(page, g.takePendingPageLocked()...)}
 }
 
@@ -1106,7 +1113,7 @@ func (g *guard) innerMessageEvent(m *message, data []byte) browserVerdict {
 		SessionID string `json:"sessionId"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	if g.sessionRefusedLocked(p.SessionID) {
+	if g.sessionRefusedLocked(p.SessionID) || !g.issuedSessionLocked(p.SessionID) {
 		return browserVerdict{}
 	}
 	return browserVerdict{forward: data}

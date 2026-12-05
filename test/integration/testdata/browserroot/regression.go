@@ -466,9 +466,9 @@ func TestBrowserRootSelfReadFailures(t *testing.T) {
 func TestBrowserRootRetiresOnDestroyAndTypeChange(t *testing.T) {
 	for _, c := range []struct{ name, event string }{
 		{"destroyed publicly", `{"method":"Target.targetDestroyed","params":{"targetId":"` + brRootA + `"}}`},
-		{"destroyed privately", `{"method":"Target.targetDestroyed","params":{"targetId":"` + brRootA + `"},"sessionId":"S-RELAY"}`},
+		{"destroyed privately", `{"method":"Target.targetDestroyed","params":{"targetId":"` + brRootA + `"},"sessionId":"S-RELAY-` + brRelayA + `"}`},
 		{"crashed", `{"method":"Target.targetCrashed","params":{"targetId":"` + brRootA + `","status":"crashed","errorCode":1}}`},
-		{"type change", brCreated("Target.targetInfoChanged", "S-RELAY", brInfo(brRootA, "page", brPageURL, true))},
+		{"type change", brCreated("Target.targetInfoChanged", "S-RELAY-"+brRelayA, brInfo(brRootA, "page", brPageURL, true))},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := brStream(t, brRootA, brRelayA, brHosts)
@@ -480,7 +480,7 @@ func TestBrowserRootRetiresOnDestroyAndTypeChange(t *testing.T) {
 			}
 			w.reset()
 			w.in(brCreated("Target.targetCreated", "", brBrowser(brRootA)))
-			w.in(brCreated("Target.targetCreated", "S-RELAY", brBrowser(brRootA)))
+			w.in(brCreated("Target.targetCreated", "S-RELAY-"+brRelayA, brBrowser(brRootA)))
 			w.in(brCreated("Target.targetInfoChanged", "", brBrowser(brRootA)))
 			if len(w.client) != 0 {
 				t.Fatalf("a retired root was announced again: %q", w.client)
@@ -716,8 +716,12 @@ func TestBrowserRootConfirmedLaterAsBrowser(t *testing.T) {
 	}
 	w.reset()
 	w.in(`{"id":` + itoa(read.ID) + `,"result":{"targetInfo":` + brInfo(shift, "browser", "", true) + `},"sessionId":"S-RELAY-` + brRelayA + `"}`)
-	if w.browser("S-BR-SHIFTED") || len(w.client) != 1 || !strings.Contains(w.client[0], refusedTarget) {
-		t.Fatalf("a held attach confirmed as a browser target: client=%q chrome=%q", w.client, w.chrome)
+	w.g.mu.Lock()
+	typ := w.g.targets[shift].typ
+	bound := w.g.sessions["S-BR-SHIFTED"]
+	w.g.mu.Unlock()
+	if w.browser("S-BR-SHIFTED") || typ != "page" || bound != nil && bound.typ != "page" || strings.Contains(strings.Join(w.client, ""), `"type":"browser"`) {
+		t.Fatalf("a confirmation reporting a browser type: client=%q type=%s", w.client, typ)
 	}
 }
 
@@ -733,13 +737,11 @@ func TestBrowserRootHeldReleaseAsBrowser(t *testing.T) {
 	}
 	w.reset()
 	w.in(brCreated("Target.targetInfoChanged", "S-RELAY-"+brRelayA, brInfo(shift, "browser", "https://other.ordinary.test/", true)))
-	for _, m := range w.client {
-		if strings.Contains(m, "S-BR-HELD") {
-			t.Fatalf("a held session released as a browser target: %q", w.client)
-		}
-	}
-	if w.browser("S-BR-HELD") || w.detaches("S-BR-HELD") != 1 {
-		t.Fatalf("a held session that became a browser target: chrome=%q", w.chrome)
+	w.g.mu.Lock()
+	typ := w.g.targets[shift].typ
+	w.g.mu.Unlock()
+	if w.browser("S-BR-HELD") || typ != "page" || strings.Contains(strings.Join(w.client, ""), `"type":"browser"`) {
+		t.Fatalf("a held session reported as a browser target: client=%q type=%s", w.client, typ)
 	}
 }
 
@@ -1134,4 +1136,201 @@ func TestBrowserRootProofLifecycle(t *testing.T) {
 		t.Fatalf("teardown left %d reads", outstanding)
 	}
 	w.refusedNoSend(brNamed(42, "Target.activateTarget", strings.Repeat("X", maxProofID+1), ""), brSurface(t))
+}
+
+func TestBrowserRootUnownedEnvelope(t *testing.T) {
+	w := brStream(t, brRootA, brRelayA, brHosts)
+	w.in(brAttached("", brCutSession, brBrowser(brPeer)))
+	w.reset()
+	child := brInfo("BR-CHILD", "page", brPageURL, false)
+	for _, m := range []string{
+		`{"method":"Runtime.consoleAPICalled","params":{"type":"log","args":[],"executionContextId":1,"timestamp":1},"sessionId":"` + brCutSession + `"}`,
+		`{"method":"Page.frameNavigated","params":{"frame":{"id":"F","url":"https://page.ordinary.test/"}},"sessionId":"` + brCutSession + `"}`,
+		brAttached(brCutSession, "S-BR-CHILD", child),
+		`{"method":"Target.receivedMessageFromTarget","params":{"sessionId":"S-BR-CARRIED","message":"{}"},"sessionId":""}`,
+		`{"method":"Target.receivedMessageFromTarget","params":{"sessionId":"S-BR-CARRIED","message":"{}"},"sessionId":"` + brCutSession + `"}`,
+	} {
+		w.in(m)
+	}
+	w.g.mu.Lock()
+	registered := w.g.sessions["S-BR-CHILD"] != nil
+	w.g.mu.Unlock()
+	if len(w.client) != 0 || registered {
+		t.Fatalf("traffic of a session the guard never issued: client=%q child=%t", w.client, registered)
+	}
+	w.inert("S-BR-CHILD", 9)
+	w.g.mu.Lock()
+	w.g.sessions["S-BR-PAGE-OWN"] = &session{id: "S-BR-PAGE-OWN", target: brPage, typ: "page"}
+	w.g.mu.Unlock()
+	w.reset()
+	w.in(`{"method":"Target.receivedMessageFromTarget","params":{"sessionId":"S-BR-PAGE-OWN","message":"{}"}}`)
+	if len(w.client) != 1 {
+		t.Fatalf("a carried message of an issued session: %q", w.client)
+	}
+	w.reset()
+	nested, _ := json.Marshal(brAttached("", "S-BR-INNER", brBrowser(brRootA)))
+	w.in(`{"method":"Target.receivedMessageFromTarget","params":{"sessionId":"S-BR-PAGE-OWN","message":` + string(nested) + `}}`)
+	if len(w.client) != 0 {
+		t.Fatalf("a nested announcement reached the client: %q", w.client)
+	}
+}
+
+func TestBrowserRootBindingBothDirections(t *testing.T) {
+	w := brStream(t, brRootA, brRelayA, brHosts)
+	w.forwarded(`{"id":3,"method":"Target.attachToBrowserTarget"}`)
+	w.in(`{"id":3,"result":{"sessionId":"` + brDedSession + `"}}`)
+	w.forwarded(`{"id":4,"method":"Target.attachToBrowserTarget","sessionId":"` + brDedSession + `"}`)
+	w.in(`{"id":4,"result":{"sessionId":"S-BR-NESTED"},"sessionId":"` + brDedSession + `"}`)
+	w.reset()
+	w.in(brAttached("", "S-BR-NESTED", brInfo(brPage, "page", brPageURL, true)))
+	w.g.mu.Lock()
+	nested := *w.g.sessions["S-BR-NESTED"]
+	direct := w.g.directBrowserLocked("S-BR-NESTED")
+	w.g.mu.Unlock()
+	if len(w.client) != 0 || nested.typ != "browser" || nested.parent != brDedSession || direct || !w.browser("S-BR-NESTED") {
+		t.Fatalf("an ordinary announcement over a browser session: client=%q session=%+v direct=%t", w.client, nested, direct)
+	}
+	w.forwarded(brAttach(5, brPage, ""))
+	w.reset()
+	w.in(`{"id":5,"result":{"sessionId":"` + brDedSession + `"}}`)
+	if len(w.client) != 1 || !strings.Contains(w.client[0], brSurface(t)) {
+		t.Fatalf("an ordinary attach answered with a browser session: %q", w.client)
+	}
+	w.forwarded(brAttach(6, brRootA, ""))
+	w.reset()
+	w.in(`{"id":6,"result":{"sessionId":"` + brDedSession + `"}}`)
+	if len(w.client) != 1 || !strings.Contains(w.client[0], brSurface(t)) {
+		t.Fatalf("a named root attach answered with a dedicated session: %q", w.client)
+	}
+	w.reset()
+	w.in(brAttached("", brDedSession, brBrowser(brRootA)))
+	w.g.mu.Lock()
+	rooted := w.g.root.sessions[brDedSession]
+	w.g.mu.Unlock()
+	if len(w.client) != 0 || rooted {
+		t.Fatalf("a root announcement claimed a dedicated session: %q", w.client)
+	}
+}
+
+func TestBrowserRootBindingReservedAndRelabelled(t *testing.T) {
+	const shift = "BR-SHIFT"
+	w := brStream(t, brRootA, brRelayA, brHosts)
+	w.g.observeAll([]targetInfo{{TargetID: shift, Type: "page", URL: "https://other.ordinary.test/doc", BrowserContextID: "CTX"}})
+	w.g.mu.Lock()
+	nt := &navTarget{target: shift, session: "S-BR-NAV", ready: make(chan struct{}), done: true}
+	w.g.navTargets[shift] = nt
+	w.g.navSessions[nt.session] = nt
+	w.g.mu.Unlock()
+	w.sent(brAttach(9, shift, ""))
+	w.in(`{"id":9,"result":{"sessionId":"S-BR-RESERVED"}}`)
+	w.reset()
+	w.in(brAttached("", "S-BR-RESERVED", brBrowser(brRootA)))
+	if len(w.client) != 0 || w.browser("S-BR-RESERVED") {
+		t.Fatalf("a root announcement took a session reserved for a page: %q", w.client)
+	}
+	w.forwarded(`{"id":10,"method":"Target.attachToBrowserTarget"}`)
+	w.reset()
+	w.in(`{"id":10,"result":{"sessionId":"S-BR-RESERVED"}}`)
+	if len(w.client) != 1 || !strings.Contains(w.client[0], brSurface(t)) || w.browser("S-BR-RESERVED") {
+		t.Fatalf("a dedicated answer took a reserved session: %q", w.client)
+	}
+	w.reset()
+	w.in(brAttached("", "S-BR-FOREIGN", brBrowser(brPeer)))
+	w.in(brAttached("", "S-BR-FOREIGN", brInfo(brPeer, "page", brPageURL, true)))
+	w.in(brCreated("Target.targetInfoChanged", "", brInfo(brPeer, "page", brPageURL, true)))
+	w.g.mu.Lock()
+	relabelled := w.g.sessions["S-BR-FOREIGN"] != nil || w.g.targets[brPeer].typ != "browser"
+	w.g.mu.Unlock()
+	if len(w.client) != 0 || relabelled {
+		t.Fatalf("a live browser target was relabelled in place: %q", w.client)
+	}
+	w.in(`{"method":"Target.targetDestroyed","params":{"targetId":"` + brPeer + `"},"sessionId":"S-RELAY-` + brRelayA + `"}`)
+	w.in(brCreated("Target.targetCreated", "S-RELAY-"+brRelayA, brInfo(brPeer, "page", brPageURL, false)))
+	w.forwarded(brAttach(11, brPeer, ""))
+	w.reset()
+	w.in(brAttached("", "S-BR-NEW-PAGE", brInfo(brPeer, "page", brPageURL, true)))
+	w.g.mu.Lock()
+	kept := w.g.sessions["S-BR-NEW-PAGE"] != nil || w.g.held["S-BR-NEW-PAGE"] != nil || w.g.reservedLocked("S-BR-NEW-PAGE")
+	w.g.mu.Unlock()
+	if !kept {
+		t.Fatalf("a new ordinary incarnation was dropped: client=%q", w.client)
+	}
+}
+
+func TestBrowserRootDetachEndsWithoutPublishing(t *testing.T) {
+	w := brStream(t, brRootA, brRelayA, brHosts)
+	w.in(brAttached("", "S-BR-NOID", brBrowser(brPeer)))
+	w.forwarded(`{"id":3,"method":"Target.attachToBrowserTarget"}`)
+	w.reset()
+	w.in(`{"method":"Target.detachedFromTarget","params":{"sessionId":"S-BR-NOID"}}`)
+	w.g.mu.Lock()
+	gone := w.g.gone["S-BR-NOID"]
+	w.g.mu.Unlock()
+	if len(w.client) != 0 || !gone {
+		t.Fatalf("a never-issued detach: client=%q gone=%t", w.client, gone)
+	}
+	w.in(`{"id":3,"result":{"sessionId":"S-BR-NOID"}}`)
+	if len(w.client) != 1 || !strings.Contains(w.client[0], brSurface(t)) || w.browser("S-BR-NOID") {
+		t.Fatalf("a dedicated answer after its session ended: %q", w.client)
+	}
+	w.forwarded(`{"id":4,"method":"Target.attachToBrowserTarget"}`)
+	w.in(`{"id":4,"result":{"sessionId":"` + brDedSession + `"}}`)
+	w.forwarded(`{"id":5,"method":"Target.attachToBrowserTarget","sessionId":"` + brDedSession + `"}`)
+	w.in(`{"id":5,"result":{"sessionId":"S-BR-NESTED"},"sessionId":"` + brDedSession + `"}`)
+	w.reset()
+	w.in(`{"method":"Target.detachedFromTarget","params":{"sessionId":"` + brDedSession + `"}}`)
+	if w.browser("S-BR-NESTED") || w.browser(brDedSession) || len(w.client) == 0 {
+		t.Fatalf("a dedicated parent's detach left its child: client=%q", w.client)
+	}
+}
+
+func TestBrowserRootLossAndRevocation(t *testing.T) {
+	w := brStream(t, brRootA, brRelayA, brHosts)
+	w.forwarded(brAttach(1, brRootA, ""))
+	w.in(brAttached("", brRootSession, brBrowser(brRootA)))
+	w.in(`{"id":1,"result":{"sessionId":"` + brRootSession + `"}}`)
+	w.forwarded(`{"id":2,"method":"Target.attachToBrowserTarget","sessionId":"` + brRootSession + `"}`)
+	w.in(`{"id":2,"result":{"sessionId":"S-BR-UNDER-ROOT"},"sessionId":"` + brRootSession + `"}`)
+	w.forwarded(`{"id":3,"method":"Target.attachToBrowserTarget"}`)
+	w.in(`{"id":3,"result":{"sessionId":"` + brDedSession + `"}}`)
+	if !w.browser("S-BR-UNDER-ROOT") || !w.browser(brDedSession) {
+		t.Fatal("the setup sessions are not browser sessions")
+	}
+	w.in(`{"method":"Target.targetDestroyed","params":{"targetId":"` + brRootA + `"},"sessionId":"S-RELAY-` + brRelayA + `"}`)
+	if w.browser(brRootSession) || w.browser("S-BR-UNDER-ROOT") || !w.browser(brDedSession) {
+		t.Fatalf("retirement: root=%t under=%t dedicated=%t", w.browser(brRootSession), w.browser("S-BR-UNDER-ROOT"), w.browser(brDedSession))
+	}
+	w.forwarded(`{"id":4,"method":"Target.attachToBrowserTarget","sessionId":"` + brDedSession + `"}`)
+	w.in(`{"method":"Target.detachedFromTarget","params":{"sessionId":"S-RELAY-` + brRelayA + `"}}`)
+	w.reset()
+	w.in(`{"id":4,"result":{"sessionId":"S-BR-AFTER-LOSS"},"sessionId":"` + brDedSession + `"}`)
+	if w.browser("S-BR-AFTER-LOSS") || len(w.client) != 1 || !strings.Contains(w.client[0], "refused") {
+		t.Fatalf("a dedicated answer after relay loss: %q", w.client)
+	}
+}
+
+func TestBrowserRootQueuedWaitersShareTheRead(t *testing.T) {
+	w := brStream(t, brRootA, brRelayA, brHosts)
+	relay := "S-RELAY-" + brRelayA
+	_, first, read := w.proofRead("BR-QUEUED")
+	queued, _, _ := parseCommand([]byte(brNamed(60, "Target.activateTarget", "BR-QUEUED", "")))
+	ready := w.g.commandWait(queued)
+	if ready == nil || queued.proof == nil {
+		t.Fatal("a command queued behind the read did not join it")
+	}
+	w.in(`{"id":` + itoa(read) + `,"error":{"code":-32602,"message":"No target with given id found"},"sessionId":"` + relay + `"}`)
+	select {
+	case <-ready:
+	default:
+		t.Fatal("the queued command was not released by the read")
+	}
+	if w.g.commandWait(queued) != nil {
+		t.Fatal("the queued command still waits")
+	}
+	for _, c := range []*command{first, queued} {
+		v := w.g.fromCommand(c, c.id, true)
+		if v.forward != nil || v.wait != nil || len(v.send) != 0 || !strings.Contains(string(v.reply), "No target with given id found") {
+			t.Fatalf("a waiter on the shared read: %+v", v)
+		}
+	}
 }

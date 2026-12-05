@@ -135,6 +135,11 @@ func (g *guard) retireRootLocked(id, why string) {
 }
 
 func (g *guard) revokeRootSessionLocked(sid string) {
+	for child, s := range g.sessions {
+		if s.parent == sid && child != sid && (g.browserSessions[child] || s.typ == "browser") && !g.root.revoked[child] {
+			g.revokeRootSessionLocked(child)
+		}
+	}
 	delete(g.browserSessions, sid)
 	delete(g.root.sessions, sid)
 	if s := g.sessions[sid]; s != nil {
@@ -284,6 +289,24 @@ func (g *guard) settleTargetProofLocked(p *targetProof, info *targetInfo) [][]by
 	return g.observeLocked(*info)
 }
 
+func (g *guard) proofWaitLocked(c *command) <-chan struct{} {
+	if p := c.proof; p != nil {
+		if p.done {
+			return nil
+		}
+		return p.ready
+	}
+	id := c.str("targetId")
+	if t := g.targets[id]; id == "" || t != nil && t.typ != "" {
+		return nil
+	}
+	if p := g.root.proofs[id]; p != nil {
+		c.proof = p
+		return p.ready
+	}
+	return nil
+}
+
 func (g *guard) closeTargetProofsLocked() {
 	for _, p := range g.root.proofs {
 		g.settleTargetProofLocked(p, nil)
@@ -307,10 +330,13 @@ func (g *guard) forgetRootSessionLocked(id string) {
 }
 
 func (g *guard) liveBrowserParentLocked(parent string) bool {
-	if parent == "" {
-		return !g.lost
+	if g.lost {
+		return false
 	}
-	return g.browserSessions[parent] && !g.gone[parent] && !g.sessionRefusedLocked(parent)
+	if parent == "" {
+		return true
+	}
+	return g.browserSessions[parent] && !g.gone[parent] && !g.sessionRefusedLocked(parent) && !g.root.revoked[parent]
 }
 
 type binding int
@@ -321,8 +347,37 @@ const (
 	bindSame
 )
 
-func (g *guard) browserBindingLocked(sid, parent, target string) binding {
-	if sid == "" || sid == g.relaySession || g.gone[sid] || g.hidden[sid] || g.refused[sid] || g.held[sid] != nil || g.navSessions[sid] != nil || g.sealedTabs[sid] != nil || g.iframeReaders[sid] != nil || g.docFailed[sid] || !g.liveBrowserParentLocked(parent) {
+func (g *guard) reservedLocked(sid string) bool {
+	for _, dc := range g.docInflight {
+		if dc != nil && dc.holds[sid] != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *guard) sessionSpentLocked(sid string) bool {
+	return g.gone[sid] || g.hidden[sid] || g.refused[sid] || g.held[sid] != nil || g.docFailed[sid] || g.reservedLocked(sid)
+}
+
+func (g *guard) browserInvolvedLocked(sid, target, typ string) bool {
+	s := g.sessions[sid]
+	t := g.targets[target]
+	return typ == "browser" || g.browserSessions[sid] || g.root.sessions[sid] || s != nil && s.typ == "browser" || t != nil && !t.gone && t.typ == "browser"
+}
+
+func (g *guard) bindingLocked(sid, parent, target, typ string) binding {
+	if sid == "" || sid == g.relaySession || g.navSessions[sid] != nil || g.sealedTabs[sid] != nil || g.iframeReaders[sid] != nil {
+		return bindConflict
+	}
+	if !g.browserInvolvedLocked(sid, target, typ) {
+		return bindFresh
+	}
+	t := g.targets[target]
+	if typ != "browser" || t != nil && !t.gone && t.typ != "browser" {
+		return bindConflict
+	}
+	if g.sessionSpentLocked(sid) || !g.liveBrowserParentLocked(parent) {
 		return bindConflict
 	}
 	s := g.sessions[sid]
@@ -332,17 +387,28 @@ func (g *guard) browserBindingLocked(sid, parent, target string) binding {
 		}
 		return bindFresh
 	}
-	if s.typ == "browser" && s.parent == parent && !s.refused && g.browserSessions[sid] && (target == "" || s.target == "" || s.target == target) {
+	if s.typ == "browser" && s.parent == parent && !s.refused && g.browserSessions[sid] && (target == "" || s.target == target) {
 		return bindSame
 	}
 	return bindConflict
+}
+
+func (g *guard) issuedSessionLocked(sid string) bool {
+	return sid != "" && !g.hidden[sid] && (g.sessions[sid] != nil || g.browserSessions[sid] || g.sealedTabs[sid] != nil)
+}
+
+func (g *guard) unownedEnvelopeLocked(m *message) bool {
+	if m.ID != nil || m.SessionID == "" || m.SessionID == g.relaySession || g.navSessions[m.SessionID] != nil || m.Method == "Target.detachedFromTarget" {
+		return false
+	}
+	return !g.sessionKnownLocked(m.SessionID) && g.iframeReaders[m.SessionID] == nil
 }
 
 func (g *guard) browserAnnouncementLocked(m *message, sid string, waiting bool, info targetInfo, data []byte, send [][]byte) browserVerdict {
 	if g.relaySession == "" || !g.rootLiveLocked(info.TargetID) {
 		return browserVerdict{send: send}
 	}
-	switch g.browserBindingLocked(sid, m.SessionID, info.TargetID) {
+	switch g.bindingLocked(sid, m.SessionID, info.TargetID, "browser") {
 	case bindFresh:
 		g.sessions[sid] = &session{id: sid, target: info.TargetID, parent: m.SessionID, typ: "browser", waiting: waiting, at: time.Now()}
 		g.grantRootSessionLocked(sid)
@@ -366,15 +432,22 @@ func (g *guard) browserReplyLocked(kind callKind, k callKey, attached string, m 
 	sid, _ := res["sessionId"].(string)
 	refuse := browserVerdict{forward: refusal(*m.ID, m.SessionID, protect.SurfaceReason())}
 	if kind == kindAttach {
-		if !g.browserRecordLocked(attached) {
-			return browserVerdict{}, false
+		typ := ""
+		if t := g.targets[attached]; t != nil {
+			typ = t.typ
 		}
-		if !g.rootLiveLocked(attached) || g.browserBindingLocked(sid, m.SessionID, attached) == bindConflict {
+		if g.browserRecordLocked(attached) {
+			typ = "browser"
+			if !g.rootLiveLocked(attached) {
+				return refuse, true
+			}
+		}
+		if g.bindingLocked(sid, m.SessionID, attached, typ) == bindConflict {
 			return refuse, true
 		}
 		return browserVerdict{}, false
 	}
-	switch g.browserBindingLocked(sid, k.session, "") {
+	switch g.bindingLocked(sid, k.session, "", "browser") {
 	case bindFresh:
 		g.sessions[sid] = &session{id: sid, parent: k.session, typ: "browser", at: time.Now()}
 	case bindSame:
@@ -382,10 +455,6 @@ func (g *guard) browserReplyLocked(kind callKind, k callKey, attached string, m 
 		return refuse, true
 	}
 	return browserVerdict{}, false
-}
-
-func (g *guard) browserUnknownDetachLocked(session, target string) bool {
-	return session != "" && !g.sessionKnownLocked(session) && g.iframeReaders[session] == nil && g.browserRecordLocked(target) && !g.rootLiveLocked(target)
 }
 
 func (g *guard) browserGrantLocked(target, parent string) bool {
@@ -398,6 +467,9 @@ func (g *guard) browserTypedLocked(target, typ string) bool {
 }
 
 func (g *guard) heldBrowserRefusedLocked(h *heldSession) bool {
+	if g.bindingLocked(h.id, h.parent, h.target, h.typ) == bindConflict {
+		return true
+	}
 	if !g.browserTypedLocked(h.target, h.typ) {
 		return false
 	}
@@ -406,8 +478,12 @@ func (g *guard) heldBrowserRefusedLocked(h *heldSession) bool {
 }
 
 func (g *guard) docConfirmBrowserLocked(dc *docConfirm) bool {
-	for _, h := range dc.holds {
-		if g.browserTypedLocked(dc.target, h.typ) {
+	for sid, h := range dc.holds {
+		typ := h.typ
+		if t := g.targets[dc.target]; t != nil && t.typ != "" {
+			typ = t.typ
+		}
+		if g.browserTypedLocked(dc.target, h.typ) || g.bindingLocked(sid, h.parent, dc.target, typ) == bindConflict {
 			return true
 		}
 	}
@@ -508,6 +584,9 @@ func (g *guard) scrubNestedLocked(params map[string]any, depth int) (replace []b
 	changed = g.scrubIdentityLocked(params, "targetId")
 	raw, _ := params["message"].(string)
 	inner, ok := decodeObject([]byte(raw))
+	if method, _ := inner["method"].(string); ok && method == "Target.attachedToTarget" {
+		return nil, true, false
+	}
 	if !ok || depth > 4 || !browserRecordCarrier(inner) {
 		return nil, depth > 4, changed
 	}
