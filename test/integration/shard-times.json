@@ -240,6 +240,7 @@
     "TestCDPGuardKeepsUpWithHundredsOfIframes": 2,
     "TestCDPGuardNotRunExpectReasons": 0.1,
     "TestCDPGuardRefusesPeersThatArentLoopback": 0,
+    "TestCDPGuardSameSiteCatalogPair": 54,
     "TestCDPGuardSummaryEdges": 0.4,
     "TestCDPGuardSummaryMutationNotRunAcceptsBadLegs": 0.3,
     "TestCDPGuardSummaryMutationNotRunAcceptsForged": 0.3,
