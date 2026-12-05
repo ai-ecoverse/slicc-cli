@@ -94,6 +94,69 @@ async function shortCall(method, params) {
   }
 }
 
+function openRaw() {
+  const { ws, send } = openUpstream();
+  const waiting = new Map();
+  let next = 0;
+  ws.on('message', (data) => {
+    const message = JSON.parse(data.toString());
+    const done = waiting.get(message.id);
+    if (!done) return;
+    waiting.delete(message.id);
+    done(message);
+  });
+  const call = (method, params) =>
+    new Promise((resolve) => {
+      const id = ++next;
+      const timer = setTimeout(() => {
+        waiting.delete(id);
+        resolve({ error: { message: `${method} timed out` } });
+      }, STEP);
+      waiting.set(id, (message) => {
+        clearTimeout(timer);
+        resolve(message);
+      });
+      send(JSON.stringify({ id, method, params }));
+    });
+  return { call, close: () => ws.close() };
+}
+
+function refusedAnswer(answer, what) {
+  if (!String(answer.error?.message ?? '').includes('slicc: refused')) throw new Error(`${what} was not refused: ${JSON.stringify(answer)}`);
+}
+
+async function contextLifecycle(browser, url) {
+  const own = await browser.createBrowserContext();
+  const page = await own.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const raw = openRaw();
+  const other = openRaw();
+  try {
+    const made = await raw.call('Target.createBrowserContext', { disposeOnDetach: true });
+    const rawId = made.result?.browserContextId;
+    if (!rawId) throw new Error(`raw createBrowserContext failed: ${JSON.stringify(made)}`);
+    const mine = await raw.call('Target.getBrowserContexts', {});
+    if (!mine.result?.browserContextIds?.includes(rawId) || mine.result.browserContextIds.includes(own.id)) throw new Error(`own listing wrong: ${JSON.stringify(mine)}`);
+    const theirs = await other.call('Target.getBrowserContexts', {});
+    if (!Array.isArray(theirs.result?.browserContextIds) || theirs.result.browserContextIds.some((id) => id === rawId || id === own.id)) throw new Error(`another connection lists these contexts: ${JSON.stringify(theirs)}`);
+    refusedAnswer(await other.call('Target.disposeBrowserContext', { browserContextId: own.id }), 'disposing another connection\'s context');
+    refusedAnswer(await other.call('Target.disposeBrowserContext', { browserContextId: rawId }), 'disposing another connection\'s context');
+    if ((await page.evaluate(() => 6 * 7)) !== 42) throw new Error('own context page gone after a refused disposal');
+    const disposed = await raw.call('Target.disposeBrowserContext', { browserContextId: rawId });
+    if (disposed.error) throw new Error(`own disposal failed: ${JSON.stringify(disposed)}`);
+    refusedAnswer(await raw.call('Target.disposeBrowserContext', { browserContextId: rawId }), 'a second disposal');
+    const after = await raw.call('Target.getBrowserContexts', {});
+    if (after.result?.browserContextIds?.includes(rawId)) throw new Error(`disposed context still listed: ${JSON.stringify(after)}`);
+    console.log(`STOCKCONTEXT puppeteer own=${mine.result.browserContextIds.length} other=${theirs.result.browserContextIds.length} default=${typeof theirs.result.defaultBrowserContextId}`);
+  } finally {
+    raw.close();
+    other.close();
+  }
+  await page.close();
+  await own.close();
+  if (browser.browserContexts().includes(own)) throw new Error('closed context still listed by puppeteer');
+}
+
 async function discovery(req, res) {
   const host = req.headers.host;
   const url = new URL(req.url, `http://${host}`);
@@ -333,6 +396,7 @@ async function viaPuppeteer(url, expectProtected) {
     const cross = await crossSiteFrame(page, url, () => page.frames());
     if ((await cross.$eval('title', (el) => el.textContent)) !== 'inner') throw new Error('cross-site iframe unreadable');
     await page.close();
+    await contextLifecycle(browser, url);
   } finally {
     await browser.disconnect();
   }

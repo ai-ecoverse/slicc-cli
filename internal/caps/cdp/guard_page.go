@@ -207,6 +207,10 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 		return g.addBindingLocked(c)
 	case "Runtime.removeBinding":
 		g.removeBindingLocked(c.session, c.str("name"))
+	case "Target.disposeBrowserContext":
+		if reason := g.beginDisposeLocked(c); reason != "" {
+			return pageVerdict{reply: refusal(c.id, c.session, reason)}
+		}
 	}
 	return g.admitBrowserCommandLocked(c)
 }
@@ -366,6 +370,8 @@ func resultKind(method string) callKind {
 		return kindBrowserSession
 	case "Target.createBrowserContext":
 		return kindContext
+	case "Target.getBrowserContexts":
+		return kindContexts
 	case "Target.createTarget":
 		return kindCreate
 	case "Target.attachToTarget":
@@ -645,6 +651,9 @@ var methodRules = map[string]func(g *guard, c *command) string{
 		return protect.SurfaceReason()
 	},
 	"Target.attachToBrowserTarget": (*guard).browserCallerRule,
+	"Target.createBrowserContext":  (*guard).browserCallerRule,
+	"Target.getBrowserContexts":    (*guard).browserCallerRule,
+	"Target.disposeBrowserContext": (*guard).disposeContextRule,
 	"Browser.setDownloadBehavior":  (*guard).browserCallerRule,
 	"Browser.cancelDownload":       (*guard).browserCallerRule,
 	"Target.attachToTarget": func(g *guard, c *command) string {
@@ -741,7 +750,7 @@ func (g *guard) loadResourceRule(c *command) string {
 }
 
 func (g *guard) clearCookiesRule(c *command) string {
-	if t := g.sessionTargetLocked(c.session); t != nil && t.ctx != "" && g.ownContexts[t.ctx] {
+	if t := g.sessionTargetLocked(c.session); t != nil && g.liveContextLocked(t.ctx) {
 		return ""
 	}
 	return refusedCookies
@@ -749,7 +758,7 @@ func (g *guard) clearCookiesRule(c *command) string {
 
 func contextRule(reason string) func(g *guard, c *command) string {
 	return func(g *guard, c *command) string {
-		if ctx := c.str("browserContextId"); ctx != "" && g.ownContexts[ctx] {
+		if ctx := c.str("browserContextId"); g.liveContextLocked(ctx) {
 			return ""
 		}
 		return reason
@@ -760,7 +769,7 @@ func (g *guard) allOriginsRule(c *command) string {
 	if _, ok := c.params["origin"]; ok {
 		return ""
 	}
-	if ctx := c.str("browserContextId"); ctx != "" && g.ownContexts[ctx] {
+	if ctx := c.str("browserContextId"); g.liveContextLocked(ctx) {
 		return ""
 	}
 	return c.method + " without an origin reaches seven's origin too"
