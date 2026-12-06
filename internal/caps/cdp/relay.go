@@ -95,7 +95,12 @@ func (r *Registry) serveStream(s relayStream) {
 		}
 		return
 	}
-	rl := &relay{s: s, conn: conn, logf: r.logf, id: req.Browser, g: newGuard(r.origins(), r.logf), reader: reader, parked: map[parkKey][]parkedMessage{}}
+	fixture, err := r.confirmFixture(ctx, s, e, conn, reader)
+	if err != nil {
+		cancel()
+		return
+	}
+	rl := &relay{s: s, conn: conn, logf: r.logf, id: req.Browser, g: newGuard(r.origins(), r.logf), reader: reader, parked: map[parkKey][]parkedMessage{}, fixture: fixture}
 	_, rl.g.leaseFrameReads = s.(*localStream)
 	rl.g.setHostTarget(r.hostTargetID)
 	rl.g.tryReserveBytes = func(n int) *link.Reservation { return s.ReserveAllocation(n, false) }
@@ -247,15 +252,16 @@ type parkKey struct {
 }
 
 type relay struct {
-	reader *messageReader
-	s      relayStream
-	conn   *websocket.Conn
-	logf   func(format string, args ...any)
-	id     string
-	g      *guard
-	pageMu sync.Mutex
-	parkMu sync.Mutex
-	parked map[parkKey][]parkedMessage
+	reader  *messageReader
+	s       relayStream
+	conn    *websocket.Conn
+	logf    func(format string, args ...any)
+	id      string
+	g       *guard
+	fixture *fixtureStream
+	pageMu  sync.Mutex
+	parkMu  sync.Mutex
+	parked  map[parkKey][]parkedMessage
 
 	parkedCount int
 	parkedBytes int
@@ -616,18 +622,11 @@ func (rl *relay) toBrowser() {
 			continue
 		}
 		c, id, valid := parseCommand(buf)
-		rl.g.bindWindowCall(c)
-		if rl.park(len(buf), c) {
-			continue
-		}
-		out, ok, parked := rl.admitOrPark(buf, c, id, valid)
+		out, ok, parked := rl.fromClient(buf, c, id, valid)
 		if !ok {
 			return
 		}
-		if parked {
-			continue
-		}
-		if out == nil {
+		if parked || out == nil {
 			continue
 		}
 		if err := rl.forward(id, out); err != nil {
@@ -637,6 +636,17 @@ func (rl *relay) toBrowser() {
 			rl.browserWriteFailed()
 		}
 	}
+}
+
+func (rl *relay) fromClient(buf []byte, c *command, id int64, valid bool) ([]byte, bool, bool) {
+	if handled, alive := rl.fixtureReceipt(c); handled {
+		return nil, alive, true
+	}
+	rl.g.bindWindowCall(c)
+	if rl.park(len(buf), c) {
+		return nil, true, true
+	}
+	return rl.admitOrPark(buf, c, id, valid)
 }
 
 func (rl *relay) pageClosed(err error) {

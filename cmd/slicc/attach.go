@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/browser"
+	capcdp "github.com/ai-ecoverse/slicc-cli/internal/caps/cdp"
 	hostfs "github.com/ai-ecoverse/slicc-cli/internal/caps/fs"
 	httpcap "github.com/ai-ecoverse/slicc-cli/internal/caps/http"
 	"github.com/ai-ecoverse/slicc-cli/internal/caps/kernelin"
@@ -92,10 +93,26 @@ type attachFlags struct {
 	mounts     stringList
 	noJerk     bool
 	json       bool
+	bind       *capcdp.FixtureBinding
+}
+
+func takeEnv(names ...string) func(string) (string, bool) {
+	taken := map[string]string{}
+	for _, name := range names {
+		if v, ok := os.LookupEnv(name); ok {
+			taken[name] = v
+		}
+		_ = os.Unsetenv(name)
+	}
+	return func(name string) (string, bool) {
+		v, ok := taken[name]
+		return v, ok
+	}
 }
 
 func parseAttach(args []string, stderr io.Writer) (attachFlags, int) {
 	var f attachFlags
+	fixtureEnv := takeEnv(capcdp.FixtureBindEnv, capcdp.FixtureReceiptKeyEnv)
 	args, compute, err := extractCompute(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "slicc attach: %v\n\n%s", err, attachUsage)
@@ -155,6 +172,10 @@ func parseAttach(args []string, stderr io.Writer) (attachFlags, int) {
 		fmt.Fprintf(stderr, "slicc attach: --kernel-port must be 1-65535\n")
 		return f, 2
 	}
+	if f.bind, err = capcdp.ParseFixtureBinding(fixtureEnv, f.extra); err != nil {
+		fmt.Fprintf(stderr, "slicc attach: %v\n", err)
+		return f, 2
+	}
 	return f, -1
 }
 
@@ -203,7 +224,7 @@ func attach(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := browser.Guard(ctx, pol, browser.Options{Status: status}, cdpPorts(append([]string{f.cdp}, f.extra...)...), f.expose, logf); err != nil {
 		return fail(err, 1)
 	}
-	browsers, err := cdpBrowsersFor(ctx, f.cdp, f.extra, f.origins, pol, f.hosts.hosts, logf, status, conn)
+	browsers, err := cdpBrowsersFor(ctx, f.cdp, f.extra, f.origins, pol, f.hosts.hosts, logf, status, conn, f.bind)
 	if err != nil {
 		return fail(err, 1)
 	}

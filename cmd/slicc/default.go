@@ -241,7 +241,7 @@ func registerCaps(lc *liveCaps, origins []string, st *stopper, logf func(string,
 				extra = append(extra, b.CDP)
 			}
 		}
-		reg, err := cdpBrowsers(ctx, seven, extra, origins, pol, nil, logf, logf)
+		reg, err := cdpBrowsers(ctx, seven, extra, origins, pol, nil, logf, logf, nil)
 		if err != nil {
 			closeMounts()
 			return flow.Caps{}, err

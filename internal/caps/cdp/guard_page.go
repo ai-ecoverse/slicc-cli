@@ -587,17 +587,7 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.contentRuleLocked(c); reason != "" {
 		return reason
 	}
-	k := callKey{c.session, c.id}
-	if _, busy := g.bindingRequests[k]; busy {
-		return "id " + itoa(c.id) + " is in use"
-	}
-	if _, busy := g.pending[k]; busy {
-		return "id " + itoa(c.id) + " is in use"
-	}
-	if _, busy := g.relayCalls[k]; busy {
-		return "id " + itoa(c.id) + " is in use"
-	}
-	if g.windowWork[k] != nil || g.contextCallBusyLocked(k) {
+	if g.callBusyLocked(callKey{c.session, c.id}) {
 		return "id " + itoa(c.id) + " is in use"
 	}
 	if reason := g.routeScopeRuleLocked(c); reason != "" {
@@ -619,6 +609,19 @@ func (g *guard) checkLocked(c *command) string {
 		return reason
 	}
 	return storageDepthRule(c)
+}
+
+func (g *guard) callBusyLocked(k callKey) bool {
+	if _, busy := g.bindingRequests[k]; busy {
+		return true
+	}
+	if _, busy := g.pending[k]; busy {
+		return true
+	}
+	if _, busy := g.relayCalls[k]; busy {
+		return true
+	}
+	return g.windowWork[k] != nil || g.contextCallBusyLocked(k)
 }
 
 func (g *guard) refusedSessionReasonLocked(session string) string {

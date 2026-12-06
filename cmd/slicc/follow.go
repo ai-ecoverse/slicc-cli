@@ -313,7 +313,7 @@ func newFollowRunUsing(joinURL string, ff followFlags, st *stopper, stderr io.Wr
 		return nil, err
 	}
 	if len(ff.cdp) > 0 {
-		if r.cdp, err = cdpBrowsers(context.Background(), "", ff.cdp, nil, pol, ff.hosts.hosts, logf, status); err != nil {
+		if r.cdp, err = cdpBrowsers(context.Background(), "", ff.cdp, nil, pol, ff.hosts.hosts, logf, status, nil); err != nil {
 			stopGuard()
 			return nil, err
 		}

@@ -32,11 +32,12 @@ const (
 var ErrUnknown = errors.New("no such browser")
 
 type entry struct {
-	info   link.Browser
-	key    string
-	raw    string
-	ep     browser.Endpoint
-	relays map[*relay]struct{}
+	info    link.Browser
+	key     string
+	raw     string
+	ep      browser.Endpoint
+	relays  map[*relay]struct{}
+	fixture *FixtureBinding
 }
 
 type Registry struct {
@@ -49,6 +50,7 @@ type Registry struct {
 	mu         sync.Mutex
 	protected  *protect.Origins
 	hostTarget func() string
+	fixture    *FixtureBinding
 	entries    []*entry
 	known      map[string]string
 	taken      map[string]bool
@@ -200,6 +202,9 @@ func (r *Registry) Add(ctx context.Context, raw string, seven bool) (link.Browse
 		r.known[key] = id
 	}
 	e := &entry{key: key, raw: raw, ep: ep, relays: map[*relay]struct{}{}, info: link.Browser{ID: id, Name: ep.Name, Version: ep.Version, Seven: seven}}
+	if r.fixture != nil && r.fixture.endpoint == key {
+		e.fixture = r.fixture
+	}
 	delete(r.gone, id)
 	r.entries = append(r.entries, e)
 	onAdd := r.onAdd
