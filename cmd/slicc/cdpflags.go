@@ -64,11 +64,12 @@ func cdpPorts(urls ...string) []uint16 {
 	return ports
 }
 
-func cdpBrowsers(ctx context.Context, seven string, extra, origins []string, pol *policy.Policy, hosts *policy.Hosts, logf, status func(string, ...any)) (*capcdp.Registry, error) {
+func cdpBrowsers(ctx context.Context, seven string, extra, origins []string, pol *policy.Policy, hosts *policy.Hosts, logf, status func(string, ...any), bind *capcdp.FixtureBinding) (*capcdp.Registry, error) {
 	r := capcdp.NewRegistry(logf)
 	if err := r.Protect(origins); err != nil {
 		return nil, err
 	}
+	r.BindFixture(bind)
 	r.OnAdd(func(ctx context.Context, id string, hostports []string) {
 		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
@@ -110,8 +111,8 @@ func cdpBrowsers(ctx context.Context, seven string, extra, origins []string, pol
 	return r, nil
 }
 
-func cdpBrowsersFor(ctx context.Context, seven string, extra, origins []string, pol *policy.Policy, hosts *policy.Hosts, logf, status func(string, ...any), conn any) (*capcdp.Registry, error) {
-	r, err := cdpBrowsers(ctx, seven, extra, origins, pol, hosts, logf, status)
+func cdpBrowsersFor(ctx context.Context, seven string, extra, origins []string, pol *policy.Policy, hosts *policy.Hosts, logf, status func(string, ...any), conn any, bind *capcdp.FixtureBinding) (*capcdp.Registry, error) {
+	r, err := cdpBrowsers(ctx, seven, extra, origins, pol, hosts, logf, status, bind)
 	if err != nil {
 		return nil, err
 	}
