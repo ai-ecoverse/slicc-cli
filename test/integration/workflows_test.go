@@ -193,7 +193,7 @@ func TestSemanticReleasePublishesFromTheTrustedCIWorkflow(t *testing.T) {
 	for _, want := range []string{
 		`"branches": ["main"]`,
 		`"prepareCmd": "sh scripts/verdict.sh release-build bash scripts/release-build.sh '${nextRelease.version}'"`,
-		"sh scripts/verdict.sh npm-publish node scripts/npm-publish.mjs --dir dist/npm-next --tag next",
+		"sh scripts/verdict.sh npm-publish node scripts/npm-publish.mjs --leg slicc --cli '${nextRelease.version}' && sh scripts/verdict.sh npm-publish node scripts/npm-publish.mjs --dir dist/npm-sliccy --tag latest --leg sliccy --cli '${nextRelease.version}'\"",
 		`{ "path": "artifacts/release/install.sh", "label": "install.sh" }`,
 		`{ "path": "artifacts/release/install.ps1", "label": "install.ps1" }`,
 		`{ "path": "artifacts/release/SHA256SUMS", "label": "SHA256SUMS" }`,

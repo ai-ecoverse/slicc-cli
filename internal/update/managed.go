@@ -64,14 +64,14 @@ func (m Manager) UpdateCommand() string {
 }
 
 func npmAdvice(exe string) string {
-	pkg := "@ai-ecoverse/slicc@latest"
+	pkg, note := "@ai-ecoverse/slicc@latest", ""
 	if fromSliccy(exe) {
-		pkg = "sliccy@next"
+		pkg, note = "sliccy@latest", " (if that is still SLICC six, use @ai-ecoverse/slicc@latest); sliccy's npm version is slicc's major plus 6, so slicc 1.76.8 is sliccy@7.76.8"
 	}
 	if hasSegment(exe, "_npx") {
-		return fmt.Sprintf("slicc was installed with npm (npx); run `npx %s` for the latest", pkg)
+		return fmt.Sprintf("slicc was installed with npm (npx); run `npx %s` for the latest%s", pkg, note)
 	}
-	return fmt.Sprintf("slicc was installed with npm; update it with `npm install -g %s`, or run the latest with `npx %s`", pkg, pkg)
+	return fmt.Sprintf("slicc was installed with npm; update it with `npm install -g %s`, or run the latest with `npx %s`%s", pkg, pkg, note)
 }
 
 func hasSegment(exe, name string) bool {
