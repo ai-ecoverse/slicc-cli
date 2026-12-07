@@ -50,6 +50,7 @@ func TestCDPConsolePublication(t *testing.T) {
 		{"TrustLegacyWorkerID", "consolepublication.go", "if worker == nil || worker.ctx != t.ctx", "if worker == nil {return true}; if worker.ctx != t.ctx", "worker-entry"},
 	} {
 		t.Run(m.name, func(t *testing.T) {
+			t.Parallel()
 			file := filepath.Join("internal/caps/cdp", m.file)
 			source, err := os.ReadFile(filepath.Join("../..", file))
 			if err != nil {

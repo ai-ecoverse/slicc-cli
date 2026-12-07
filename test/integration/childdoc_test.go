@@ -248,6 +248,7 @@ func childDocMutations() []childDocMutation {
 func TestCDPChildDocMutations(t *testing.T) {
 	for _, row := range childDocMutations() {
 		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
 			overlay := childDocOverlay(t, row)
 			output, err := childDocRun(t, overlay, row.run, false)
 			requireMutantRed(t, rowRun(row.failing), string(output), err)

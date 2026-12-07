@@ -583,6 +583,7 @@ func TestCDPHistorySetupMutations(t *testing.T) {
 	regression := filepath.Join(root, "test/integration/testdata/historysetup/regression.go")
 	for _, m := range hsMutations() {
 		t.Run(m.name, func(t *testing.T) {
+			t.Parallel()
 			rel := m.file
 			if rel == "" {
 				rel = "internal/caps/cdp/conformance.go"
