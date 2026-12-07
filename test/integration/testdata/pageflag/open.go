@@ -174,7 +174,7 @@ func pageFlagLoopbackRange(t *testing.T) (first, last int) {
 
 func pageFlagChild(t *testing.T, args ...string) pageFlagChildResult {
 	t.Helper()
-	return pageFlagSpawn(t, pageFlagSpawnOptions{}, args...)
+	return pageFlagSpawn(t, pageFlagSpawnOptions{untilListening: true}, args...)
 }
 
 type pageFlagStderr struct {
@@ -433,12 +433,7 @@ func TestOriginFlagRefusalHappensBeforeListen(t *testing.T) {
 			if !c.pick {
 				t.Parallel()
 			}
-			var r pageFlagChildResult
-			if c.pick {
-				r = pageFlagSpawn(t, pageFlagSpawnOptions{pickBefore: true}, c.args...)
-			} else {
-				r = originFlagChild(t, c.args...)
-			}
+			r := pageFlagSpawn(t, pageFlagSpawnOptions{pickBefore: c.pick, untilListening: true}, c.args...)
 			if r.code != c.code || r.stderr != c.want || len(r.home) != 0 || len(r.runtime) != 0 {
 				t.Fatalf("slicc %q: exit %d, home %q, runtime %q, stderr %q; want exit %d, no files and %q", c.args, r.code, r.home, r.runtime, r.stderr, c.code, c.want)
 			}

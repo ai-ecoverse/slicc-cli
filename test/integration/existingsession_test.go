@@ -416,6 +416,7 @@ func TestCDPExistingSessionIdentityMutations(t *testing.T) {
 	for _, m := range esIdentityMutations() {
 		m := m
 		t.Run(m.name, func(t *testing.T) {
+			t.Parallel()
 			scratch := t.TempDir()
 			mutants := esMutateFiles(t, root, scratch, m)
 			replacements := map[string]string{

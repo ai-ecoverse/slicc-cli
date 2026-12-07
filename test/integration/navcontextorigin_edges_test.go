@@ -84,6 +84,7 @@ func TestCDPNavContextOriginMutants(t *testing.T) {
 		{"navguard.go", "mutation_errorevidence.go", "Evidence", "with-error-page"},
 	} {
 		t.Run(m.mutant+"/"+m.test+"/"+m.row, func(t *testing.T) {
+			t.Parallel()
 			name := "TestNavContextOrigin" + m.test
 			navContextOriginOverlayRun(t, m.file, m.mutant, "^"+name+"$/^"+strings.ReplaceAll(m.row, "/", "$/^")+"$", name+"/"+m.row)
 		})

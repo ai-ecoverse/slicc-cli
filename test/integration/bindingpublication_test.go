@@ -52,6 +52,7 @@ func TestCDPBindingPublication(t *testing.T) {
 		{"ForgetWriteGate", "sealedpayload.go", `if method == "Runtime.bindingCalled" {`, "if false {", "write-after-navigation"},
 	} {
 		t.Run(m.name, func(t *testing.T) {
+			t.Parallel()
 			file := filepath.Join("internal/caps/cdp", m.file)
 			source, err := os.ReadFile(filepath.Join("../..", file))
 			if err != nil {

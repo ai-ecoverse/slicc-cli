@@ -93,6 +93,7 @@ func TestCDPHistoryRestoreMutants(t *testing.T) {
 		{"mutation_new_child_window.go", "^TestHistoryRestoreNewChildAtPendingProtectCommit$"},
 	} {
 		t.Run(m.mutant, func(t *testing.T) {
+			t.Parallel()
 			hrOverlayRun(t, m.mutant, m.run, true)
 		})
 	}

@@ -803,6 +803,7 @@ func cookieScopeSuite(t *testing.T, fixture, run string, rows int, mutations []c
 	}
 	for i, mutation := range mutations {
 		t.Run(mutation.name, func(t *testing.T) {
+			t.Parallel()
 			output, code := cookieScopeChild(t, root, cookieScopeOverlay(t, root, scratch, mutation.file, sources[i], fixture), run)
 			if code != 1 {
 				t.Errorf("guard rows: exit %d, want 1", code)
