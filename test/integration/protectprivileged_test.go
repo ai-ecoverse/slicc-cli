@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -162,7 +163,7 @@ func waitTargetURL(t *testing.T, b *chromeProc, id, prefix string) {
 	t.Fatalf("target %s never reached %s", id, prefix)
 }
 
-func browserUITarget(t *testing.T, b *chromeProc) cdp.TargetInfo {
+func browserUITarget(t *testing.T, b *chromeProc) (cdp.TargetInfo, []cdp.TargetInfo) {
 	t.Helper()
 	var r struct {
 		TargetInfos []cdp.TargetInfo `json:"targetInfos"`
@@ -177,17 +178,49 @@ func browserUITarget(t *testing.T, b *chromeProc) cdp.TargetInfo {
 		}
 		for _, ti := range r.TargetInfos {
 			if ti.Type == "browser_ui" {
-				return ti
+				return ti, r.TargetInfos
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatal("the test Chrome has no browser_ui target")
-	return cdp.TargetInfo{}
+	return cdp.TargetInfo{}, r.TargetInfos
+}
+
+func chromeForTesting(t *testing.T) (bool, string) {
+	t.Helper()
+	out, err := exec.Command(findChrome(), "--version").Output()
+	version := strings.TrimSpace(string(out))
+	return err == nil && strings.HasPrefix(version, "Google Chrome for Testing "), version
+}
+
+func (e *protectEnv) testNoBrowserUI(t *testing.T, all []cdp.TargetInfo) {
+	cft, version := chromeForTesting(t)
+	if !cft {
+		t.Fatalf("the test Chrome (%s) has no browser_ui target; only Chrome for Testing runs without one", version)
+	}
+	for _, ti := range all {
+		if ti.Type == "browser_ui" || strings.Contains(ti.URL, ".top-chrome") {
+			t.Fatalf("unguarded, %s lists %s at %s", version, ti.Type, ti.URL)
+		}
+	}
+	t.Logf("%s runs no browser_ui target: unguarded Target.getTargets listed none and no .top-chrome page in 15 s; the page's view of it is checked, the refusals of calls on one are not", version)
+	var r struct {
+		Listed       int `json:"listed"`
+		Discovered   int `json:"discovered"`
+		AutoAttached int `json:"autoAttached"`
+	}
+	e.evalJSON(t, "linkTest.protect.browserUI("+jsArgs("chrome", "")+")", &r)
+	if r.Listed != 0 || r.Discovered != 0 || r.AutoAttached != 0 {
+		t.Errorf("with no browser_ui target the page saw one: listed %d, targetCreated %d, attachedToTarget %d", r.Listed, r.Discovered, r.AutoAttached)
+	}
 }
 
 func (e *protectEnv) testBrowserUI(t *testing.T) {
-	ui := browserUITarget(t, e.b)
+	ui, all := browserUITarget(t, e.b)
+	if ui.TargetID == "" {
+		e.testNoBrowserUI(t, all)
+		return
+	}
 	var r struct {
 		Listed       int        `json:"listed"`
 		Discovered   int        `json:"discovered"`
