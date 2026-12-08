@@ -28,11 +28,18 @@ var chromeRejects = []string{
 
 type unparsedEnv struct {
 	*protectEnv
-	hole   string
-	exotic string
-	zwj    string
-	xna    string
+	hole        string
+	exotic      string
+	space       string
+	spaceExotic string
+	zwj         string
+	xna         string
 }
+
+const (
+	holeMarker   = "xn--exa-.sliccy.ai"
+	exoticMarker = "xn--exa-.cut.test"
+)
 
 func TestCDPFailsClosedOnUnparseableURLs(t *testing.T) {
 	b := launchBrowserOn(t, 0, "--host-resolver-rules=MAP *.sliccy.ai 127.0.0.1, MAP *.cut.test 127.0.0.1")
@@ -41,17 +48,21 @@ func TestCDPFailsClosedOnUnparseableURLs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.hole = "http://exa mple.sliccy.ai:" + pu.Port() + "/?n=hole"
-	env.exotic = "http://an exotic.cut.test:" + pu.Port() + "/?n=exotic"
+	env.hole = "http://" + holeMarker + ":" + pu.Port() + "/?n=hole"
+	env.exotic = "http://" + exoticMarker + ":" + pu.Port() + "/?n=exotic"
+	env.space = "http://exa mple.sliccy.ai:" + pu.Port() + "/?n=space"
+	env.spaceExotic = "http://an exotic.cut.test:" + pu.Port() + "/?n=space-exotic"
 	env.zwj = "http://\u200d.sliccy.ai:" + pu.Port() + "/?n=zwj"
 	env.xna = "http://xn--a.sliccy.ai:" + pu.Port() + "/?n=xna"
 	env.unguardedCall(t, "Storage.setCookies", map[string]any{"cookies": []map[string]any{{"name": "seven", "value": sliccyCookie, "domain": ".sliccy.ai", "path": "/"}}}, nil)
 	t.Run("unparseable destinations are refused", env.testDestinations)
 	t.Run("Chrome loads none of the URLs it rejects", env.testControl)
-	t.Run("a tab Chrome loaded on an unparseable sliccy.ai host is cut", func(t *testing.T) { env.testLoadedTab(t, env.hole, "exa%20mple", true) })
-	t.Run("an exotic host that isn't protected is cut too", func(t *testing.T) { env.testLoadedTab(t, env.exotic, "an%20exotic", false) })
-	t.Run("window.open to an unparseable sliccy.ai host is cut", func(t *testing.T) { env.testPopupTo(t, env.hole, "exa%20mple") })
-	t.Run("window.open to an exotic host is cut too", func(t *testing.T) { env.testPopupTo(t, env.exotic, "an%20exotic") })
+	t.Run("a tab Chrome loaded on an unparseable sliccy.ai host is cut", func(t *testing.T) { env.testLoadedTab(t, env.hole, holeMarker, true) })
+	t.Run("an exotic host that isn't protected is cut too", func(t *testing.T) { env.testLoadedTab(t, env.exotic, exoticMarker, false) })
+	t.Run("a sliccy.ai host with a space is cut where Chrome loads it", func(t *testing.T) { env.testSpaceHost(t, env.space, "exa%20mple", true) })
+	t.Run("an exotic host with a space is cut where Chrome loads it", func(t *testing.T) { env.testSpaceHost(t, env.spaceExotic, "an%20exotic", false) })
+	t.Run("window.open to an unparseable sliccy.ai host is cut", func(t *testing.T) { env.testPopupTo(t, env.hole, holeMarker) })
+	t.Run("window.open to an exotic host is cut too", func(t *testing.T) { env.testPopupTo(t, env.exotic, exoticMarker) })
 	t.Run("a tab that leaves for an unparseable host drops out of the page's target events", env.testLeavesForHole)
 	t.Run("an error page for an unparseable sliccy.ai host still cuts the tab", env.testErrorPageForHole)
 	t.Run("a blob from an opaque origin is protected", env.testOpaqueBlob)
@@ -62,7 +73,7 @@ func TestCDPFailsClosedOnUnparseableURLs(t *testing.T) {
 }
 
 func (e *unparsedEnv) testDestinations(t *testing.T) {
-	urls := append(append([]string{}, chromeRejects...), e.hole, e.exotic, e.zwj, e.xna)
+	urls := append(append([]string{}, chromeRejects...), e.hole, e.exotic, e.space, e.spaceExotic, e.zwj, e.xna)
 	var r struct {
 		Navigate map[string]struct {
 			cdpOutcome
@@ -80,7 +91,7 @@ func (e *unparsedEnv) testDestinations(t *testing.T) {
 			t.Errorf("Page.navigate %q: %+v", u, nav)
 		}
 		createReason := refusedParseText
-		if u == e.hole || u == e.zwj || u == e.xna {
+		if u == e.hole || u == e.space || u == e.zwj || u == e.xna {
 			createReason = refusedText
 		}
 		if c := r.Create[u]; !c.refused() || c.Error.Message != createReason {
@@ -218,6 +229,37 @@ func (e *unparsedEnv) testLoadedForm(t *testing.T, u, marker string, cookie, opt
 	}
 }
 
+func (e *unparsedEnv) testSpaceHost(t *testing.T, u, marker string, cookie bool) {
+	var made struct {
+		TargetID string `json:"targetId"`
+	}
+	e.unguardedCall(t, "Target.createTarget", map[string]any{"url": u}, &made)
+	if href := e.loadedHref(t, made.TargetID, marker); strings.HasPrefix(href, "http://") && strings.Contains(href, marker) {
+		e.b.closeTarget(made.TargetID)
+		e.testLoadedTab(t, u, marker, cookie)
+		return
+	}
+	defer e.b.closeTarget(made.TargetID)
+	var att struct {
+		SessionID string `json:"sessionId"`
+	}
+	e.unguardedCall(t, "Target.attachToTarget", map[string]any{"targetId": made.TargetID, "flatten": true}, &att)
+	var tree struct {
+		FrameTree struct {
+			Frame struct {
+				URL         string `json:"url"`
+				Unreachable string `json:"unreachableUrl"`
+			} `json:"frame"`
+		} `json:"frameTree"`
+	}
+	err := e.unguarded(att.SessionID, "Page.getFrameTree", nil, &tree)
+	_ = e.unguarded("", "Target.detachFromTarget", map[string]any{"sessionId": att.SessionID}, nil)
+	if err != nil || tree.FrameTree.Frame.URL != "chrome-error://chromewebdata/" || !strings.Contains(tree.FrameTree.Frame.Unreachable, marker) {
+		t.Fatalf("unguarded, %q gave neither a document nor Chrome's error page: frame %+v, %v", u, tree.FrameTree.Frame, err)
+	}
+	t.Logf("this Chrome doesn't load %q: unguarded, the tab holds Chrome's error page for %s, so no tab has a document there to cut; the guard's refusal to navigate or open a tab there is checked with the other unparseable destinations", u, tree.FrameTree.Frame.Unreachable)
+}
+
 func (e *unparsedEnv) testPopupTo(t *testing.T, u, marker string) {
 	var r struct {
 		Opener string                `json:"opener"`
@@ -295,7 +337,7 @@ func (e *unparsedEnv) testLeavesForHole(t *testing.T) {
 	if err := e.unguarded(att.SessionID, "Page.navigate", map[string]any{"url": e.hole}, nil); err != nil {
 		t.Fatal(err)
 	}
-	e.realDocument(t, made.TargetID, "exa%20mple", true)
+	e.realDocument(t, made.TargetID, holeMarker, true)
 	time.Sleep(time.Second)
 	var r struct {
 		Before []struct {
@@ -394,7 +436,7 @@ func (e *unparsedEnv) historyTab(t *testing.T) string {
 		t.Fatal(err)
 	}
 	waitHref(t, s, e.allowed)
-	for _, step := range []struct{ to, want string }{{e.hole, "http://exa%20mple.sliccy.ai"}, {e.allowed + "/doc?n=history-end", e.allowed + "/doc?n=history-end"}} {
+	for _, step := range []struct{ to, want string }{{e.hole, "http://" + holeMarker}, {e.allowed + "/doc?n=history-end", e.allowed + "/doc?n=history-end"}} {
 		if err := s.Call(ctx, "Page.navigate", map[string]any{"url": step.to}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -407,7 +449,7 @@ func (e *unparsedEnv) historyTab(t *testing.T) string {
 func (e *unparsedEnv) testOtherDestinations(t *testing.T) {
 	history := e.historyTab(t)
 	var r map[string]json.RawMessage
-	e.evalJSON(t, "linkTest.protect.parseRefusals("+jsArgs("chrome", e.allowed, e.hole, history, "exa%20mple")+")", &r)
+	e.evalJSON(t, "linkTest.protect.parseRefusals("+jsArgs("chrome", e.allowed, e.hole, history, holeMarker)+")", &r)
 	for _, k := range []string{"setCookie", "getCookies", "pageGetCookies", "deleteCookies", "setCookies", "storageSetCookies", "continueRequest", "loadNetworkResource", "pwaInstall", "pwaLaunch", "history"} {
 		var o cdpOutcome
 		want := refusedText
