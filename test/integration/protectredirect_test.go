@@ -284,6 +284,14 @@ func TestCDPCutsProtectedRedirects(t *testing.T) {
 		var r redirectSeen
 		env.evalJSON(t, "linkTest.protect.redirectReads("+jsArgs("chrome", hop+"/embed", hop+"/flip?n=seven", seven, via("seven"))+")", &r)
 		r.noMarkers(t)
+		if got := r.result("Page.getResourceTree"); len(got) != 1 || !strings.Contains(got[0], `"ok":true`) && !strings.Contains(got[0], refusedText) {
+			t.Errorf("Page.getResourceTree neither answered nor was refused: %v", got)
+		}
+		for _, u := range []string{hop + "/embed", via("seven")} {
+			if len(r.result("Page.getResourceContent "+u)) == 0 || len(r.result("Page.searchInResource "+u)) == 0 {
+				t.Errorf("the page never tried to read %s", u)
+			}
+		}
 		for _, call := range []string{"Network.loadNetworkResource", "Network.loadNetworkResource browser"} {
 			if got := r.result(call); len(got) != 1 || !strings.Contains(got[0], "Network.loadNetworkResource follows redirects") {
 				t.Errorf("%s wasn't refused: %v", call, got)
