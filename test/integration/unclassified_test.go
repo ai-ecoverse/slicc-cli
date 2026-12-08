@@ -355,7 +355,7 @@ func unclassifiedChild(t *testing.T, root, cache, overlay, run string) (string, 
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-overlay", overlay, "-v", "-run", run, "./internal/caps/cdp")
+	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-vet=off", "-overlay", overlay, "-v", "-run", run, "./internal/caps/cdp")
 	command.Dir = root
 	command.Env = append(os.Environ(), "GOCACHE="+cache)
 	output, err := command.CombinedOutput()
