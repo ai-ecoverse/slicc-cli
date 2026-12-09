@@ -47,7 +47,7 @@ func launchEnv(t *testing.T) ([]string, string) {
 	return overrideEnv(os.Environ(), set), root
 }
 
-const testChromeNotice = "slicc's own Chrome launches never use this machine's Chrome off CI: set SLICC_TEST_CHROME to a Chrome for Testing (macOS) to run them"
+const testChromeNotice = "slicc's own Chrome launches never use this machine's Chrome off CI: set SLICC_TEST_CHROME to a Chrome for Testing (macOS or Linux) to run them"
 
 func testChrome(t *testing.T, env []string) ([]string, string) {
 	t.Helper()
@@ -55,8 +55,14 @@ func testChrome(t *testing.T, env []string) ([]string, string) {
 	if exe != "" && runtime.GOOS == "darwin" {
 		return env, linkTestChrome(t, env, exe)
 	}
+	if exe != "" && runtime.GOOS == "linux" {
+		return pathTestChrome(t, env, exe)
+	}
 	if os.Getenv("CI") == "" {
 		t.Skip(testChromeNotice)
+	}
+	if runtime.GOOS == "linux" {
+		t.Fatal("SLICC_TEST_CHROME is not set: on CI slicc's own Chrome launches run the Chrome the pipeline installed")
 	}
 	r, _ := browsersJSON(t, env)
 	for _, e := range r.Entries {
@@ -118,6 +124,24 @@ func linkTestChrome(t *testing.T, env []string, exe string) string {
 	}
 	t.Fatalf("slicc browsers did not find SLICC_TEST_CHROME at %s", link)
 	return ""
+}
+
+func pathTestChrome(t *testing.T, env []string, exe string) ([]string, string) {
+	t.Helper()
+	bin := t.TempDir()
+	link := filepath.Join(bin, "google-chrome-stable")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	env = overrideEnv(env, map[string]string{"PATH": bin + string(os.PathListSeparator) + envMap(env)["PATH"]})
+	r, _ := browsersJSON(t, env)
+	for _, e := range r.Entries {
+		if e.Kind == browser.KindInstalled && e.Installed != nil && e.Installed.Path == link {
+			return env, e.ID
+		}
+	}
+	t.Fatalf("slicc browsers did not find SLICC_TEST_CHROME through %s", link)
+	return nil, ""
 }
 
 type launched struct {

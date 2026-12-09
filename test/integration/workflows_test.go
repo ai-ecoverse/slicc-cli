@@ -156,7 +156,11 @@ func TestThePipelineLintsAndTestsWhatThisRepoRunsLocally(t *testing.T) {
 	if strings.Count(ciYAML(t), lint) != 2 || strings.Count(ciYAML(t), "\n      node-version: '>=26.13.0 <27'\n") != 2 {
 		t.Errorf("ci.yml's two jobs don't both install the pinned golangci-lint with retries, run npm run lint and npm run lint:sh, on Node 26:\n%s", ciYAML(t))
 	}
-	for _, name := range []string{"test", "test-glob", "require-tests", "node-options"} {
+	run := "      test: |\n        chrome=$(npx --yes --package @ai-ecoverse/slicc-cdp slicc-cdp find-browser | tail -1)\n        version=$(\"$chrome\" --version | sed 's/ *$//')\n        case $version in\n          \"Google Chrome for Testing \"*) ;;\n          *) echo \"::error title=Chrome::$chrome is $version, not the Chrome for Testing the pipeline installed\"; exit 1 ;;\n        esac\n        echo \"Integration tests run $version at $chrome\"\n        SLICC_TEST_CHROME=$chrome npm test\n"
+	if strings.Count(ciYAML(t), "\n      test:") != 1 || !strings.Contains(ciYAML(t), "\n        npm run lint:sh\n"+run+"      shards: ") {
+		t.Errorf("ci.yml's ci job doesn't run npm test on the Chrome for Testing the pipeline installed, and only that:\n%s", ciYAML(t))
+	}
+	for _, name := range []string{"test-glob", "require-tests", "node-options"} {
 		if got := ciInput(t, name); got != "" {
 			t.Errorf("ci.yml sets %s: %s; npm test is the pipeline's default command and writes the JUnit report the integration check counts", name, got)
 		}
