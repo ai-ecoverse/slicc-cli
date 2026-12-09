@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,12 +84,17 @@ func TestChromeScreenMatchesCIModeAndHasItsOwnDisplay(t *testing.T) {
 	case "0":
 		headless = false
 	}
-	want := "--enable-unsafe-swiftshader"
-	if headless {
-		want = "--headless=new"
+	want := []string{"--enable-unsafe-swiftshader"}
+	if runtime.GOOS == "linux" {
+		want = []string{"--use-gl=angle", "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader"}
 	}
-	if len(flags) != 1 || flags[0] != want {
-		t.Fatalf("mode %v, want %s", flags, want)
+	if headless && runtime.GOOS == "linux" {
+		want = append([]string{"--headless=new"}, want...)
+	} else if headless {
+		want = []string{"--headless=new"}
+	}
+	if !slices.Equal(flags, want) {
+		t.Fatalf("mode %v, want %v", flags, want)
 	}
 	if runtime.GOOS == "linux" && !headless && ci != "" && ci != "false" && ci != "0" {
 		var display string
