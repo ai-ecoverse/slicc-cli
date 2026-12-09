@@ -110,14 +110,18 @@ func TestCommandScopeNeverForward(t *testing.T) {
 				}
 				v := c.g.fromCommand(cmd, cmd.id, true)
 				got := rnClassify(v)
-				switch kind.name {
-				case "page", "child":
-					if got != "admit" || v.forward == nil {
-						t.Errorf("the admitted exception on the %s session: %s, want it forwarded", kind.name, got)
+				if got != "admit" || v.forward == nil {
+					t.Errorf("the admitted exception on the %s session: %s, want it forwarded", kind.name, got)
+				}
+				if kind.name == "browser-session" || kind.name == "browser-root" {
+					c.next++
+					other := map[string]any{"id": c.next, "method": "Emulation.setFocusEmulationEnabled", "params": map[string]any{"enabled": true}}
+					if kind.session != "" {
+						other["sessionId"] = kind.session
 					}
-				default:
-					if got != "refused: "+refusedNeedsPage || v.forward != nil || len(v.send) != 0 {
-						t.Errorf("the admitted exception on the %s session: %s, want the page-session refusal", kind.name, got)
+					cmd, _, _ := parseCommand(encode(other))
+					if got := rnClassify(c.g.fromCommand(cmd, cmd.id, true)); got != "refused: "+refusedNeedsPage {
+						t.Errorf("another page-domain command on the %s session: %s, want the page-session refusal", kind.name, got)
 					}
 				}
 			})

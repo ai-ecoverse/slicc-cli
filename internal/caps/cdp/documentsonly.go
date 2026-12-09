@@ -270,9 +270,11 @@ func (g *guard) contentRuleLocked(c *command) string {
 	return g.documentsOnlyRuleLocked(c)
 }
 
+const browserScreenInfos = "Emulation.getScreenInfos"
+
 func (g *guard) scopeRuleLocked(c *command) string {
 	domain, _, _ := strings.Cut(c.method, ".")
-	if (c.session == "" || g.browserSessions[c.session]) && pageDomains[domain] {
+	if (c.session == "" || g.browserSessions[c.session]) && pageDomains[domain] && c.method != browserScreenInfos {
 		return refusedNeedsPage
 	}
 	return ""
