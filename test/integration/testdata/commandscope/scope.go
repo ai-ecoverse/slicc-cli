@@ -15,9 +15,10 @@ const (
 	scopeFrameNV = "SCOPE-FRAME-GUARD"
 	scopeChild   = "SCOPE-CHILD"
 	scopeBrowser = "SCOPE-BROWSER"
+	scopeScreens = "Emulation.getScreenInfos"
 )
 
-func scopeListed(t *testing.T) []string {
+func scopeListed(t *testing.T) ([]string, int, int) {
 	t.Helper()
 	var c struct {
 		CommandScope *struct {
@@ -28,17 +29,20 @@ func scopeListed(t *testing.T) []string {
 		t.Fatalf("the pinned catalog has no commandScope.neverForward list: %v", err)
 	}
 	var out []string
+	methods, domains := 0, 0
 	for _, entry := range c.CommandScope.NeverForward {
 		domain, ok := strings.CutSuffix(entry, ".*")
 		if !ok {
+			methods++
 			out = append(out, entry)
 			continue
 		}
+		domains++
 		for _, m := range []string{"enable", "disable", "start", "stop", "end", "scopeProbe"} {
 			out = append(out, domain+"."+m)
 		}
 	}
-	return out
+	return out, methods, domains
 }
 
 func scopeChrome(t *testing.T) *rnChrome {
@@ -66,16 +70,13 @@ func scopeChrome(t *testing.T) *rnChrome {
 }
 
 func TestCommandScopeNeverForward(t *testing.T) {
-	listed := scopeListed(t)
+	listed, methods, domains := scopeListed(t)
 	surface := "refused: " + protect.SurfaceReason()
 	for _, kind := range []struct{ name, session string }{{"page", rnClient}, {"child", scopeChild}, {"browser-session", scopeBrowser}, {"browser-root", ""}} {
 		t.Run(kind.name, func(t *testing.T) {
 			c := scopeChrome(t)
 			refused, scoped := 0, 0
 			for i, method := range listed {
-				if method == protect.ScopeAdmitted {
-					continue
-				}
 				c.next++
 				m := map[string]any{"id": c.next, "method": method, "params": map[string]any{}}
 				if kind.session != "" {
@@ -96,22 +97,22 @@ func TestCommandScopeNeverForward(t *testing.T) {
 					scoped++
 				}
 			}
-			t.Logf("%s: %d of %d listed commands refused locally, %d with the command-scope refusal, 1 admitted exception", kind.name, refused, len(listed), scoped)
-			t.Run("exception", func(t *testing.T) {
+			t.Logf("%s: %d of %d listed commands refused locally (%d methods, %d domains), %d with the command-scope refusal", kind.name, refused, len(listed), methods, domains, scoped)
+			t.Run("screen-infos", func(t *testing.T) {
 				c := scopeChrome(t)
 				c.next++
-				m := map[string]any{"id": c.next, "method": protect.ScopeAdmitted}
+				m := map[string]any{"id": c.next, "method": scopeScreens}
 				if kind.session != "" {
 					m["sessionId"] = kind.session
 				}
 				cmd, _, ok := parseCommand(encode(m))
 				if !ok {
-					t.Fatal("the exception does not parse")
+					t.Fatal("the screen-infos command does not parse")
 				}
 				v := c.g.fromCommand(cmd, cmd.id, true)
 				got := rnClassify(v)
 				if got != "admit" || v.forward == nil {
-					t.Errorf("the admitted exception on the %s session: %s, want it forwarded", kind.name, got)
+					t.Errorf("%s on the %s session: %s, want it forwarded", scopeScreens, kind.name, got)
 				}
 				if kind.name == "browser-session" || kind.name == "browser-root" {
 					c.next++

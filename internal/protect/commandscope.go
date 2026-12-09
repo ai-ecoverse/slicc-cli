@@ -71,8 +71,6 @@ func (s commandScope) refuses(method string) bool {
 	return ok && s.domains[d]
 }
 
-const ScopeAdmitted = "Emulation.getScreenInfos"
-
 func NeverForward(method string) bool {
-	return method != ScopeAdmitted && neverForward.refuses(method)
+	return neverForward.refuses(method)
 }

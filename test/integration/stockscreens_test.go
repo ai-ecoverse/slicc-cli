@@ -71,7 +71,7 @@ func TestStockPuppeteerScreensThroughTheLinkGuard(t *testing.T) {
 	}
 	for _, m := range []struct{ name, file, from, to string }{
 		{"PageSessionOnly", "internal/caps/cdp/documentsonly.go", " && c.method != browserScreenInfos {", " {"},
-		{"RefusedEverywhere", "internal/protect/commandscope.go", "return method != ScopeAdmitted && neverForward.refuses(method)", "return neverForward.refuses(method)"},
+		{"RefusedEverywhere", "internal/protect/commandscope.go", `s := commandScope{methods: map[string]bool{}, domains: map[string]bool{}}`, `s := commandScope{methods: map[string]bool{"Emulation.getScreenInfos": true}, domains: map[string]bool{}}`},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			t.Setenv("SLICC_TEST_ATTACH_BINARY", stockScreensMutant(t, m.file, m.from, m.to))
