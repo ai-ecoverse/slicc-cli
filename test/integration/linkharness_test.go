@@ -26,38 +26,7 @@ import (
 const harnessChromeNotice = "the harness never launches this machine's Chrome off CI: set SLICC_TEST_CHROME to a Chrome for Testing executable to run this test"
 
 func findChrome() string {
-	if p := os.Getenv("SLICC_TEST_CHROME"); p != "" {
-		return p
-	}
-	if os.Getenv("CI") == "" {
-		return ""
-	}
-	var candidates []string
-	switch runtime.GOOS {
-	case "darwin":
-		candidates = []string{
-			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-			"/Applications/Chromium.app/Contents/MacOS/Chromium",
-		}
-	case "windows":
-		for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"} {
-			if dir := realGetenv(env); dir != "" {
-				candidates = append(candidates, filepath.Join(dir, "Google", "Chrome", "Application", "chrome.exe"))
-			}
-		}
-	default:
-		for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"} {
-			if p, err := exec.LookPath(name); err == nil {
-				candidates = append(candidates, p)
-			}
-		}
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c
-		}
-	}
-	return ""
+	return os.Getenv("SLICC_TEST_CHROME")
 }
 
 type chromeProc struct {
