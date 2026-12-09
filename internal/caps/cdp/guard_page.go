@@ -616,7 +616,17 @@ func (g *guard) checkLocked(c *command) string {
 	if reason := g.scan(c.params, c, exemptKeys[c.method], 0); reason != "" {
 		return reason
 	}
-	return storageDepthRule(c)
+	return scopeRule(c)
+}
+
+func scopeRule(c *command) string {
+	if reason := storageDepthRule(c); reason != "" {
+		return reason
+	}
+	if protect.NeverForward(c.method) {
+		return protect.SurfaceReason()
+	}
+	return ""
 }
 
 func (g *guard) callBusyLocked(k callKey) bool {
