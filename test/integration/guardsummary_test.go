@@ -243,7 +243,7 @@ type guardUnmeasured struct {
 
 const (
 	guardWhyScopeFixture = `"incomplete: guarded command-scope: no offline command scope fixture"`
-	guardWhyFramedWorker = `"incomplete: guarded worker fixture: protected worker iframe frame did not appear"`
+	guardWhyFramedWorker = `"incomplete: guarded worker fixture: worker frame document not witnessed"`
 	guardWhyWorkerHost   = `"incomplete: guarded worker fixture: worker host Document navigation returned net::ERR_BLOCKED_BY_CLIENT"`
 )
 
