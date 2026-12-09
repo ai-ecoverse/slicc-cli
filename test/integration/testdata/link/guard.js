@@ -427,6 +427,7 @@ function specializeTabIframeLeak(vector, frameKey, targets) {
 function fixtureLog(base) {
   const entries = [];
   return {
+    commandScopeTransport: 'cli',
     connectPuppeteer: (args) => stockLeg(args, connectPuppeteer),
     async log() {
       const r = await fetch(`${base}/log?since=${entries.length}`);
@@ -617,6 +618,7 @@ export function guardStart(getLink, opts) {
       targets: opts.targets,
       capabilities: opts.capabilities,
       variant: opts.variants,
+      plannedTransport: 'cli',
       parallel: routes.parallel,
       fixture: fixtureLog(opts.log),
       log: (row) => {
