@@ -18,7 +18,7 @@ const (
 var gatedGuardVectors = func() map[string]guardVector {
 	index := map[string]guardVector{}
 	for _, v := range guardVectorSet() {
-		if v.Kind == "cdp" && (strings.HasPrefix(v.ID, "E7.") || strings.HasPrefix(v.ID, "C8.sealed-recovery.") || v.ID == "C8.sealed-tree.before-commit") {
+		if v.Kind == "cdp" && (strings.HasPrefix(v.ID, "E7.") || strings.HasPrefix(v.ID, "C8.sealed-recovery.") || strings.HasPrefix(v.ID, "C3.event-route.") || v.ID == "C8.sealed-tree.before-commit" || v.ID == "C7.sign-in-hold.marker-listing") {
 			index[v.ID] = v
 		}
 	}
@@ -191,6 +191,7 @@ var protectedFrameDrivableRowIDs = []string{
 	"C3.protected-parent-data.page",
 	"C3.pre-attach-socket.plain",
 	"C3.pre-attach-socket.mixed",
+	"C3.pre-attach-socket.mixed-child-barrier",
 }
 
 func skippedGuardRow(id, reason string) guardRow {
@@ -364,7 +365,7 @@ func TestGuardSkipExplicitAttachOnlyOnTheExplicitAttachRows(t *testing.T) {
 
 func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
 	declared := guardCapabilities()
-	for _, cap := range []string{"clientStartupScripts", "coverage", "startupDocumentHold", "sealedTreeReplay", "sealedErrorRecovery"} {
+	for _, cap := range []string{"clientStartupScripts", "coverage", "startupDocumentHold", "sealedTreeReplay", "sealedErrorRecovery", "eventRoutes", "transcriptReplay", "signInMarker"} {
 		if _, present := declared[cap]; present {
 			t.Fatalf("unexpected declaration of %s", cap)
 		}
@@ -404,6 +405,14 @@ func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
 		{"C8.sealed-attach.trees", "ordinary", "sealedTreeReplay", guardSkipUnexplained},
 		{"C8.sealed-recovery.route", "ordinary", "sealedErrorRecovery", guardSkipUnsupported},
 		{"C8.sealed-recovery.route", "ordinary", "fetchInterception", guardSkipUnexplained},
+		{"C3.event-route.after-commit", "ordinary", "eventRoutes", guardSkipUnsupported},
+		{"C3.event-route.after-commit", "ordinary", "transcriptReplay", guardSkipUnexplained},
+		{"C3.event-route.after-commit", "seven", "eventRoutes", guardSkipUnexplained},
+		{"C3.event-route", "ordinary", "eventRoutes", guardSkipUnexplained},
+		{"C7.sign-in-hold.marker-listing", "seven", "signInMarker", guardSkipUnsupported},
+		{"C7.sign-in-hold.marker-listing", "seven", "signInHold", guardSkipUnexplained},
+		{"C7.sign-in-hold.marker-listing", "seven", "discovery", guardSkipUnexplained},
+		{"C7.sign-in-hold.held-popup", "seven", "signInMarker", guardSkipUnexplained},
 	} {
 		r := skippedGuardRow(row.id, "not-supported:"+row.cap)
 		r.Target = row.target
