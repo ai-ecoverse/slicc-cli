@@ -1,7 +1,7 @@
 import { run } from '/vendor/slicc-browsers/guard-runner.mjs';
 import { CdpClient } from './cdp.js';
 import { SocketClient } from './observer.js';
-import { exitBrowserRoutes, retirementAcks } from './guard-exit.js';
+import { exitBrowserRoutes, exitEvidence, retirementAcks } from './guard-exit.js';
 import { connectPuppeteer } from './guard-stock.js';
 import { bindStockRoutes, burstWitness, stockLeg } from './guard-recovery.js';
 import { stockTrace } from './stocktrace.js';
@@ -538,6 +538,7 @@ export function guardStart(getLink, opts) {
     const answersByRow = new Map();
     const bursts = new Map();
     const stockTraces = new Map();
+    const exits = new Map();
     const routes = exitBrowserRoutes(browsers, opts.dedicatedStock, opts.exitBrowsers ?? [], opts.capabilities.browserContexts, retirement.request);
     const running = run(set, {
       browserInstance: routes.browserInstance,
@@ -593,6 +594,13 @@ export function guardStart(getLink, opts) {
         const trace = vector.id === 'C8.sealed-attach.puppeteer' ? stockTrace() : null;
         if (trace) { client.on(e => trace.event(e)); trace.wrap(guarded); stockTraces.set(key, trace); }
         bindStockRoutes(guarded, reader, () => SocketClient.open(b.ws), trace);
+        if (vector.id === 'X1.after-exit') {
+          const evidence = exits.get(key) ?? exitEvidence();
+          exits.set(key, evidence);
+          const leg = route.leg ?? 'control';
+          evidence.watch(guarded, leg, 'client');
+          evidence.watch(reader, leg, 'reader');
+        }
         return {
           client: guarded,
           unguarded: reader,
@@ -639,6 +647,9 @@ export function guardStart(getLink, opts) {
         const burst = bursts.get(rowKey(row));
         if (burst && row.guarded !== 'pass') row.diagnostics = { ...row.diagnostics, recoveryWitness: burst.report() };
         bursts.delete(rowKey(row));
+        const exit = exits.get(rowKey(row));
+        if (exit) row.diagnostics = { ...(row.diagnostics && typeof row.diagnostics === 'object' ? row.diagnostics : {}), exitEvidence: exit.report() };
+        exits.delete(rowKey(row));
         const trace = stockTraces.get(rowKey(row));
         if (trace && row.guarded !== 'pass') row.diagnostics = {...row.diagnostics, stockAttach: trace.report()};
         stockTraces.delete(rowKey(row));

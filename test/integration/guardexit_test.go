@@ -1,7 +1,9 @@
 package integration
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"slices"
@@ -106,6 +108,90 @@ func acknowledgeExitLeg(p *page, id string, launches map[string]*guardExitLaunch
 	return r
 }
 
+type exitLegEvidence struct {
+	Contexts []struct {
+		By string `json:"by"`
+		ID string `json:"id"`
+	} `json:"contexts"`
+	Pages []struct {
+		By       string `json:"by"`
+		TargetID string `json:"targetId"`
+		Context  string `json:"context"`
+	} `json:"pages"`
+	Reads []struct {
+		By       string `json:"by"`
+		Asked    string `json:"asked"`
+		TargetID string `json:"targetId"`
+		Context  string `json:"context"`
+		Attached *bool  `json:"attached"`
+	} `json:"reads"`
+	Attaches []struct {
+		By        string `json:"by"`
+		TargetID  string `json:"targetId"`
+		SessionID string `json:"sessionId"`
+	} `json:"attaches"`
+}
+
+type exitPageContext struct {
+	Context, Page string
+	Reads         int
+}
+
+func exitLegPageContext(raw json.RawMessage, leg string) (exitPageContext, error) {
+	var d struct {
+		ExitEvidence map[string]exitLegEvidence `json:"exitEvidence"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &d) != nil {
+		return exitPageContext{}, errors.New("no exit evidence")
+	}
+	e, ok := d.ExitEvidence[leg]
+	if !ok {
+		return exitPageContext{}, errors.New("no exit evidence for the leg")
+	}
+	creator := map[string]string{"control": "reader", "guarded": "client"}[leg]
+	if creator == "" || len(e.Contexts) != 1 || e.Contexts[0].By != creator || e.Contexts[0].ID == "" {
+		return exitPageContext{}, fmt.Errorf("want one context created by the %s, got %d", creator, len(e.Contexts))
+	}
+	ctx := e.Contexts[0].ID
+	var pages []string
+	for _, p := range e.Pages {
+		if p.Context == ctx && p.TargetID != "" {
+			pages = append(pages, p.TargetID)
+		}
+	}
+	if len(pages) != 1 {
+		return exitPageContext{}, fmt.Errorf("want one page in the owned context, got %d", len(pages))
+	}
+	page := pages[0]
+	got := exitPageContext{Context: ctx, Page: page}
+	released := false
+	for _, r := range e.Reads {
+		if r.Asked != page {
+			continue
+		}
+		if r.TargetID != page || r.Context != ctx {
+			return exitPageContext{}, errors.New("a read of the page named another target or context")
+		}
+		got.Reads++
+		if r.By == "reader" && r.Attached != nil && !*r.Attached {
+			released = true
+		}
+	}
+	if !released {
+		return exitPageContext{}, errors.New("the reader never saw the page released in its context")
+	}
+	if !slices.ContainsFunc(e.Attaches, func(a struct {
+		By        string `json:"by"`
+		TargetID  string `json:"targetId"`
+		SessionID string `json:"sessionId"`
+	}) bool {
+		return a.By == "reader" && a.TargetID == page && a.SessionID != ""
+	}) {
+		return exitPageContext{}, errors.New("the reader never attached to the same page after the exit")
+	}
+	return got, nil
+}
+
 func checkExitLegs(t *testing.T, sum *guardSummary, slots []guardExitSlot, retired map[string]bool) {
 	t.Helper()
 	for _, s := range slots {
@@ -115,5 +201,17 @@ func checkExitLegs(t *testing.T, sum *guardSummary, slots []guardExitSlot, retir
 		if !found || !retired[s.Instance] {
 			t.Errorf("X1 %s/%s/%s: passed row=%t, launch retired=%t", s.Target, s.Variant, s.Leg, found, retired[s.Instance])
 		}
+		i := slices.IndexFunc(sum.Results, func(r guardRow) bool {
+			return r.ID == "X1.after-exit" && r.Variant == s.Variant && r.Target == s.Target
+		})
+		if i < 0 {
+			continue
+		}
+		pc, err := exitLegPageContext(sum.Results[i].Diagnostics, s.Leg)
+		if err != nil {
+			t.Errorf("X1 %s/%s/%s: same page and context after the exit unproven: %v", s.Target, s.Variant, s.Leg, err)
+			continue
+		}
+		t.Logf("X1 page-context target=%s variant=%s leg=%s context=%s page=%s reads=%d released=true reattached=true", s.Target, s.Variant, s.Leg, pc.Context, pc.Page, pc.Reads)
 	}
 }
