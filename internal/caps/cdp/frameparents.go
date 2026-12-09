@@ -163,6 +163,9 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 	t.noteBindingCommit(m, f)
 	g.replaceIframeDocumentLocked(m, t, f)
 	send = append(send, g.noteObservedFrameLocked(m, owner, f)...)
+	if sealReplacement(m) && g.noteOpenedReportLocked(t, m.SessionID) {
+		t.sealGen++
+	}
 	g.observeSealedLocked(t, g.navTargets[t.id], f)
 	t.noteSealEpoch(m.Method, f, g.navSessions[m.SessionID] != nil)
 	if m.Method == "Page.documentOpened" {

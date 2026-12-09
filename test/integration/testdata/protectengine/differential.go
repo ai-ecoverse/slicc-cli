@@ -125,15 +125,11 @@ func checkURLDelta(t *testing.T, old *legacy.Origins, o *Origins, raw string, d 
 				t.Fatal(err)
 			}
 			want[0] = read
-			k, err := o.classifier().StorageKey(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want[5] = k.Protected
 		}
 		if u, ok := strings.CutPrefix(raw, "wss:"); ok && old.URL("https:"+u) || strings.HasPrefix(raw, "ws:") && old.URL("http:"+strings.TrimPrefix(raw, "ws:")) {
 			want = [6]bool{true, true, false, true, true, true}
 		}
+		want[5] = want[5] || malformedKey(t, o, raw)
 		if want != after {
 			t.Errorf("unlisted %q: %v -> %v, want %v", raw, before, after, want)
 		}
@@ -144,12 +140,21 @@ func checkURLDelta(t *testing.T, old *legacy.Origins, o *Origins, raw string, d 
 		t.Fatalf("%s %q: class %+v error %v, want %s %q", d.class, raw, c, err, d.role, d.origin)
 	}
 	protected := d.role != engine.Ordinary
-	if before != [6]bool{false, true, true, true, true, false} || after != [6]bool{protected, protected, false, protected, protected, protected} {
+	if before != [6]bool{false, true, true, true, true, false} || after != [6]bool{protected, protected, false, protected, protected, protected || malformedKey(t, o, raw)} {
 		t.Errorf("%s %q: unexpected delta %v -> %v", d.class, raw, before, after)
 	}
 	if !protected {
 		checkOrdinaryOrigin(t, raw, *c.Origin, old.Extra())
 	}
+}
+
+func malformedKey(t *testing.T, o *Origins, raw string) bool {
+	t.Helper()
+	c, err := o.classifier().StorageKeyClass(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Role == engine.Unparseable
 }
 
 func checkCorpus(t *testing.T, old *legacy.Origins, o *Origins) {

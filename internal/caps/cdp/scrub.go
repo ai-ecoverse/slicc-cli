@@ -418,6 +418,13 @@ func (g *guard) cutField(k string, val any, headers bool) (string, bool) {
 	return g.cut(val)
 }
 
+func (g *guard) cutStringField(k, str string, headers bool) (string, bool) {
+	if !headers && k == "storageKey" && g.ordinaryPartitionKey(str) {
+		return str, false
+	}
+	return g.cutEmbeddedKind(str, scrubKind(headers, urlKey(k)))
+}
+
 func (g *guard) scrubMap(t map[string]any, headers bool, changed *bool) []scrubItem {
 	var more []scrubItem
 	if g.blankFragments(t) {
@@ -443,7 +450,7 @@ func (g *guard) scrubMap(t map[string]any, headers bool, changed *bool) []scrubI
 			}
 		}
 		if str, ok := val.(string); ok {
-			if r, ok := g.cutEmbeddedKind(str, scrubKind(headers, urlKey(k))); ok {
+			if r, ok := g.cutStringField(k, str, headers); ok {
 				t[k], *changed = r, true
 			}
 			continue

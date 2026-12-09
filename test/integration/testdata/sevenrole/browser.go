@@ -41,12 +41,16 @@ func TestSevenRolePilotHost(t *testing.T) {
 				if o.CookieDomain(s.cookie) {
 					t.Errorf("CookieDomain(%q) = true, want the zone's unprotected label", s.cookie)
 				}
-				key := strings.TrimSuffix(s.url, "/")
-				if o.StorageKey(key) {
+				origin := strings.ToLower(OriginOf(s.url))
+				if key := origin + "/"; o.StorageKey(key) {
 					t.Errorf("StorageKey(%q) = true, want the zone's unprotected label", key)
 				}
-				if part := "https://example.com/^0" + key; o.StorageKey(part) {
+				site, _, _ := strings.Cut(origin, ":8443")
+				if part := "https://example.com/^0" + site; o.StorageKey(part) {
 					t.Errorf("StorageKey(%q) = true, want the zone's unprotected label", part)
+				}
+				if malformed := strings.TrimSuffix(s.url, "/"); !o.StorageKey(malformed) {
+					t.Errorf("StorageKey(%q) = false, want a malformed key protected", malformed)
 				}
 			})
 			t.Run("OrdinarySeven", func(t *testing.T) {

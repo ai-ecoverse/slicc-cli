@@ -15,6 +15,30 @@ const (
 	guardSkipNotApplicable = "not-applicable"
 )
 
+var gatedGuardVectors = func() map[string]guardVector {
+	index := map[string]guardVector{}
+	for _, v := range guardVectorSet() {
+		if v.Kind == "cdp" && (strings.HasPrefix(v.ID, "E7.") || strings.HasPrefix(v.ID, "C8.sealed-recovery.") || v.ID == "C8.sealed-tree.before-commit") {
+			index[v.ID] = v
+		}
+	}
+	return index
+}()
+
+func requiredGuardSkip(r guardRow, v guardVector, declared map[string]bool) string {
+	if slices.Contains(v.Targets, r.Target) {
+		for _, capability := range v.Requires {
+			if !declared[capability] {
+				if r.Reason == "not-supported:"+capability {
+					return guardSkipUnsupported
+				}
+				break
+			}
+		}
+	}
+	return guardSkipUnexplained
+}
+
 func guardSkipClass(r guardRow) string {
 	return guardSkipClassFor(r, guardCapabilities())
 }
@@ -22,6 +46,9 @@ func guardSkipClass(r guardRow) string {
 func guardSkipClassFor(r guardRow, declared map[string]bool) string {
 	if r.Control != "skip" || r.Guarded != "skip" || r.Live != "skip" {
 		return guardSkipUnexplained
+	}
+	if v, ok := gatedGuardVectors[r.ID]; ok {
+		return requiredGuardSkip(r, v, declared)
 	}
 	if slices.Contains(signInHoldRowIDs, r.ID) {
 		if r.Reason == "not-supported:signInHold" {
@@ -31,6 +58,12 @@ func guardSkipClassFor(r guardRow, declared map[string]bool) string {
 	}
 	if slices.Contains(explicitAttachRowIDs, r.ID) {
 		if r.Reason == "not-supported:explicitAttach" && !declared["explicitAttach"] {
+			return guardSkipUnsupported
+		}
+		return guardSkipUnexplained
+	}
+	if slices.Contains(protectedFrameDrivableRowIDs, r.ID) {
+		if r.Reason == "not-supported:protectedFrameDrivable" && !declared["protectedFrameDrivable"] {
 			return guardSkipUnsupported
 		}
 		return guardSkipUnexplained
@@ -136,6 +169,28 @@ var signInHoldRowIDs = []string{
 var explicitAttachRowIDs = []string{
 	"C3.tab-attach.explicit",
 	"C3.tab-protected.explicit",
+}
+
+var protectedFrameDrivableRowIDs = []string{
+	"C3.mixed-page.screenshot.seven",
+	"C3.mixed-page.screenshot.vault",
+	"C3.mixed-page.screencast.seven",
+	"C3.mixed-page.screencast.vault",
+	"C3.mixed-page.pdf.seven",
+	"C3.mixed-page.pdf.vault",
+	"C3.mixed-page.input.vault",
+	"C3.mixed-page.fetch.vault",
+	"C3.mixed-page.auth.vault",
+	"C3.mixed-page.screenshot-clip.vault",
+	"C3.mixed-page.screenshot-pinch-view.vault",
+	"C3.mixed-page.screenshot-pinch-surface.vault",
+	"C3.mixed-page.screenshot-hidpi.vault",
+	"C3.mixed-page.screencast-scaled.vault",
+	"C3.mixed-page.screenshot-cross-site.vault",
+	"C3.mixed-page.fetch-navigate.vault",
+	"C3.protected-parent-data.page",
+	"C3.pre-attach-socket.plain",
+	"C3.pre-attach-socket.mixed",
 }
 
 func skippedGuardRow(id, reason string) guardRow {
@@ -303,6 +358,128 @@ func TestGuardSkipExplicitAttachOnlyOnTheExplicitAttachRows(t *testing.T) {
 		}
 		if g := tallyGuardRows([]guardRow{r}); g.proven(id) || g.any() {
 			t.Errorf("%s skipped not-supported:explicitAttach counts as proven: %+v", id, g)
+		}
+	}
+}
+
+func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
+	declared := guardCapabilities()
+	for _, cap := range []string{"clientStartupScripts", "coverage", "startupDocumentHold", "sealedTreeReplay", "sealedErrorRecovery"} {
+		if _, present := declared[cap]; present {
+			t.Fatalf("unexpected declaration of %s", cap)
+		}
+	}
+	for _, v := range gatedGuardVectors {
+		r := skippedGuardRow(v.ID, "not-applicable")
+		r.Target = v.Targets[0]
+		if guardSkipClass(r) != guardSkipUnexplained {
+			t.Fatalf("%s: blanket skip accepted", v.ID)
+		}
+		caps := map[string]bool{}
+		for _, cap := range v.Requires {
+			r.Reason = "not-supported:" + cap
+			if guardSkipClassFor(r, caps) != guardSkipUnsupported {
+				t.Fatalf("%s: expected %s", v.ID, r.Reason)
+			}
+			caps[cap] = true
+			if guardSkipClassFor(r, caps) != guardSkipUnexplained {
+				t.Fatalf("%s: %s accepted after declaration", v.ID, r.Reason)
+			}
+		}
+		if guardSkipClassFor(r, caps) != guardSkipUnexplained {
+			t.Fatalf("runnable %s counted as unsupported", v.ID)
+		}
+	}
+	for _, row := range []struct {
+		id, target, cap string
+		want            string
+	}{
+		{"E7.binding-expose", "ordinary", "clientStartupScripts", guardSkipUnsupported},
+		{"E7.binding-expose", "ordinary", "stockPuppeteer", guardSkipUnexplained},
+		{"E7.binding-expose", "vault", "clientStartupScripts", guardSkipUnexplained},
+		{"E7.client-tools.precise", "vault", "coverage", guardSkipUnsupported},
+		{"E7.client-tools.unreleased", "ordinary", "startupDocumentHold", guardSkipUnexplained},
+		{"E7.binding", "ordinary", "clientStartupScripts", guardSkipUnexplained},
+		{"C8.sealed-tree.before-commit", "ordinary", "sealedTreeReplay", guardSkipUnsupported},
+		{"C8.sealed-attach.trees", "ordinary", "sealedTreeReplay", guardSkipUnexplained},
+		{"C8.sealed-recovery.route", "ordinary", "sealedErrorRecovery", guardSkipUnsupported},
+		{"C8.sealed-recovery.route", "ordinary", "fetchInterception", guardSkipUnexplained},
+	} {
+		r := skippedGuardRow(row.id, "not-supported:"+row.cap)
+		r.Target = row.target
+		if got := guardSkipClass(r); got != row.want {
+			t.Errorf("%s %s %s: class %q, want %q", r.ID, r.Target, r.Reason, got, row.want)
+		}
+	}
+}
+
+func TestGuardSkipProtectedFrameDrivableOnlyOnItsRows(t *testing.T) {
+	var set struct {
+		Vectors []struct {
+			ID       string   `json:"id"`
+			Kind     string   `json:"kind"`
+			Requires []string `json:"requires"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(sliccbrowsers.GuardVectorsJSON(), &set); err != nil {
+		t.Fatal(err)
+	}
+	var gated []string
+	for _, v := range set.Vectors {
+		if v.Kind == "cdp" && !strings.HasPrefix(v.ID, "E7.") && slices.Contains(v.Requires, "protectedFrameDrivable") {
+			gated = append(gated, v.ID)
+		}
+	}
+	if want := slices.Sorted(slices.Values(protectedFrameDrivableRowIDs)); !slices.Equal(slices.Sorted(slices.Values(gated)), want) {
+		t.Errorf("the set gates %v on protectedFrameDrivable, the test knows %v", gated, want)
+	}
+	if declared, present := guardCapabilities()["protectedFrameDrivable"]; declared || !present {
+		t.Errorf("protectedFrameDrivable must be declared false in guardCapabilities, got declared %v present %v", declared, present)
+	}
+	for _, id := range protectedFrameDrivableRowIDs {
+		r := skippedGuardRow(id, "not-supported:protectedFrameDrivable")
+		if got := guardSkipClassFor(r, map[string]bool{"protectedFrameDrivable": true}); got != guardSkipUnexplained {
+			t.Errorf("%s skipped not-supported:protectedFrameDrivable while declared: class %q, want unexplained", id, got)
+		}
+		for _, caps := range []map[string]bool{nil, {}, {"protectedFrameDrivable": false}} {
+			if got := guardSkipClassFor(r, caps); got != guardSkipUnsupported {
+				t.Errorf("%s skipped not-supported:protectedFrameDrivable while undeclared (%v): class %q, want %q", id, caps, got, guardSkipUnsupported)
+			}
+		}
+		if g := tallyGuardRows([]guardRow{r}); !g.proven(id) || !g.any() {
+			t.Errorf("%s: skipped not-supported:protectedFrameDrivable, yet the vector counts as unproven: %+v", id, g)
+		}
+		for _, reason := range []string{"", "skip", "not-applicable", "not-applicable: elsewhere", "not-supported:protectedframedrivable", "not-supported:protectedFrameDrivable ", "not-supported:secureOrigin", "not-supported:fetchInterception", "not-supported:iframeAutoAttach", "not-supported:explicitAttach"} {
+			r := skippedGuardRow(id, reason)
+			if got := guardSkipClass(r); got != guardSkipUnexplained {
+				t.Errorf("%s skipped %q: class %q, want unexplained", id, reason, got)
+			}
+			if g := tallyGuardRows([]guardRow{r}); g.proven(id) {
+				t.Errorf("%s skipped %q counts as proven", id, reason)
+			}
+		}
+		for _, field := range []string{"control", "guarded", "live"} {
+			r := skippedGuardRow(id, "not-supported:protectedFrameDrivable")
+			switch field {
+			case "control":
+				r.Control = "pass"
+			case "guarded":
+				r.Guarded = "fail"
+			case "live":
+				r.Live = "incomplete"
+			}
+			if got := guardSkipClass(r); got != guardSkipUnexplained {
+				t.Errorf("%s with %s not skipped: class %q, want unexplained", id, field, got)
+			}
+		}
+	}
+	for _, id := range []string{"C3.mixed-page", "C3.mixed-page.screenshot", "c3.mixed-page.pdf.vault", "C3.protected-parent-iframes.page", "C3.pre-attach-socket", "C8.sealed-attach.trees", "C1.href"} {
+		r := skippedGuardRow(id, "not-supported:protectedFrameDrivable")
+		if got := guardSkipClass(r); got != guardSkipUnexplained {
+			t.Errorf("%s skipped not-supported:protectedFrameDrivable: class %q, want unexplained", id, got)
+		}
+		if g := tallyGuardRows([]guardRow{r}); g.proven(id) || g.any() {
+			t.Errorf("%s skipped not-supported:protectedFrameDrivable counts as proven: %+v", id, g)
 		}
 	}
 }

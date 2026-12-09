@@ -53,6 +53,16 @@ func (g *guard) childDocWalkOutsideMu(data []byte, m *message) (method string, o
 	return "", out, drop, st, true
 }
 
+func (g *guard) settleHoldsLocked() browserVerdict {
+	var v browserVerdict
+	for _, part := range []func() browserVerdict{g.settleHeldWorkersLocked, g.settleUnresolvedHistoryHoldsLocked, g.releaseSealedTreeHoldsLocked} {
+		got := part()
+		v.send = append(v.send, got.send...)
+		v.page = append(v.page, got.page...)
+	}
+	return v
+}
+
 func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	var m message
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -64,6 +74,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	defer g.mu.Unlock()
 	g.noteRootEnvelopeLocked(&m, data)
 	g.docIdentitySeq++
+	g.noteCacheNamesEventLocked(&m)
 	defer func() { verdict.releases = g.takeReleasesLocked() }()
 	defer func() { verdict.page = append(verdict.page, g.takeAnsweredHeldLocked()...) }()
 	defer g.resolveUnknownLocked()
@@ -87,12 +98,9 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		}
 	}()
 	defer func() {
-		settled := g.settleHeldWorkersLocked()
+		settled := g.settleHoldsLocked()
 		verdict.send = append(verdict.send, settled.send...)
 		verdict.page = append(verdict.page, settled.page...)
-		unresolved := g.settleUnresolvedHistoryHoldsLocked()
-		verdict.send = append(verdict.send, unresolved.send...)
-		verdict.page = append(verdict.page, unresolved.page...)
 		verdict.page = append(verdict.page, g.takeContextSettlePageLocked()...)
 		verdict.send = append(verdict.send, g.takeContextSettleSendLocked()...)
 		verdict.send = append(verdict.send, frameSend...)
@@ -344,6 +352,8 @@ type responseMeta struct {
 	versionCall bool
 	markMethod  string
 	treeCall    bool
+	sealedTree  *sealedTreeCall
+	cacheNames  *cacheNamesCall
 	attached    string
 	bc          bodyCall
 	body        bool
@@ -367,11 +377,20 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	meta.sealedAck = g.sealedAcks[k]
 	delete(g.sealedAcks, k)
 	meta.kind = g.pending[k]
+	meta.cacheNames = g.cacheNamesCalls[k]
+	if meta.cacheNames != nil {
+		g.pendingRelease = append(g.pendingRelease, meta.cacheNames.reservation)
+		delete(g.cacheNamesCalls, k)
+	}
 	meta.childMethod = g.pendingMethods[k]
 	delete(g.pending, k)
 	delete(g.pendingMethods, k)
 	meta.treeCall = g.treeCalls[k]
 	delete(g.treeCalls, k)
+	if call, ok := g.sealedTrees[k]; ok {
+		meta.sealedTree = &call
+		delete(g.sealedTrees, k)
+	}
 	g.clientRequestAnsweredLocked(k, m.Error != nil)
 	g.continuedLocked(k, m.Error != nil)
 	meta.attached = g.attachCalls[k]
@@ -391,6 +410,9 @@ func (g *guard) staleResponseLocked(m *message, meta responseMeta) (browserVerdi
 	}
 	if g.sessionRefusedLocked(m.SessionID) {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.closeStreamLocked(meta.bc, m)}, true
+	}
+	if meta.sealedTree != nil {
+		return g.sealedTreeReplyLocked(m, *meta.sealedTree), true
 	}
 	if meta.treeCall && g.sealedSessionLocked(m.SessionID) != nil {
 		reason := refusedOutlived
@@ -431,7 +453,7 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	if v, stop := g.staleResponseLocked(m, meta); stop {
 		return v
 	}
-	if out := g.scopedAnswerLocked(meta.kind, m, cookieReason); out != nil {
+	if out := g.scopedAnswerLocked(meta, m, cookieReason); out != nil {
 		return browserVerdict{forward: out}
 	}
 	data = g.plainErrorLocked(m, data)
@@ -460,9 +482,9 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	if m.Error != nil || meta.kind == kindPlain {
 		return browserVerdict{forward: data, send: treeSend, page: treePage}
 	}
-	res, ok := decodeObject(m.Result)
-	if !ok {
-		return browserVerdict{forward: undecodedAnswer(meta.kind, m, data), send: treeSend, page: treePage}
+	res, refused := g.decodedAnswerLocked(meta.kind, m, data)
+	if refused != nil {
+		return browserVerdict{forward: refused, send: treeSend, page: treePage}
 	}
 	if meta.kind == kindAttach {
 		if v, handled, accepted := g.attachReplyHoldLocked(meta.attached, m, res, treeSend, treePage); handled {
@@ -486,6 +508,22 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	return browserVerdict{forward: out, send: send, page: treePage}
 }
 
+func (g *guard) storageKeyReplyLocked(res map[string]any, ok bool) bool {
+	key, isString := res["storageKey"].(string)
+	return ok && isString && !g.o.StorageKey(key)
+}
+
+func (g *guard) decodedAnswerLocked(kind callKind, m *message, data []byte) (map[string]any, []byte) {
+	res, ok := decodeObject(m.Result)
+	if kind == kindStorageKey && !g.storageKeyReplyLocked(res, ok) {
+		return nil, refusal(*m.ID, m.SessionID, refusedTarget)
+	}
+	if !ok {
+		return nil, undecodedAnswer(kind, m, data)
+	}
+	return res, nil
+}
+
 func (g *guard) treeResponseLocked(treeCall bool, m *message) browserVerdict {
 	if !treeCall || m.Error != nil {
 		return browserVerdict{}
@@ -494,9 +532,15 @@ func (g *guard) treeResponseLocked(treeCall bool, m *message) browserVerdict {
 	if t == nil {
 		return browserVerdict{}
 	}
+	if _, ok := treeRootOf(t, m.Result); !ok {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget)}
+	}
 	protected, failed := g.treeRootVerdictLocked(t, m.Result)
 	if protected {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.markExecutingFrameLocked(t)}
+	}
+	if g.treeRootSealedLocked(t, m.Result) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedOutlived))}
 	}
 	g.noteFrameTreeResultLocked(t.id, m.Result)
 	v := browserVerdict{page: g.takeContextSettlePageLocked(), send: g.takeContextSettleSendLocked()}
