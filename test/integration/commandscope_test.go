@@ -54,7 +54,7 @@ func TestCDPRefusesTheCatalogCommandScope(t *testing.T) {
 		}
 	})
 	t.Run("DomainEntriesIgnored", func(t *testing.T) {
-		out, err := protectOverlay(t, commandScopeCatalog, nil, commandScopeMutant(t, "internal/protect/commandscope.go", "return ok && s.domains[d]", "return false"))
+		out, err := protectOverlay(t, commandScopeCatalog, nil, commandScopeMutant(t, "internal/protect/commandscope.go", "return ok && s.domains[d]", "return ok && s.domains[d+\"-\"]"))
 		requireMutantRed(t, commandScopeCatalog.run, out, err)
 	})
 	t.Run("EmptyListAccepted", func(t *testing.T) {
