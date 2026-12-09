@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
 const (
@@ -138,7 +140,7 @@ func TestCDPSignInWritesAndStorageAreOrdinary(t *testing.T) {
 
 func TestCDPAnswersDropOnlyProtectedEntries(t *testing.T) {
 	var sevenOrigin string
-	env, _ := setupFakeProtect(t, func(seven, _ string) fakeScript {
+	env, fake := setupFakeProtect(t, func(seven, _ string) fakeScript {
 		sevenOrigin = seven
 		return withPage(scriptedAnswers(map[string]string{
 			"Storage.getTrustTokens":                             `{"tokens":[{"issuerOrigin":"` + idpOrigin + `","count":1},{"issuerOrigin":"` + seven + `","count":2},{"issuerOrigin":"https://example.test","count":3}]}`,
@@ -149,7 +151,14 @@ func TestCDPAnswersDropOnlyProtectedEntries(t *testing.T) {
 		{"Storage.getTrustTokens", map[string]any{}},
 		{"Storage.getAffectedUrlsForThirdPartyCookieMetadata", map[string]any{"contexts": []any{}}},
 	})
-	for i, o := range out {
+	if out[0].OK || out[0].Error.Message != "slicc: refused: "+protect.SurfaceReason() {
+		t.Errorf("call 0 %s: want the command-scope refusal, got %s", out[0].Method, b)
+	}
+	if n := transcriptCount(fake.received(), "Storage.getTrustTokens"); n != 0 {
+		t.Errorf("Storage.getTrustTokens reached the browser %d times, want 0", n)
+	}
+	for i, o := range out[1:] {
+		i++
 		text := string(o.Result)
 		if !o.OK || strings.Contains(text, strings.TrimPrefix(sevenOrigin, "http://")) || !strings.Contains(text, "adobelogin.com") || !strings.Contains(text, "example.test") {
 			t.Errorf("call %d %s: want the sign-in and ordinary entries kept and the protected one dropped, got %s", i, o.Method, b)
