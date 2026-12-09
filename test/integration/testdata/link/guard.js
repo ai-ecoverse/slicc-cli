@@ -593,14 +593,11 @@ export function guardStart(getLink, opts) {
         const trace = vector.id === 'C8.sealed-attach.puppeteer' ? stockTrace() : null;
         if (trace) { client.on(e => trace.event(e)); trace.wrap(guarded); stockTraces.set(key, trace); }
         bindStockRoutes(guarded, reader, () => SocketClient.open(b.ws), trace);
-        const rawActor = disposableBrowser && (route.leg ?? 'control') === 'control' ? await SocketClient.open(b.ws) : null;
         return {
           client: guarded,
           unguarded: reader,
           ...(disposableBrowser ? {disposableBrowser} : {}),
-          ...(rawActor ? {rawExitActor: sessionBound(rawActor, 'control')} : {}),
           close: async () => {
-            rawActor?.close();
             unguarded.close();
             await client.close().catch(() => {});
           },
