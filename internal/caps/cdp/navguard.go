@@ -207,6 +207,9 @@ func (g *guard) navAttachedLocked(nt *navTarget, m message) [][]byte {
 	nt.session = res.SessionID
 	g.movedLocked(nt, time.Now())
 	g.navSessions[res.SessionID] = nt
+	if t := g.targets[nt.target]; t != nil {
+		g.openedReports[res.SessionID] = t.replaced
+	}
 	sent := time.Now()
 	step := func(method string) func(m message) [][]byte {
 		return func(m message) [][]byte {
@@ -390,6 +393,7 @@ func (g *guard) navDetachedLocked(sessionID string) {
 	}
 	g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[nt.target])...)
 	delete(g.navSessions, sessionID)
+	delete(g.openedReports, sessionID)
 	if !nt.done {
 		g.logf("cdp: lost the session guarding a target's navigations before it was ready")
 	}
@@ -424,6 +428,7 @@ func (g *guard) navForgetLocked(targetID string) {
 	delete(g.clean, targetID)
 	if nt.session != "" {
 		delete(g.navSessions, nt.session)
+		delete(g.openedReports, nt.session)
 	}
 	nt.settle(true)
 	if nt.confirm != nil {
@@ -639,6 +644,9 @@ func (g *guard) errorPageRecoveryLocked(c *command) bool {
 
 func (g *guard) errorPageCheckLocked(c *command) string {
 	if !g.errorPageSessionLocked(c.session) {
+		return ""
+	}
+	if protect.SealedTreeRead(c.method) && g.sealedSessionLocked(c.session) != nil {
 		return ""
 	}
 	if g.sealedSessionLocked(c.session) != nil && c.method != "Page.getFrameTree" {

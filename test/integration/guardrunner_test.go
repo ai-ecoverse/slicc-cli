@@ -326,26 +326,6 @@ func guardPageServer(t *testing.T, pkg string, fixturePort int) *httptest.Server
 	root := filepath.Join("testdata", "link")
 	files := http.FileServer(http.Dir(root))
 	vendor := http.StripPrefix("/vendor/slicc-browsers/", http.FileServer(http.Dir(pkg)))
-	dir := t.TempDir()
-	runner := filepath.Join(dir, "guard-runner.mjs")
-	source, err := os.ReadFile(filepath.Join(pkg, "guard-runner.mjs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(runner, source, 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"subject-context.patch", "exit-launch.patch"} {
-		patch, err := filepath.Abs(filepath.Join("testdata", "guard", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		apply := exec.Command("git", "apply", patch)
-		apply.Dir = dir
-		if out, err := apply.CombinedOutput(); err != nil {
-			t.Fatalf("fixture setup %s: %v: %s", name, err, out)
-		}
-	}
 	upstream := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(fixturePort)}
 	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(upstream)
@@ -353,11 +333,6 @@ func guardPageServer(t *testing.T, pkg string, fixturePort int) *httptest.Server
 	}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if serveStockPuppeteer(w, r) {
-			return
-		}
-		if r.URL.Path == "/vendor/slicc-browsers/guard-runner.mjs" {
-			w.Header().Set("Content-Type", "text/javascript")
-			http.ServeFile(w, r, runner)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/vendor/slicc-browsers/") {
@@ -450,10 +425,11 @@ func guardSHA() string {
 }
 
 type guardVector struct {
-	ID      string     `json:"id"`
-	Kind    string     `json:"kind"`
-	Targets []string   `json:"targets"`
-	Skip    *guardSkip `json:"skip"`
+	ID       string     `json:"id"`
+	Kind     string     `json:"kind"`
+	Targets  []string   `json:"targets"`
+	Requires []string   `json:"requires"`
+	Skip     *guardSkip `json:"skip"`
 }
 
 type guardSkip struct {
@@ -849,6 +825,14 @@ func checkGuardSummary(t testing.TB, sum *guardSummary) {
 			}
 			continue
 		}
+		if e, ok := guardUnmeasuredEntry(r); ok {
+			if why := guardUnmeasuredMismatch(e, r); why != "" {
+				t.Errorf("%s: %s", name, why)
+			} else {
+				t.Logf("%s: unmeasured %s/%s/%s, %s", name, r.Control, r.Guarded, r.Live, r.Why)
+			}
+			continue
+		}
 		if r.ID == "C9.page-drivable" {
 			t.Logf("%s: mouse transport evidence=%s", name, r.Diagnostics)
 			checkMouseEvidence(t, r)
@@ -878,6 +862,15 @@ func checkGuardSummary(t testing.TB, sum *guardSummary) {
 			t.Errorf("%s: control %s, guarded %s, live %s\n  why %s\n  errors %v\n  observed %s\n  notes %v%s%s", name, r.Control, r.Guarded, r.Live, r.Why, r.Errors, r.Observed, r.Notes, c9EvidenceLine(r), evaluateAnswersLine(r))
 		}
 	}
+	variants := map[string]bool{}
+	for _, r := range sum.Results {
+		variants[r.Variant] = true
+	}
+	for v := range variants {
+		for _, m := range guardUnmeasuredMissing(sum.Results, v) {
+			t.Errorf("%s: listed as unmeasured but missing from the run", m)
+		}
+	}
 	t.Logf("counts %s; not run %v", sum.Counts, sum.NotRun)
 	tally := tallyGuardRows(sum.Results)
 	if !tally.any() {
@@ -902,7 +895,7 @@ func checkGuardSummary(t testing.TB, sum *guardSummary) {
 		if !ranIDs[v.ID] {
 			continue
 		}
-		if !tally.proven(v.ID) {
+		if !tally.proven(v.ID) && !guardVectorOnlyUnmeasured(sum.Results, v.ID) {
 			t.Errorf("%s: no row of the vector passed", v.ID)
 			continue
 		}

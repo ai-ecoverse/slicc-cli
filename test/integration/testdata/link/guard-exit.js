@@ -62,3 +62,31 @@ export function retirementAcks(timeout) {
     },
   };
 }
+
+export function exitEvidence() {
+  const legs = {};
+  let seq = 0;
+  const leg = name => (legs[name] ??= { contexts: [], pages: [], reads: [], attaches: [] });
+  const record = (into, by, method, params, result) => {
+    const at = ++seq;
+    if (method === 'Target.createBrowserContext') into.contexts.push({ at, by, id: result?.browserContextId ?? '' });
+    else if (method === 'Target.createTarget') into.pages.push({ at, by, targetId: result?.targetId ?? '', context: params?.browserContextId ?? '' });
+    else if (method === 'Target.getTargetInfo') {
+      const info = result?.targetInfo ?? {};
+      into.reads.push({ at, by, asked: params?.targetId ?? '', targetId: info.targetId ?? '', context: info.browserContextId ?? '', attached: info.attached });
+    } else if (method === 'Target.attachToTarget') into.attaches.push({ at, by, targetId: params?.targetId ?? '', sessionId: result?.sessionId ?? '' });
+  };
+  return {
+    watch(bound, name, by) {
+      const into = leg(name);
+      const send = bound.send.bind(bound);
+      bound.send = (method, params, sessionId) => {
+        const sent = send(method, params, sessionId);
+        if (!sessionId) sent.then(result => record(into, by, method, params, result), () => {});
+        return sent;
+      };
+      return bound;
+    },
+    report: () => legs,
+  };
+}

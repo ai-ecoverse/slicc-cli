@@ -16,9 +16,23 @@ func sealedRefusal(t *target, fallback string) string {
 	return fallback
 }
 
+func sealReplacement(m *message) bool {
+	if m.Method == "Page.documentOpened" {
+		return true
+	}
+	var p struct {
+		Type string `json:"type"`
+	}
+	return m.Method == "Page.frameNavigated" && json.Unmarshal(m.Params, &p) == nil && p.Type == "BackForwardCacheRestore"
+}
+
 func (g *guard) observeSealedLocked(t *target, nt *navTarget, f confirmFrame) {
 	if t == nil || nt == nil || t.gone || t.typ != "page" && t.typ != "tab" || nt.target != t.id || f.ID != t.id || f.ParentID != "" {
 		return
+	}
+	if id := (confirmFrame{ID: f.ID, LoaderID: f.LoaderID, URL: f.URL, UnreachableURL: f.UnreachableURL}); id != t.sealIdentity {
+		t.sealIdentity = id
+		t.sealGen++
 	}
 	if f.URL != "chrome-error://chromewebdata/" || g.mainFrameLoaded(f.URL, f.SecurityOrigin) || f.SecurityOrigin == "" && (t.executingProtected || t.contextMark != nil) {
 		t.sealedURL = ""
@@ -158,20 +172,186 @@ func (g *guard) withholdContentEventLocked(m *message, data []byte) browserVerdi
 	return browserVerdict{}
 }
 
+func (g *guard) noteOpenedReportLocked(t *target, session string) bool {
+	prev, known := g.openedReports[session]
+	if !known && len(g.openedReports) >= maxMarked {
+		t.replaced++
+		return true
+	}
+	n := prev + 1
+	g.openedReports[session] = n
+	if n <= t.replaced {
+		return false
+	}
+	t.replaced = n
+	return true
+}
+
 func (g *guard) sealedMetadataLocked(c *command) []byte {
 	t := g.sealedSessionLocked(c.session)
-	if t == nil || c.method != "Page.getFrameTree" {
+	if t == nil || !protect.SealedTreeRead(c.method) {
 		return nil
 	}
-	if g.leaseFrameReads || g.frameLockLocked(t.id, true) {
+	if g.leaseFrameReads || g.frameLockLocked(t.id, false) || len(c.params) != 0 || len(g.sealedTrees)+len(g.sealedTreeHolds) >= maxSealedTrees {
 		return refusal(c.id, c.session, sealedRefusal(t, refusedTarget))
 	}
-	frame := map[string]any{"id": t.id}
-	if popupSealed(t) {
-		frame["url"] = "about:blank"
-	} else {
-		frame["url"] = "chrome-error://chromewebdata/"
-		frame["unreachableUrl"] = redactURL(t.sealedURL)
+	if doc := g.sealedTreeDocLocked(c.session); doc.target != t {
+		return refusal(c.id, c.session, sealedRefusal(t, refusedTarget))
 	}
-	return encode(map[string]any{"id": c.id, "sessionId": c.session, "result": map[string]any{"frameTree": map[string]any{"frame": frame}}})
+	return nil
+}
+
+const maxSealedTrees = 256
+
+type sealedTreeDoc struct {
+	target   *target
+	nav      *navTarget
+	loader   string
+	document string
+	failed   string
+	navGen   int
+	gen      uint64
+	popup    popupVerdict
+}
+
+type sealedTreeCall struct {
+	method   string
+	doc      sealedTreeDoc
+	replaced uint64
+}
+
+func (g *guard) sealedTreeDocLocked(sid string) sealedTreeDoc {
+	t := g.sealedSessionLocked(sid)
+	if g.lost || t == nil || t.gone || g.gone[sid] || g.sessionRefusedLocked(sid) {
+		return sealedTreeDoc{}
+	}
+	nt := g.navTargets[t.id]
+	if nt == nil || nt.loaderID == "" {
+		return sealedTreeDoc{}
+	}
+	return sealedTreeDoc{t, nt, nt.loaderID, nt.documentURL, t.sealedURL, nt.navGen, t.sealGen, t.popupVerdict}
+}
+
+func (g *guard) noteSealedTreeLocked(k callKey, c *command) {
+	if !protect.SealedTreeRead(c.method) || g.sealedSessionLocked(c.session) == nil {
+		return
+	}
+	call := sealedTreeCall{method: c.method, doc: g.sealedTreeDocLocked(c.session)}
+	if call.doc.target != nil {
+		call.replaced = call.doc.target.replaced
+	}
+	g.sealedTrees[k] = call
+}
+
+type heldSealedTree struct {
+	call sealedTreeCall
+	m    message
+}
+
+func treeRootOf(t *target, raw json.RawMessage) (confirmFrame, bool) {
+	var tree struct {
+		FrameTree *frameTreeNode `json:"frameTree"`
+	}
+	var root struct {
+		FrameTree *struct {
+			Frame confirmFrame `json:"frame"`
+		} `json:"frameTree"`
+	}
+	if t == nil || json.Unmarshal(raw, &tree) != nil || json.Unmarshal(raw, &root) != nil || tree.FrameTree == nil || root.FrameTree == nil || root.FrameTree.Frame.ID != t.id {
+		return confirmFrame{}, false
+	}
+	f := root.FrameTree.Frame
+	if f.ParentID != "" && (t.typ != "iframe" || f.ParentID != t.parentFrame) {
+		return confirmFrame{}, false
+	}
+	return f, true
+}
+
+func (g *guard) sealedTreeAwaitingLocked(sid string, doc sealedTreeDoc) bool {
+	t, nt := doc.target, doc.nav
+	return t != nil && nt != nil && g.navTargets[t.id] == nt && nt.confirm != nil && !nt.confirm.done && !nt.failed && !t.gone && !t.protected && !t.executingProtected && t.contextMark == nil && t.sealGen == doc.gen && nt.navGen == doc.navGen && nt.loaderID == doc.loader && nt.documentURL == doc.document && !g.gone[sid] && !g.sessionRefusedLocked(sid)
+}
+
+func (g *guard) supersededTreeLocked(sid string, doc sealedTreeDoc) bool {
+	t := g.sessionTargetLocked(sid)
+	if t == nil || t != doc.target {
+		return false
+	}
+	nt := g.navTargets[t.id]
+	return nt != nil && (nt != doc.nav || nt.navGen != doc.navGen || t.sealGen != doc.gen || nt.loaderID != doc.loader)
+}
+
+func (g *guard) changedSealedTreeReply(m *message, t *target) browserVerdict {
+	if reason, ok := g.o.SessionChangedReason(); ok {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, reason)}
+	}
+	return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedOutlived))}
+}
+
+func (g *guard) sealedTreeReplyLocked(m *message, call sealedTreeCall) browserVerdict {
+	doc := call.doc
+	t := doc.target
+	refuse := func(why string) browserVerdict {
+		g.logf("cdp: refused a sealed %s answer: %s", call.method, why)
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, sealedRefusal(t, refusedOutlived))}
+	}
+	now := g.sealedTreeDocLocked(m.SessionID)
+	switch {
+	case t == nil:
+		return refuse("no pinned document")
+	case m.Error != nil || len(m.Result) == 0:
+		return refuse("browser error")
+	case g.sealedSessionLocked(m.SessionID) != t && g.sealedTreeAwaitingLocked(m.SessionID, doc) && len(g.sealedTrees)+len(g.sealedTreeHolds) < maxSealedTrees:
+		g.sealedTreeHolds[callKey{m.SessionID, *m.ID}] = heldSealedTree{call, *m}
+		return browserVerdict{}
+	case g.sealedSessionLocked(m.SessionID) != t:
+		if g.supersededTreeLocked(m.SessionID, doc) {
+			return g.changedSealedTreeReply(m, t)
+		}
+		return refuse("no longer sealed")
+	case now != doc:
+		g.logf("cdp: sealed tree stamp: target=%s current=%t navChanged=%t loaderChanged=%t documentURLChanged=%t failedURLChanged=%t popupChanged=%t navGen=%d/%d generation=%d/%d replacements=%d/%d", t.id, now.target == t, now.nav != doc.nav, now.loader != doc.loader, now.document != doc.document, now.failed != doc.failed, now.popup != doc.popup, doc.navGen, now.navGen, doc.gen, now.gen, call.replaced, t.replaced)
+		if now.target == nil {
+			return refuse("no current document")
+		}
+		return g.changedSealedTreeReply(m, t)
+	case g.leaseFrameReads || g.frameLockLocked(t.id, false):
+		return refuse("frame lock")
+	}
+	root, ok := treeRootOf(t, m.Result)
+	if !ok || root.ParentID != "" {
+		return refuse("unplaceable root")
+	}
+	if protected, _ := g.treeRootVerdictLocked(t, m.Result); protected {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.markExecutingFrameLocked(t)}
+	}
+	url, read := "chrome-error://chromewebdata/", ""
+	if doc.failed == "" {
+		url, read = "about:blank", "failed"
+	}
+	if root.LoaderID != doc.loader || doc.failed != "" && (root.URL != url || root.UnreachableURL != doc.failed) || doc.failed == "" && (!protect.Inheriting(root.URL) || root.UnreachableURL != "") {
+		return refuse("answer contradicts the pinned document")
+	}
+	result, ok := g.o.SealedTree(call.method, t.id, doc.loader, url, doc.failed, read, m.Result)
+	if !ok {
+		return refuse("not projectable")
+	}
+	return browserVerdict{forward: encode(message{ID: m.ID, SessionID: m.SessionID, Result: result})}
+}
+
+func (g *guard) releaseSealedTreeHoldsLocked() browserVerdict {
+	var out browserVerdict
+	for k, h := range g.sealedTreeHolds {
+		if g.sealedTreeAwaitingLocked(k.session, h.call.doc) {
+			continue
+		}
+		delete(g.sealedTreeHolds, k)
+		m := h.m
+		v := g.sealedTreeReplyLocked(&m, h.call)
+		if v.forward != nil {
+			out.page = append(out.page, v.forward)
+		}
+		out.send = append(out.send, v.send...)
+	}
+	return out
 }

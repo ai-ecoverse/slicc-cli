@@ -44,6 +44,7 @@ type pageVerdict struct {
 	history    *command
 	extension  *command
 	closeProof *command
+	cacheNames *cacheNamesRead
 	cmd        *command
 	wait       <-chan struct{}
 }
@@ -222,6 +223,8 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 		return g.contextCommandLocked(c)
 	}
 	switch c.method {
+	case protect.CacheNamesMethod:
+		return g.beginCacheNamesLocked(c)
 	case "Runtime.addBinding":
 		return g.addBindingLocked(c)
 	case "Runtime.removeBinding":
@@ -246,6 +249,7 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	g.iframeDiscoveryCommandLocked(c)
 	g.noteSealedAckLocked(k, c)
 	g.noteTreeCallLocked(k, c.method)
+	g.noteSealedTreeLocked(k, c)
 	if frameLockedDOMMethod(c.method) || kind == kindPaint || framePaintMethods[c.method] || kind == kindStreams && protect.ExtensionPresentMethod(c.method) {
 		g.frameReplyMethods[k] = c.method
 	}
@@ -405,6 +409,10 @@ func resultKind(method string) callKind {
 		return kindTrustTokens
 	case "Storage.getAffectedUrlsForThirdPartyCookieMetadata":
 		return kindAffectedURLs
+	case "Storage.getStorageKeyForFrame":
+		return kindStorageKey
+	case protect.CacheNamesMethod:
+		return kindCacheNames
 	}
 	return kindPlain
 }

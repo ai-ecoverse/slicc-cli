@@ -80,9 +80,11 @@ func (g *guard) cookieReadAnswerLocked(k callKey, m *message) string {
 	return ""
 }
 
-func (g *guard) scopedAnswerLocked(kind callKind, m *message, cookieReason string) []byte {
+func (g *guard) scopedAnswerLocked(meta responseMeta, m *message, cookieReason string) []byte {
 	switch {
-	case kind == kindDispose:
+	case meta.kind == kindCacheNames:
+		return g.cacheNamesResponseLocked(m, meta.cacheNames).forward
+	case meta.kind == kindDispose:
 		return g.disposeAnswerLocked(m)
 	case cookieReason != "":
 		return refusal(*m.ID, m.SessionID, cookieReason)

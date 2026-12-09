@@ -315,8 +315,11 @@ func TestFrameCarrierErrorPageUnmarkedName(t *testing.T) {
 			f["unreachableUrl"] = unreachable
 		}
 		out := carrierTreeReply(t, g, 7, "Page.getFrameTree", carrierNode(f))
-		if carrierRefused(out) || carrierLatched(g) || carrierHas(out, carrierText) {
-			t.Fatalf("error page tree (unreachable=%q): want forwarded and blanked, got %v", unreachable, out)
+		if carrierLatched(g) || carrierHas(out, carrierText) || carrierHas(out, carrierFailed) {
+			t.Fatalf("error page tree (unreachable=%q): leaked or latched: %v", unreachable, out)
+		}
+		if refused := carrierRefused(out); refused != (unreachable != "") {
+			t.Fatalf("error page tree (unreachable=%q): refused=%t, want a sealed failed destination refused and a missing one forwarded and blanked: %v", unreachable, refused, out)
 		}
 		v := g.fromBrowser(carrierEvent("Page.frameNavigated", map[string]any{"frame": f, "type": "Navigation"}))
 		if out := carrierOut(g, v); carrierLatched(g) || len(out) == 0 || carrierHas(out, carrierText) {

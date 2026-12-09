@@ -87,7 +87,7 @@ func (rl *relay) syncCall(ctx context.Context, sessionID, method string, params 
 }
 
 func (v pageVerdict) blocks() bool {
-	return v.wait != nil || v.history != nil || v.extension != nil || v.closeProof != nil
+	return v.wait != nil || v.history != nil || v.extension != nil || v.closeProof != nil || v.cacheNames != nil
 }
 
 func (rl *relay) admit(c *command, id int64, ok bool) ([]byte, bool) {
@@ -101,6 +101,9 @@ func (rl *relay) finish(c *command, id int64, ok bool, v pageVerdict) ([]byte, b
 		}
 		if v.extension != nil {
 			v = rl.resolveExtensionShown(v.extension)
+		}
+		if v.cacheNames != nil {
+			v = rl.resolveCacheNames(v.cacheNames)
 		}
 		if v.closeProof != nil {
 			v = rl.resolveCloseProof(v.closeProof)
