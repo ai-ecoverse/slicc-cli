@@ -42,7 +42,7 @@ jobs:
         npm run lint:sh
       test: |
         chrome=$(npx --yes --package @ai-ecoverse/slicc-cdp slicc-cdp find-browser | tail -1)
-        version=$("$chrome" --version)
+        version=$("$chrome" --version | sed 's/ *$//')
         case $version in
           "Google Chrome for Testing "*) ;;
           *) echo "::error title=Chrome::$chrome is $version, not the Chrome for Testing the pipeline installed"; exit 1 ;;
