@@ -1,50 +1,10 @@
 package integration
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
 )
-
-type guardUnmeasured struct {
-	ID, Target, Why string
-	Variants        []string
-	OrPass          bool
-}
-
-const (
-	guardWhyScopeFixture = `"incomplete: guarded command-scope: no offline command scope fixture"`
-	guardWhyFramedWorker = `"incomplete: guarded worker fixture: protected worker iframe frame did not appear"`
-	guardWhyWorkerHost   = `"incomplete: guarded worker fixture: worker host Document navigation returned net::ERR_BLOCKED_BY_CLIENT"`
-)
-
-var guardUnmeasuredRows = []guardUnmeasured{
-	{ID: "E8.scope-escape", Target: "ordinary", Variants: []string{"prompt", "lagging"}, Why: guardWhyScopeFixture},
-	{ID: "C3.protected-worker-framed", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyFramedWorker},
-	{ID: "C3.protected-worker-framed", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyFramedWorker},
-	{ID: "C3.protected-worker-dedicated", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyWorkerHost, OrPass: true},
-	{ID: "C3.protected-worker-dedicated", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyWorkerHost, OrPass: true},
-}
-
-func guardUnmeasuredEntry(r guardRow) (guardUnmeasured, bool) {
-	for _, e := range guardUnmeasuredRows {
-		if e.ID == r.ID && e.Target == r.Target && slices.Contains(e.Variants, r.Variant) {
-			return e, true
-		}
-	}
-	return guardUnmeasured{}, false
-}
-
-func guardUnmeasuredMismatch(e guardUnmeasured, r guardRow) string {
-	if e.OrPass && r.Control == "pass" && r.Guarded == "pass" && r.Live == "pass" && len(r.Errors) == 0 {
-		return ""
-	}
-	if r.Control == "pass" && r.Guarded == "incomplete" && r.Live == "incomplete" && strings.TrimSpace(string(r.Why)) == e.Why && len(r.Errors) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("listed as unmeasured with control pass, guarded and live incomplete and why %s, but it reported control %s, guarded %s, live %s, why %s, errors %v", e.Why, r.Control, r.Guarded, r.Live, r.Why, r.Errors)
-}
 
 func guardUnmeasuredMissing(results []guardRow, variant string) []string {
 	var out []string
