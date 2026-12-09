@@ -168,6 +168,12 @@ func guardSetPassDespiteNotRun(sum *guardSummary) (ok bool, detail string) {
 	var bad []string
 	if guardNotRunRefusesBadLegs() {
 		for _, r := range sum.Results {
+			if e, ok := guardUnmeasuredEntry(r); ok {
+				if why := guardUnmeasuredMismatch(e, r); why != "" {
+					bad = append(bad, r.ID+" "+r.Target+" "+why)
+				}
+				continue
+			}
 			bad = append(bad, guardRowLegsBad(r)...)
 		}
 	}

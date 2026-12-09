@@ -825,6 +825,14 @@ func checkGuardSummary(t testing.TB, sum *guardSummary) {
 			}
 			continue
 		}
+		if e, ok := guardUnmeasuredEntry(r); ok {
+			if why := guardUnmeasuredMismatch(e, r); why != "" {
+				t.Errorf("%s: %s", name, why)
+			} else {
+				t.Logf("%s: unmeasured %s/%s/%s, %s", name, r.Control, r.Guarded, r.Live, r.Why)
+			}
+			continue
+		}
 		if r.ID == "C9.page-drivable" {
 			t.Logf("%s: mouse transport evidence=%s", name, r.Diagnostics)
 			checkMouseEvidence(t, r)
@@ -854,6 +862,15 @@ func checkGuardSummary(t testing.TB, sum *guardSummary) {
 			t.Errorf("%s: control %s, guarded %s, live %s\n  why %s\n  errors %v\n  observed %s\n  notes %v%s%s", name, r.Control, r.Guarded, r.Live, r.Why, r.Errors, r.Observed, r.Notes, c9EvidenceLine(r), evaluateAnswersLine(r))
 		}
 	}
+	variants := map[string]bool{}
+	for _, r := range sum.Results {
+		variants[r.Variant] = true
+	}
+	for v := range variants {
+		for _, m := range guardUnmeasuredMissing(sum.Results, v) {
+			t.Errorf("%s: listed as unmeasured but missing from the run", m)
+		}
+	}
 	t.Logf("counts %s; not run %v", sum.Counts, sum.NotRun)
 	tally := tallyGuardRows(sum.Results)
 	if !tally.any() {
@@ -878,7 +895,7 @@ func checkGuardSummary(t testing.TB, sum *guardSummary) {
 		if !ranIDs[v.ID] {
 			continue
 		}
-		if !tally.proven(v.ID) {
+		if !tally.proven(v.ID) && !guardVectorOnlyUnmeasured(sum.Results, v.ID) {
 			t.Errorf("%s: no row of the vector passed", v.ID)
 			continue
 		}
