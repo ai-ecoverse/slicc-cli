@@ -53,25 +53,25 @@ func TestCDPRefusesTheCatalogCommandScope(t *testing.T) {
 			}
 		}
 	})
-	t.Run("ExceptionRefused", func(t *testing.T) {
+	t.Run("ScreenInfosListed", func(t *testing.T) {
 		run := commandScopeGuard
-		run.run = "^TestCommandScopeNeverForward$/^(page|child|browser-session|browser-root)$/^exception$"
-		out, err := protectOverlay(t, run, nil, commandScopeMutant(t, "internal/protect/commandscope.go", "return method != ScopeAdmitted && neverForward.refuses(method)", "return neverForward.refuses(method)"))
+		run.run = "^TestCommandScopeNeverForward$/^(page|child|browser-session|browser-root)$/^screen-infos$"
+		out, err := protectOverlay(t, run, nil, commandScopeMutant(t, "internal/protect/commandscope.go", `s := commandScope{methods: map[string]bool{}, domains: map[string]bool{}}`, `s := commandScope{methods: map[string]bool{"Emulation.getScreenInfos": true}, domains: map[string]bool{}}`))
 		requireMutantRed(t, run.run, out, err)
 		for _, kind := range []string{"page", "child", "browser-session", "browser-root"} {
-			if !strings.Contains(out, "--- FAIL: TestCommandScopeNeverForward/"+kind+"/exception ") {
-				t.Errorf("refusing the exception did not fail its %s row", kind)
+			if !strings.Contains(out, "--- FAIL: TestCommandScopeNeverForward/"+kind+"/screen-infos ") {
+				t.Errorf("refusing Emulation.getScreenInfos did not fail its %s row", kind)
 			}
 		}
 	})
-	t.Run("ExceptionPageOnly", func(t *testing.T) {
+	t.Run("ScreenInfosPageOnly", func(t *testing.T) {
 		run := commandScopeGuard
-		run.run = "^TestCommandScopeNeverForward$/^(browser-session|browser-root)$/^exception$"
+		run.run = "^TestCommandScopeNeverForward$/^(browser-session|browser-root)$/^screen-infos$"
 		out, err := protectOverlay(t, run, nil, commandScopeMutant(t, "internal/caps/cdp/documentsonly.go", " && c.method != browserScreenInfos {", " {"))
 		requireMutantRed(t, run.run, out, err)
 		for _, kind := range []string{"browser-session", "browser-root"} {
-			if !strings.Contains(out, "--- FAIL: TestCommandScopeNeverForward/"+kind+"/exception ") {
-				t.Errorf("the page-session refusal of the exception did not fail its %s row", kind)
+			if !strings.Contains(out, "--- FAIL: TestCommandScopeNeverForward/"+kind+"/screen-infos ") {
+				t.Errorf("the page-session refusal of Emulation.getScreenInfos did not fail its %s row", kind)
 			}
 		}
 	})

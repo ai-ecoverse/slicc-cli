@@ -29,12 +29,6 @@ func TestCommandScopeCatalog(t *testing.T) {
 			}
 			continue
 		}
-		if entry == ScopeAdmitted {
-			if NeverForward(entry) {
-				t.Errorf("the one admitted listed method is refused")
-			}
-			continue
-		}
 		if !NeverForward(entry) {
 			t.Errorf("a listed method is forwarded")
 		}
@@ -44,19 +38,15 @@ func TestCommandScopeCatalog(t *testing.T) {
 			}
 		}
 	}
-	listed := 0
 	for _, entry := range c.CommandScope.NeverForward {
-		if entry == ScopeAdmitted {
-			listed++
+		if entry == "Emulation.getScreenInfos" {
+			t.Error("the pinned list names Emulation.getScreenInfos, which Puppeteer's browser.screens() needs")
 		}
-	}
-	if listed != 1 {
-		t.Errorf("the admitted exception appears %d times on the pinned list, want 1", listed)
 	}
 	if wildcards == 0 {
 		t.Error("the list has no domain entry")
 	}
-	for _, m := range []string{"", ".", "Runtime.evaluate", "Page.navigate", "Target.attachToTarget"} {
+	for _, m := range []string{"", ".", "Runtime.evaluate", "Page.navigate", "Target.attachToTarget", "Emulation.getScreenInfos"} {
 		if NeverForward(m) {
 			t.Errorf("%q is refused", m)
 		}
