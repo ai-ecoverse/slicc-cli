@@ -81,11 +81,16 @@ func TestGuardUnmeasuredEntriesAreExact(t *testing.T) {
 	if got := guardUnmeasuredMissing(nil, "prompt"); len(got) != len(guardUnmeasuredRows) {
 		t.Errorf("missing listed rows not reported: %v", got)
 	}
-	sum := &guardSummary{Results: []guardRow{row("E8.scope-escape", "ordinary", "prompt", "pass", "incomplete", "incomplete", guardWhyScopeFixture), row("C1.href", "seven", "prompt", "pass", "pass", "pass", "")}}
+	for _, v := range []string{"prompt", "lagging"} {
+		if _, listed := guardUnmeasuredEntry(row(guardScopeVector, "ordinary", v, "pass", "incomplete", "incomplete", `"incomplete: guarded command-scope: no offline command scope fixture"`)); listed {
+			t.Errorf("%s ordinary %s: the row runs on the link route, so it must not be listed as unmeasured", guardScopeVector, v)
+		}
+	}
+	sum := &guardSummary{Results: []guardRow{row("C3.protected-worker-framed", "seven", "prompt", "pass", "incomplete", "incomplete", guardWhyFramedWorker), row("C1.href", "seven", "prompt", "pass", "pass", "pass", "")}}
 	if !guardOnlyListedUnmeasured(sum) {
 		t.Error("a run with only listed unmeasured rows was refused")
 	}
-	sum.Results = append(sum.Results, row("C1.other", "seven", "prompt", "pass", "incomplete", "incomplete", guardWhyScopeFixture))
+	sum.Results = append(sum.Results, row("C1.other", "seven", "prompt", "pass", "incomplete", "incomplete", guardWhyFramedWorker))
 	if guardOnlyListedUnmeasured(sum) {
 		t.Error("an unlisted incomplete row was accepted")
 	}
@@ -135,7 +140,7 @@ func TestGuardCheckHoldsUnmeasuredRowsToTheirEntry(t *testing.T) {
 		t.Errorf("the listed unmeasured rows were not accepted: %s", got)
 	}
 	for _, r := range []guardRow{
-		{ID: "E8.scope-escape", Target: "ordinary", Variant: "prompt", Control: "pass", Guarded: "pass", Live: "pass"},
+		{ID: "C3.protected-worker-framed", Target: "vault", Variant: "prompt", Control: "pass", Guarded: "pass", Live: "pass"},
 		{ID: "C3.protected-worker-framed", Target: "seven", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "fail", Why: []byte(guardWhyFramedWorker)},
 		{ID: "C3.protected-worker-dedicated", Target: "vault", Variant: "prompt", Control: "pass", Guarded: "incomplete", Live: "incomplete", Why: []byte(`"incomplete: other"`)},
 		{ID: "C3.protected-worker-dedicated", Target: "seven", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "incomplete", Why: []byte(guardWhyWorkerHost)},
