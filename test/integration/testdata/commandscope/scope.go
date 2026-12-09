@@ -73,6 +73,9 @@ func TestCommandScopeNeverForward(t *testing.T) {
 			c := scopeChrome(t)
 			refused, scoped := 0, 0
 			for i, method := range listed {
+				if method == protect.ScopeAdmitted {
+					continue
+				}
 				c.next++
 				m := map[string]any{"id": c.next, "method": method, "params": map[string]any{}}
 				if kind.session != "" {
@@ -93,7 +96,31 @@ func TestCommandScopeNeverForward(t *testing.T) {
 					scoped++
 				}
 			}
-			t.Logf("%s: %d of %d listed commands refused locally, %d with the command-scope refusal", kind.name, refused, len(listed), scoped)
+			t.Logf("%s: %d of %d listed commands refused locally, %d with the command-scope refusal, 1 admitted exception", kind.name, refused, len(listed), scoped)
+			t.Run("exception", func(t *testing.T) {
+				c := scopeChrome(t)
+				c.next++
+				m := map[string]any{"id": c.next, "method": protect.ScopeAdmitted}
+				if kind.session != "" {
+					m["sessionId"] = kind.session
+				}
+				cmd, _, ok := parseCommand(encode(m))
+				if !ok {
+					t.Fatal("the exception does not parse")
+				}
+				v := c.g.fromCommand(cmd, cmd.id, true)
+				got := rnClassify(v)
+				switch kind.name {
+				case "page", "child":
+					if got != "admit" || v.forward == nil {
+						t.Errorf("the admitted exception on the %s session: %s, want it forwarded", kind.name, got)
+					}
+				default:
+					if got != "refused: "+refusedNeedsPage || v.forward != nil || len(v.send) != 0 {
+						t.Errorf("the admitted exception on the %s session: %s, want the page-session refusal", kind.name, got)
+					}
+				}
+			})
 		})
 	}
 }

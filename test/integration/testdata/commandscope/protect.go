@@ -29,6 +29,12 @@ func TestCommandScopeCatalog(t *testing.T) {
 			}
 			continue
 		}
+		if entry == ScopeAdmitted {
+			if NeverForward(entry) {
+				t.Errorf("the one admitted listed method is refused")
+			}
+			continue
+		}
 		if !NeverForward(entry) {
 			t.Errorf("a listed method is forwarded")
 		}
@@ -37,6 +43,15 @@ func TestCommandScopeCatalog(t *testing.T) {
 				t.Errorf("a near miss of a listed method is refused")
 			}
 		}
+	}
+	listed := 0
+	for _, entry := range c.CommandScope.NeverForward {
+		if entry == ScopeAdmitted {
+			listed++
+		}
+	}
+	if listed != 1 {
+		t.Errorf("the admitted exception appears %d times on the pinned list, want 1", listed)
 	}
 	if wildcards == 0 {
 		t.Error("the list has no domain entry")

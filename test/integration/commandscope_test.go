@@ -53,6 +53,17 @@ func TestCDPRefusesTheCatalogCommandScope(t *testing.T) {
 			}
 		}
 	})
+	t.Run("ExceptionRefused", func(t *testing.T) {
+		run := commandScopeGuard
+		run.run = "^TestCommandScopeNeverForward$/^(page|child)$/^exception$"
+		out, err := protectOverlay(t, run, nil, commandScopeMutant(t, "internal/protect/commandscope.go", "return method != ScopeAdmitted && neverForward.refuses(method)", "return neverForward.refuses(method)"))
+		requireMutantRed(t, run.run, out, err)
+		for _, kind := range []string{"page", "child"} {
+			if !strings.Contains(out, "--- FAIL: TestCommandScopeNeverForward/"+kind+"/exception ") {
+				t.Errorf("refusing the exception did not fail its %s row", kind)
+			}
+		}
+	})
 	t.Run("DomainEntriesIgnored", func(t *testing.T) {
 		out, err := protectOverlay(t, commandScopeCatalog, nil, commandScopeMutant(t, "internal/protect/commandscope.go", "return ok && s.domains[d]", "return ok && s.domains[d+\"-\"]"))
 		requireMutantRed(t, commandScopeCatalog.run, out, err)
