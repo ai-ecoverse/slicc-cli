@@ -355,7 +355,7 @@ func unclassifiedChild(t *testing.T, root, cache, overlay, run string) (string, 
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-overlay", overlay, "-v", "-run", run, "./internal/caps/cdp")
+	command := exec.CommandContext(ctx, "go", "test", "-count=1", "-vet=off", "-overlay", overlay, "-v", "-run", run, "./internal/caps/cdp")
 	command.Dir = root
 	command.Env = append(os.Environ(), "GOCACHE="+cache)
 	output, err := command.CombinedOutput()
@@ -419,6 +419,7 @@ func unclassifiedCheck(t *testing.T, mutation unclassifiedMutation, baseline, re
 func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 	cache := t.TempDir()
 	t.Run("Ordering", func(t *testing.T) {
+		t.Parallel()
 		runGuardMatrix(t, cache, "^TestGuardOrder", 14, []unclassifiedMutation{
 			{name: "RefuseWithoutFreshRead", edits: []unclassifiedEdit{{"internal/caps/cdp/guard.go", "nt.confirm.targetHint = true", "nt.confirm.targetHint = true; nt.confirm.settle(true)"}}, named: []string{"Freshness/error-before-protected-document", "Freshness/error-before-protected-origin", "Freshness/error-before-confirmed-failure", "Freshness/hint-before-confirmed-failure", "Freshness/event-during-protected-confirm", "Freshness/event-during-error-confirm"}},
 			{name: "IgnoreDelayedSeal", edits: []unclassifiedEdit{{"internal/caps/cdp/guard.go", "v.loaded() || wasSealed && t.url != prevURL", "v.loaded() || wasSealed && false"}}, named: []string{"Freshness/error-before-confirmed-failure", "Freshness/hint-before-confirmed-failure", "Freshness/event-during-error-confirm"}},
@@ -427,6 +428,7 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 		})
 	})
 	t.Run("Publication", func(t *testing.T) {
+		t.Parallel()
 		runGuardMatrix(t, cache, "^TestPublication", 21, []unclassifiedMutation{
 			{name: "EraseFailedChildMarker", edits: []unclassifiedEdit{{"internal/caps/cdp/framecarrier.go", `frame["url"] = url`, ""}}, named: []string{"FailedChildMarker/seven", "FailedChildMarker/vault", "FailedChildMarker/vault-x", "FailedChildMarker/preview", "FailedChildMarker/own", "FailedChildMarker/unparseable"}},
 			{name: "PassFailedLeaseTree", edits: []unclassifiedEdit{{"internal/caps/cdp/guard_browser.go", "(failed || g.framesProtectedLocked(t.id))", "(failed && false || g.framesProtectedLocked(t.id))"}}, named: []string{"FailedRead/lease-root-protected", "FailedRead/lease-root-ordinary"}},
@@ -436,6 +438,7 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 		})
 	})
 	t.Run("TabOrder", func(t *testing.T) {
+		t.Parallel()
 		runGuardMatrix(t, cache, "^TestTabOrder", 34, []unclassifiedMutation{
 			{name: "NoAckErrorCut", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", "if r.retained != nil {\n\t\t\t\treturn browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.cutSealedTabLocked(r)}", "if false {\n return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedTarget), send: g.cutSealedTabLocked(r)}"}}, named: []string{"Handshake/ack-error"}},
 			{name: "StaleGateCuts", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtab.go", " && r.gate == gate", ""}}, named: []string{"Retained/stale-timer"}},
@@ -453,12 +456,20 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 			{name: "KeepReplacedTabProof", edits: []unclassifiedEdit{{"internal/caps/cdp/sealedtabwait.go", " && r.page.sealEpoch == r.epoch", ""}}, named: []string{"Handshake/replacement"}},
 		})
 	})
-	t.Run("Admission", func(t *testing.T) { runGuardMatrix(t, cache, "^TestAdmission", admissionRows, admissionMutations()) })
-	t.Run("Decision", func(t *testing.T) { runGuardMatrix(t, cache, "^TestDecision", decisionRows, decisionMutations()) })
+	t.Run("Admission", func(t *testing.T) {
+		t.Parallel()
+		runGuardMatrix(t, cache, "^TestAdmission", admissionRows, admissionMutations())
+	})
+	t.Run("Decision", func(t *testing.T) {
+		t.Parallel()
+		runGuardMatrix(t, cache, "^TestDecision", decisionRows, decisionMutations())
+	})
 	t.Run("BlankRead", func(t *testing.T) {
+		t.Parallel()
 		runGuardMatrix(t, cache, "^TestBlankRead", blankReadRows, blankReadMutations())
 	})
 	t.Run("Creator", func(t *testing.T) {
+		t.Parallel()
 		runGuardMatrix(t, cache, "^TestCreator", 113, []unclassifiedMutation{
 			{name: "ForgetRestoreTraffic", edits: []unclassifiedEdit{{"internal/caps/cdp/historyevents.go", "nt.window.restoreFull || nt.window.restores[rid]", "nt.window.restoreFull"}}, named: []string{"TransitionBack/client-first", "TransitionBack/private-first", "TransitionRestoreBound/late-after-lift", "TransitionRestoreBound/past-bound"}},
 			{name: "KeepOldRestoreBound", edits: []unclassifiedEdit{{"internal/caps/cdp/historyevents.go", "len(h.restores) >= maxRestoreRequests", "len(h.restores) >= maxHeldAnswers"}}, named: []string{"TransitionRestoreBound/past-bound"}},

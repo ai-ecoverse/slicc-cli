@@ -125,6 +125,15 @@ export async function measurePersistent(getLink, opts) {
       const parent = `${opts.protected}/parent?marker=${opts.marker}&kind=${kind}`;
       await evaluate(reader, observer, `(() => { const f = document.createElement('iframe'); f.src = ${JSON.stringify(parent)}; document.body.append(f); return true; })()`);
       const expected = kind === 'blank' ? 'about:blank' : 'about:srcdoc';
+      const remote = new Map();
+      const remoteFrame = async () => {
+        const { targetInfos } = await reader.send('Target.getTargets', {});
+        const ti = targetInfos.find((t) => t.type === 'iframe' && t.parentFrameId === targetId && t.url === parent);
+        if (!ti) return null;
+        if (!remote.has(ti.targetId)) remote.set(ti.targetId, (await reader.send('Target.attachToTarget', { targetId: ti.targetId, flatten: true })).sessionId);
+        const { frameTree } = await reader.send('Page.getFrameTree', {}, remote.get(ti.targetId));
+        return frameTree.frame.parentId === targetId && frameTree.frame.unreachableUrl === parent && frameTree.frame.url === 'chrome-error://chromewebdata/' ? frameTree.frame : null;
+      };
       const layout = await until(async () => {
         const failure = reader.events.findLast((e) => e.sessionId === observer && e.method === 'Page.frameNavigated' && e.params.frame.unreachableUrl === parent && e.params.frame.url === 'chrome-error://chromewebdata/');
         if (failure) return { blocked: true, frame: failure.params.frame };
@@ -132,8 +141,10 @@ export async function measurePersistent(getLink, opts) {
         const top = frameTree.childFrames?.find((f) => f.frame.url === parent || f.frame.unreachableUrl === parent);
         if (top?.frame.unreachableUrl === parent) return { blocked: true, frame: top.frame };
         const child = top?.childFrames?.find((f) => f.frame.name === 'inherited503' && f.frame.url === expected);
-        return child && { parent: top.frame, child: child.frame };
-      }, 'protected inherited child frame');
+        if (child) return { parent: top.frame, child: child.frame };
+        const error = top ? null : await remoteFrame();
+        return error && { blocked: true, outOfProcess: true, frame: error };
+      }, 'protected inherited child frame').finally(() => Promise.all([...remote.values()].map((sessionId) => outcome(reader.send('Target.detachFromTarget', { sessionId })))));
       if (layout.blocked) return { method: opts.method, mode: opts.mode, leg: opts.leg, supported: true, setup, audit, ordinaryCommit, ordinaryProbe, boundaryBlocked: true, commit: layout };
       if (layout.child.url !== expected) throw new Error('inherited frame URL not observed');
       const context = await until(async () => {

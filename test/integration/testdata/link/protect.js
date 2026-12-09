@@ -2013,12 +2013,31 @@ export function protectTest(getLink, describe) {
         await c.send('Runtime.enable', {}, sessionId);
         await outcome(load(c, sessionId, embed));
         await sleep(1000);
-        const tree = await c.send('Page.getResourceTree', {}, sessionId);
-        const frames = [tree.frameTree, ...(tree.frameTree.childFrames ?? [])];
-        for (const f of frames) {
-          for (const r of [{ url: f.frame.url }, ...(f.resources ?? [])]) {
-            await record('Page.getResourceContent ' + r.url, c.send('Page.getResourceContent', { frameId: f.frame.id, url: r.url }, sessionId));
-            await record('Page.searchInResource', c.send('Page.searchInResource', { frameId: f.frame.id, url: r.url, query: 'fake' }, sessionId));
+        const tree = await outcome(c.send('Page.getResourceTree', {}, sessionId));
+        results.push({ call: 'Page.getResourceTree', ...tree });
+        const reads = new Map();
+        const read = (frameId, url) => {
+          if (!frameId || !url) return;
+          if (!reads.has(frameId)) reads.set(frameId, new Set());
+          reads.get(frameId).add(url);
+        };
+        const walk = (node) => {
+          read(node.frame.id, node.frame.url);
+          for (const r of node.resources ?? []) read(node.frame.id, r.url);
+          for (const child of node.childFrames ?? []) walk(child);
+        };
+        if (tree.ok) walk(tree.result.frameTree);
+        read(targetId, embed);
+        for (const e of c.events) {
+          if (e.sessionId !== sessionId) continue;
+          if (e.method === 'Page.frameNavigated') read(e.params.frame.id, e.params.frame.url);
+          if (e.method === 'Network.requestWillBeSent') read(e.params.frameId, e.params.request.url);
+          if (e.method === 'Network.responseReceived') read(e.params.frameId, e.params.response.url);
+        }
+        for (const [frameId, urls] of reads) {
+          for (const url of urls) {
+            await record('Page.getResourceContent ' + url, c.send('Page.getResourceContent', { frameId, url }, sessionId));
+            await record('Page.searchInResource ' + url, c.send('Page.searchInResource', { frameId, url, query: 'fake' }, sessionId));
           }
         }
         await record('Page.captureSnapshot', c.send('Page.captureSnapshot', { format: 'mhtml' }, sessionId));
