@@ -300,7 +300,8 @@ func (g *guard) sealedChildEventLocked(r *sealedTab, m *message, data []byte) br
 	}
 	h := &heldSession{id: p.SessionID, target: info.TargetID, parent: r.sid, waiting: p.WaitingForDebugger}
 	send := g.hideLocked(h)
-	if !r.live || !g.validSealedTabLocked(r) {
+	spare := !r.live && p.TargetInfo.Subtype == "prerender" && info.Type == "page" && info.TargetID != r.page.id && g.tabProbeConsistentLocked(r)
+	if !spare && (!r.live || !g.validSealedTabLocked(r)) {
 		send = append(send, g.cutSealedTabLocked(r)...)
 	}
 	return browserVerdict{send: send}
