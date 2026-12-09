@@ -1237,7 +1237,7 @@ func TestCreatorHostedAttach(t *testing.T) {
 }
 
 func TestCreatorSealedTabTransport(t *testing.T) {
-	for _, mode := range []string{"matched", "other-page", "unknown-context", "enable-error", "stop-error", "timeout", "executing", "revoked", "pending-page", "unreadable-page", "tab-changed", "prerender", "pressure"} {
+	for _, mode := range []string{"matched", "other-page", "unknown-context", "enable-error", "stop-error", "timeout", "executing", "revoked", "pending-page", "unreadable-page", "tab-changed", "prerender", "prerender-sibling", "pressure"} {
 		t.Run(mode, func(t *testing.T) {
 			c := ucNew(t)
 			g := c.g
@@ -1332,6 +1332,19 @@ func TestCreatorSealedTabTransport(t *testing.T) {
 			id, method, session, params := ucFields(v.send[0])
 			if session != sid || method != "Target.setAutoAttach" || params["autoAttach"] != false {
 				t.Fatalf("wrong stop: %s", v.send[0])
+			}
+			if mode == "prerender-sibling" {
+				sibling := a(sid, "WARMUP-SESSION", map[string]any{"targetId": "WARMUP", "type": "page", "subtype": "prerender", "browserContextId": "CTX", "url": "https://www.example.test/search/warmup.html"})
+				if sibling.forward != nil || len(sibling.page) != 0 || g.sealedTabs[sid] == nil || len(sibling.send) != 1 {
+					t.Fatalf("an ordinary prerender beside the sealed page cut its tab: %+v", sibling)
+				}
+				_, detach, parent, dp := ucFields(sibling.send[0])
+				if detach != "Target.detachFromTarget" || parent != sid || dp["sessionId"] != "WARMUP-SESSION" {
+					t.Fatalf("prerender not hidden: %s", sibling.send[0])
+				}
+				if gone := c.feed(ucEvent(sid, "Target.detachedFromTarget", map[string]any{"sessionId": "WARMUP-SESSION", "targetId": "WARMUP"})); len(gone) != 0 {
+					t.Fatalf("hidden prerender detach published: %v", gone)
+				}
 			}
 			if mode == "stop-error" {
 				c.feed(ucError(id, sid))
