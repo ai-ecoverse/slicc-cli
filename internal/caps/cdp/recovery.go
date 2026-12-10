@@ -2,6 +2,7 @@ package cdp
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"slices"
 	"strconv"
 
@@ -12,7 +13,7 @@ const (
 	refusedFrameSettings  = "network and cache settings are admitted only on a page that holds no seven or vault frame"
 	refusedNetworkScope   = "network and cache settings are admitted only on a page, frame or worker session"
 	refusedNetworkReply   = "slicc can't check the browser's answer about network settings"
-	chromeErrorURL        = "chrome-error://chromewebdata/"
+	recoveryErrorDocument = "chrome-error://chromewebdata/"
 	maxRecoveryPauses     = 256
 	recoveryRequestMethod = "Network.requestWillBeSent"
 	recoveryPauseMethod   = "Fetch.requestPaused"
@@ -65,7 +66,7 @@ func (g *guard) recoveryRootLocked(sid string) (protect.RecoveryRoot, bool) {
 	if t == nil || nt == nil || nt.target != t.id || t.gone || t.protected || t.executingProtected || t.contextMark != nil || t.sealedURL == "" {
 		return protect.RecoveryRoot{}, false
 	}
-	if nt.failed || nt.documentURL != chromeErrorURL || nt.errorURL != t.sealedURL || nt.loaderID == "" || contextOriginProtected(g.o, nt.defaultOrigin) || contextOriginProtected(g.o, nt.securityOrigin) {
+	if nt.failed || nt.documentURL != recoveryErrorDocument || nt.errorURL != t.sealedURL || nt.loaderID == "" || contextOriginProtected(g.o, nt.defaultOrigin) || contextOriginProtected(g.o, nt.securityOrigin) {
 		return protect.RecoveryRoot{}, false
 	}
 	if nt.confirm != nil && nt.confirm.targetHint && (!nt.confirm.done || nt.confirm.failed) {
@@ -98,18 +99,103 @@ func (g *guard) networkSettingRuleLocked(c *command) string {
 	if s.typ == "tab" || s.typ == "browser" {
 		return refusedNetworkScope
 	}
-	if g.errorPageSessionLocked(c.session) {
+	if g.errorPageNavLocked(c.session) != nil {
 		return ""
 	}
-	if frameSettingsGuarded() && g.framesProtectedLocked(s.target) {
+	if g.errorPageSessionLocked(c.session) {
+		return sealedRefusal(g.sessionTargetLocked(c.session), refusedErrorPage)
+	}
+	if frameSettingsGuarded() && !networkSettingClears(c) && g.framesProtectedLocked(s.target) {
 		return refusedFrameSettings
 	}
 	return ""
 }
 
+func recoveryMethod(method string) bool {
+	return networkSettingMethods[method] || method == "Fetch.enable" || method == "Fetch.disable" || recoveryAnswers[method]
+}
+
+func (g *guard) recoveryNavExemptLocked(c *command) bool {
+	if !recoveryMethod(c.method) || g.errorPageNavLocked(c.session) == nil {
+		return false
+	}
+	if c.method == "Fetch.disable" {
+		return true
+	}
+	_, ok := g.recoveryRootLocked(c.session)
+	return ok
+}
+
+func number(v any) (float64, bool) {
+	switch n := v.(type) {
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+func clearRates(p map[string]any, allowed ...string) bool {
+	keep := map[string]bool{"offline": true, "latency": true, "downloadThroughput": true, "uploadThroughput": true}
+	for _, k := range allowed {
+		keep[k] = true
+	}
+	for k := range p {
+		if !keep[k] {
+			return false
+		}
+	}
+	if v, ok := p["offline"]; ok && v != false {
+		return false
+	}
+	latency, ok := number(p["latency"])
+	if !ok || latency != 0 {
+		return false
+	}
+	for _, k := range []string{"downloadThroughput", "uploadThroughput"} {
+		if n, ok := number(p[k]); !ok || n != -1 {
+			return false
+		}
+	}
+	return true
+}
+
+func networkSettingClears(c *command) bool {
+	p := c.params
+	switch c.method {
+	case "Network.setCacheDisabled":
+		return len(p) == 1 && p["cacheDisabled"] == false
+	case "Network.emulateNetworkConditions", "Network.overrideNetworkState":
+		_, offline := p["offline"]
+		return offline && clearRates(p)
+	case "Network.emulateNetworkConditionsByRule":
+		for k, v := range p {
+			if k != "matchedNetworkConditions" && k != "offline" || k == "offline" && v != false {
+				return false
+			}
+		}
+		rules, ok := p["matchedNetworkConditions"].([]any)
+		if !ok {
+			return false
+		}
+		for _, r := range rules {
+			m, ok := r.(map[string]any)
+			if _, pattern := m["urlPattern"].(string); !ok || !pattern || !clearRates(m, "urlPattern") {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func (g *guard) recoveryCommandRuleLocked(c *command) (string, bool) {
 	answer := recoveryAnswers[c.method]
-	if !networkSettingMethods[c.method] && c.method != "Fetch.enable" && c.method != "Fetch.disable" && !answer {
+	if !recoveryMethod(c.method) || g.errorPageNavLocked(c.session) == nil {
 		return "", false
 	}
 	if c.method == "Fetch.disable" {
@@ -131,7 +217,11 @@ func (g *guard) recoveryCommandRuleLocked(c *command) (string, bool) {
 	if !ok {
 		return refusedErrorPage, true
 	}
-	if _, allowed := g.o.RecoveryCommand(root, req, c.method, encode(c.params)); !allowed {
+	params := c.params
+	if params == nil {
+		params = map[string]any{}
+	}
+	if _, allowed := g.o.RecoveryCommand(root, req, c.method, encode(params)); !allowed {
 		if answer {
 			return refusedPaused, true
 		}
@@ -150,19 +240,20 @@ func (g *guard) noteNetworkSettingLocked(k callKey, c *command) {
 	case c.method == "Fetch.disable":
 		delete(g.fetchSessions, c.session)
 	}
-	if !networkSettingMethods[c.method] || c.session == "" {
+	if !recoveryReplyMethod(c.method) || c.session == "" {
 		return
 	}
-	if g.errorPageSessionLocked(c.session) {
-		n := -1
-		if c.method == "Network.emulateNetworkConditionsByRule" {
-			rules, _ := c.params["matchedNetworkConditions"].([]any)
-			n = len(rules)
-		}
-		if g.recoveryReplies == nil {
-			g.recoveryReplies = map[callKey]int{}
-		}
-		g.recoveryReplies[k] = n
+	n := -1
+	if c.method == "Network.emulateNetworkConditionsByRule" {
+		rules, _ := c.params["matchedNetworkConditions"].([]any)
+		n = len(rules)
+	}
+	if g.recoveryReplies == nil {
+		g.recoveryReplies = map[callKey]int{}
+	}
+	g.recoveryReplies[k] = n
+	if !networkSettingMethods[c.method] || networkSettingClears(c) {
+		return
 	}
 	if g.netSettings == nil {
 		g.netSettings = map[string]map[string]bool{}
@@ -171,6 +262,10 @@ func (g *guard) noteNetworkSettingLocked(k callKey, c *command) {
 		g.netSettings[c.session] = map[string]bool{}
 	}
 	g.netSettings[c.session][c.method] = true
+}
+
+func recoveryReplyMethod(method string) bool {
+	return networkSettingMethods[method] || method == "Fetch.enable" || method == "Fetch.disable"
 }
 
 func recoveryReplyValid(n int, m *message) bool {
