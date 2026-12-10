@@ -11,7 +11,10 @@ const maxBindings = 128
 
 const refusedBinding = "can't verify the binding in its ordinary isolated world"
 
-type bindingWorld struct{ world, name string }
+type bindingWorld struct {
+	world, name string
+	main        bool
+}
 type bindingOwner struct{ sid, name string }
 
 type bindingRealm struct {
@@ -31,6 +34,7 @@ type bindingRequest struct {
 
 type bindingInstall struct {
 	owner      bindingOwner
+	main       bool
 	session    *session
 	context    *worldCtx
 	id         int64
@@ -44,15 +48,22 @@ type bindingInstall struct {
 	timer      *time.Timer
 }
 
+func mainBinding(c *command) bool {
+	_, named := c.params["executionContextName"]
+	_, numbered := c.params["executionContextId"]
+	return !numbered && (!named || c.str("executionContextName") == "")
+}
+
 func (g *guard) addBindingLocked(c *command) pageVerdict {
 	sid := c.session
 	t := g.sessionTargetLocked(sid)
-	if len(g.bindingRequests) >= maxBindings || t == nil || !g.bindingRootReadyLocked(t) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) {
+	main := mainBinding(c)
+	if len(g.bindingRequests) >= maxBindings || t == nil || !main && !g.bindingRootReadyLocked(t) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) {
 		return pageVerdict{reply: refusal(c.id, sid, refusedBinding)}
 	}
-	r := &bindingRequest{key: callKey{sid, c.id}, session: g.sessions[sid], world: bindingWorld{c.str("executionContextName"), c.str("name")}}
+	r := &bindingRequest{key: callKey{sid, c.id}, session: g.sessions[sid], world: bindingWorld{world: c.str("executionContextName"), name: c.str("name"), main: main}}
 	var id int64
-	if r.world.world == "" {
+	if r.world.world == "" && !main {
 		n, _ := c.params["executionContextId"].(json.Number)
 		id, _ = n.Int64()
 		if !g.bindingPublishableLocked(sid, id) {
@@ -72,7 +83,7 @@ func (g *guard) addBindingLocked(c *command) pageVerdict {
 	var send [][]byte
 	if s := g.shown[t.id]; s != nil {
 		for cid, sc := range s.contexts {
-			if id != 0 && cid != id || id == 0 && sc.name != r.world.world || sc.defaultWorld || !sc.isolated || !g.bindingPublishableLocked(sid, cid) {
+			if !r.matches(cid, sc, id) || !g.bindingPublishableLocked(sid, cid) {
 				continue
 			}
 			msg := g.startBindingLocked(sid, cid, sc, r.world.name, r.session.bindingWorlds[r.world], r)
@@ -89,6 +100,16 @@ func (g *guard) addBindingLocked(c *command) pageVerdict {
 	}
 	g.bindingRequests[r.key] = r
 	return pageVerdict{send: send}
+}
+
+func (r *bindingRequest) matches(cid int64, sc *worldCtx, id int64) bool {
+	switch {
+	case id != 0:
+		return cid == id && !sc.defaultWorld && sc.isolated
+	case r.world.main:
+		return sc.defaultWorld
+	}
+	return sc.name == r.world.world && !sc.defaultWorld && sc.isolated
 }
 
 func (r *bindingRequest) reply(g *guard) []byte {
@@ -129,7 +150,7 @@ func (g *guard) startBindingLocked(sid string, id int64, sc *worldCtx, name stri
 		}
 		return nil
 	}
-	i := &bindingInstall{owner: owner, session: g.sessions[sid], id: id, context: sc, unique: sc.unique, place: sc.bindings[sid], rule: rule}
+	i := &bindingInstall{owner: owner, main: sc.defaultWorld, session: g.sessions[sid], id: id, context: sc, unique: sc.unique, place: sc.bindings[sid], rule: rule}
 	if sc.installed == nil {
 		sc.installed = map[bindingOwner]*bindingInstall{}
 	}
@@ -153,6 +174,13 @@ func (g *guard) startBindingLocked(sid string, id int64, sc *worldCtx, name stri
 	})
 }
 
+func (i *bindingInstall) target() string {
+	if i.session == nil {
+		return ""
+	}
+	return i.session.target
+}
+
 func (i *bindingInstall) current(g *guard) bool {
 	s := i.session
 	sid := i.owner.sid
@@ -160,7 +188,7 @@ func (i *bindingInstall) current(g *guard) bool {
 		return false
 	}
 	sc := g.shown[s.target].contexts[i.id]
-	if sc != i.context || sc.defaultWorld || !sc.isolated || sc.unique != i.unique || sc.installed[i.owner] != i {
+	if sc != i.context || sc.defaultWorld != i.main || !i.main && !sc.isolated || sc.unique != i.unique || sc.installed[i.owner] != i {
 		return false
 	}
 	p := sc.bindings[sid]
@@ -188,7 +216,7 @@ func (i *bindingInstall) probe(g *guard, method string, params any, next binding
 			}
 		}
 		g.pendingPage = append(g.pendingPage, i.finish(g)...)
-		return nil
+		return g.startupReleasesLocked(i.target(), i.id)
 	})
 	i.call = callKey{i.owner.sid, g.nextID}
 	return msg
@@ -324,14 +352,15 @@ func (i *bindingInstall) finish(g *guard) [][]byte {
 
 func (g *guard) expireBinding(i *bindingInstall) {
 	g.mu.Lock()
-	var replies [][]byte
+	var replies, send [][]byte
 	if g.bindingPending[i] {
 		replies = i.finish(g)
+		send = g.startupReleasesLocked(i.target(), i.id)
 	}
 	flush := g.flushAsync
 	g.mu.Unlock()
-	if flush != nil && len(replies) != 0 {
-		flush(nil, replies)
+	if flush != nil && len(replies)+len(send) != 0 {
+		flush(send, replies)
 	}
 }
 
@@ -365,6 +394,13 @@ func (g *guard) removeBindingLocked(sid, name string) {
 	}
 }
 
+func (w bindingWorld) matches(sc *worldCtx) bool {
+	if w.main {
+		return sc.defaultWorld
+	}
+	return !sc.defaultWorld && sc.isolated && sc.name != "" && w.world == sc.name
+}
+
 func (g *guard) futureBindingsLocked(m *message) [][]byte {
 	switch m.Method {
 	case "Runtime.executionContextCreated", "Page.frameNavigated", "Page.frameStoppedLoading":
@@ -385,11 +421,11 @@ func (g *guard) futureBindingsLocked(m *message) [][]byte {
 			continue
 		}
 		for id, sc := range shown.contexts {
-			if sc.defaultWorld || !sc.isolated || sc.name == "" || !g.bindingPublishableLocked(sid, id) {
+			if !g.bindingPublishableLocked(sid, id) {
 				continue
 			}
 			for w, r := range s.bindingWorlds {
-				if w.world != sc.name {
+				if !w.matches(sc) {
 					continue
 				}
 				if msg := g.startBindingLocked(sid, id, sc, w.name, r, nil); msg != nil {

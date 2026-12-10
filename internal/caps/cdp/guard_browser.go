@@ -85,6 +85,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	frameSend = append(frameSend, g.observeWorkerOriginLocked(&m)...)
 	defer func() {
 		verdict.send = append(verdict.send, g.futureBindingsLocked(&m)...)
+		verdict.send = append(verdict.send, g.startupRetryLocked(&m)...)
 		verdict.send = append(verdict.send, g.recheckDebuggersLocked()...)
 		recheck := m.ID != nil
 		switch m.Method {
@@ -378,6 +379,7 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	meta.sealedAck = g.sealedAcks[k]
 	delete(g.sealedAcks, k)
 	meta.kind = g.pending[k]
+	g.startupAnsweredLocked(k, m)
 	meta.cacheNames = g.cacheNamesCalls[k]
 	if meta.cacheNames != nil {
 		g.pendingRelease = append(g.pendingRelease, meta.cacheNames.reservation)

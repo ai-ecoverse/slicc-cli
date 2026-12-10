@@ -135,7 +135,7 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	if gate := g.framesGateLocked(c.session); gate != nil {
 		return pageVerdict{wait: gate}
 	}
-	if wait := g.docConfirmWaitLocked(c.session); wait != nil {
+	if wait := g.commandWaitLocked(c.session); wait != nil {
 		return pageVerdict{wait: wait}
 	}
 	if v, deferred := g.deferredLookupLocked(c); deferred {
@@ -227,6 +227,10 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 		return g.beginCacheNamesLocked(c)
 	case "Runtime.addBinding":
 		return g.addBindingLocked(c)
+	case "Page.addScriptToEvaluateOnNewDocument":
+		if g.startupEligibleLocked(c) {
+			return g.admitStartupLocked(c)
+		}
 	case "Runtime.removeBinding":
 		g.removeBindingLocked(c.session, c.str("name"))
 	case "Target.detachFromTarget":
@@ -240,6 +244,7 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	if c.method == "Page.removeScriptToEvaluateOnNewDocument" {
 		if id, _ := c.params["identifier"].(string); id != "" {
 			delete(g.scripts, admittedScriptKey(c.session, id))
+			g.removeStartupLocked(c.session, id)
 		}
 	}
 	k := callKey{c.session, c.id}
@@ -489,7 +494,7 @@ func (g *guard) laterDocumentRuleLocked(c *command) string {
 	switch c.method {
 	case "Page.addScriptToEvaluateOnNewDocument":
 		source, _ := c.params["source"].(string)
-		if noCodeSource.MatchString(source) || protect.SealedPreload(c.method, c.params) {
+		if noCodeSource.MatchString(source) || protect.SealedPreload(c.method, c.params) || g.startupEligibleLocked(c) {
 			return ""
 		}
 	case "Page.removeScriptToEvaluateOnNewDocument":
@@ -503,11 +508,24 @@ func (g *guard) laterDocumentRuleLocked(c *command) string {
 }
 
 func (g *guard) bindingRuleLocked(c *command) string {
-	if len(c.params) != 2 || !allowedBindingName(c.str("name")) || !g.pageSessionLocked(c.session) {
+	if !allowedBindingName(c.str("name")) || !g.pageSessionLocked(c.session) {
+		return refusedLaterDocuments
+	}
+	if len(c.params) == 1 && startupBindingsEnabled() {
+		return ""
+	}
+	if len(c.params) != 2 {
 		return refusedLaterDocuments
 	}
 	if _, named := c.params["executionContextName"]; named {
-		if world := c.str("executionContextName"); world == "" || len(world) > maxBindingText {
+		if _, text := c.params["executionContextName"].(string); !text {
+			return refusedLaterDocuments
+		}
+		world := c.str("executionContextName")
+		if world == "" && startupBindingsEnabled() {
+			return ""
+		}
+		if world == "" || len(world) > maxBindingText {
 			return refusedLaterDocuments
 		}
 		return ""

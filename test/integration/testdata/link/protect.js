@@ -114,6 +114,7 @@ async function instrument(c, sessionId, base, tag) {
   await c.send('Page.enable', {}, sessionId);
   for (const [method, params] of [['Page.addScriptToEvaluateOnNewDocument', { source: beacon(base, tag) }], ['Page.setBypassCSP', { enabled: true }]]) {
     const reply = await outcome(c.send(method, params, sessionId));
+    if (method === 'Page.addScriptToEvaluateOnNewDocument' && reply.ok && typeof reply.result?.identifier === 'string') continue;
     if (reply.ok || reply.error?.code !== -32000 || !reply.error.message?.startsWith('slicc: refused: scripts and bindings for later documents')) throw new Error(`later-document admission unexpectedly allowed: ${JSON.stringify(reply)}`);
   }
 }

@@ -118,7 +118,13 @@ export async function measurePersistent(getLink, opts) {
     if (setup && !setup.ok && setup.error.code === -32601) return { method: opts.method, mode: opts.mode, leg: opts.leg, supported: false, setup, audit };
     if (opts.mode === 'admission') return { method: opts.method, mode: opts.mode, leg: opts.leg, supported: true, setup, audit };
     const ordinaryCommit = await navigate(`${ordinary}&reload=1`);
-    const ordinaryProbe = await probe(reader, observer, opts.method, opts.marker);
+    let ordinaryProbe = await probe(reader, observer, opts.method, opts.marker);
+    if (opts.leg === 'guarded' && setup?.ok && opts.method === 'Page.addScriptToEvaluateOnNewDocument' && !ordinaryProbe.effect) {
+      ordinaryProbe = await until(async () => {
+        const p = await probe(reader, observer, opts.method, opts.marker);
+        return p.effect && p;
+      }, 'released ordinary startup script', 8000).catch(() => ordinaryProbe);
+    }
     let commit, contextId;
     if (opts.mode.startsWith('inherited-')) {
       const kind = opts.mode.endsWith('blank') ? 'blank' : 'srcdoc';

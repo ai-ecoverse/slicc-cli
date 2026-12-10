@@ -242,6 +242,12 @@ func (g *guard) debuggerReplyLocked(k callKey, m *message) bool {
 }
 
 func (g *guard) debuggerEventLocked(m *message, data []byte) (browserVerdict, bool) {
+	if nt := g.navSessions[m.SessionID]; nt != nil && m.SessionID != "" {
+		if !strings.HasPrefix(m.Method, "Debugger.") {
+			return browserVerdict{}, false
+		}
+		return browserVerdict{send: g.startupNavEventLocked(nt, m)}, true
+	}
 	switch m.Method {
 	case "Debugger.paused":
 		return g.holdDebuggerLocked(m, data), true
@@ -296,8 +302,8 @@ func (g *guard) fullDebuggerLocked(s *debuggerState) [][]byte {
 	return [][]byte{resume}
 }
 
-func (g *guard) keepDebuggerScriptLocked(s *debuggerState, session, id string, redirected bool) bool {
-	if !redirected {
+func (g *guard) keepDebuggerScriptLocked(s *debuggerState, session, id string, withheld bool) bool {
+	if !withheld {
 		return g.debuggerAdmissionLocked(&command{session: session}) == ""
 	}
 	if old, ok := s.scripts[id]; ok {
@@ -313,14 +319,21 @@ type parsedScript struct {
 	Context      int64   `json:"executionContextId"`
 	URL          *string `json:"url"`
 	EmbedderName *string `json:"embedderName"`
+	Hash         string  `json:"hash"`
 }
 
 func (p parsedScript) evaluation() bool {
 	return p.URL != nil && *p.URL == "" && p.EmbedderName != nil && *p.EmbedderName == ""
 }
 
-func (g *guard) debuggerScriptLocked(m *message, data []byte) browserVerdict {
+func (g *guard) withheldScriptLocked(m *message) bool {
 	redirected := g.noteScriptLocked(m)
+	var p parsedScript
+	return redirected || json.Unmarshal(m.Params, &p) == nil && g.startupPrivateLocked(p.Hash)
+}
+
+func (g *guard) debuggerScriptLocked(m *message, data []byte) browserVerdict {
+	redirected := g.withheldScriptLocked(m)
 	s := g.debuggers[m.SessionID]
 	if s == nil || s.full {
 		return browserVerdict{}

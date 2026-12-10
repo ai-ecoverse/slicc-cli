@@ -31,6 +31,12 @@ func TestCDPRefusesAllLaterDocumentMethodsExactlyWithoutForwarding(t *testing.T)
 		t.Fatalf("missing refusal rows: %+v", rows)
 	}
 	for _, row := range rows {
+		if row.Method == "Page.addScriptToEvaluateOnNewDocument" {
+			if !row.Setup.OK || !row.Audit.Complete || len(row.Audit.Probes) != 1 || !row.Audit.Probes[0].Forwarded {
+				t.Errorf("a startup script with code was not admitted and forwarded: %+v", row)
+			}
+			continue
+		}
 		if !row.Setup.refused() || row.Setup.Error.Message != refusedLaterText || !row.Audit.Complete || len(row.Audit.Probes) != 1 || row.Audit.Probes[0].Forwarded {
 			t.Errorf("later method %s forwarded, faked or returned wrong CDP error: %+v", row.Method, row)
 		}
