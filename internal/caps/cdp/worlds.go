@@ -20,6 +20,7 @@ const (
 var heapOK = map[string]bool{"HeapProfiler.enable": true, "HeapProfiler.disable": true, "HeapProfiler.collectGarbage": true, "HeapProfiler.getHeapObjectId": true}
 
 type worldCtx struct {
+	coverageOwner  coverageOwner
 	isolated       bool
 	defaultWorld   bool
 	frame          string
@@ -464,6 +465,7 @@ func (g *guard) worldContextLocked(target, session string, c execContext) bool {
 			g.forgetContextLocked(w, c.ID)
 		}
 		g.showContextLocked(target, session, c)
+		g.noteCoverageContextLocked(target, c)
 		return false
 	}
 	g.hideContextLocked(target, session, c)
@@ -881,12 +883,10 @@ func (g *guard) scriptEvent(m *message, data []byte) browserVerdict {
 		ID       int64  `json:"executionContextId"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	g.noteScriptLocked(m)
 	target := g.worldTargetLocked(m.SessionID)
-	if !g.contextHiddenLocked(target, p.ID) {
-		return browserVerdict{forward: data}
+	if g.contextHiddenLocked(target, p.ID) {
+		g.hideScriptLocked(g.worlds[target], p.ID, p.ScriptID)
 	}
-	g.hideScriptLocked(g.worlds[target], p.ID, p.ScriptID)
 	return browserVerdict{}
 }
 
@@ -989,7 +989,7 @@ func coverageList(list []any) bool {
 	return false
 }
 
-func (g *guard) scrubWorldMapLocked(w *worldSet, t map[string]any) (bool, []any) {
+func (g *guard) scrubWorldMapLocked(session string, w *worldSet, t map[string]any) (bool, []any) {
 	changed := false
 	var more []any
 	for k, val := range t {
@@ -1004,9 +1004,13 @@ func (g *guard) scrubWorldMapLocked(w *worldSet, t map[string]any) (bool, []any)
 			}
 			continue
 		case isList && coverageList(list):
-			if kept, cut := g.keptLocked(w, list, true); cut {
+			if kept := g.coverageRowsLocked(session, true, list); len(kept) != len(list) {
 				t[k], changed = kept, true
 				val = kept
+			}
+		case isList && (k == "ruleUsage" || k == "coverage"):
+			if kept := g.coverageRowsLocked(session, false, list); len(kept) != len(list) {
+				t[k], val, changed = kept, kept, true
 			}
 		case k == "callFrame" && g.frameOutLocked(w, val, true):
 			t[k], changed = hiddenFrame, true
@@ -1031,7 +1035,7 @@ func (g *guard) scrubInitiatorLocked(v any) bool {
 	return true
 }
 
-func (g *guard) scrubStacksLocked(w *worldSet, root any) bool {
+func (g *guard) scrubStacksLocked(session string, w *worldSet, root any) bool {
 	changed := false
 	stack := []any{root}
 	for len(stack) > 0 {
@@ -1039,7 +1043,7 @@ func (g *guard) scrubStacksLocked(w *worldSet, root any) bool {
 		stack = stack[:len(stack)-1]
 		switch t := v.(type) {
 		case map[string]any:
-			cut, more := g.scrubWorldMapLocked(w, t)
+			cut, more := g.scrubWorldMapLocked(session, w, t)
 			changed = cut || changed
 			stack = append(stack, more...)
 		case []any:
@@ -1054,7 +1058,7 @@ func (g *guard) scrubWorlds(m map[string]any) bool {
 	defer g.mu.Unlock()
 	session, _ := m["sessionId"].(string)
 	target := g.worldTargetLocked(session)
-	changed := g.scrubStacksLocked(g.worlds[target], m)
+	changed := g.scrubStacksLocked(session, g.worlds[target], m)
 	for _, key := range []string{"params", "result"} {
 		if p, _ := m[key].(map[string]any); p != nil && g.fromWorldLocked(target, p) {
 			g.cutWorldRequest(p)
@@ -1087,7 +1091,7 @@ func (g *guard) logEntryEvent(m *message, data []byte) browserVerdict {
 	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
 		e, _ := p["entry"].(map[string]any)
 		u, _ := e["url"].(string)
-		if (u != "" && g.o.URL(u)) || g.scrubStacksLocked(w, e) || g.fromWorldLocked(g.worldTargetLocked(m.SessionID), e) {
+		if (u != "" && g.o.URL(u)) || g.scrubStacksLocked(m.SessionID, w, e) || g.fromWorldLocked(g.worldTargetLocked(m.SessionID), e) {
 			return false, false, nil
 		}
 		return true, false, nil
@@ -1110,7 +1114,7 @@ func (g *guard) initiatorOfLocked(target string, p map[string]any) bool {
 	if ini == nil {
 		return false
 	}
-	return g.scrubStacksLocked(g.worlds[target], ini) || g.scrubInitiatorLocked(ini)
+	return g.scrubStacksLocked("", g.worlds[target], ini) || g.scrubInitiatorLocked(ini)
 }
 
 func (g *guard) forgetWorldSessionLocked(id string) {

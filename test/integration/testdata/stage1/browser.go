@@ -28,6 +28,7 @@ type Browser struct {
 	mu            sync.Mutex
 	write         sync.Mutex
 	conn          *websocket.Conn
+	replies       map[string]any
 	trace         []Packet
 	url           string
 	loader        string
@@ -110,10 +111,20 @@ func (b *Browser) frame(session string) map[string]any {
 	return map[string]any{"method": "Page.frameNavigated", "sessionId": session, "params": map[string]any{"frame": map[string]any{"id": "T", "url": b.url, "securityOrigin": strings.TrimSuffix(b.url, "/doc"), "loaderId": b.loader}}}
 }
 
+func (b *Browser) realm(s string) map[string]any {
+	return map[string]any{"method": "Runtime.executionContextCreated", "sessionId": s, "params": map[string]any{"context": map[string]any{"id": 7, "origin": "https://ordinary.test", "uniqueId": b.loader + "-context", "auxData": map[string]any{"isDefault": true, "frameId": "T"}}}}
+}
+
 func (b *Browser) answer(p Packet) (any, []map[string]any, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.trace = append(b.trace, p)
+	if result, ok := b.replies[p.Method]; ok {
+		if respond, ok := result.(func(Packet) any); ok {
+			result = respond(p)
+		}
+		return result, nil, false
+	}
 	result := any(map[string]any{})
 	var events []map[string]any
 	switch p.Method {
@@ -135,9 +146,9 @@ func (b *Browser) answer(p Packet) (any, []map[string]any, bool) {
 	case "Page.getNavigationHistory":
 		result = map[string]any{"currentIndex": 0, "entries": []any{map[string]any{"id": 1, "url": b.url}}}
 	case "Page.enable":
-		events = append(events, b.frame(p.Session))
+		events = append(events, b.frame(p.Session), b.realm(p.Session))
 	case "Runtime.enable":
-		events = append(events, map[string]any{"method": "Runtime.executionContextCreated", "sessionId": p.Session, "params": map[string]any{"context": map[string]any{"id": 7, "origin": "https://ordinary.test", "uniqueId": "context", "auxData": map[string]any{"isDefault": true, "frameId": "T"}}}})
+		events = append(events, b.realm(p.Session))
 	case "Page.getFrameTree":
 		select {
 		case b.FrameReads <- struct{}{}:
@@ -156,7 +167,7 @@ func (b *Browser) answer(p Packet) (any, []map[string]any, bool) {
 		}
 		result = map[string]any{"frameTree": tree}
 	case "Debugger.enable":
-		events = append(events, map[string]any{"method": "Debugger.scriptParsed", "sessionId": p.Session, "params": map[string]any{"scriptId": "script", "executionContextId": 7, "url": "https://ordinary.test/first.js"}})
+		events = append(events, map[string]any{"method": "Debugger.scriptParsed", "sessionId": p.Session, "params": map[string]any{"scriptId": "script", "executionContextId": 7, "url": "https://ordinary.test/first.js", "embedderName": ""}})
 	case "Debugger.setInstrumentationBreakpoint":
 		result = map[string]any{"breakpointId": "B"}
 	case "Debugger.pause":
@@ -193,7 +204,7 @@ func (b *Browser) Emit(t *testing.T, method string) {
 		event = b.pause("instrumentation")
 	case "next-context":
 		b.activeScript, b.activeContext = "next-script", 8
-		before = append(before, map[string]any{"method": "Runtime.executionContextCreated", "sessionId": "S", "params": map[string]any{"context": map[string]any{"id": 8, "origin": "https://ordinary.test", "uniqueId": "next-context", "auxData": map[string]any{"isDefault": true, "frameId": "T"}}}}, map[string]any{"method": "Debugger.scriptParsed", "sessionId": "S", "params": map[string]any{"scriptId": "next-script", "executionContextId": 8, "url": "https://ordinary.test/next.js", "embedderName": "https://ordinary.test/next.js"}})
+		before = append(before, map[string]any{"method": "Runtime.executionContextCreated", "sessionId": "S", "params": map[string]any{"context": map[string]any{"id": 8, "origin": "https://ordinary.test", "uniqueId": "next-context", "auxData": map[string]any{"isDefault": true, "frameId": "T"}}}}, map[string]any{"method": "Debugger.scriptParsed", "sessionId": "S", "params": map[string]any{"scriptId": "next-script", "executionContextId": 8, "url": "https://ordinary.test/next.js", "embedderName": ""}})
 		event = b.pause("instrumentation")
 	case "instrumentation":
 		event = b.pause(method)
@@ -210,7 +221,7 @@ func (b *Browser) Emit(t *testing.T, method string) {
 		if method == "unplaced-async" {
 			context = 77
 		}
-		before = append(before, map[string]any{"method": "Debugger.scriptParsed", "sessionId": "S", "params": map[string]any{"scriptId": "async-script", "executionContextId": context, "url": "https://ordinary.test/async.js"}})
+		before = append(before, map[string]any{"method": "Debugger.scriptParsed", "sessionId": "S", "params": map[string]any{"scriptId": "async-script", "executionContextId": context, "url": "https://ordinary.test/async.js", "embedderName": ""}})
 		event = b.pause("other")
 		stack := map[string]any{"callFrames": []any{map[string]any{"scriptId": "async-script", "url": "https://ordinary.test/async.js", "lineNumber": 0, "columnNumber": 0}}}
 		if method == "parent-stack" {
@@ -245,13 +256,38 @@ func (b *Browser) Script(t *testing.T, id string, size int) {
 	b.activeScript, b.activeContext = id, 7
 	conn := b.conn
 	b.mu.Unlock()
-	packet := map[string]any{"method": "Debugger.scriptParsed", "sessionId": "S", "params": map[string]any{"scriptId": id, "executionContextId": 7, "url": "https://ordinary.test/" + id + ".js", "hash": strings.Repeat("x", size)}}
+	packet := map[string]any{"method": "Debugger.scriptParsed", "sessionId": "S", "params": map[string]any{"scriptId": id, "executionContextId": 7, "url": "https://ordinary.test/" + id + ".js", "embedderName": "", "hash": strings.Repeat("x", size)}}
 	data, err := json.Marshal(packet)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b.write.Lock()
 	defer b.write.Unlock()
+	if err := conn.Write(t.Context(), websocket.MessageText, data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (b *Browser) Reply(method string, result any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.replies == nil {
+		b.replies = map[string]any{}
+	}
+	b.replies[method] = result
+}
+
+func (b *Browser) Event(t *testing.T, session, method string, params any) {
+	t.Helper()
+	b.mu.Lock()
+	conn := b.conn
+	b.mu.Unlock()
+	b.write.Lock()
+	defer b.write.Unlock()
+	data, err := json.Marshal(map[string]any{"sessionId": session, "method": method, "params": params})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := conn.Write(t.Context(), websocket.MessageText, data); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +325,7 @@ func (b *Browser) beforeReply(method string) []map[string]any {
 	}
 	b.commitMethod = ""
 	b.loader = "reply-generation"
-	events := []map[string]any{b.frame("N")}
+	events := []map[string]any{b.frame("N"), b.realm("N")}
 	if b.revokeReply {
 		events = append(events, map[string]any{"method": "Runtime.executionContextCreated", "sessionId": "N", "params": map[string]any{"context": map[string]any{"id": 9, "origin": "chrome-extension://foreign", "uniqueId": "foreign", "auxData": map[string]any{"isDefault": false, "frameId": "T"}}}})
 	}

@@ -1,10 +1,6 @@
 package cdp
 
-import (
-	"encoding/json"
-
-	"github.com/ai-ecoverse/slicc-cli/internal/protect"
-)
+import "github.com/ai-ecoverse/slicc-cli/internal/protect"
 
 const (
 	maxAssets = 65536
@@ -20,10 +16,6 @@ type assetSet struct {
 
 func (s *assetSet) has(k string) bool {
 	return s != nil && (s.full || s.keys[k])
-}
-
-func (s *assetSet) surely(k string) bool {
-	return s != nil && !s.full && s.keys[k]
 }
 
 func addAsset(m map[string]*assetSet, owner, k string) {
@@ -51,20 +43,19 @@ func (g *guard) chainLocked(k requestKey, p map[string]any) {
 		chain = chain[len(chain)-maxChain:]
 	}
 	g.navChains[k] = chain
-	into := g.clean
 	protected := false
 	for _, c := range chain {
 		if g.o.Loaded(c) {
-			into = g.tainted
 			protected = true
 		}
 	}
+	if !protected {
+		return
+	}
 	for _, t := range chain {
 		if canon, ok := protect.Canonical(t); ok {
-			addAsset(into, k.session, canon)
-			if protected {
-				addAsset(g.knownRedirects, "", canon)
-			}
+			addAsset(g.tainted, k.session, canon)
+			addAsset(g.knownRedirects, "", canon)
 		}
 	}
 }
@@ -86,43 +77,6 @@ func (g *guard) assetURLLocked(session, u string) bool {
 	return u != "" && (g.o.Loaded(u) || g.taintedLocked(session, u))
 }
 
-func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
-	var p struct {
-		Header struct {
-			StyleSheetID string `json:"styleSheetId"`
-			SourceURL    string `json:"sourceURL"`
-		} `json:"header"`
-	}
-	_ = json.Unmarshal(m.Params, &p)
-	if g.assetURLLocked(m.SessionID, p.Header.SourceURL) {
-		addAsset(g.assets, m.SessionID, assetKinds["styleSheetId"]+p.Header.StyleSheetID)
-	}
-	return browserVerdict{forward: data}
-}
-
-func (g *guard) unseenWorkerScriptLocked(session, u string) bool {
-	t := g.sessionTargetLocked(session)
-	if t == nil || !workerTypes[t.typ] || u == "" {
-		return false
-	}
-	canon, ok := protect.Canonical(u)
-	if main, _ := protect.Canonical(t.url); ok && canon == main {
-		return false
-	}
-	return !ok || g.tainted[t.id].has(canon) || !g.clean[t.id].surely(canon)
-}
-
-func (g *guard) noteScriptLocked(m *message) {
-	var p struct {
-		ScriptID string `json:"scriptId"`
-		URL      string `json:"url"`
-	}
-	_ = json.Unmarshal(m.Params, &p)
-	if g.assetURLLocked(m.SessionID, p.URL) || g.unseenWorkerScriptLocked(m.SessionID, p.URL) {
-		addAsset(g.assets, m.SessionID, assetKinds["scriptId"]+p.ScriptID)
-	}
-}
-
 func (g *guard) resourceRule(c *command) string {
 	u := c.str("url")
 	if protect.Unparseable(u) {
@@ -134,14 +88,11 @@ func (g *guard) resourceRule(c *command) string {
 	return ""
 }
 
-var keptRuleKeys = map[string]bool{"styleSheetId": true, "origin": true}
-
 func (g *guard) scrubAssets(m map[string]any) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	session, _ := m["sessionId"].(string)
-	set := g.assets[session]
-	if set == nil {
+	if m["method"] == "CSS.styleSheetRemoved" {
 		return false
 	}
 	changed := false
@@ -151,14 +102,16 @@ func (g *guard) scrubAssets(m map[string]any) bool {
 		stack = stack[:len(stack)-1]
 		switch t := v.(type) {
 		case map[string]any:
-			if id, ok := t["styleSheetId"].(string); ok && set.has(assetKinds["styleSheetId"]+id) {
-				for k := range t {
-					if !keptRuleKeys[k] {
-						delete(t, k)
-						changed = true
+			if id, ok := t["styleSheetId"].(string); ok {
+				if _, public := g.publicAssetLocked(session, "sheet:"+id); !public {
+					for k := range t {
+						if k != "origin" {
+							delete(t, k)
+							changed = true
+						}
 					}
+					continue
 				}
-				continue
 			}
 			for _, val := range t {
 				stack = append(stack, val)

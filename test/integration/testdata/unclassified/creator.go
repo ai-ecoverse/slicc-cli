@@ -1603,7 +1603,7 @@ func TestCreatorRecoveryDiscovery(t *testing.T) {
 			if mode != "current" {
 				return
 			}
-			emit(sid, "CSS.styleSheetAdded", map[string]any{"header": map[string]any{"styleSheetId": "O", "frameId": ucPage, "sourceURL": ord}})
+			emit(sid, "CSS.styleSheetAdded", map[string]any{"header": map[string]any{"styleSheetId": "O", "frameId": ucPage, "sourceURL": ord, "origin": "regular", "isInline": true}})
 			emit(sid, "Log.entryAdded", map[string]any{"entry": map[string]any{"url": ord, "text": "ordinary"}})
 			emit(sid, "Audits.issueAdded", map[string]any{"issue": map[string]any{"code": "ContentSecurityPolicyIssue", "details": map[string]any{"contentSecurityPolicyIssueDetails": map[string]any{"blockedURL": "https://recover.invalid/"}}}})
 			for _, m := range []string{"Runtime.executionContextCreated", "DOM.documentUpdated", "CSS.styleSheetAdded", "Log.entryAdded", "Audits.issueAdded", "Network.requestWillBeSent", "Page.frameNavigated"} {
@@ -1698,7 +1698,7 @@ func TestCreatorSubscriptionOrders(t *testing.T) {
 			content := func(url, origin, tag string) {
 				emit(client, "Runtime.executionContextCreated", context(origin, tag))
 				emit(client, "DOM.documentUpdated", map[string]any{})
-				emit(client, "CSS.styleSheetAdded", map[string]any{"header": map[string]any{"frameId": ucPage, "styleSheetId": tag, "sourceURL": url}})
+				emit(client, "CSS.styleSheetAdded", map[string]any{"header": map[string]any{"frameId": ucPage, "styleSheetId": tag, "sourceURL": url, "origin": "regular", "isInline": true}})
 				emit(client, "Log.entryAdded", map[string]any{"entry": map[string]any{"source": "security", "text": tag, "url": url}})
 				emit(client, "Audits.issueAdded", map[string]any{"issue": map[string]any{"code": "ContentSecurityPolicyIssue", "details": map[string]any{"contentSecurityPolicyIssueDetails": map[string]any{"blockedURL": "https://" + tag + ".invalid", "sourceCodeLocation": map[string]any{"url": url}, "frameAncestor": map[string]any{"frameId": ucPage}}}}})
 			}
@@ -1755,7 +1755,7 @@ func TestCreatorSubscriptionOrders(t *testing.T) {
 				}
 				emit(nav, "Runtime.executionContextCreated", context(ucOrigin, "ordinary"))
 				for _, m := range methods {
-					if (counts(mark)[m] == 1) != (order == "pending-confirm" && m != "Log.entryAdded") {
+					if (counts(mark)[m] == 1) != (order == "pending-confirm" && m != "Log.entryAdded" && m != "CSS.styleSheetAdded") {
 						t.Errorf("wrong pending publication for %s", m)
 					}
 				}

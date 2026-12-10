@@ -155,6 +155,7 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 	var kind struct{ Type string }
 	_ = json.Unmarshal(m.Params, &kind)
 	g.consoleDocumentEventLocked(t, m, f, kind.Type)
+	g.commitInlineDocumentLocked(t, m, f, kind.Type)
 	if t == nil || t.gone || f.ID != owner || f.ParentID != "" && t.typ != "iframe" {
 		g.noteBindingChildLocked(t, m, f)
 		return g.noteObservedFrameLocked(m, owner, f)
@@ -292,6 +293,7 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 			t.frameDocument = ""
 		}
 	case "Page.frameDetached":
+		delete(t.inlineDocs, p.FrameID)
 		delete(t.console.frames, p.FrameID)
 		delete(g.frames[id], p.FrameID)
 		g.forgetExtensionFrameURLLocked(id, p.FrameID)

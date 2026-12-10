@@ -148,7 +148,7 @@ const refusedDebuggerText = "slicc: refused: debugger methods other than enable,
 
 func TestStage1UnsupportedDebuggerMethodsHaveTheirOwnRefusal(t *testing.T) {
 	client, browser := stage1Link(t)
-	for _, method := range []string{"Debugger.pause", "Debugger.getScriptSource", "Debugger.evaluateOnCallFrame", "Debugger.setVariableValue", "Debugger.setBreakpointByUrl", "DOMDebugger.getEventListeners", "EventBreakpoints.setInstrumentationBreakpoint"} {
+	for _, method := range []string{"Debugger.pause", "Debugger.setSkipAllPauses", "Debugger.setBreakpointsActive", "Debugger.getScriptSource", "Debugger.evaluateOnCallFrame", "Debugger.setVariableValue", "Debugger.setBreakpointByUrl", "DOMDebugger.getEventListeners", "EventBreakpoints.setInstrumentationBreakpoint"} {
 		packet := client.Call(t, method, "S", nil)
 		stage1.Refused(t, packet)
 		failure := packet["error"].(map[string]any)
