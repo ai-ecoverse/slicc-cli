@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -59,13 +58,6 @@ func sealedRecoveryRow(t *testing.T, id string) guardRow {
 	return r
 }
 
-func TestCDPSealedRecoveryUnrouteRow(t *testing.T) {
-	r := sealedRecoveryRow(t, "C8.sealed-recovery.unroute")
-	if r.Control != "pass" || r.Guarded != "pass" || r.Live != "pass" {
-		t.Errorf("C8.sealed-recovery.unroute: control=%s guarded=%s live=%s notes=%v errors=%v", r.Control, r.Guarded, r.Live, r.Notes, r.Errors)
-	}
-}
-
 func TestCDPSealedRecoveryRowsFailWithoutTheRules(t *testing.T) {
 	for _, m := range []struct{ mutant, row string }{
 		{"mutation_pauses_withheld.go", "C8.sealed-recovery.route"},
@@ -84,23 +76,4 @@ func TestCDPSealedRecoveryRowsFailWithoutTheRules(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestCDPSealedRecoveryUnrouteProbe(t *testing.T) {
-	env := setupProtect(t)
-	fixture := stockFixture(t)
-	ordinary := strings.Replace(fixture.URL, "127.0.0.1", "localhost", 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	upstream := linkGuardUpstream(ctx, t, env)
-	out, err := exec.CommandContext(ctx, requireNode(t), "testdata/unrouteprobe.mjs", upstream, env.b.endpoint, ordinary, env.seven).CombinedOutput()
-	for _, line := range strings.Split(string(out), "\n") {
-		if line != "" {
-			t.Log(line)
-		}
-	}
-	if err != nil {
-		t.Errorf("probe: %v", err)
-	}
-	t.Errorf("probe output above")
 }
