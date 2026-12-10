@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	refusedFrameSettings  = "network and cache settings are admitted only on a page that holds no seven or vault frame"
+	refusedFrameSettings  = "network conditions (offline and throttling) are admitted only on a page that holds no seven or vault frame"
 	refusedNetworkScope   = "network and cache settings are admitted only on a page, frame or worker session"
 	refusedNetworkReply   = "slicc can't check the browser's answer about network settings"
 	recoveryErrorDocument = "chrome-error://chromewebdata/"
@@ -26,8 +26,13 @@ var networkSettingMethods = map[string]bool{
 	"Network.overrideNetworkState":           true,
 }
 
+var frameGuardedSettings = map[string]bool{
+	"Network.emulateNetworkConditions":       true,
+	"Network.emulateNetworkConditionsByRule": true,
+	"Network.overrideNetworkState":           true,
+}
+
 var networkSettingResets = map[string]map[string]any{
-	"Network.setCacheDisabled":               {"cacheDisabled": false},
 	"Network.emulateNetworkConditions":       {"offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1},
 	"Network.emulateNetworkConditionsByRule": {"offline": false, "matchedNetworkConditions": []any{}},
 	"Network.overrideNetworkState":           {"offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1},
@@ -105,7 +110,7 @@ func (g *guard) networkSettingRuleLocked(c *command) string {
 	if g.errorPageSessionLocked(c.session) {
 		return sealedRefusal(g.sessionTargetLocked(c.session), refusedErrorPage)
 	}
-	if frameSettingsGuarded() && !networkSettingClears(c) && g.framesProtectedLocked(s.target) {
+	if frameSettingsGuarded() && frameGuardedSettings[c.method] && !networkSettingClears(c) && g.framesProtectedLocked(s.target) {
 		return refusedFrameSettings
 	}
 	return ""
@@ -258,7 +263,7 @@ func (g *guard) noteNetworkSettingLocked(k callKey, c *command) {
 		g.recoveryReplies = map[callKey]int{}
 	}
 	g.recoveryReplies[k] = n
-	if !networkSettingMethods[c.method] || networkSettingClears(c) {
+	if !frameGuardedSettings[c.method] || networkSettingClears(c) {
 		return
 	}
 	if g.netSettings == nil {
@@ -325,7 +330,7 @@ func (g *guard) resetFrameSettingsLocked() [][]byte {
 			send = append(send, msg)
 		}
 		delete(g.netSettings, sid)
-		g.logf("cdp: reset network and cache settings on a page that now holds a protected frame target=%s session=%s", s.target, sid)
+		g.logf("cdp: reset network conditions on a page that now holds a protected frame target=%s session=%s", s.target, sid)
 	}
 	return send
 }

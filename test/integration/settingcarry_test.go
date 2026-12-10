@@ -90,7 +90,14 @@ type carryRow struct {
 	Harness          string          `json:"harness"`
 }
 
-func measureSettingCarry(t *testing.T) map[string][]carryRow {
+type carrySetup struct {
+	ctx      context.Context
+	upstream string
+	endpoint string
+	targets  string
+}
+
+func setupCarry(t *testing.T) carrySetup {
 	t.Helper()
 	fx := newCarryFixture(t)
 	_, port := hostPort(t, strings.TrimPrefix(fx.srv.URL, "http://"))
@@ -102,7 +109,7 @@ func measureSettingCarry(t *testing.T) map[string][]carryRow {
 	env.p = b.openPage(t, srv.URL+"/index.html")
 	env.waitUp("")
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	upstream := linkGuardUpstream(ctx, t, env)
 	targets := map[string]string{
 		"ordinary":      "http://localhost:" + portText,
@@ -112,9 +119,16 @@ func measureSettingCarry(t *testing.T) map[string][]carryRow {
 		"sameSiteSeven": fx.other.URL,
 	}
 	tj, _ := json.Marshal(targets)
+	return carrySetup{ctx, upstream, b.endpoint, string(tj)}
+}
+
+func measureSettingCarry(t *testing.T) map[string][]carryRow {
+	t.Helper()
+	c := setupCarry(t)
+	ctx, upstream, tj := c.ctx, c.upstream, c.targets
 	legs := map[string][]carryRow{}
 	for _, leg := range []string{"control", "guarded"} {
-		out, err := exec.CommandContext(ctx, requireNode(t), "testdata/settingcarry.mjs", leg, upstream, b.endpoint, string(tj)).CombinedOutput()
+		out, err := exec.CommandContext(ctx, requireNode(t), "testdata/settingcarry.mjs", leg, upstream, c.endpoint, tj).CombinedOutput()
 		var other []string
 		for _, line := range strings.Split(string(out), "\n") {
 			if !strings.HasPrefix(line, "CARRY ") {
@@ -155,6 +169,10 @@ func checkControlCarry(t *testing.T, r carryRow) {
 
 func checkGuardedCarry(t *testing.T, r carryRow) {
 	t.Helper()
+	if r.Setting == "setCacheDisabled" && (r.Phase == "samesite" || r.Phase == "later") {
+		checkGuardedCache(t, r)
+		return
+	}
 	admitted := r.Answer == "ok"
 	switch {
 	case r.Harness != "":
@@ -182,6 +200,18 @@ func checkGuardedCarry(t *testing.T, r carryRow) {
 	}
 }
 
+func checkGuardedCache(t *testing.T, r carryRow) {
+	t.Helper()
+	switch {
+	case r.Harness != "":
+		t.Errorf("guarded %s %s %s: incomplete: %s", r.Phase, r.Target, r.Setting, r.Harness)
+	case r.Answer != "ok" || !r.Effective:
+		t.Errorf("guarded %s %s %s: a disabled cache is admitted on a page with a protected frame: %q effective %v", r.Phase, r.Target, r.Setting, r.Answer, r.Effective)
+	case r.Phase == "later" && (r.WhilePresent != "ok" || r.Readmitted != "ok"):
+		t.Errorf("guarded later %s %s: a disabled cache stays admitted while the frame is present and after: %q then %q", r.Target, r.Setting, r.WhilePresent, r.Readmitted)
+	}
+}
+
 func TestCDPNetworkSettingsDoNotCarryIntoProtectedDocuments(t *testing.T) {
 	legs := measureSettingCarry(t)
 	for _, r := range legs["control"] {
@@ -198,6 +228,9 @@ func TestCDPNetworkSettingsFrameGuardMutant(t *testing.T) {
 	carried, kept := 0, 0
 	var later []string
 	for _, r := range legs["guarded"] {
+		if r.Setting == "setCacheDisabled" {
+			continue
+		}
 		if r.Phase == "samesite" && r.Carried {
 			carried++
 		}
@@ -208,8 +241,53 @@ func TestCDPNetworkSettingsFrameGuardMutant(t *testing.T) {
 			later = append(later, r.Target+" "+r.Setting+" reset="+strconv.FormatBool(r.Reset)+" harness="+r.Harness)
 		}
 	}
-	if carried != 8 || kept == 0 {
-		t.Fatalf("without the frame guard the rows must fail: %d of 8 same-process rows carried, %d later rows kept the setting: %v", carried, kept, later)
+	if carried != 6 || kept == 0 {
+		t.Fatalf("without the frame guard the rows must fail: %d of 6 same-process network-condition rows carried, %d later rows kept the setting: %v", carried, kept, later)
 	}
-	t.Logf("without the frame guard %d of 8 later rows kept the setting: %v", kept, later)
+	t.Logf("without the frame guard %d of 6 later network-condition rows kept the setting: %v", kept, later)
+}
+
+type frameRouteRow struct {
+	Target       string `json:"target"`
+	Framed       bool   `json:"framed"`
+	PageRoute    string `json:"pageRoute"`
+	PageTitle    string `json:"pageTitle"`
+	ContextRoute string `json:"contextRoute"`
+	ContextTitle string `json:"contextTitle"`
+	Offline      string `json:"offline"`
+	Harness      string `json:"harness"`
+}
+
+func TestCDPPlaywrightRoutesOnAPageWithAProtectedFrame(t *testing.T) {
+	c := setupCarry(t)
+	out, err := exec.CommandContext(c.ctx, requireNode(t), "testdata/frameroute.mjs", c.upstream, c.endpoint, c.targets).CombinedOutput()
+	if err != nil {
+		t.Fatalf("frame route: %v\n%s", err, out)
+	}
+	seen := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		rest, ok := strings.CutPrefix(line, "FRAMEROUTE ")
+		if !ok {
+			continue
+		}
+		var r frameRouteRow
+		if err := json.Unmarshal([]byte(rest), &r); err != nil {
+			t.Fatalf("bad row %q", line)
+		}
+		seen++
+		t.Logf("%+v", r)
+		switch {
+		case r.Harness != "" || !r.Framed:
+			t.Errorf("%s: incomplete: %+v", r.Target, r)
+		case r.PageRoute != "ok" || r.PageTitle != "routed-page":
+			t.Errorf("%s: page.route must work on a page holding a same-process protected frame: %+v", r.Target, r)
+		case r.ContextRoute != "ok" || r.ContextTitle != "routed-context":
+			t.Errorf("%s: context.route must work on a page holding a same-process protected frame: %+v", r.Target, r)
+		case r.Offline != refusedFrameSettingsText:
+			t.Errorf("%s: context.setOffline must stay refused while the frame is present: %+v", r.Target, r)
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("want 2 rows, got %d\n%s", seen, out)
+	}
 }
