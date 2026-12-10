@@ -21,6 +21,7 @@ const (
 	maxStartupSource    = 8 << 20
 	maxStartupRuns      = 256
 	maxStartupResponses = 4096
+	maxStartupRetired   = 4096
 	startupRelease      = `function(s,o){"use strict";this(s,o)}`
 	startupLookup       = `Object.getOwnPropertyDescriptor(globalThis,%s)?.value`
 )
@@ -47,6 +48,7 @@ type startupState struct {
 	debugger  map[string]bool
 	responses map[string]startupResponse
 	seq       uint64
+	retired   map[string]bool
 	gates     map[string]chan struct{}
 }
 
@@ -185,6 +187,10 @@ func (g *guard) dropStartupLocked(s *startupScript) {
 	if g.startup.scripts[s.key] == s {
 		delete(g.startup.scripts, s.key)
 	}
+	if g.startup.retired == nil || len(g.startup.retired) >= maxStartupRetired {
+		g.startup.retired = map[string]bool{}
+	}
+	g.startup.retired[s.hashes[0]], g.startup.retired[s.hashes[1]] = true, true
 	for r := range g.startup.runs {
 		if r.script == s {
 			g.finishStartupLocked(r)
@@ -231,6 +237,26 @@ func (g *guard) startupDebuggerLocked(target string) [][]byte {
 		g.callbackLocked(sid, "Debugger.setSkipAllPauses", map[string]any{"skip": true}, nil),
 		g.callbackLocked(sid, "Debugger.setBreakpointsActive", map[string]any{"active": false}, nil),
 	}
+}
+
+func (g *guard) startupPrivateLocked(hash string) bool {
+	if hash == "" || !startupWrapEnabled() {
+		return false
+	}
+	if g.startup.retired[hash] {
+		return true
+	}
+	for _, s := range g.startup.scripts {
+		if s.hashes[0] == hash || s.hashes[1] == hash {
+			return true
+		}
+	}
+	for _, s := range g.startup.calls {
+		if s.hashes[0] == hash || s.hashes[1] == hash {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *guard) startupScriptByHashLocked(target, hash string) *startupScript {

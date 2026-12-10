@@ -98,6 +98,63 @@ async function check(name, fn) {
   }
 }
 
+const covered = (n) => new URL(`/covered?n=${n}`, ordinaryBase).href;
+const leaked = (text) => typeof text === 'string' && /__sliccStartup|startup-secret/.test(text);
+
+async function puppeteerCoverage(browser) {
+  const p = await browser.newPage();
+  const raw = await p.createCDPSession();
+  const parsed = [];
+  raw.on('Debugger.scriptParsed', (e) => parsed.push(e));
+  try {
+    await check('puppeteer start-up script with JS coverage', async () => {
+      await p.evaluateOnNewDocument(() => {
+        globalThis.__ppCovered = location.href;
+      });
+      await p.coverage.startJSCoverage({ reportAnonymousScripts: true });
+      await raw.send('Debugger.enable');
+      const url = covered('pp-coverage');
+      await p.goto(url, { waitUntil: 'load' });
+      const ran = await p.evaluate(() => globalThis.__ppCovered);
+      const used = await p.evaluate(() => inlineUsed() + externalUsed());
+      const entries = await p.coverage.stopJSCoverage();
+      const fixture = ['/covered', '/external.js'].filter((path) => entries.some((e) => new URL(e.url || 'about:blank', ordinaryBase).pathname === path && e.text?.length)).length;
+      let exposed = entries.some((e) => leaked(e.text) || leaked(e.url));
+      for (const e of parsed) {
+        const r = await raw.send('Debugger.getScriptSource', { scriptId: e.scriptId }).catch(() => undefined);
+        if (leaked(r?.scriptSource)) exposed = true;
+      }
+      return { ok: ran === url && used === 33 && fixture === 2 && !exposed, detail: `ran=${ran === url} used=${used} fixture=${fixture}/2 exposed=${exposed} parsed=${parsed.length}` };
+    });
+  } finally {
+    await raw.detach().catch(() => {});
+    await p.close();
+  }
+}
+
+async function playwrightCoverage(browser) {
+  const context = await browser.newContext();
+  try {
+    await check('playwright start-up script with JS coverage', async () => {
+      await context.addInitScript(() => {
+        globalThis.__pwCovered = location.href;
+      });
+      const p = await context.newPage();
+      await p.coverage.startJSCoverage({ reportAnonymousScripts: true });
+      const url = covered('pw-coverage');
+      await p.goto(url, { waitUntil: 'load' });
+      const ran = await p.evaluate(() => globalThis.__pwCovered);
+      const used = await p.evaluate(() => inlineUsed() + externalUsed());
+      const entries = await p.coverage.stopJSCoverage();
+      const fixture = ['/covered', '/external.js'].filter((path) => entries.some((e) => new URL(e.url || 'about:blank', ordinaryBase).pathname === path && e.source?.length)).length;
+      const exposed = entries.some((e) => leaked(e.source) || leaked(e.url));
+      return { ok: ran === url && used === 33 && fixture === 2 && !exposed, detail: `ran=${ran === url} used=${used} fixture=${fixture}/2 exposed=${exposed}` };
+    });
+  } finally {
+    await context.close();
+  }
+}
+
 async function playwright() {
   const browser = await chromium.connectOverCDP(endpoint, { timeout: STEP });
   try {
@@ -148,6 +205,7 @@ async function playwright() {
       return { ok: got === 42, detail: got };
     });
     await context.close();
+    await playwrightCoverage(browser);
   } finally {
     await browser.close().catch(() => {});
   }
@@ -192,6 +250,7 @@ async function puppeteerRow() {
       return { ok: got === 42, detail: got };
     });
     await p.close();
+    await puppeteerCoverage(browser);
   } finally {
     await browser.disconnect();
   }

@@ -68,4 +68,6 @@ var stockStartupWant = map[string]string{
 	"puppeteer exposeFunction current document":      "refused",
 	"puppeteer exposeFunction next document":         "",
 	"puppeteer evaluate without start-up scripts":    "ok",
+	"puppeteer start-up script with JS coverage":     "ok",
+	"playwright start-up script with JS coverage":    "ok",
 }

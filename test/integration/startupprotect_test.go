@@ -44,6 +44,13 @@ func startupFixture(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/plain", func(w http.ResponseWriter, r *http.Request) {
 		page(w, "<p>plain</p>")
 	})
+	mux.HandleFunc("/covered", func(w http.ResponseWriter, r *http.Request) {
+		page(w, `<script src="/external.js"></script><script>function inlineUsed(){return 22}inlineUsed()</script>`)
+	})
+	mux.HandleFunc("/external.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		_, _ = w.Write([]byte("function externalUsed(){return 11}function externalUnused(){return 33}externalUsed()"))
+	})
 	mux.HandleFunc("/frame", func(w http.ResponseWriter, r *http.Request) {
 		page(w, "<p>frame</p>")
 	})
