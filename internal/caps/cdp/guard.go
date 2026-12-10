@@ -79,6 +79,7 @@ type relayCall struct {
 
 type target struct {
 	coverage           coverageNetwork
+	inlineDocs         map[string]*inlineDocument
 	id                 string
 	typ                string
 	url                string

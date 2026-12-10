@@ -50,10 +50,13 @@ type coverageRequest struct {
 	RedirectResponse *struct{ URL string }
 }
 
-func (p coverageRequest) finalResponse(r *coverageFetch, name coverageName) bool {
+func (p coverageRequest) publicStatus() bool {
 	status := p.Response.Status
-	validated := (status >= 200 && status < 300) || status == http.StatusNotModified
-	return validated && !p.Response.FromServiceWorker && r.name.owner == name.owner && r.name.kind == name.kind && r.final == consoleURL(p.Response.URL)
+	return !p.Response.FromServiceWorker && (status >= 200 && status < 300 || status == http.StatusNotModified)
+}
+
+func (p coverageRequest) finalResponse(r *coverageFetch, name coverageName) bool {
+	return p.publicStatus() && r.name.owner == name.owner && r.name.kind == name.kind && r.final == consoleURL(p.Response.URL)
 }
 
 func (g *guard) coverageNetworkLocked(nt *navTarget, m *message) {
@@ -61,13 +64,22 @@ func (g *guard) coverageNetworkLocked(nt *navTarget, m *message) {
 		return
 	}
 	var p coverageRequest
-	if json.Unmarshal(m.Params, &p) != nil || (p.Type != "Script" && p.Type != "Stylesheet") || p.RequestID == "" {
-		return
-	}
 	t := g.targets[nt.target]
 	if t == nil || nt.failed || nt.session != m.SessionID || g.navTargets[t.id] != nt {
 		return
 	}
+	if json.Unmarshal(m.Params, &p) != nil {
+		clear(t.inlineDocs)
+		return
+	}
+	g.observeInlineRequestLocked(t, nt, m.Method, p)
+	if (p.Type != "Script" && p.Type != "Stylesheet") || p.RequestID == "" {
+		return
+	}
+	g.observeCoverageFetchLocked(t, nt, m.Method, p)
+}
+
+func (g *guard) observeCoverageFetchLocked(t *target, nt *navTarget, method string, p coverageRequest) {
 	f := t.console.frames[p.FrameID]
 	if f == nil || p.LoaderID == "" || f.frame.LoaderID != p.LoaderID {
 		return
@@ -82,7 +94,7 @@ func (g *guard) coverageNetworkLocked(nt *navTarget, m *message) {
 	}
 	name := coverageName{frameOwner(f), p.Type, consoleURL(p.Request.URL)}
 	r := book.requests[p.RequestID]
-	if m.Method == "Network.responseReceived" {
+	if method == "Network.responseReceived" {
 		if r != nil {
 			r.complete = p.finalResponse(r, name) && g.ordinaryOwnOrigin(p.Response.URL)
 		}
@@ -118,6 +130,7 @@ type coverageAsset struct {
 	unique, url string
 	name        coverageName
 	fetch       *coverageFetch
+	inline      *inlineDocument
 	published   bool
 }
 
@@ -171,6 +184,9 @@ func (g *guard) publicAssetLocked(session, key string) (coverageAsset, bool) {
 	}
 	a, ok := s.assets[key]
 	if !ok || g.targets[s.target] == nil || s.assetRoot != frameOwner(g.targets[s.target].console.frames[s.target]) || a.owner != frameOwner(g.coverageFrameLocked(session, a.owner.frame.frame.ID)) {
+		return coverageAsset{}, false
+	}
+	if a.inline != nil && !g.currentInlineLocked(s.target, a.owner, a.inline) {
 		return coverageAsset{}, false
 	}
 	if a.fetch != nil {
@@ -335,7 +351,7 @@ func (g *guard) placeScriptLocked(session string, p parsedScript) bool {
 		}
 	}
 	a := coverageAsset{owner: frameOwner(f), context: p.Context, unique: c.unique, url: *p.URL}
-	if *p.EmbedderName != "" && (g.assetURLLocked(session, *p.EmbedderName) || !g.fetchedAssetLocked(&a, "Script", *p.EmbedderName)) {
+	if *p.EmbedderName != "" && !g.placeNamedScriptLocked(session, t, &a, *p.EmbedderName) {
 		return false
 	}
 	return g.rememberAssetLocked(session, key, a)
