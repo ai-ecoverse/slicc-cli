@@ -38,15 +38,6 @@ func TestCoverageAssetResponseSources(t *testing.T) {
 				b.Event(t, "N", "Network.responseReceived", p)
 			}
 			b.Event(t, "S", "CSS.styleSheetAdded", map[string]any{"header": map[string]any{"styleSheetId": "sheet", "sourceURL": sample.sheet, "origin": "regular", "isInline": false, "frameId": "T"}})
-			b.Reply("CSS.getStyleSheetText", map[string]any{"text": "p{}"})
-			read := client.Call(t, "CSS.getStyleSheetText", "S", map[string]any{"styleSheetId": "sheet"})
-			if sample.public {
-				if stage1.Result(t, read)["text"] != "p{}" {
-					t.Fatal("missing stylesheet text")
-				}
-			} else if e, _ := read["error"].(map[string]any); e == nil || e["code"] != float64(-32000) {
-				t.Fatal("expected stylesheet read refusal")
-			}
 			b.Event(t, "S", "Debugger.scriptParsed", map[string]any{"scriptId": "script", "executionContextId": 7, "url": sample.script, "embedderName": sample.script})
 			b.Emit(t, "normal")
 			if sample.public {
@@ -56,6 +47,15 @@ func TestCoverageAssetResponseSources(t *testing.T) {
 			privateStage1Resume(t, b)
 			if !sample.public {
 				privateStage1Events(t, client)
+			}
+			b.Reply("CSS.getStyleSheetText", map[string]any{"text": "p{}"})
+			read := client.Call(t, "CSS.getStyleSheetText", "S", map[string]any{"styleSheetId": "sheet"})
+			if sample.public {
+				if stage1.Result(t, read)["text"] != "p{}" {
+					t.Fatal("missing stylesheet text")
+				}
+			} else if e, _ := read["error"].(map[string]any); e == nil || e["code"] != float64(-32000) {
+				t.Fatal("expected stylesheet read refusal")
 			}
 			b.Reply("Profiler.takePreciseCoverage", map[string]any{"result": []any{map[string]any{"url": sample.script, "scriptId": "script"}}})
 			rows := stage1.Result(t, client.Call(t, "Profiler.takePreciseCoverage", "S", nil))["result"].([]any)
