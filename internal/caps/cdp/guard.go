@@ -245,6 +245,8 @@ type guard struct {
 	recoveryExempt        map[recoveryExempt]bool
 	documentPauses        map[requestKey]documentPause
 	fulfilledDocuments    map[fulfilledFrame]fulfilledDocument
+	fulfillCalls          map[callKey]fulfillCall
+	fulfilledSeq          uint64
 	markedCount           int
 	saturated             map[string]bool
 	swProtected           map[string]bool

@@ -71,7 +71,11 @@ async function run(name, answer, pattern) {
           if (e.sessionId !== sid || e.method !== 'Fetch.requestPaused' || answered.has(e.params.requestId)) continue;
           answered.add(e.params.requestId);
           if (e.params.request.url === routed) {
-            if (answer === 'fulfill') await client.call('Fetch.fulfillRequest', { requestId: e.params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html' }], body: Buffer.from('<title>routed</title>').toString('base64') }, sid);
+            if (answer === 'reject') {
+              const r = await client.call('Fetch.fulfillRequest', { requestId: e.params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html' }], body: '%%not base64%%' }, sid);
+              row.fulfilError = r.error?.message ?? '';
+              await client.call('Fetch.continueRequest', { requestId: e.params.requestId }, sid);
+            } else if (answer === 'fulfill') await client.call('Fetch.fulfillRequest', { requestId: e.params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html' }], body: Buffer.from('<title>routed</title>').toString('base64') }, sid);
             else await client.call('Fetch.continueRequest', { requestId: e.params.requestId }, sid);
           } else {
             await client.call('Fetch.continueRequest', { requestId: e.params.requestId }, sid);
@@ -107,4 +111,5 @@ await run('fulfilled', 'fulfill', 'navigation');
 await run('fulfilled-all', 'fulfill', 'all');
 await run('continued', 'continue', 'navigation');
 await run('continued-all', 'continue', 'all');
+await run('fulfil-rejected', 'reject', 'navigation');
 process.exit(0);

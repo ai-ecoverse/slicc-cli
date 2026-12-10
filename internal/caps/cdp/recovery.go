@@ -347,6 +347,11 @@ func (g *guard) forgetRecoverySessionLocked(sid string) {
 			delete(g.documentPauses, k)
 		}
 	}
+	for k := range g.fulfillCalls {
+		if k.session == sid {
+			delete(g.fulfillCalls, k)
+		}
+	}
 	for k := range g.recoveryExempt {
 		if k.session == sid {
 			delete(g.recoveryExempt, k)

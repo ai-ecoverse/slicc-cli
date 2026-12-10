@@ -10,11 +10,40 @@ type fulfilledFrame struct {
 
 type fulfilledDocument struct {
 	loader    string
+	call      callKey
+	confirmed bool
 	committed bool
+	seq       uint64
 }
 
 type documentPause struct {
 	target, frame, network string
+	seq                    uint64
+}
+
+type fulfillCall struct {
+	pause requestKey
+	frame fulfilledFrame
+}
+
+func evictOldest[K comparable, V any](m map[K]V, seq func(V) uint64) {
+	if len(m) < maxFulfilledDocuments {
+		return
+	}
+	var oldest K
+	first := true
+	var low uint64
+	for k, v := range m {
+		if first || seq(v) < low {
+			oldest, low, first = k, seq(v), false
+		}
+	}
+	delete(m, oldest)
+}
+
+func (g *guard) nextFulfilledSeqLocked() uint64 {
+	g.fulfilledSeq++
+	return g.fulfilledSeq
 }
 
 func (g *guard) noteDocumentPauseLocked(session, id string, p map[string]any) {
@@ -30,29 +59,50 @@ func (g *guard) noteDocumentPauseLocked(session, id string, p map[string]any) {
 	if g.documentPauses == nil {
 		g.documentPauses = map[requestKey]documentPause{}
 	}
-	if len(g.documentPauses) >= maxFulfilledDocuments {
-		clear(g.documentPauses)
-	}
-	g.documentPauses[requestKey{session, id}] = documentPause{s.target, frame, network}
+	evictOldest(g.documentPauses, func(d documentPause) uint64 { return d.seq })
+	g.documentPauses[requestKey{session, id}] = documentPause{s.target, frame, network, g.nextFulfilledSeqLocked()}
 }
 
-func (g *guard) noteFulfilledDocumentLocked(c *command) {
+func (g *guard) noteFulfilledDocumentLocked(k callKey, c *command) {
 	if c.method != "Fetch.fulfillRequest" {
 		return
 	}
-	k := requestKey{c.session, c.str("requestId")}
-	d, ok := g.documentPauses[k]
+	pause := requestKey{c.session, c.str("requestId")}
+	d, ok := g.documentPauses[pause]
 	if !ok {
 		return
 	}
-	delete(g.documentPauses, k)
+	frame := fulfilledFrame{d.target, d.frame}
 	if g.fulfilledDocuments == nil {
 		g.fulfilledDocuments = map[fulfilledFrame]fulfilledDocument{}
 	}
-	if len(g.fulfilledDocuments) >= maxFulfilledDocuments {
-		clear(g.fulfilledDocuments)
+	if g.fulfillCalls == nil {
+		g.fulfillCalls = map[callKey]fulfillCall{}
 	}
-	g.fulfilledDocuments[fulfilledFrame{d.target, d.frame}] = fulfilledDocument{loader: d.network}
+	if _, ok := g.fulfilledDocuments[frame]; !ok {
+		evictOldest(g.fulfilledDocuments, func(d fulfilledDocument) uint64 { return d.seq })
+	}
+	g.fulfilledDocuments[frame] = fulfilledDocument{loader: d.network, call: k, seq: g.nextFulfilledSeqLocked()}
+	g.fulfillCalls[k] = fulfillCall{pause, frame}
+}
+
+func (g *guard) fulfilledReplyLocked(k callKey, failed bool) {
+	f, ok := g.fulfillCalls[k]
+	if !ok {
+		return
+	}
+	delete(g.fulfillCalls, k)
+	d, ok := g.fulfilledDocuments[f.frame]
+	if !ok || d.call != k {
+		return
+	}
+	if failed {
+		delete(g.fulfilledDocuments, f.frame)
+		return
+	}
+	delete(g.documentPauses, f.pause)
+	d.confirmed = true
+	g.fulfilledDocuments[f.frame] = d
 }
 
 func (g *guard) noteFulfilledCommitLocked(target string, m *message) {
@@ -95,7 +145,8 @@ func (g *guard) fulfilledDocumentLocked(target, frame, resourceType string) bool
 	if !fulfilledRequestsFailed() || frame == "" || resourceType == "Document" {
 		return false
 	}
-	return g.fulfilledDocuments[fulfilledFrame{target, frame}].committed
+	d := g.fulfilledDocuments[fulfilledFrame{target, frame}]
+	return d.confirmed && d.committed
 }
 
 func (g *guard) forgetFulfilledTargetLocked(target string) {

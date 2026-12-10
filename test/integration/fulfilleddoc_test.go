@@ -17,6 +17,7 @@ type fulfilledRow struct {
 	MS        int64  `json:"ms"`
 	Tag       string `json:"tag"`
 	Harness   string `json:"harness"`
+	Rejection string `json:"fulfilError"`
 }
 
 func measureFulfilledDocuments(t *testing.T) map[string]fulfilledRow {
@@ -49,8 +50,8 @@ func measureFulfilledDocuments(t *testing.T) map[string]fulfilledRow {
 		}
 		rows[r.Name] = r
 	}
-	if len(rows) != 4 {
-		t.Fatalf("want 4 rows, got %v\n%s", rows, out)
+	if len(rows) != 5 {
+		t.Fatalf("want 5 rows, got %v\n%s", rows, out)
 	}
 	return rows
 }
@@ -68,6 +69,9 @@ func TestCDPFulfilledDocumentsSettleProtectedRequests(t *testing.T) {
 		if r.Settled != "resolved+served" {
 			t.Errorf("%s: a protected request from a document the network served must continue untouched: %+v", name, r)
 		}
+	}
+	if r := rows["fulfil-rejected"]; r.Rejection == "" || r.Settled != "resolved+served" {
+		t.Errorf("a fulfil the browser rejects must leave no mark, so the document the network then serves keeps its protected requests continued: %+v", r)
 	}
 }
 
