@@ -881,9 +881,12 @@ func (g *guard) scriptEvent(m *message, data []byte) browserVerdict {
 		ID       int64  `json:"executionContextId"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	g.noteScriptLocked(m)
+	redirected := g.noteScriptLocked(m)
 	target := g.worldTargetLocked(m.SessionID)
 	if !g.contextHiddenLocked(target, p.ID) {
+		if redirected {
+			return browserVerdict{}
+		}
 		return browserVerdict{forward: data}
 	}
 	g.hideScriptLocked(g.worlds[target], p.ID, p.ScriptID)

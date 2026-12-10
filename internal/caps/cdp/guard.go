@@ -347,6 +347,7 @@ type guard struct {
 	tainted               map[string]*assetSet
 	clean                 map[string]*assetSet
 	assets                map[string]*assetSet
+	redirected            map[string]*assetSet
 	heldPauses            map[requestKey][]heldPause
 	heldPauseCount        int
 	commitMarks           map[callKey]commitMark
@@ -476,6 +477,7 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		tainted:               map[string]*assetSet{},
 		clean:                 map[string]*assetSet{},
 		assets:                map[string]*assetSet{},
+		redirected:            map[string]*assetSet{},
 		heldPauses:            map[requestKey][]heldPause{},
 		commitMarks:           map[callKey]commitMark{},
 		casting:               map[string]bool{},
@@ -1511,6 +1513,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	delete(g.marked, id)
 	delete(g.saturated, id)
 	delete(g.assets, id)
+	delete(g.redirected, id)
 	g.forgetExtrasLocked(id)
 	for k := range g.pending {
 		if k.session == id {

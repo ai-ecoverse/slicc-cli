@@ -772,6 +772,8 @@ var eventHandlers = map[string]eventHandler{
 	"Runtime.bindingCalled":                      (*guard).contextEvent,
 	"Debugger.scriptParsed":                      (*guard).scriptEvent,
 	"CSS.styleSheetAdded":                        (*guard).styleSheetEvent,
+	"CSS.styleSheetChanged":                      (*guard).sheetIdentityEvent,
+	"CSS.styleSheetRemoved":                      (*guard).sheetIdentityEvent,
 	"Debugger.scriptFailedToParse":               (*guard).scriptEvent,
 	"Debugger.breakpointResolved":                (*guard).breakpointEvent,
 	"Debugger.paused":                            (*guard).debuggerPausedEvent,

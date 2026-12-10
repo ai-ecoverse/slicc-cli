@@ -263,8 +263,20 @@ func (g *guard) fullDebuggerLocked(s *debuggerState) [][]byte {
 	return [][]byte{resume}
 }
 
+func (g *guard) keepDebuggerScriptLocked(s *debuggerState, session, id string, redirected bool) bool {
+	if !redirected {
+		return g.debuggerAdmissionLocked(&command{session: session}) == ""
+	}
+	if old, ok := s.scripts[id]; ok {
+		old.reservation.Release()
+		g.debuggerBytes -= len(old.data)
+		delete(s.scripts, id)
+	}
+	return false
+}
+
 func (g *guard) debuggerScriptLocked(m *message, data []byte) [][]byte {
-	g.noteScriptLocked(m)
+	redirected := g.noteScriptLocked(m)
 	s := g.debuggers[m.SessionID]
 	if s == nil || s.full {
 		return nil
@@ -278,7 +290,7 @@ func (g *guard) debuggerScriptLocked(m *message, data []byte) [][]byte {
 	if json.Unmarshal(m.Params, &p) != nil || p.ScriptID == "" || p.Context == 0 || (p.URL != nil && *p.URL != "" && g.o.Loaded(*p.URL)) || len(s.scriptInfo) >= maxWorlds || len(data) > 1<<20 {
 		return g.fullDebuggerLocked(s)
 	}
-	keep := g.debuggerAdmissionLocked(&command{session: m.SessionID}) == ""
+	keep := g.keepDebuggerScriptLocked(s, m.SessionID, p.ScriptID, redirected)
 	added := 0
 	if _, known := s.scriptInfo[p.ScriptID]; !known {
 		added += len(p.ScriptID)
