@@ -107,6 +107,9 @@ func (g *guard) startupEligibleLocked(c *command) bool {
 	if _, ok := startupSource(c); !ok {
 		return false
 	}
+	if t := g.sessionTargetLocked(c.session); t == nil || startupSharedDocument(t.url) {
+		return false
+	}
 	return len(g.startup.scripts)+len(g.startup.calls) < maxStartupScripts
 }
 
