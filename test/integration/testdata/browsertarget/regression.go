@@ -533,7 +533,7 @@ func btCheckSurfaceControls(t *testing.T, forms []struct{ method, params string 
 
 func TestBrowserTargetCacheSettingUnchanged(t *testing.T) {
 	w := btNew(t)
-	w.mustRefuseRaw(260, btScoped(260, "Network.setCacheDisabled", `,"params":{"cacheDisabled":true}`, btPageSession), btPageSession, "slicc: refused: "+refusedSessionSettings)
+	w.mustRefuseRaw(260, btScoped(260, "Network.setExtraHTTPHeaders", `,"params":{"headers":{"X-Test":"1"}}`, btPageSession), btPageSession, "slicc: refused: "+refusedSessionSettings)
 }
 
 func TestBrowserTargetCancelDownloadScope(t *testing.T) {

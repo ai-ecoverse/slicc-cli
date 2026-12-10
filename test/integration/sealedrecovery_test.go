@@ -1,0 +1,79 @@
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func buildSwitchesBinary(t *testing.T, production, mutant string) string {
+	t.Helper()
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	name := "slicc"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	out := filepath.Join(dir, name)
+	replace := filepath.Join(dir, "replace.json")
+	data, err := json.Marshal(map[string]any{"Replace": map[string]string{filepath.Join(root, production): filepath.Join(root, mutant)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(replace, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "build", "-"+"overlay", replace, "-ldflags", "-X main.version=1.2.3-test-"+filepath.Base(mutant), "-o", out, "./cmd/slicc")
+	cmd.Dir = root
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("mutant build: %v\n%s", err, output)
+	}
+	return out
+}
+
+func sealedRecoveryRow(t *testing.T, id string) guardRow {
+	t.Helper()
+	sum := runGuard(t, guardRun{variant: "prompt", slots: 1, only: id, rowTimeout: guardRowTimeout})
+	var found []guardRow
+	for _, r := range sum.Results {
+		if r.ID == id {
+			found = append(found, r)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%s: %d rows", id, len(found))
+	}
+	r := found[0]
+	t.Logf("%s %s: control=%s guarded=%s live=%s why=%s observed=%s", r.ID, r.Target, r.Control, r.Guarded, r.Live, r.Why, r.Observed)
+	return r
+}
+
+func TestCDPSealedRecoveryRowsFailWithoutTheRules(t *testing.T) {
+	for _, m := range []struct{ mutant, row string }{
+		{"mutation_pauses_withheld.go", "C8.sealed-recovery.route"},
+		{"mutation_pauses_withheld.go", "C8.sealed-recovery.puppeteer-fulfill"},
+		{"mutation_pauses_disclosed.go", "C8.sealed-recovery.private-pause"},
+		{"mutation_settings_refused.go", "C8.sealed-recovery.offline"},
+	} {
+		t.Run(m.mutant+"/"+m.row, func(t *testing.T) {
+			t.Setenv("SLICC_TEST_ATTACH_BINARY", buildSwitchesBinary(t, "internal/caps/cdp/recovery_switches.go", "test/integration/testdata/recovery/"+m.mutant))
+			r := sealedRecoveryRow(t, m.row)
+			if r.Control != "pass" || r.Live != "pass" {
+				t.Fatalf("%s: the control leg must still pass: control=%s live=%s", m.row, r.Control, r.Live)
+			}
+			if r.Guarded != "fail" {
+				t.Fatalf("%s must fail its guarded leg with %s, got %s", m.row, m.mutant, r.Guarded)
+			}
+		})
+	}
+}

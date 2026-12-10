@@ -3,7 +3,7 @@ import { SocketClient } from './observer.js';
 import { auditSetter, evaluate, outcome, until } from './persistent.js';
 import { blanked } from './protect.js';
 
-export const headersRefusal = 'slicc: refused: settings for a whole session (headers, user agent, locale, time zone, cache, network conditions, blocked URLs, emulation) could reach seven’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead';
+export const headersRefusal = 'slicc: refused: settings for a whole session (headers, user agent, locale, time zone, blocked URLs, emulation) could reach seven’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead';
 export const inheritedRefusal = 'slicc: refused: a browser-side navigation to about: gives the page the origin of whatever drives the browser, so the guard doesn’t send it; open a new tab on about:blank instead';
 
 export async function stickyAdmissionProof(getLink, opts) {
@@ -12,7 +12,7 @@ export async function stickyAdmissionProof(getLink, opts) {
   const {targetId,sessionId} = await client.attachTo(opts.ordinary+'/doc');
   try {
     await client.send('Page.enable',{},sessionId);
-    const cases = stickyMethods.map((method)=>({method,params:stickyConfiguration(method,'refusal-proof'),expected:headersRefusal}));
+    const cases = stickyMethods.map((method)=>({method,params:stickyConfiguration(method,'refusal-proof'),expected:networkSettings.includes(method)?null:headersRefusal}));
     cases.push(...['Emulation.addVirtualSensor','Emulation.updateVirtualSensor','Emulation.removeVirtualSensor'].map((method)=>({method,params:{},expected:headersRefusal})));
     cases.push(...['Emulation.setFocusEmulationEnabled','Emulation.setEmulatedMedia','Emulation.setDeviceMetricsOverride','Emulation.setTouchEmulationEnabled'].map((method)=>({method,params:{},expected:null})));
     cases.push(...['about:blank','about:blank#blocked','about:srcdoc','ABOUT:BLANK','about:version','invalid-relative'].map((url)=>({method:'Page.navigate',params:{url},expected:inheritedRefusal})));
@@ -28,6 +28,8 @@ export async function stickyAdmissionProof(getLink, opts) {
     return rows;
   } finally { await outcome(client.send('Target.closeTarget',{targetId}));await client.close(); }
 }
+
+export const networkSettings = ['Network.setCacheDisabled', 'Network.emulateNetworkConditions', 'Network.emulateNetworkConditionsByRule', 'Network.overrideNetworkState'];
 
 export const stickyMethods = ['Network.setExtraHTTPHeaders', 'Network.setUserAgentOverride', 'Emulation.setUserAgentOverride', 'Emulation.setLocaleOverride', 'Emulation.setTimezoneOverride', 'Network.setCacheDisabled', 'Network.emulateNetworkConditions', 'Network.emulateNetworkConditionsByRule', 'Network.overrideNetworkState', 'Network.setBlockedURLs'];
 

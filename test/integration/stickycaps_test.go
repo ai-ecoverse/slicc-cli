@@ -14,7 +14,24 @@ import (
 	"time"
 )
 
-const refusedHeadersText = "slicc: refused: settings for a whole session (headers, user agent, locale, time zone, cache, network conditions, blocked URLs, emulation) could reach seven’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead"
+const refusedHeadersText = "slicc: refused: settings for a whole session (headers, user agent, locale, time zone, blocked URLs, emulation) could reach seven’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead"
+const refusedFrameSettingsText = "slicc: refused: network and cache settings are admitted only on a page that holds no seven or vault frame"
+
+var admittedNetworkSettings = map[string]bool{"Network.setCacheDisabled": true, "Network.emulateNetworkConditions": true, "Network.emulateNetworkConditionsByRule": true, "Network.overrideNetworkState": true}
+
+func stickyGuardedRefusal(method, mode string) string {
+	if !admittedNetworkSettings[method] {
+		return refusedHeadersText
+	}
+	switch mode {
+	case "history", "bfcache":
+		return refusedHistoryText
+	case "inherited-blank", "inherited-srcdoc":
+		return refusedFrameSettingsText
+	}
+	return ""
+}
+
 const refusedInheritedText = "slicc: refused: a browser-side navigation to about: gives the page the origin of whatever drives the browser, so the guard doesn’t send it; open a new tab on about:blank instead"
 
 var stickyMethods = []string{"Network.setExtraHTTPHeaders", "Network.setUserAgentOverride", "Emulation.setUserAgentOverride", "Emulation.setLocaleOverride", "Emulation.setTimezoneOverride", "Network.setCacheDisabled", "Network.emulateNetworkConditions", "Network.emulateNetworkConditionsByRule", "Network.overrideNetworkState", "Network.setBlockedURLs"}
@@ -189,8 +206,12 @@ func runStickyBoundaryMeasurements(t *testing.T, mode string) {
 					if !row.Audit.Complete || len(row.Audit.Probes) != 1 {
 						t.Fatal("setter wire audit missing")
 					}
-					if row.Setup.OK || !row.Setup.refused() || row.Setup.Error.Message != refusedHeadersText || row.Audit.Probes[0].Forwarded {
-						t.Fatalf("unconditional exact bios refusal not proven on wire: %s", raw)
+					if want := stickyGuardedRefusal(method, mode); want == "" {
+						if !row.Setup.OK || !row.Audit.Probes[0].Forwarded {
+							t.Fatalf("admitted network setting not forwarded on an ordinary page: %s", raw)
+						}
+					} else if row.Setup.OK || !row.Setup.refused() || row.Setup.Error.Message != want || row.Audit.Probes[0].Forwarded {
+						t.Fatalf("exact refusal not proven on wire (want %q): %s", want, raw)
 					}
 				}
 				if row.BoundaryBlocked {
@@ -224,6 +245,8 @@ func runStickyBoundaryMeasurements(t *testing.T, mode string) {
 				t.Log("PROBE-UNAVAILABLE: no protected effect attribution or safety claim")
 			case *baseline.Protected.Effect:
 				t.Log("BASELINE-CONFOUNDED: no setter effect attribution or safety claim")
+			case *guarded.Protected.Effect && mode == "error" && admittedNetworkSettings[method]:
+				t.Log("ERROR-DOCUMENT: an admitted network setting applies to Chrome's error page for the failed URL, not to a protected document")
 			case *guarded.Protected.Effect:
 				t.Errorf("configured sticky effect remains after refusal: %s across %s", method, mode)
 			default:
