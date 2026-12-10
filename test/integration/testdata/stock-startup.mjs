@@ -103,31 +103,32 @@ const leaked = (text) => typeof text === 'string' && /__sliccStartup|startup-sec
 
 async function puppeteerCoverage(browser) {
   const p = await browser.newPage();
-  const raw = await p.createCDPSession();
+  const raw = p._client();
   const parsed = [];
-  raw.on('Debugger.scriptParsed', (e) => parsed.push(e));
+  const note = (e) => parsed.push(e);
+  raw.on('Debugger.scriptParsed', note);
   try {
     await check('puppeteer start-up script with JS coverage', async () => {
       await p.evaluateOnNewDocument(() => {
         globalThis.__ppCovered = location.href;
       });
       await p.coverage.startJSCoverage({ reportAnonymousScripts: true });
-      await raw.send('Debugger.enable');
       const url = covered('pp-coverage');
       await p.goto(url, { waitUntil: 'load' });
       const ran = await p.evaluate(() => globalThis.__ppCovered);
       const used = await p.evaluate(() => inlineUsed() + externalUsed());
-      const entries = await p.coverage.stopJSCoverage();
-      const fixture = ['/covered', '/external.js'].filter((path) => entries.some((e) => new URL(e.url || 'about:blank', ordinaryBase).pathname === path && e.text?.length)).length;
-      let exposed = entries.some((e) => leaked(e.text) || leaked(e.url));
+      let exposed = false;
       for (const e of parsed) {
         const r = await raw.send('Debugger.getScriptSource', { scriptId: e.scriptId }).catch(() => undefined);
         if (leaked(r?.scriptSource)) exposed = true;
       }
+      const entries = await p.coverage.stopJSCoverage();
+      const fixture = ['/covered', '/external.js'].filter((path) => entries.some((e) => new URL(e.url || 'about:blank', ordinaryBase).pathname === path && e.text?.length)).length;
+      exposed ||= entries.some((e) => leaked(e.text) || leaked(e.url));
       return { ok: ran === url && used === 33 && fixture === 2 && !exposed, detail: `ran=${ran === url} used=${used} fixture=${fixture}/2 exposed=${exposed} parsed=${parsed.length}` };
     });
   } finally {
-    await raw.detach().catch(() => {});
+    raw.off('Debugger.scriptParsed', note);
     await p.close();
   }
 }
