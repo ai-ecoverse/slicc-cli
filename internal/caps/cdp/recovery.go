@@ -437,6 +437,7 @@ func (g *guard) recoveryRequestNoticeLocked(sid string, minimal, request map[str
 func (g *guard) deliverRecoveryPauseLocked(m *message, p map[string]any, u string) (browserVerdict, bool) {
 	root, ok := g.recoveryCandidateLocked(m.SessionID)
 	if !ok || m.Method != recoveryPauseMethod {
+		g.logf("cdp: continued a paused request on a sealed error page session=%s fetch=%t root=%t", m.SessionID, g.fetchSessions[m.SessionID], ok)
 		return browserVerdict{}, false
 	}
 	id, network := pausedIDs(m.Method, p)
@@ -445,6 +446,7 @@ func (g *guard) deliverRecoveryPauseLocked(m *message, p map[string]any, u strin
 	}
 	params, ok := g.o.RecoveryPause(root, protect.RecoveryRequest{ID: id, URL: u, Stage: "request"}, m.Method, m.Params)
 	if !ok {
+		g.logf("cdp: kept a paused request on a sealed error page private target=%s session=%s live=%t", root.Target, m.SessionID, root.LiveURL == u)
 		return browserVerdict{}, false
 	}
 	projected, ok := decodeObject(params)
@@ -462,6 +464,7 @@ func (g *guard) deliverRecoveryPauseLocked(m *message, p map[string]any, u strin
 	pause := &recoveryPause{target: root.Target, loader: root.Loader, url: u, method: method, request: request}
 	g.recoveryPauses[k] = pause
 	notice := encode(map[string]any{"method": m.Method, "params": projected, "sessionId": m.SessionID})
+	g.logf("cdp: showed a recovery pause on a sealed error page target=%s session=%s request=%s", root.Target, m.SessionID, id)
 	var page [][]byte
 	if network != "" {
 		nk := requestKey{m.SessionID, network}
