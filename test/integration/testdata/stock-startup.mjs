@@ -3,7 +3,7 @@ import { chromium } from 'playwright-core';
 import puppeteer from 'puppeteer-core';
 import { WebSocket, WebSocketServer } from 'ws';
 
-const [upstream, ordinaryBase] = process.argv.slice(2);
+const [upstream, ordinaryBase, rawEndpoint] = process.argv.slice(2);
 const STEP = 30000;
 const LIMIT = 64 * 1024 * 1024;
 
@@ -101,6 +101,117 @@ async function check(name, fn) {
 const covered = (n) => new URL(`/covered?n=${n}`, ordinaryBase).href;
 const leaked = (text) => typeof text === 'string' && /__sliccStartup/.test(text);
 const leakKind = (text) => (text.startsWith('((name') ? 'gate' : text.startsWith('Object.getOwnPropertyDescriptor') ? 'lookup' : 'other');
+
+function rawBrowser() {
+  return (async () => {
+    const version = await (await fetch(`${rawEndpoint}/json/version`)).json();
+    const ws = new WebSocket(version.webSocketDebuggerUrl, { maxPayload: LIMIT, perMessageDeflate: false });
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve);
+      ws.once('error', reject);
+    });
+    const waiting = new Map();
+    const events = [];
+    let next = 0;
+    ws.on('message', (data) => {
+      const m = JSON.parse(data.toString());
+      if (m.id === undefined) return void events.push(m);
+      waiting.get(m.id)?.(m);
+      waiting.delete(m.id);
+    });
+    const send = (method, params = {}, sessionId) =>
+      new Promise((resolve) => {
+        const id = ++next;
+        waiting.set(id, resolve);
+        ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      });
+    return { send, events, close: () => ws.close() };
+  })();
+}
+
+async function sourcesProbe(browser) {
+  const raw = await rawBrowser();
+  const p = await browser.newPage();
+  const client = p._client();
+  const parsed = [];
+  const paused = [];
+  const out = { clientParsed: 0, clientSources: 0, pauses: 0, pauseFrames: 0, pauseScopes: 0, precise: 0, bestEffort: 0 };
+  const onParsed = (e) => parsed.push(e.scriptId);
+  const onPaused = (e) => paused.push(e);
+  client.on('Debugger.scriptParsed', onParsed);
+  client.on('Debugger.paused', onPaused);
+  try {
+    await check('puppeteer start-up sources stay private', async () => {
+      const target = p.target()._targetId;
+      const { result } = await raw.send('Target.attachToTarget', { targetId: target, flatten: true });
+      const rs = result.sessionId;
+      await raw.send('Debugger.enable', {}, rs);
+      await raw.send('Debugger.setSkipAllPauses', { skip: true }, rs);
+      await client.send('Debugger.enable');
+      await client.send('Profiler.enable');
+      await client.send('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+      await p.evaluateOnNewDocument('debugger; globalThis.__ppSources = location.href;');
+      const url = covered('pp-sources');
+      const gates = new Set();
+      const pauseScripts = [];
+      const loading = p.goto(url, { waitUntil: 'load' });
+      const resumer = setInterval(() => {
+        const e = paused.shift();
+        if (!e) return;
+        out.pauses++;
+        (async () => {
+          for (const f of e.callFrames) {
+            pauseScripts.push(f.location.scriptId);
+            for (const scope of f.scopeChain ?? []) {
+              if (!scope.object?.objectId || scope.type === 'global') continue;
+              const props = await client.send('Runtime.getProperties', { objectId: scope.object.objectId, ownProperties: true }).catch(() => undefined);
+              if (props?.result?.some((x) => x.name === 'secret')) out.pauseScopes++;
+            }
+          }
+          await client.send('Debugger.resume').catch(() => {});
+        })();
+      }, 50);
+      await loading.finally(() => clearInterval(resumer));
+      const ran = await p.evaluate(() => globalThis.__ppSources);
+      for (const e of raw.events.filter((x) => x.sessionId === rs && x.method === 'Debugger.scriptParsed')) {
+        const r = await raw.send('Debugger.getScriptSource', { scriptId: e.params.scriptId }, rs);
+        const text = r.result?.scriptSource;
+        if (leaked(text) || text === 'function(s,o){"use strict";this(s,o)}' || text === '(function(s,o){"use strict";this(s,o)})') gates.add(e.params.scriptId);
+      }
+      out.pauseFrames = pauseScripts.filter((id) => gates.has(id)).length;
+      for (const id of parsed) {
+        if (!gates.has(id)) continue;
+        out.clientParsed++;
+        const r = await client.send('Debugger.getScriptSource', { scriptId: id }).catch(() => undefined);
+        if (leaked(r?.scriptSource)) out.clientSources++;
+      }
+      for (const id of gates) {
+        const r = await client.send('Debugger.getScriptSource', { scriptId: id }).catch(() => undefined);
+        if (leaked(r?.scriptSource)) out.clientSources++;
+      }
+      const rows = async (method) => {
+        const r = await client.send(method).catch((error) => ({ error: String(error?.message ?? error) }));
+        if (r.error) return /slicc: refused/.test(r.error) ? 'refused' : 'error';
+        out[method + 'Rows'] = r.result.length;
+        return r.result.filter((row) => gates.has(row.scriptId)).length;
+      };
+      out.precise = await rows('Profiler.takePreciseCoverage');
+      out.bestEffort = await rows('Profiler.getBestEffortCoverage');
+      await client.send('Profiler.stopPreciseCoverage').catch(() => {});
+      await raw.send('Target.detachFromTarget', { sessionId: rs });
+      out.gates = gates.size;
+      out.ran = ran === url;
+      const none = (v) => v === 0 || v === 'refused';
+      const clean = [out.clientParsed, out.clientSources, out.pauseFrames, out.pauseScopes, out.precise, out.bestEffort].every(none);
+      return { ok: clean && out.ran && out.gates > 0, detail: JSON.stringify(out) };
+    });
+  } finally {
+    client.off('Debugger.scriptParsed', onParsed);
+    client.off('Debugger.paused', onPaused);
+    await p.close();
+    raw.close();
+  }
+}
 
 async function puppeteerCoverage(browser) {
   const p = await browser.newPage();
@@ -257,6 +368,7 @@ async function puppeteerRow() {
     });
     await p.close();
     await puppeteerCoverage(browser);
+    await sourcesProbe(browser);
   } finally {
     await browser.disconnect();
   }

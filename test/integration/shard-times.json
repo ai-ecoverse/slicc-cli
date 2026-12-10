@@ -968,6 +968,7 @@
     "TestStockPuppeteerBrowserTargetThroughTheLinkGuard": 1.6,
     "TestStockPuppeteerConnectsThroughLinkBesideHeldTabs": 17,
     "TestStockPuppeteerInputThroughLinkStaysOutOfNestedExtensionFrame": 21.4,
+    "TestStockStartupRowCatchesUnwithheldSources": 60.0,
     "TestStoppingTheDefaultFlowWhileItReattachesEndsItAtOnce": 0.5,
     "TestSystemSSHExitCodesAndStdin": 0.8,
     "TestSystemSSHSubsystemSFTP": 0.1,

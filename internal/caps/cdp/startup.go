@@ -252,7 +252,7 @@ func (g *guard) privateStartupSourceLocked(source string) {
 }
 
 func (g *guard) startupPrivateLocked(hash string) bool {
-	if hash == "" || !startupWrapEnabled() {
+	if hash == "" || !startupWrapEnabled() || !startupWithholdEnabled() {
 		return false
 	}
 	if g.startup.retired[hash] {
