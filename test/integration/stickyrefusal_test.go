@@ -43,6 +43,10 @@ func TestCDPRefusesStickyEmulationAndInheritedNavigationWithoutForwarding(t *tes
 			continue
 		}
 		want := refusedHeadersText
+		if admittedNetworkSettings[row.Method] {
+			t.Errorf("%s expected a refusal: %+v", row.Method, row)
+			continue
+		}
 		if row.Method == "Page.navigate" {
 			want = refusedInheritedText
 		}

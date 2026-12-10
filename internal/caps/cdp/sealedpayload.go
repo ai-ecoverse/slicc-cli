@@ -160,13 +160,20 @@ func originOnlyPageFields(root map[string]any) bool {
 	return changed
 }
 
-func (g *guard) sealedPauseLocked(m *message) browserVerdict {
+func (g *guard) sealedPauseLocked(m *message, data []byte) browserVerdict {
 	p, _ := decodeObject(m.Params)
 	req, _ := p["request"].(map[string]any)
 	u, _ := req["url"].(string)
 	if g.o.Loaded(u) {
 		id, _ := pausedIDs(m.Method, p)
+		if !recoveryPausesPrivate() && m.Method == recoveryPauseMethod {
+			g.handOutLocked(requestKey{m.SessionID, id}, u)
+			return browserVerdict{forward: data}
+		}
 		return browserVerdict{send: g.settlePausedLocked(m, p, id)}
+	}
+	if v, ok := g.deliverRecoveryPauseLocked(m, p, u); ok {
+		return v
 	}
 	return g.continuePauseLocked(m)
 }
@@ -183,22 +190,13 @@ func (g *guard) scrubSealedEvent(m map[string]any) (changed, drop bool) {
 	sid, _ := m["sessionId"].(string)
 	p, _ := m["params"].(map[string]any)
 	g.mu.Lock()
-	if consoleMethod(method) && !g.consoleEventAllowedLocked(sid, method, p) {
+	if g.sealedEventDroppedLocked(sid, method, p) {
 		g.mu.Unlock()
 		return false, true
 	}
-	if method == "Runtime.bindingCalled" {
-		n, _ := p["executionContextId"].(json.Number)
-		id, err := n.Int64()
-		name, _ := p["name"].(string)
-		if err != nil || !g.installedBindingLocked(sid, id, name) {
-			g.mu.Unlock()
-			return false, true
-		}
-	}
-	if g.protectedRestoreEventLocked(sid, method, p) {
+	if g.recoveryNoticeExemptLocked(sid, method, p) {
 		g.mu.Unlock()
-		return false, true
+		return false, false
 	}
 	sealed := g.errorPageSessionLocked(sid) || iframeOriginRestricted(g.sessionTargetLocked(sid))
 	locked := content && g.recoveryEventLocked(sid, method)
@@ -225,4 +223,19 @@ func (g *guard) scrubSealedEvent(m map[string]any) (changed, drop bool) {
 	}
 	m["params"] = params
 	return true, false
+}
+
+func (g *guard) sealedEventDroppedLocked(sid, method string, p map[string]any) bool {
+	if consoleMethod(method) && !g.consoleEventAllowedLocked(sid, method, p) {
+		return true
+	}
+	if method == "Runtime.bindingCalled" {
+		n, _ := p["executionContextId"].(json.Number)
+		id, err := n.Int64()
+		name, _ := p["name"].(string)
+		if err != nil || !g.installedBindingLocked(sid, id, name) {
+			return true
+		}
+	}
+	return g.protectedRestoreEventLocked(sid, method, p)
 }

@@ -365,7 +365,7 @@ func TestGuardSkipExplicitAttachOnlyOnTheExplicitAttachRows(t *testing.T) {
 
 func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
 	declared := guardCapabilities()
-	for _, cap := range []string{"clientStartupScripts", "startupDocumentHold", "sealedTreeReplay", "sealedErrorRecovery", "eventRoutes", "signInMarker"} {
+	for _, cap := range []string{"clientStartupScripts", "startupDocumentHold", "sealedTreeReplay", "eventRoutes", "signInMarker"} {
 		if _, present := declared[cap]; present {
 			t.Fatalf("unexpected declaration of %s", cap)
 		}
@@ -410,8 +410,10 @@ func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
 		{"E7.binding", "ordinary", "clientStartupScripts", guardSkipUnexplained},
 		{"C8.sealed-tree.before-commit", "ordinary", "sealedTreeReplay", guardSkipUnexplained},
 		{"C8.sealed-attach.trees", "ordinary", "sealedTreeReplay", guardSkipUnexplained},
-		{"C8.sealed-recovery.route", "ordinary", "sealedErrorRecovery", guardSkipUnsupported},
+		{"C8.sealed-recovery.route", "ordinary", "sealedErrorRecovery", guardSkipUnexplained},
 		{"C8.sealed-recovery.route", "ordinary", "fetchInterception", guardSkipUnexplained},
+		{"C8.sealed-recovery.playwright-fulfill", "ordinary", "stockPlaywright", guardSkipUnsupported},
+		{"C8.sealed-recovery.puppeteer-fulfill", "ordinary", "stockPuppeteer", guardSkipUnexplained},
 		{"C3.event-route.after-commit", "ordinary", "eventRoutes", guardSkipUnsupported},
 		{"C3.event-route.after-commit", "ordinary", "transcriptReplay", guardSkipUnexplained},
 		{"C3.event-route.after-commit", "seven", "eventRoutes", guardSkipUnexplained},

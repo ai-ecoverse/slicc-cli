@@ -291,6 +291,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 		return g.navReleaseLocked(nt)
 	}
 	send := g.navWorldLocked(nt, m)
+	g.noteFulfilledCommitLocked(nt.target, m)
 	before := nt.commits
 	nt.commitLocked(m)
 	if nt.commits != before {
@@ -335,7 +336,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 		g.noteSetupProtectedNavLocked(nt, m)
 		return send
 	}
-	if g.o.Loaded(p.Request.URL) && (p.ResourceType == "Document" || g.clientOwnedLocked(nt.target, p.NetworkID)) {
+	if g.o.Loaded(p.Request.URL) && (p.ResourceType == "Document" || g.clientOwnedLocked(nt.target, p.NetworkID) || g.fulfilledDocumentLocked(nt.target, p.FrameID, p.ResourceType)) {
 		if p.ResourceType == "Document" {
 			if nt.documentLocks(p.FrameID) {
 				nt.blockHistory(p.Request.URL)
@@ -416,6 +417,7 @@ func (g *guard) navForgetLocked(targetID string) {
 	g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[targetID])...)
 	g.forgetClientTargetLocked(targetID)
 	delete(g.navTargets, targetID)
+	g.forgetFulfilledTargetLocked(targetID)
 	delete(g.keptURLLatch, targetID)
 	delete(g.tainted, targetID)
 	delete(g.clean, targetID)
@@ -638,6 +640,9 @@ func (g *guard) errorPageCheckLocked(c *command) string {
 	if !g.errorPageSessionLocked(c.session) {
 		return ""
 	}
+	if reason, handled := g.recoveryCommandRuleLocked(c); handled {
+		return reason
+	}
 	if protect.SealedTreeRead(c.method) && g.sealedSessionLocked(c.session) != nil {
 		return ""
 	}
@@ -710,7 +715,7 @@ func (g *guard) failedFormsLocked(sessionID string) []failedForm {
 }
 
 func (g *guard) noteCommitLocked(k callKey, c *command) {
-	if (errorPageMethods[c.method] || continueOK[c.method]) && (protect.SealedCommandAllowed(c.method) || c.method == "Page.getFrameTree") {
+	if (errorPageMethods[c.method] || continueOK[c.method]) && (protect.SealedCommandAllowed(c.method) || c.method == "Page.getFrameTree") || recoveryReplyMethod(c.method) {
 		return
 	}
 	s, ok := g.sessions[c.session]

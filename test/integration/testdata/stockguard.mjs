@@ -159,6 +159,8 @@ async function playwrightCookies(browser, url) {
   if (!state.cookies.some((c) => c.name === 'stock-own' && c.value === 'o')) throw new Error(`storageState lost the cookie: ${JSON.stringify(state.cookies)}`);
   if (!state.origins.some((o) => o.localStorage.some((e) => e.name === 'stock-state' && e.value === 's'))) throw new Error(`storageState lost localStorage: ${JSON.stringify(state.origins)}`);
   await page.close();
+  const closedState = await outcome(own.storageState());
+  const closedOrigins = closedState.ok ? closedState.value.origins.some((o) => o.localStorage.some((e) => e.name === 'stock-state' && e.value === 's')) : closedState.error;
   await own.clearCookies();
   if ((await own.cookies(url)).some((c) => c.name === 'stock-own')) throw new Error('owned context clear left the cookie');
   if (!(await shared.cookies(url)).some((c) => c.name === 'stock-default' && c.value === 'd')) throw new Error('default context cookie lost after the refused and owned clears');
@@ -175,9 +177,23 @@ async function playwrightCookies(browser, url) {
   try {
     const contexts = browser.contexts().length;
     const before = await pages();
-    await refusedPromise(browser.newContext({ storageState: state }), 'restoring localStorage origins');
-    if (browser.contexts().length !== contexts) throw new Error('a refused restore left a context behind');
-    if ((await pages()) !== before) throw new Error('a refused restore left a page behind');
+    const restore = await outcome(browser.newContext({ storageState: state }));
+    let restored = 'refused';
+    if (restore.ok) {
+      const check = await restore.value.newPage();
+      await check.goto(url, { waitUntil: 'domcontentloaded' });
+      const value = await check.evaluate(() => localStorage.getItem('stock-state'));
+      await restore.value.close();
+      if (value !== 's') throw new Error(`restored localStorage is ${JSON.stringify(value)}`);
+      restored = 'ok';
+    } else {
+      if (!restore.error.includes('slicc: refused')) throw new Error(`restoring localStorage failed without a refusal: ${restore.error}`);
+      restored = `refused: ${restore.error.slice(0, 200)}`;
+    }
+    if (browser.contexts().length !== contexts) throw new Error('a restore left a context behind');
+    if ((await pages()) !== before) throw new Error('a restore left a page behind');
+    console.log(`STOCK1250 restore=${restored} closedOrigins=${closedOrigins}`);
+    if (restored !== 'ok' || closedOrigins !== true) throw new Error(`localStorage of closed origins: restore=${restored} collected=${closedOrigins}`);
   } finally {
     raw.close();
   }
@@ -373,6 +389,105 @@ async function pageGeometry(browser, url) {
   await context.close();
 }
 
+async function outcome(promise) {
+  try {
+    return { ok: true, value: await promise };
+  } catch (error) {
+    return { ok: false, error: String(error?.message ?? error) };
+  }
+}
+
+async function expectRejection(promise, pattern, what) {
+  try {
+    await promise;
+  } catch (error) {
+    if (pattern.test(String(error?.message ?? error))) return;
+    throw new Error(`${what} rejected with ${error?.message ?? error}`);
+  }
+  throw new Error(`${what} did not reject`);
+}
+
+async function pageCount(evaluate, key) {
+  return Number(await evaluate(`fetch('/counter?${key}').then((r) => r.text())`));
+}
+
+async function playwrightNetwork(browser, url) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const doc = (tag) => new URL(`/doc?n=${tag}-${Date.now()}`, url).href;
+  const seen = [];
+  const routed = doc('route');
+  const handler = async (route) => {
+    seen.push(route.request().url());
+    const n = seen.length;
+    if (n === 1) await route.continue();
+    else if (n === 2) await route.fulfill({ status: 200, contentType: 'text/html', body: '<title>fulfilled</title>' });
+    else await route.abort('failed');
+  };
+  await page.route(routed, handler);
+  await page.goto(routed, { waitUntil: 'domcontentloaded' });
+  if ((await page.title()) !== 'doc') throw new Error(`route.continue gave ${await page.title()}`);
+  await page.goto(routed, { waitUntil: 'domcontentloaded' });
+  if ((await page.title()) !== 'fulfilled') throw new Error(`route.fulfill gave ${await page.title()}`);
+  await expectRejection(page.goto(routed, { waitUntil: 'domcontentloaded' }), /ERR_FAILED/, 'route.abort');
+  if (seen.length !== 3) throw new Error(`route saw ${seen.length} requests`);
+  await page.unroute(routed, handler);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await context.setOffline(true);
+  await expectRejection(page.goto(doc('offline'), { waitUntil: 'domcontentloaded' }), /ERR_INTERNET_DISCONNECTED/, 'offline goto');
+  await context.setOffline(false);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  if ((await page.evaluate(() => 6 * 7)) !== 42) throw new Error('page unusable after setOffline(false)');
+  await context.close();
+  console.log('STOCKNETWORK playwright route continue/fulfill/abort, unroute, setOffline ok');
+}
+
+async function puppeteerNetwork(browser, url) {
+  const page = await browser.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const evaluate = (expression) => page.evaluate(expression);
+  const key = `pcache-${Date.now()}`;
+  await page.setCacheEnabled(false);
+  const a = await pageCount(evaluate, key);
+  const b = await pageCount(evaluate, key);
+  await page.setCacheEnabled(true);
+  if (b !== a + 1) throw new Error(`setCacheEnabled(false) left the cache on: ${a} then ${b}`);
+  const routed = new URL(`/doc?n=pint-${Date.now()}`, url).href;
+  let seen = 0;
+  let intercepting = true;
+  const handler = (req) => {
+    if (!intercepting) return;
+    if (req.url() !== routed) {
+      req.continue();
+      return;
+    }
+    seen++;
+    if (seen === 1) req.continue();
+    else if (seen === 2) req.respond({ status: 200, contentType: 'text/html', body: '<title>responded</title>' });
+    else req.abort('failed');
+  };
+  page.on('request', handler);
+  await page.setRequestInterception(true);
+  await page.goto(routed, { waitUntil: 'domcontentloaded' });
+  if ((await page.title()) !== 'doc') throw new Error(`request.continue gave ${await page.title()}`);
+  await page.goto(routed, { waitUntil: 'domcontentloaded' });
+  if ((await page.title()) !== 'responded') throw new Error(`request.respond gave ${await page.title()}`);
+  await expectRejection(page.goto(routed, { waitUntil: 'domcontentloaded' }), /ERR_FAILED/, 'request.abort');
+  intercepting = false;
+  page.off('request', handler);
+  await page.setRequestInterception(false);
+  if (seen !== 3) throw new Error(`interception saw ${seen} requests`);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.setOfflineMode(true);
+  await expectRejection(page.goto(new URL(`/doc?n=poff-${Date.now()}`, url).href, { waitUntil: 'domcontentloaded' }), /ERR_INTERNET_DISCONNECTED/, 'offline goto');
+  await page.setOfflineMode(false);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  if ((await page.evaluate(() => 6 * 7)) !== 42) throw new Error('page unusable after setOfflineMode(false)');
+  await page.close();
+  console.log('STOCKNETWORK puppeteer setCacheEnabled, setRequestInterception continue/respond/abort, setOfflineMode ok');
+}
+
 async function viaPlaywright(url, expectProtected) {
   const browser = await chromium.connectOverCDP(endpoint, { timeout: STEP });
   try {
@@ -380,6 +495,7 @@ async function viaPlaywright(url, expectProtected) {
       await windowControls(browser, url);
       await pageGeometry(browser, url);
       await playwrightCookies(browser, url);
+      await playwrightNetwork(browser, url);
     }
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -482,6 +598,7 @@ async function viaPuppeteer(url, expectProtected) {
     await page.close();
     await contextLifecycle(browser, url);
     await puppeteerCookies(browser, url);
+    await puppeteerNetwork(browser, url);
   } finally {
     await browser.disconnect();
   }

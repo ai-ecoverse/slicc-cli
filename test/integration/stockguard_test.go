@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -54,6 +55,22 @@ func stockFixture(t *testing.T) *httptest.Server {
 		case <-time.After(45 * time.Second):
 		}
 	})
+	var countMu sync.Mutex
+	counts := map[string]int{}
+	mux.HandleFunc("/counter", func(w http.ResponseWriter, r *http.Request) {
+		countMu.Lock()
+		counts[r.URL.RawQuery]++
+		n := counts[r.URL.RawQuery]
+		countMu.Unlock()
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Cache-Control", "max-age=3600")
+		_, _ = fmt.Fprint(w, n)
+	})
+	mux.HandleFunc("/doc", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(`<!doctype html><title>doc</title><p>served</p>`))
+	})
 	mux.HandleFunc("/inner", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<!doctype html><title>inner</title><button id="ibtn">Inner</button>`))
@@ -79,7 +96,7 @@ func TestStockClientsDriveThroughTheLinkGuard(t *testing.T) {
 			t.Fatalf("%s through the link guard: %v\n%s", which, err, text)
 		}
 		for _, line := range strings.Split(text, "\n") {
-			if strings.Contains(line, "STOCKPOPUP") || strings.Contains(line, "STOCKFRAME") || strings.Contains(line, "STOCKWINDOW") || strings.Contains(line, "STOCKCONTEXT") || strings.Contains(line, "STOCKCOOKIES") {
+			if strings.Contains(line, "STOCKNETWORK") || strings.Contains(line, "STOCK1250") || strings.Contains(line, "STOCKPOPUP") || strings.Contains(line, "STOCKFRAME") || strings.Contains(line, "STOCKWINDOW") || strings.Contains(line, "STOCKCONTEXT") || strings.Contains(line, "STOCKCOOKIES") {
 				t.Log(line)
 			}
 		}

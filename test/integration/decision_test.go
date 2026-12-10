@@ -12,7 +12,7 @@ func decisionMutations() []unclassifiedMutation {
 		m("IgnoreSampleLoader", "iframeoriginprobe.go", `f.loader == "" || p.loader != "" && p.loader != f.loader ||`, "", "Loader/changed", "Loader/missing"),
 		m("GateFromAnnouncement", "frameparents.go", "t.committedFrameURL = f.URL", "t.committedFrameURL = t.url", "Loader/commit-before-hint"),
 		m("HoldExpiredReadCapacity", "iframeoriginprobe.go", "g.originProbeCount--", "if p.session!=\"\"{g.originProbeCount--}", "Settlement/capacity"),
-		m("DropPendingPause", "iframeoriginprobe.go", "return g.sealedPauseLocked(m), true", "return browserVerdict{},true", "Settlement/Fetch.requestPaused", "Settlement/Fetch.authRequired"),
+		m("DropPendingPause", "iframeoriginprobe.go", "return g.sealedPauseLocked(m, data), true", "return browserVerdict{},true", "Settlement/Fetch.requestPaused", "Settlement/Fetch.authRequired"),
 		m("PageOnlyCapturePresence", "frameparents.go", "switch target.typ {", `if target.typ!="page" {return false};switch target.typ {`, "CaptureOwner/iframe", "CaptureOwner/tab"),
 		m("ForgetSampleOverlap", "paint.go", "g.paintOverlap[k] || g.paintLockedLocked(target)", "g.paintLockedLocked(target)", "Pixels/Page.captureScreenshot", "Pixels/Page.printToPDF"),
 		m("ForgetDeferredIdentityOverlap", "documentidentity.go", "if h.childOverlap || sealed != nil", "if sealed != nil", "Deferred/identity"),
