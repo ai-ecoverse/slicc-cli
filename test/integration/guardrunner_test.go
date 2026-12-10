@@ -692,6 +692,8 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		args = append(args, "--cdp-extra", g.srv.URL)
 	}
 	args = append(args, "--cdp-extra", scope.srv.URL)
+	transcript := newTranscriptBackend(t)
+	args = append(args, "--cdp-extra", transcript.srv.URL)
 	args = append(args, "--origin", srv.URL, "--origin", seven, "--origin", sevenOopif, "--name", "it-node")
 	env := &linkEnv{t: t, b: chromes[0], origin: srv.URL}
 	env.a = startAttach(t, args...)
@@ -701,8 +703,8 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		Browsers []helloBrowser `json:"browsers"`
 	}
 	env.p.eval("linkTest.ready()", &hello)
-	if len(hello.Browsers) != len(gates)+1 {
-		t.Fatalf("the link lists %d browsers, want %d and the command-scope backend", len(hello.Browsers), len(gates))
+	if len(hello.Browsers) != len(gates)+2 {
+		t.Fatalf("the link lists %d browsers, want %d, the command-scope backend and the transcript backend", len(hello.Browsers), len(gates))
 	}
 	slot := func(i int) guardSlot {
 		g := gates[i]
@@ -724,6 +726,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		"exitBrowsers":   exits,
 		"targets":        targets,
 		"capabilities":   guardCapabilities(),
+		"transcript":     map[string]string{"browser": hello.Browsers[len(gates)+1].ID, "control": transcript.controlURL()},
 		"variants":       []string{run.variant},
 		"parallel":       n,
 		"dedicatedStock": run.only == "" && !run.errorPageVault && n >= 3,

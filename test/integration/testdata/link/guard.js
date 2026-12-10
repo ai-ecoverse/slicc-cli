@@ -9,6 +9,7 @@ import { failureEvidence, foregroundMouseCall } from './foreground.js';
 import { answerLog, attachAnswers } from './answers.js';
 import { delayedInboundAudit } from './gate-audit-complete.mjs';
 import { scopeReplay, takeScopeReports } from './scope-replay.js';
+import { transcriptReplay, takeTranscriptReports } from './event-replay.js';
 
 const CALL_TIMEOUT_MS = 10000;
 
@@ -425,11 +426,12 @@ function specializeTabIframeLeak(vector, frameKey, targets) {
   return clone;
 }
 
-function fixtureLog(base, openCommandScopeReplay) {
+function fixtureLog(base, openCommandScopeReplay, openTranscriptReplay) {
   const entries = [];
   return {
     commandScopeTransport: 'cli',
     ...(openCommandScopeReplay ? { openCommandScopeReplay } : {}),
+    ...(openTranscriptReplay ? { openTranscriptReplay } : {}),
     connectPuppeteer: (args) => stockLeg(args, connectPuppeteer),
     async log() {
       const r = await fetch(`${base}/log?since=${entries.length}`);
@@ -542,6 +544,7 @@ export function guardStart(getLink, opts) {
     const bursts = new Map();
     const stockTraces = new Map();
     const exits = new Map();
+    let transcriptReports = [];
     const routes = exitBrowserRoutes(browsers, opts.dedicatedStock, opts.exitBrowsers ?? [], opts.capabilities.browserContexts, retirement.request);
     const running = run(set, {
       browserInstance: routes.browserInstance,
@@ -622,8 +625,13 @@ export function guardStart(getLink, opts) {
       variant: opts.variants,
       plannedTransport: 'cli',
       parallel: routes.parallel,
-      fixture: fixtureLog(opts.log, opts.commandScope && scopeReplay(getLink, opts.commandScope, opts.settleScale ?? 1)),
+      fixture: fixtureLog(
+        opts.log,
+        opts.commandScope && scopeReplay(getLink, opts.commandScope, opts.settleScale ?? 1),
+        opts.transcript && transcriptReplay(getLink, opts.transcript, opts.settleScale ?? 1),
+      ),
       log: (row) => {
+        transcriptReports.push(...takeTranscriptReports());
         const evidence = failureEvidence(row, mouseDiagnostics.get(rowKey(row)));
         if (evidence) row.diagnostics = evidence;
         mouseDiagnostics.delete(rowKey(row));
@@ -657,6 +665,12 @@ export function guardStart(getLink, opts) {
         const trace = stockTraces.get(rowKey(row));
         if (trace && row.guarded !== 'pass') row.diagnostics = {...row.diagnostics, stockAttach: trace.report()};
         stockTraces.delete(rowKey(row));
+        if (row.id.startsWith('C3.event-route.') || row.id === 'C8.sealed-tree.before-commit') {
+          const name = row.id === 'C8.sealed-tree.before-commit' ? 'sealed-tree.before-commit' : 'event-routes.' + row.id.slice('C3.event-route.'.length);
+          const mine = transcriptReports.filter((r) => r.name === name);
+          transcriptReports = transcriptReports.filter((r) => r.name !== name);
+          if ((row.guarded !== 'pass' || row.control !== 'pass') && mine.length) row.diagnostics = { ...(row.diagnostics && typeof row.diagnostics === 'object' ? row.diagnostics : {}), transcriptReplay: mine };
+        }
         if (row.id === 'E8.scope-escape') {
           const reports = takeScopeReports();
           if (reports.length) row.diagnostics = { ...(row.diagnostics && typeof row.diagnostics === 'object' ? row.diagnostics : {}), scopeReplay: reports };
