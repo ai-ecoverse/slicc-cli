@@ -455,7 +455,9 @@ async function puppeteerNetwork(browser, url) {
   if (b !== a + 1) throw new Error(`setCacheEnabled(false) left the cache on: ${a} then ${b}`);
   const routed = new URL(`/doc?n=pint-${Date.now()}`, url).href;
   let seen = 0;
+  let intercepting = true;
   const handler = (req) => {
+    if (!intercepting) return;
     if (req.url() !== routed) {
       req.continue();
       return;
@@ -472,8 +474,9 @@ async function puppeteerNetwork(browser, url) {
   await page.goto(routed, { waitUntil: 'domcontentloaded' });
   if ((await page.title()) !== 'responded') throw new Error(`request.respond gave ${await page.title()}`);
   await expectRejection(page.goto(routed, { waitUntil: 'domcontentloaded' }), /ERR_FAILED/, 'request.abort');
-  await page.setRequestInterception(false);
+  intercepting = false;
   page.off('request', handler);
+  await page.setRequestInterception(false);
   if (seen !== 3) throw new Error(`interception saw ${seen} requests`);
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.setOfflineMode(true);
