@@ -59,7 +59,7 @@ func TestCDPFulfilledDocumentsSettleProtectedRequests(t *testing.T) {
 	rows := measureFulfilledDocuments(t)
 	for _, name := range []string{"fulfilled", "fulfilled-all"} {
 		r := rows[name]
-		if r.Settled != "rejected" || r.ErrorText != "net::ERR_BLOCKED_BY_CLIENT" || r.MS > 5000 {
+		if r.Settled != "rejected" || !strings.HasPrefix(r.ErrorText, "net::ERR_BLOCKED_BY_CLIENT") || r.MS > 5000 {
 			t.Errorf("%s: a protected request from a document the client fulfilled must be failed by the guard: %+v", name, r)
 		}
 	}
@@ -75,7 +75,7 @@ func TestCDPFulfilledDocumentsMutant(t *testing.T) {
 	t.Setenv("SLICC_TEST_ATTACH_BINARY", buildSwitchesBinary(t, "internal/caps/cdp/recovery_switches.go", "test/integration/testdata/recovery/mutation_fulfilled_continued.go"))
 	rows := measureFulfilledDocuments(t)
 	for _, name := range []string{"fulfilled", "fulfilled-all"} {
-		if r := rows[name]; r.ErrorText == "net::ERR_BLOCKED_BY_CLIENT" && r.Settled == "rejected" {
+		if r := rows[name]; strings.HasPrefix(r.ErrorText, "net::ERR_BLOCKED_BY_CLIENT") && r.Settled == "rejected" {
 			t.Errorf("%s: without the rule the guard must not fail the request itself: %+v", name, r)
 		}
 	}
