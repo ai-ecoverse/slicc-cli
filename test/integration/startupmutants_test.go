@@ -57,6 +57,12 @@ func buildStartupMutant(t *testing.T, from, to string) string {
 }
 
 func TestStartupRowCatchesMutants(t *testing.T) {
+	if findChrome() == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("no Chrome found; set SLICC_TEST_CHROME")
+		}
+		t.Skip(harnessChromeNotice)
+	}
 	for _, m := range startupMutants {
 		t.Run(m.name, func(t *testing.T) {
 			t.Setenv("SLICC_TEST_ATTACH_BINARY", buildStartupMutant(t, m.from, m.to))

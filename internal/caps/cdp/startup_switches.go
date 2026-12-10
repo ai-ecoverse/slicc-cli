@@ -18,11 +18,11 @@ func startupVerifyEnabled() bool {
 	return true
 }
 
+func startupGateOrigins(o *protect.Origins) []string {
+	return o.Extra()
+}
+
 func startupSharedDocument(url string) bool {
 	host := protect.Host(url)
 	return host != "" && protect.StartupSharedSite(host)
-}
-
-func startupGateOrigins(o *protect.Origins) []string {
-	return o.Extra()
 }
