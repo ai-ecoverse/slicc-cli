@@ -8,6 +8,7 @@ import { stockTrace } from './stocktrace.js';
 import { failureEvidence, foregroundMouseCall } from './foreground.js';
 import { answerLog, attachAnswers } from './answers.js';
 import { delayedInboundAudit } from './gate-audit-complete.mjs';
+import { scopeReplay, takeScopeReports } from './scope-replay.js';
 
 const CALL_TIMEOUT_MS = 10000;
 
@@ -424,10 +425,11 @@ function specializeTabIframeLeak(vector, frameKey, targets) {
   return clone;
 }
 
-function fixtureLog(base) {
+function fixtureLog(base, openCommandScopeReplay) {
   const entries = [];
   return {
     commandScopeTransport: 'cli',
+    ...(openCommandScopeReplay ? { openCommandScopeReplay } : {}),
     connectPuppeteer: (args) => stockLeg(args, connectPuppeteer),
     async log() {
       const r = await fetch(`${base}/log?since=${entries.length}`);
@@ -620,7 +622,7 @@ export function guardStart(getLink, opts) {
       variant: opts.variants,
       plannedTransport: 'cli',
       parallel: routes.parallel,
-      fixture: fixtureLog(opts.log),
+      fixture: fixtureLog(opts.log, opts.commandScope && scopeReplay(getLink, opts.commandScope, opts.settleScale ?? 1)),
       log: (row) => {
         const evidence = failureEvidence(row, mouseDiagnostics.get(rowKey(row)));
         if (evidence) row.diagnostics = evidence;
@@ -655,6 +657,10 @@ export function guardStart(getLink, opts) {
         const trace = stockTraces.get(rowKey(row));
         if (trace && row.guarded !== 'pass') row.diagnostics = {...row.diagnostics, stockAttach: trace.report()};
         stockTraces.delete(rowKey(row));
+        if (row.id === 'E8.scope-escape') {
+          const reports = takeScopeReports();
+          if (reports.length) row.diagnostics = { ...(row.diagnostics && typeof row.diagnostics === 'object' ? row.diagnostics : {}), scopeReplay: reports };
+        }
         attachAnswers(row, answersByRow.get(rowKey(row)));
         answersByRow.delete(rowKey(row));
         state.started.delete(rowKey(row));

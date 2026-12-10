@@ -242,13 +242,11 @@ type guardUnmeasured struct {
 }
 
 const (
-	guardWhyScopeFixture = `"incomplete: guarded command-scope: no offline command scope fixture"`
 	guardWhyFramedWorker = `"incomplete: guarded worker fixture: worker frame document not witnessed"`
 	guardWhyWorkerHost   = `"incomplete: guarded worker fixture: worker host Document navigation returned net::ERR_BLOCKED_BY_CLIENT"`
 )
 
 var guardUnmeasuredRows = []guardUnmeasured{
-	{ID: "E8.scope-escape", Target: "ordinary", Variants: []string{"prompt", "lagging"}, Why: guardWhyScopeFixture},
 	{ID: "C3.protected-worker-framed", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyFramedWorker},
 	{ID: "C3.protected-worker-framed", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyFramedWorker},
 	{ID: "C3.protected-worker-dedicated", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyWorkerHost, OrPass: true},

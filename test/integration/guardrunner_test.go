@@ -587,6 +587,7 @@ func runGuardVectors(t *testing.T, variant string) {
 	}
 	t.Logf("%s %s: %s; forged %s; %s", sum.Set, variant, sum.Line, sum.Forged, guardLegacyInterceptionUndeclared)
 	checkGuardSummary(t, sum)
+	checkScopeArrivals(t, sum)
 	t.Logf("%s %s: counts=%s", sum.Set, variant, sum.Counts)
 }
 
@@ -685,10 +686,12 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		gates = append(gates, g)
 		exits = append(exits, guardExitSlot{guardExitKey: key})
 	}
+	scope := newScopeBackend(t, targets["ordinary"]+"/scope-escape")
 	args := []string{"--cdp", gates[0].srv.URL}
 	for _, g := range gates[1:] {
 		args = append(args, "--cdp-extra", g.srv.URL)
 	}
+	args = append(args, "--cdp-extra", scope.srv.URL)
 	args = append(args, "--origin", srv.URL, "--origin", seven, "--origin", sevenOopif, "--name", "it-node")
 	env := &linkEnv{t: t, b: chromes[0], origin: srv.URL}
 	env.a = startAttach(t, args...)
@@ -698,8 +701,8 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		Browsers []helloBrowser `json:"browsers"`
 	}
 	env.p.eval("linkTest.ready()", &hello)
-	if len(hello.Browsers) != len(gates) {
-		t.Fatalf("the link lists %d browsers, want %d", len(hello.Browsers), len(gates))
+	if len(hello.Browsers) != len(gates)+1 {
+		t.Fatalf("the link lists %d browsers, want %d and the command-scope backend", len(hello.Browsers), len(gates))
 	}
 	slot := func(i int) guardSlot {
 		g := gates[i]
@@ -732,6 +735,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		"inject":         run.inject,
 		"errorPageVault": run.errorPageVault,
 		"settleScale":    guardSettleScale(),
+		"commandScope":   map[string]string{"browser": hello.Browsers[len(gates)].ID, "control": scope.controlURL(), "page": scopePageTarget, "target": scopeBrowserTarget},
 	}
 	var started struct {
 		Started bool `json:"started"`
@@ -783,6 +787,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 			addStockGateTrace(t, r, gates[n-1].stock, env.a.stderr.String())
 		}
 	}
+	logScopeRows(t, sum, scope)
 	checkExitLegs(t, sum, exits, retired)
 	sum.Retirements = retirements
 	logAttachRefusalSightings(t, sum.Results, gates[:n])
