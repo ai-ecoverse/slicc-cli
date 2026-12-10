@@ -1,8 +1,8 @@
 package cdp
 
-import (
-	"encoding/json"
-)
+import "encoding/json"
+
+const maxCoverageText = 8192
 
 type coverageOwner struct {
 	frame  *consoleFrame
@@ -86,7 +86,7 @@ func (g *guard) coverageNetworkLocked(nt *navTarget, m *message) {
 
 func (book *coverageNetwork) request(name coverageName, p coverageRequest, ordinary bool) {
 	r := book.requests[p.RequestID]
-	if len(book.requests) >= maxAssets || len(book.names) >= maxAssets {
+	if len(book.requests) >= maxWorlds || len(book.names) >= maxWorlds || len(p.RequestID) > maxCoverageText || len(name.url) > maxCoverageText {
 		book.full = true
 		return
 	}
@@ -143,7 +143,7 @@ func (g *guard) rememberAssetLocked(session, key string, a coverageAsset) bool {
 		s.assetRoot = root
 		s.assets = map[string]coverageAsset{}
 	}
-	if len(s.assets) >= maxAssets {
+	if len(s.assets) >= maxWorlds || len(key) > maxCoverageText || len(a.url) > maxCoverageText {
 		return false
 	}
 	s.assets[key] = a
@@ -228,6 +228,49 @@ func (g *guard) sheetIdentityEvent(m *message, data []byte) browserVerdict {
 	return browserVerdict{forward: data}
 }
 
+func (g *guard) noteCoverageContextLocked(target string, c execContext) {
+	t := g.targets[target]
+	if t == nil || !c.AuxData.IsDefault || c.UniqueID == "" || !g.ordinaryOwnOrigin(c.Origin) {
+		return
+	}
+	ctx := g.shown[target].contexts[c.ID]
+	f := t.console.frames[c.AuxData.FrameID]
+	if ctx != nil && ctx.unique == c.UniqueID && ctx.coverageOwner.frame == nil && f != nil && !f.navigating && c.Origin == f.frame.SecurityOrigin {
+		ctx.coverageOwner = frameOwner(f)
+	}
+}
+
+func (g *guard) coverageEventCurrentLocked(session, method string, p map[string]any) bool {
+	if method != "CSS.styleSheetAdded" {
+		return true
+	}
+	h, _ := p["header"].(map[string]any)
+	id, _ := h["styleSheetId"].(string)
+	_, ok := g.publicAssetLocked(session, "sheet:"+id)
+	return ok
+}
+
+type sheetRead struct {
+	key   string
+	asset coverageAsset
+}
+
+func (g *guard) noteSheetReadLocked(c *command) {
+	s := g.sessions[c.session]
+	if s == nil {
+		return
+	}
+	key := "sheet:" + c.str("styleSheetId")
+	a, ok := g.publicAssetLocked(c.session, key)
+	if !ok {
+		return
+	}
+	if s.sheetReads == nil {
+		s.sheetReads = map[int64]sheetRead{}
+	}
+	s.sheetReads[c.id] = sheetRead{key, a}
+}
+
 type parsedScript struct {
 	ScriptID          string `json:"scriptId"`
 	Context           int64  `json:"executionContextId"`
@@ -251,7 +294,7 @@ func (g *guard) placeScriptLocked(session string, p parsedScript) bool {
 		return false
 	}
 	f := g.coverageFrameLocked(session, c.frame)
-	if f == nil {
+	if f == nil || c.coverageOwner != frameOwner(f) {
 		return false
 	}
 	for _, symbol := range p.DebugSymbols {
@@ -266,26 +309,29 @@ func (g *guard) placeScriptLocked(session string, p parsedScript) bool {
 	return g.rememberAssetLocked(session, key, a)
 }
 
-func (g *guard) projectCoverageLocked(session, key string, result map[string]any) {
-	list, _ := result[key].([]any)
+func (g *guard) coverageRowsLocked(session string, scripts bool, list []any) []any {
+	cache := map[string]coverageAsset{}
 	kept := make([]any, 0, len(list))
 	for _, row := range list {
 		r, _ := row.(map[string]any)
-		if key == "result" {
-			id, _ := r["scriptId"].(string)
-			a, public := g.publicAssetLocked(session, "script:"+id)
-			if !public || !a.published || a.url == "" || r["url"] != a.url {
-				continue
+		key := "styleSheetId"
+		if scripts {
+			key = "scriptId"
+		}
+		id, _ := r[key].(string)
+		a, seen := cache[id]
+		if !seen {
+			a, _ = g.publicAssetLocked(session, assetKinds[key]+id)
+			if len(cache) < maxWorlds {
+				cache[id] = a
 			}
-		} else {
-			id, _ := r["styleSheetId"].(string)
-			if _, public := g.publicAssetLocked(session, "sheet:"+id); !public {
-				continue
-			}
+		}
+		if a.owner.frame == nil || scripts && (!a.published || a.url == "" || r["url"] != a.url || g.o.URL(a.url)) {
+			continue
 		}
 		kept = append(kept, row)
 	}
-	result[key] = kept
+	return kept
 }
 
 var coverageKeys = map[callKind]string{kindScriptCoverage: "result", kindCSSDelta: "coverage", kindRuleUsage: "ruleUsage"}
@@ -295,7 +341,8 @@ func (g *guard) coverageReplyLocked(m *message, key string) browserVerdict {
 	if !ok {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedBody)}
 	}
-	g.projectCoverageLocked(m.SessionID, key, p)
+	list, _ := p[key].([]any)
+	p[key] = g.coverageRowsLocked(m.SessionID, key == "result", list)
 	m.Result = encode(p)
 	return browserVerdict{forward: encode(m)}
 }
@@ -305,7 +352,8 @@ func (g *guard) coverageDeltaEvent(m *message, _ []byte) browserVerdict {
 	if !ok {
 		return browserVerdict{}
 	}
-	g.projectCoverageLocked(m.SessionID, "result", p)
+	list, _ := p["result"].([]any)
+	p["result"] = g.coverageRowsLocked(m.SessionID, true, list)
 	m.Params = encode(p)
 	return browserVerdict{forward: encode(m)}
 }

@@ -244,6 +244,9 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	}
 	k := callKey{c.session, c.id}
 	kind := resultKind(c.method)
+	if kind == kindSheetRead {
+		g.noteSheetReadLocked(c)
+	}
 	g.setPendingLocked(k, kind, c.method)
 	g.noteCookieReadLocked(k, c)
 	g.iframeDiscoveryCommandLocked(c)
@@ -385,6 +388,8 @@ func resultKind(method string) callKind {
 	switch method {
 	case "Profiler.takePreciseCoverage", "Profiler.getBestEffortCoverage", "Profiler.takeTypeProfile":
 		return kindScriptCoverage
+	case "CSS.getStyleSheetText", "CSS.collectClassNames":
+		return kindSheetRead
 	case "CSS.takeCoverageDelta":
 		return kindCSSDelta
 	case "CSS.stopRuleUsageTracking":

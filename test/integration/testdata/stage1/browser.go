@@ -111,6 +111,10 @@ func (b *Browser) frame(session string) map[string]any {
 	return map[string]any{"method": "Page.frameNavigated", "sessionId": session, "params": map[string]any{"frame": map[string]any{"id": "T", "url": b.url, "securityOrigin": strings.TrimSuffix(b.url, "/doc"), "loaderId": b.loader}}}
 }
 
+func (b *Browser) realm(s string) map[string]any {
+	return map[string]any{"method": "Runtime.executionContextCreated", "sessionId": s, "params": map[string]any{"context": map[string]any{"id": 7, "origin": "https://ordinary.test", "uniqueId": b.loader + "-context", "auxData": map[string]any{"isDefault": true, "frameId": "T"}}}}
+}
+
 func (b *Browser) answer(p Packet) (any, []map[string]any, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -139,9 +143,9 @@ func (b *Browser) answer(p Packet) (any, []map[string]any, bool) {
 	case "Page.getNavigationHistory":
 		result = map[string]any{"currentIndex": 0, "entries": []any{map[string]any{"id": 1, "url": b.url}}}
 	case "Page.enable":
-		events = append(events, b.frame(p.Session))
+		events = append(events, b.frame(p.Session), b.realm(p.Session))
 	case "Runtime.enable":
-		events = append(events, map[string]any{"method": "Runtime.executionContextCreated", "sessionId": p.Session, "params": map[string]any{"context": map[string]any{"id": 7, "origin": "https://ordinary.test", "uniqueId": "context", "auxData": map[string]any{"isDefault": true, "frameId": "T"}}}})
+		events = append(events, b.realm(p.Session))
 	case "Page.getFrameTree":
 		select {
 		case b.FrameReads <- struct{}{}:
@@ -318,7 +322,7 @@ func (b *Browser) beforeReply(method string) []map[string]any {
 	}
 	b.commitMethod = ""
 	b.loader = "reply-generation"
-	events := []map[string]any{b.frame("N")}
+	events := []map[string]any{b.frame("N"), b.realm("N")}
 	if b.revokeReply {
 		events = append(events, map[string]any{"method": "Runtime.executionContextCreated", "sessionId": "N", "params": map[string]any{"context": map[string]any{"id": 9, "origin": "chrome-extension://foreign", "uniqueId": "foreign", "auxData": map[string]any{"isDefault": false, "frameId": "T"}}}})
 	}

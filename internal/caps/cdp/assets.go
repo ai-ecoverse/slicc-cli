@@ -92,6 +92,9 @@ func (g *guard) scrubAssets(m map[string]any) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	session, _ := m["sessionId"].(string)
+	if m["method"] == "CSS.styleSheetRemoved" {
+		return false
+	}
 	changed := false
 	stack := []any{m["params"], m["result"]}
 	for len(stack) > 0 {

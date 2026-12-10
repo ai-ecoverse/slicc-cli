@@ -345,6 +345,7 @@ func (g *guard) relayAnswerLocked(k callKey, m *message) (browserVerdict, bool) 
 }
 
 type responseMeta struct {
+	sheet       sheetRead
 	k           callKey
 	kind        callKind
 	childMethod string
@@ -378,6 +379,10 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	meta.sealedAck = g.sealedAcks[k]
 	delete(g.sealedAcks, k)
 	meta.kind = g.pending[k]
+	if s := g.sessions[k.session]; s != nil && meta.kind == kindSheetRead {
+		meta.sheet = s.sheetReads[k.id]
+		delete(s.sheetReads, k.id)
+	}
 	meta.cacheNames = g.cacheNamesCalls[k]
 	if meta.cacheNames != nil {
 		g.pendingRelease = append(g.pendingRelease, meta.cacheNames.reservation)

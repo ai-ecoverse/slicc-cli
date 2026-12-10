@@ -68,6 +68,7 @@ const (
 	kindScriptCoverage
 	kindRuleUsage
 	kindCSSDelta
+	kindSheetRead
 )
 
 type relayCall struct {
@@ -175,6 +176,7 @@ type session struct {
 	waiting         bool
 	emptyAtAnnounce bool
 	assets          map[string]coverageAsset
+	sheetReads      map[int64]sheetRead
 	assetRoot       coverageOwner
 	bindingWorlds   map[bindingWorld]*bindingRequest
 	cookieLossFull  bool

@@ -49,7 +49,7 @@ func TestDebuggerContentionAfterBarrier(t *testing.T) {
 	nt := &navTarget{target: "T", session: "N", done: true}
 	g.navTargets["T"], g.navSessions["N"] = nt, nt
 	g.recordConsoleFrameLocked(g.targets["T"], confirmFrame{ID: "T", LoaderID: "generation", URL: "https://ordinary.test/doc", SecurityOrigin: "https://ordinary.test"}, true, false, false)
-	g.shown["T"] = &shownSet{contexts: map[int64]*worldCtx{7: {unique: "context", defaultWorld: true, frame: "T"}}}
+	g.shown["T"] = &shownSet{contexts: map[int64]*worldCtx{7: {unique: "context", defaultWorld: true, frame: "T", coverageOwner: frameOwner(g.targets["T"].console.frames["T"])}}}
 	g.noteDebuggerLocked(callKey{"S", 1}, &command{session: "S", method: "Debugger.enable"})
 	state := g.debuggers["S"]
 	state.enabled = true
