@@ -402,6 +402,7 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	g.clientRequestAnsweredLocked(k, m.Error != nil)
 	g.continuedLocked(k, m.Error != nil)
 	g.fulfilledReplyLocked(k, m.Error != nil)
+	g.fetchDisabledLocked(k, m.Error != nil)
 	meta.attached = g.attachCalls[k]
 	g.attachDoneLocked(k)
 	meta.bc, meta.body = g.bodyCalls[k]

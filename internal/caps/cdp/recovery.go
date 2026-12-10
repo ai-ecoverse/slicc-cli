@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	refusedFrameSettings  = "network and cache settings are admitted only on a page that holds no seven or vault frame"
+	refusedFrameSettings  = "network conditions (offline and throttling) are admitted only on a page that holds no seven or vault frame"
 	refusedNetworkScope   = "network and cache settings are admitted only on a page, frame or worker session"
 	refusedNetworkReply   = "slicc can't check the browser's answer about network settings"
 	recoveryErrorDocument = "chrome-error://chromewebdata/"
@@ -26,8 +26,13 @@ var networkSettingMethods = map[string]bool{
 	"Network.overrideNetworkState":           true,
 }
 
+var frameGuardedSettings = map[string]bool{
+	"Network.emulateNetworkConditions":       true,
+	"Network.emulateNetworkConditionsByRule": true,
+	"Network.overrideNetworkState":           true,
+}
+
 var networkSettingResets = map[string]map[string]any{
-	"Network.setCacheDisabled":               {"cacheDisabled": false},
 	"Network.emulateNetworkConditions":       {"offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1},
 	"Network.emulateNetworkConditionsByRule": {"offline": false, "matchedNetworkConditions": []any{}},
 	"Network.overrideNetworkState":           {"offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1},
@@ -105,7 +110,7 @@ func (g *guard) networkSettingRuleLocked(c *command) string {
 	if g.errorPageSessionLocked(c.session) {
 		return sealedRefusal(g.sessionTargetLocked(c.session), refusedErrorPage)
 	}
-	if frameSettingsGuarded() && !networkSettingClears(c) && g.framesProtectedLocked(s.target) {
+	if frameSettingsGuarded() && frameGuardedSettings[c.method] && !networkSettingClears(c) && g.framesProtectedLocked(s.target) {
 		return refusedFrameSettings
 	}
 	return ""
@@ -239,6 +244,12 @@ func (g *guard) noteNetworkSettingLocked(k callKey, c *command) {
 		g.fetchSessions[c.session] = true
 	case c.method == "Fetch.disable":
 		delete(g.fetchSessions, c.session)
+		if c.session != "" {
+			if g.fetchDisables == nil {
+				g.fetchDisables = map[callKey]string{}
+			}
+			g.fetchDisables[k] = c.session
+		}
 	}
 	if !recoveryReplyMethod(c.method) || c.session == "" {
 		return
@@ -252,7 +263,7 @@ func (g *guard) noteNetworkSettingLocked(k callKey, c *command) {
 		g.recoveryReplies = map[callKey]int{}
 	}
 	g.recoveryReplies[k] = n
-	if !networkSettingMethods[c.method] || networkSettingClears(c) {
+	if !frameGuardedSettings[c.method] || networkSettingClears(c) {
 		return
 	}
 	if g.netSettings == nil {
@@ -319,22 +330,27 @@ func (g *guard) resetFrameSettingsLocked() [][]byte {
 			send = append(send, msg)
 		}
 		delete(g.netSettings, sid)
-		g.logf("cdp: reset network and cache settings on a page that now holds a protected frame target=%s session=%s", s.target, sid)
+		g.logf("cdp: reset network conditions on a page that now holds a protected frame target=%s session=%s", s.target, sid)
 	}
 	return send
 }
 
-func (g *guard) forgetRecoverySessionLocked(sid string) {
-	delete(g.netSettings, sid)
-	delete(g.fetchSessions, sid)
+func (g *guard) fetchDisabledLocked(k callKey, failed bool) {
+	sid, ok := g.fetchDisables[k]
+	if !ok {
+		return
+	}
+	delete(g.fetchDisables, k)
+	if failed {
+		return
+	}
+	g.retireSessionPausesLocked(sid)
+}
+
+func (g *guard) retireSessionPausesLocked(sid string) {
 	for k := range g.recoveryPauses {
 		if k.session == sid {
 			delete(g.recoveryPauses, k)
-		}
-	}
-	for k := range g.recoveryRequests {
-		if k.session == sid {
-			delete(g.recoveryRequests, k)
 		}
 	}
 	for k := range g.recoveryNetworkPauses {
@@ -345,6 +361,22 @@ func (g *guard) forgetRecoverySessionLocked(sid string) {
 	for k := range g.documentPauses {
 		if k.session == sid {
 			delete(g.documentPauses, k)
+		}
+	}
+}
+
+func (g *guard) forgetRecoverySessionLocked(sid string) {
+	delete(g.netSettings, sid)
+	delete(g.fetchSessions, sid)
+	for k := range g.fetchDisables {
+		if k.session == sid {
+			delete(g.fetchDisables, k)
+		}
+	}
+	g.retireSessionPausesLocked(sid)
+	for k := range g.recoveryRequests {
+		if k.session == sid {
+			delete(g.recoveryRequests, k)
 		}
 	}
 	for k := range g.pauseAnswers {

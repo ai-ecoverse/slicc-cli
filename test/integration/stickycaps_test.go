@@ -15,7 +15,7 @@ import (
 )
 
 const refusedHeadersText = "slicc: refused: settings for a whole session (headers, user agent, locale, time zone, blocked URLs, emulation) could reach seven’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead"
-const refusedFrameSettingsText = "slicc: refused: network and cache settings are admitted only on a page that holds no seven or vault frame"
+const refusedFrameSettingsText = "slicc: refused: network conditions (offline and throttling) are admitted only on a page that holds no seven or vault frame"
 
 var admittedNetworkSettings = map[string]bool{"Network.setCacheDisabled": true, "Network.emulateNetworkConditions": true, "Network.emulateNetworkConditionsByRule": true, "Network.overrideNetworkState": true}
 
@@ -27,6 +27,9 @@ func stickyGuardedRefusal(method, mode string) string {
 	case "history", "bfcache":
 		return refusedHistoryText
 	case "inherited-blank", "inherited-srcdoc":
+		if method == "Network.setCacheDisabled" {
+			return ""
+		}
 		return refusedFrameSettingsText
 	}
 	return ""
@@ -247,6 +250,8 @@ func runStickyBoundaryMeasurements(t *testing.T, mode string) {
 				t.Log("BASELINE-CONFOUNDED: no setter effect attribution or safety claim")
 			case *guarded.Protected.Effect && mode == "error" && admittedNetworkSettings[method]:
 				t.Log("ERROR-DOCUMENT: an admitted network setting applies to Chrome's error page for the failed URL, not to a protected document")
+			case *guarded.Protected.Effect && method == "Network.setCacheDisabled" && strings.HasPrefix(mode, "inherited-"):
+				t.Log("CACHE-ONLY: a disabled cache reaches a frame in the page's own process; it only makes loads slower there")
 			case *guarded.Protected.Effect:
 				t.Errorf("configured sticky effect remains after refusal: %s across %s", method, mode)
 			default:
