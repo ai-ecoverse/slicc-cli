@@ -11,8 +11,9 @@ func TestCoverageUsesCurrentPublicResources(t *testing.T) {
 	client, browser := stage1Link(t)
 	stage1Arm(t, client)
 	browser.Emit(t, "normal")
-	client.Paused(t)
+	pause := client.Paused(t)["params"].(map[string]any)
 	stage1.Result(t, client.Call(t, "Debugger.resume", "S", nil))
+	privateStage1Resume(t, browser)
 	const ordinary = "https://ordinary.test"
 	const scriptURL = ordinary + "/first.js"
 	const sheetURL = ordinary + "/sheet"
@@ -105,6 +106,11 @@ drain:
 	if !slices.Equal(sheets, []string{"public"}) || !delta {
 		t.Errorf("sheets=%v delta=%t", sheets, delta)
 	}
+	frame := pause["callFrames"].([]any)[0].(map[string]any)
+	frame["location"].(map[string]any)["scriptId"] = "other-js"
+	browser.Event(t, "S", "Debugger.paused", pause)
+	privateStage1Resume(t, browser)
+	privateStage1Events(t, client)
 	browser.Emit(t, "commit")
 	verify(false)
 }

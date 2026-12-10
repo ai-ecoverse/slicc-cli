@@ -30,7 +30,7 @@ try {
     const entries = await page.coverage.stopCSSCoverage();
     const sheets = entries.map((e) => [new URL(e.url).pathname, e.text.split('{')[0], e.ranges.length > 0]).sort();
     console.log(client, JSON.stringify(options), JSON.stringify(sheets));
-    assert.deepEqual(sheets.map(([, rule, used]) => [rule, used]).sort(), [['.framed', true], ['.inline', true], ['.other', true], ['.used', true]]);
+    assert.deepEqual(sheets, [['/a.css', '.used', true], ['/b.css', '.other', true], ['/c.css', '.framed', true], ['/cov', '.inline', true]]);
     await page.close();
   }
 } finally {
