@@ -466,8 +466,6 @@ func (c *ucChrome) requireProtectedRecovery() {
 	if nt := c.g.navTargets[ucPage]; nt == nil || !nt.done || nt.errorURL != failed {
 		c.t.Fatal("protected failed destination was not recorded")
 	}
-	info := map[string]any{"targetId": ucPage, "type": "page", "url": failed, "title": "", "browserContextId": "CTX", "attached": true}
-	c.feed(ucEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
 	for _, row := range []struct {
 		method string
 		params map[string]any
@@ -484,9 +482,10 @@ func (c *ucChrome) requireProtectedRecovery() {
 			c.t.Errorf("%s: recovery not forwarded: %s", row.method, v.reply)
 		}
 	}
-	for _, method := range []string{"Page.getNavigationHistory", "Page.enable", "Runtime.enable", "Network.enable", "Fetch.enable", "Target.getTargetInfo", "Target.detachFromTarget"} {
+	for _, method := range []string{"Page.getNavigationHistory", "Page.enable", "Runtime.enable", "Network.enable", "Target.getTargetInfo", "Target.detachFromTarget"} {
 		c.forwarded(ucClient, method, nil)
 	}
+	c.refused(ucClient, "Fetch.enable", refusedErrorPage)
 	c.forwarded(ucClient, "Target.closeTarget", map[string]any{"targetId": ucPage})
 	for _, method := range []string{"Runtime.evaluate", "Page.captureScreenshot", "DOM.getDocument"} {
 		c.refused(ucClient, method, refusedErrorPage)

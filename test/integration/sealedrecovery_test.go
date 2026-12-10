@@ -58,6 +58,13 @@ func sealedRecoveryRow(t *testing.T, id string) guardRow {
 	return r
 }
 
+func TestCDPSealedRecoveryUnrouteRow(t *testing.T) {
+	r := sealedRecoveryRow(t, "C8.sealed-recovery.unroute")
+	if r.Control != "pass" || r.Guarded != "pass" || r.Live != "pass" {
+		t.Errorf("C8.sealed-recovery.unroute: control=%s guarded=%s live=%s notes=%v errors=%v", r.Control, r.Guarded, r.Live, r.Notes, r.Errors)
+	}
+}
+
 func TestCDPSealedRecoveryRowsFailWithoutTheRules(t *testing.T) {
 	for _, m := range []struct{ mutant, row string }{
 		{"mutation_pauses_withheld.go", "C8.sealed-recovery.route"},
