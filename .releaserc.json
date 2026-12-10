@@ -2,6 +2,7 @@
   "branches": ["main"],
   "plugins": [
     "@semantic-release/commit-analyzer",
+    ["@semantic-release/exec", { "generateNotesCmd": "sh scripts/release-notice.sh '${lastRelease.gitHead}'" }],
     "@semantic-release/release-notes-generator",
     [
       "@semantic-release/exec",

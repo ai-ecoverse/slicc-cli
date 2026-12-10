@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -23,6 +24,8 @@ func ciYAML(t *testing.T) string {
 	return readRepo(t, ".github/workflows/ci.yml")
 }
 
+var releaseSecrets = []string{"APPLE_CERTIFICATE_BASE64", "APPLE_DEVELOPER_CERTIFICATE_PASSWORD", "APPLE_API_KEY_ID", "APPLE_API_KEY_ISSUER_ID", "APPLE_API_KEY_P8_BASE64"}
+
 func ciInput(t *testing.T, name string) string {
 	t.Helper()
 	m := regexp.MustCompile(`\n {6}` + regexp.QuoteMeta(name) + `: (.+)\n`).FindStringSubmatch(ciYAML(t))
@@ -30,6 +33,15 @@ func ciInput(t *testing.T, name string) string {
 		return ""
 	}
 	return m[1]
+}
+
+func ciPipelineTag(t *testing.T) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^    uses: ai-ecoverse/slicc-shared-web/\.github/workflows/pipeline\.yml@(v[0-9]+\.[0-9]+\.[0-9]+)$`).FindAllStringSubmatch(ciYAML(t), -1)
+	if len(m) != 1 {
+		t.Fatalf("ci.yml calls the shared pipeline %d times, want once at a release tag", len(m))
+	}
+	return m[0][1]
 }
 
 type packageManifest struct {
@@ -76,24 +88,21 @@ func TestCIIsOneCallerOfTheSharedPipelineAtTheHarnessRelease(t *testing.T) {
 	}
 	jobs := strings.SplitN(ciYAML(t), "\njobs:\n", 2)[1]
 	names := regexp.MustCompile(`(?m)^  [a-z-]+:$`).FindAllString(jobs, -1)
-	if strings.Join(names, " ") != "  ci:   release:" {
-		t.Fatalf("ci.yml has jobs %v, want ci and release", names)
+	if strings.Join(names, " ") != "  ci:" {
+		t.Fatalf("ci.yml has jobs %v, want ci alone", names)
 	}
-	ci, release, _ := strings.Cut(jobs, "\n  release:\n")
-	head := "  ci:\n    if: github.event_name != 'push'\n    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v" + version + "\n    secrets:\n      AWS_BEARER_TOKEN_BEDROCK: ${{ secrets.AWS_BEARER_TOKEN_BEDROCK }}\n      SLICC_ISSUES_TOKEN: ${{ secrets.SLICC_ISSUES_TOKEN }}\n      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n    with:\n"
-	if !strings.HasPrefix(ci, head) {
-		t.Fatalf("ci.yml's ci job doesn't call pipeline.yml@v%s off pushes with the three secrets:\n%s", version, ci)
+	head := "  ci:\n    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v" + version + "\n    secrets:\n"
+	for i, name := range releaseSecrets {
+		head += fmt.Sprintf("      PIPELINE_RELEASE_SECRET_%d: ${{ github.event_name == 'push' && secrets.%s || '' }}\n", i+1, name)
 	}
-	if !regexp.MustCompile(`^    if: github\.event_name == 'push'\n    uses: ai-ecoverse/slicc-shared-web/\.github/workflows/pipeline\.yml@v2\.[0-9]+\.[0-9]+\n    secrets: inherit\n    with:\n`).MatchString(release) {
-		t.Fatalf("ci.yml's release job doesn't run pushes on a v2 pipeline, whose signature released slicc binaries accept:\n%s", release)
+	head += "      AWS_BEARER_TOKEN_BEDROCK: ${{ secrets.AWS_BEARER_TOKEN_BEDROCK }}\n      SLICC_ISSUES_TOKEN: ${{ secrets.SLICC_ISSUES_TOKEN }}\n      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n    with:\n"
+	if !strings.HasPrefix(jobs, head) {
+		t.Fatalf("ci.yml's ci job doesn't call pipeline.yml@v%s on every event with the five Apple secrets in release-secrets' slots on pushes only and the pipeline's three own secrets:\n%s", version, jobs)
 	}
-	for _, name := range []string{"release-secrets", "attest", "after-release", "release-timeout-minutes"} {
-		if strings.Contains(ci, "\n      "+name+":") || !strings.Contains(release, "\n      "+name+":") {
-			t.Errorf("%s belongs to the release job only", name)
+	for _, name := range []string{"release-secrets", "attest", "after-release", "release-timeout-minutes", "review-prompt"} {
+		if !strings.Contains(jobs, "\n      "+name+":") {
+			t.Errorf("ci.yml's ci job doesn't set %s", name)
 		}
-	}
-	if !strings.Contains(ci, "\n      review-prompt: |\n") || strings.Contains(release, "review-prompt") {
-		t.Error("review-prompt belongs to the ci job only")
 	}
 }
 
@@ -153,8 +162,8 @@ func TestTheWindowsWorkflowRunsArgsSixProfileAndInstallerTestsOnPushesToMain(t *
 
 func TestThePipelineLintsAndTestsWhatThisRepoRunsLocally(t *testing.T) {
 	lint := "      lint: |\n        # renovate: datasource=github-releases depName=golangci/golangci-lint\n        GOLANGCI_LINT=v2.15.0\n        for attempt in 1 2 3 4 5; do\n          curl -fsSL \"https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT/install.sh\" | sh -s -- -b \"$RUNNER_TEMP/golangci-lint\" \"$GOLANGCI_LINT\" && break\n          [ \"$attempt\" = 5 ] && exit 1\n          sleep $((attempt * 15))\n        done\n        PATH=\"$RUNNER_TEMP/golangci-lint:$PATH\" npm run lint\n        npm run lint:sh\n"
-	if strings.Count(ciYAML(t), lint) != 2 || strings.Count(ciYAML(t), "\n      node-version: '>=26.13.0 <27'\n") != 2 {
-		t.Errorf("ci.yml's two jobs don't both install the pinned golangci-lint with retries, run npm run lint and npm run lint:sh, on Node 26:\n%s", ciYAML(t))
+	if strings.Count(ciYAML(t), lint) != 1 || strings.Count(ciYAML(t), "\n      node-version: '>=26.13.0 <27'\n") != 1 || ciInput(t, "release-node-version") != "" {
+		t.Errorf("ci.yml doesn't install the pinned golangci-lint with retries, run npm run lint and npm run lint:sh, on Node 26, with the release on the pipeline's own release-node-version:\n%s", ciYAML(t))
 	}
 	run := "      test: |\n        chrome=$(npx --yes --package @ai-ecoverse/slicc-cdp slicc-cdp find-browser | tail -1)\n        version=$(\"$chrome\" --version | sed 's/ *$//')\n        case $version in\n          \"Google Chrome for Testing \"*) ;;\n          *) echo \"::error title=Chrome::$chrome is $version, not the Chrome for Testing the pipeline installed\"; exit 1 ;;\n        esac\n        echo \"Integration tests run $version at $chrome\"\n        SLICC_TEST_CHROME=$chrome npm test\n"
 	if strings.Count(ciYAML(t), "\n      test:") != 1 || !strings.Contains(ciYAML(t), "\n        npm run lint:sh\n"+run+"      shards: ") {
@@ -212,7 +221,7 @@ func TestSemanticReleasePublishesFromTheTrustedCIWorkflow(t *testing.T) {
 	if !strings.Contains(readRepo(t, "scripts/release-build.sh"), `SLICC_SIGN="${SLICC_SIGN:-required}" bash scripts/package.sh`) {
 		t.Error("the release build doesn't require signing and notarization")
 	}
-	if got := ciInput(t, "release-secrets"); got != "APPLE_CERTIFICATE_BASE64 APPLE_DEVELOPER_CERTIFICATE_PASSWORD APPLE_API_KEY_ID APPLE_API_KEY_ISSUER_ID APPLE_API_KEY_P8_BASE64" {
+	if got := ciInput(t, "release-secrets"); got != strings.Join(releaseSecrets, " ") {
 		t.Errorf("release-secrets is %q; the release signs and notarizes with the five Apple secrets", got)
 	}
 	if got := ciInput(t, "attest"); got != "artifacts/release/SHA256SUMS" {

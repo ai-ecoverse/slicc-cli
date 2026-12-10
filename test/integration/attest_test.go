@@ -254,7 +254,7 @@ func TestAttestGeneratedBundles(t *testing.T) {
 			t.Fatalf("%s for the pipeline identity: got %s, want identity", c.name, got)
 		}
 	}
-	for _, tag := range []string{"v2.20.0", "v3.0.0", "v3.3.2"} {
+	for _, tag := range []string{"v2.20.0", "v3.0.0", "v3.3.2", ciPipelineTag(t)} {
 		if err := attest.Verify(f.bundle(t, digest, pipelineAt(tag, pipeline.config)), digest, sliccPipeline, root); err != nil {
 			t.Fatalf("a pipeline bundle at %s: %v", tag, err)
 		}
