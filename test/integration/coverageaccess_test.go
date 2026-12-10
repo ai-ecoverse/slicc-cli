@@ -1,13 +1,14 @@
 package integration
 
 import (
-	"github.com/ai-ecoverse/slicc-cli/test/integration/testdata/stage1"
 	"testing"
+
+	"github.com/ai-ecoverse/slicc-cli/test/integration/testdata/stage1"
 )
 
 func TestCoverageScriptAccess(t *testing.T) {
 	const url = "https://ordinary.test/a.js"
-	for _, row := range []string{"fetched", "unobserved", "redirect", "worker", "wrong-loader", "unknown-context", "missing-name", "symbol", "invalid-symbols", "realm", "retired"} {
+	for _, row := range []string{"fetched", "unobserved", "redirect", "worker", "wrong-loader", "unknown-context", "missing-name", "symbol", "invalid-symbols", "realm", "retired", "pending-read"} {
 		t.Run(row, func(t *testing.T) {
 			client, b := stage1Link(t)
 			b.Event(t, "N", "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 7, "uniqueId": "context", "origin": "https://ordinary.test", "auxData": map[string]any{"isDefault": true, "frameId": "T"}}})
@@ -45,16 +46,24 @@ func TestCoverageScriptAccess(t *testing.T) {
 			}
 			b.Event(t, "S", "Debugger.scriptParsed", p)
 			events := assetEvents(t, client)["Debugger.scriptParsed"]
-			visible := row == "fetched" || row == "realm" || row == "retired"
+			visible := row == "fetched" || row == "realm" || row == "retired" || row == "pending-read"
 			if (len(events) == 1) != visible || len(events) > 1 {
 				t.Fatal("unexpected script record count", len(events))
 			}
 			if row == "retired" {
 				b.Emit(t, "commit")
 			}
+			if row == "pending-read" {
+				b.CommitOnReply("Debugger.getScriptSource", false)
+			}
 			b.Reply("Debugger.getScriptSource", map[string]any{"scriptSource": "sample()", "bytecode": "AA==", "other": "unused"})
 			reply := client.Call(t, "Debugger.getScriptSource", "S", map[string]any{"scriptId": "sample"})
-			if visible && row != "retired" {
+			if row == "pending-read" {
+				stage1.Refused(t, reply)
+				if stage1Sent(b, "Debugger.getScriptSource") != 1 {
+					t.Fatal("expected an in-flight read")
+				}
+			} else if visible && row != "retired" {
 				r := stage1.Result(t, reply)
 				if len(r) != 2 || r["scriptSource"] != "sample()" || r["bytecode"] != "AA==" {
 					t.Fatal("wrong source projection")
