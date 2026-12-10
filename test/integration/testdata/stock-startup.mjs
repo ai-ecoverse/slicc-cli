@@ -321,6 +321,29 @@ async function playwright() {
       await fresh.close();
       return { ok: got === 42, detail: got };
     });
+    await check('playwright start-up script with route and offline on one page', async () => {
+      const ctx = await browser.newContext();
+      try {
+        await ctx.addInitScript(() => {
+          globalThis.__pwNet = location.href;
+        });
+        const q = await ctx.newPage();
+        const routed = page('pw-net-routed');
+        await q.route(routed, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>routed</title>' }));
+        await q.goto(routed, { waitUntil: 'load' });
+        const first = await q.evaluate(() => [document.title, globalThis.__pwNet]);
+        await q.unroute(routed);
+        await ctx.setOffline(true);
+        const offline = await q.goto(page('pw-net-offline')).then(() => 'loaded', () => 'rejected');
+        await ctx.setOffline(false);
+        const plain = page('pw-net-plain');
+        await q.goto(plain, { waitUntil: 'load' });
+        const last = await q.evaluate(() => globalThis.__pwNet);
+        return { ok: first[0] === 'routed' && first[1] === routed && offline === 'rejected' && last === plain, detail: JSON.stringify([first, offline, last]) };
+      } finally {
+        await ctx.close();
+      }
+    });
     await context.close();
     await playwrightCoverage(browser);
   } finally {
@@ -365,6 +388,39 @@ async function puppeteerRow() {
       const got = await q.evaluate(() => 6 * 7);
       await q.close();
       return { ok: got === 42, detail: got };
+    });
+    await check('puppeteer start-up script with interception, cache and offline on one page', async () => {
+      const q = await browser.newPage();
+      try {
+        await q.evaluateOnNewDocument(() => {
+          globalThis.__ppNet = location.href;
+        });
+        await q.setCacheEnabled(false);
+        const routed = page('pp-net-routed');
+        let intercepting = true;
+        const handler = (req) => {
+          if (!intercepting) return;
+          if (req.url() === routed) req.respond({ status: 200, contentType: 'text/html', body: '<title>responded</title>' });
+          else req.continue();
+        };
+        q.on('request', handler);
+        await q.setRequestInterception(true);
+        await q.goto(routed, { waitUntil: 'load' });
+        const first = await q.evaluate(() => [document.title, globalThis.__ppNet]);
+        intercepting = false;
+        q.off('request', handler);
+        await q.setRequestInterception(false);
+        await q.setOfflineMode(true);
+        const offline = await q.goto(page('pp-net-offline')).then(() => 'loaded', () => 'rejected');
+        await q.setOfflineMode(false);
+        await q.setCacheEnabled(true);
+        const plain = page('pp-net-plain');
+        await q.goto(plain, { waitUntil: 'load' });
+        const last = await q.evaluate(() => globalThis.__ppNet);
+        return { ok: first[0] === 'responded' && first[1] === routed && offline === 'rejected' && last === plain, detail: JSON.stringify([first, offline, last]) };
+      } finally {
+        await q.close();
+      }
     });
     await p.close();
     await puppeteerCoverage(browser);
