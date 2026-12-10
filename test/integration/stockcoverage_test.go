@@ -6,11 +6,14 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func coverageFixture(t *testing.T) *httptest.Server {
+type coverageRevalidations struct{ css, js atomic.Int32 }
+
+func coverageFixture(t *testing.T, counts *coverageRevalidations) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	send := func(kind, body string) http.HandlerFunc {
@@ -19,6 +22,22 @@ func coverageFixture(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(body))
 		}
 	}
+	revalidate := func(kind, body string, hits *atomic.Int32) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Type", kind)
+			w.Header().Set("ETag", `"v1"`)
+			if r.Header.Get("If-None-Match") == `"v1"` {
+				hits.Add(1)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	mux.HandleFunc("/revalidate/{client}/etag.css", revalidate("text/css", ".etag{color:blue}", &counts.css))
+	mux.HandleFunc("/revalidate/{client}/etag.js", revalidate("text/javascript", "globalThis.etagLoaded=true", &counts.js))
+	mux.HandleFunc("/revalidate/{client}/{$}", send("text/html", `<!doctype html><link rel="stylesheet" href="etag.css"><script src="etag.js"></script><p class="etag">reload</p>`))
 	mux.HandleFunc("/cov", send("text/html", `<!doctype html><title>coverage</title>
 <link rel="stylesheet" href="/a.css">
 <link rel="stylesheet" href="/hop-css">
@@ -44,17 +63,22 @@ func coverageFixture(t *testing.T) *httptest.Server {
 
 func TestStockCSSCoverage(t *testing.T) {
 	env := setupProtect(t)
-	fixture := coverageFixture(t)
+	var counts coverageRevalidations
+	fixture := coverageFixture(t, &counts)
 	url := strings.Replace(fixture.URL, "127.0.0.1", "localhost", 1) + "/cov"
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	upstream := linkGuardUpstream(ctx, t, env)
 	for _, which := range []string{"puppeteer", "playwright"} {
 		t.Run(which, func(t *testing.T) {
+			css, js := counts.css.Load(), counts.js.Load()
 			cmd := exec.CommandContext(ctx, requireNode(t), "testdata/stockcoverage.mjs", upstream, url, which)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("%s: %v\n%s", which, err, out)
+			}
+			if counts.css.Load() <= css || counts.js.Load() <= js {
+				t.Fatalf("reload did not revalidate both resources: css=%d js=%d", counts.css.Load()-css, counts.js.Load()-js)
 			}
 			t.Logf("%s", out)
 		})

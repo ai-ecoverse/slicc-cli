@@ -33,6 +33,16 @@ try {
     assert.deepEqual(sheets, [['/a.css', '.used', true], ['/b.css', '.other', true], ['/c.css', '.framed', true], ['/cov', '.inline', true]]);
     await page.close();
   }
+  const page = pp ? await browser.newPage() : await browser.contexts()[0].newPage();
+  const revalidate = `/revalidate/${client}/`;
+  await page.goto(new URL(revalidate, url).href, { waitUntil: 'load' });
+  await page.coverage.startCSSCoverage();
+  await page.reload({ waitUntil: 'load' });
+  assert.equal(await page.evaluate(() => globalThis.etagLoaded), true);
+  const validated = await page.coverage.stopCSSCoverage();
+  assert.deepEqual(validated.map((e) => [new URL(e.url).pathname, e.text, e.ranges.length > 0]), [[revalidate + 'etag.css', '.etag{color:blue}', true]]);
+  console.log(client, 'reload', validated.length, 'used sheet');
+  await page.close();
 } finally {
   if (pp) await browser.disconnect();
   else await browser.close();

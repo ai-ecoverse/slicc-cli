@@ -2,6 +2,7 @@ package cdp
 
 import (
 	"encoding/json"
+	"net/http"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
@@ -50,7 +51,9 @@ type coverageRequest struct {
 }
 
 func (p coverageRequest) finalResponse(r *coverageFetch, name coverageName) bool {
-	return r.name.owner == name.owner && r.name.kind == name.kind && r.final == consoleURL(p.Response.URL) && p.Response.Status >= 200 && p.Response.Status < 300 && !p.Response.FromServiceWorker
+	status := p.Response.Status
+	validated := (status >= 200 && status < 300) || status == http.StatusNotModified
+	return validated && !p.Response.FromServiceWorker && r.name.owner == name.owner && r.name.kind == name.kind && r.final == consoleURL(p.Response.URL)
 }
 
 func (g *guard) coverageNetworkLocked(nt *navTarget, m *message) {
