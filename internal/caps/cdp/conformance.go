@@ -539,6 +539,19 @@ func (g *guard) observeBlankAfterCommitLocked(nt *navTarget) [][]byte {
 	})}
 }
 
+func (g *guard) deferFreshHistoryLocked(nt *navTarget, fresh message) [][]byte {
+	if fresh.Error != nil {
+		nt.initialUnknowns++
+	}
+	if nt.initialUnknowns < maxInitialUnknowns {
+		return g.deferInitialLocked(nt)
+	}
+	nt.historyLocked = true
+	g.noteSetupProtectedLocked(nt)
+	nt.settle(false)
+	return nil
+}
+
 func (g *guard) initialFreshHistoryLocked(nt *navTarget, fresh message, chromeErrFresh bool) [][]byte {
 	g.rememberHistoryRefusals(nt, fresh)
 	switch g.historyStatus(fresh) {
@@ -547,7 +560,7 @@ func (g *guard) initialFreshHistoryLocked(nt *navTarget, fresh message, chromeEr
 	case historyUnknown:
 		if !nt.historyLocked {
 			if !nt.blankAnnounced {
-				return g.deferInitialLocked(nt)
+				return g.deferFreshHistoryLocked(nt, fresh)
 			}
 			return [][]byte{g.callbackLocked(nt.session, "Page.getNavigationHistory", nil, func(last message) [][]byte {
 				if g.navTargets[nt.target] == nt && !nt.failed {

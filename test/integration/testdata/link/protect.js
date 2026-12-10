@@ -213,6 +213,18 @@ export function protectTest(getLink, describe) {
           await other.close().catch(() => {});
         }
       }),
+    guardWaitOutcome: (browser, url = 'https://ordinary.test/') =>
+      run(browser, async (c) => {
+        const { targetId } = await c.send('Target.createTarget', { url });
+        const start = Date.now();
+        const attach = await outcome(c.send('Target.attachToTarget', { targetId, flatten: true }));
+        if (!attach.ok) return { attach, session: null, enable: null, other: null };
+        const session = attach.result.sessionId;
+        const enable = outcome(c.send('Page.enable', {}, session)).then((r) => ({ ...r, ms: Date.now() - start }));
+        await sleep(500);
+        const other = await outcome(c.send('Browser.getVersion')).then((r) => ({ ...r, ms: Date.now() - start }));
+        return { attach: { ok: true }, session, enable: await enable, other };
+      }),
     guardHold: (browser) =>
       run(browser, async (c) => {
         const { targetId } = await c.send('Target.createTarget', { url: 'https://ordinary.test/' });
