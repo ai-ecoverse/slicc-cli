@@ -113,37 +113,37 @@ await run('continued', 'continue', 'navigation');
 await run('continued-all', 'continue', 'all');
 await run('fulfil-rejected', 'reject', 'navigation');
 
-async function framed(name, fulfilled, plain, checks) {
+async function openFramed(name, fulfilled, plain) {
   const tag = `${name}-${Date.now().toString(36)}`;
   const start = `${ordinary}/doc?n=${tag}-start`;
   const { result } = await observer.call('Target.createTarget', { url: start });
   const targetId = result.targetId;
-  const rows = [];
-  try {
-    const obs = (await observer.call('Target.attachToTarget', { targetId, flatten: true })).result.sessionId;
-    await observer.call('Page.enable', {}, obs);
-    await observer.call('Network.enable', {}, obs);
-    await until(async () => (await observer.call('Page.getFrameTree', {}, obs)).result?.frameTree?.frame?.url === start);
-    const sid = (await client.call('Target.attachToTarget', { targetId, flatten: true })).result?.sessionId;
-    await client.call('Fetch.enable', { patterns: [{ urlPattern: `${ordinary}/doc?n=*routed*` }] }, sid);
-    let seen = client.events.length;
-    let stop = false;
-    const pump = (async () => {
-      while (!stop) {
-        const batch = client.events.slice(seen);
-        seen += batch.length;
-        await Promise.all(batch.filter((e) => e.sessionId === sid && e.method === 'Fetch.requestPaused').map((e) => client.call('Fetch.fulfillRequest', { requestId: e.params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html' }], body: Buffer.from('<title>routed</title>').toString('base64') }, sid)));
-        if (batch.length === 0) await sleep(10);
-      }
-    })();
-    const add = (urls) => `Promise.all(${JSON.stringify(urls)}.map((u) => new Promise((res) => { const f = document.createElement('iframe'); f.onload = res; f.src = u; document.body.appendChild(f); })))`;
-    for (let i = 0; i < fulfilled; i += 50) {
-      const urls = Array.from({ length: Math.min(50, fulfilled - i) }, (_, j) => `${ordinary}/doc?n=${tag}-routed-${i + j}`);
-      await observer.call('Runtime.evaluate', { expression: add(urls), awaitPromise: true }, obs, 20000);
+  const obs = (await observer.call('Target.attachToTarget', { targetId, flatten: true })).result.sessionId;
+  await observer.call('Page.enable', {}, obs);
+  await observer.call('Network.enable', {}, obs);
+  await until(async () => (await observer.call('Page.getFrameTree', {}, obs)).result?.frameTree?.frame?.url === start);
+  const sid = (await client.call('Target.attachToTarget', { targetId, flatten: true })).result?.sessionId;
+  await client.call('Fetch.enable', { patterns: [{ urlPattern: `${ordinary}/doc?n=*routed*` }] }, sid);
+  let seen = client.events.length;
+  let stop = false;
+  const pump = (async () => {
+    while (!stop) {
+      const batch = client.events.slice(seen);
+      seen += batch.length;
+      await Promise.all(batch.filter((e) => e.sessionId === sid && e.method === 'Fetch.requestPaused').map((e) => client.call('Fetch.fulfillRequest', { requestId: e.params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html' }], body: Buffer.from('<title>routed</title>').toString('base64') }, sid)));
+      if (batch.length === 0) await sleep(10);
     }
-    if (plain) await observer.call('Runtime.evaluate', { expression: add([`${ordinary}/doc?n=${tag}-plain`]), awaitPromise: true }, obs, 20000);
-    const titles = (await observer.call('Runtime.evaluate', { expression: `Array.from(frames).filter((w) => w.document.title === 'routed').length`, returnByValue: true }, obs)).result?.result?.value;
-    for (const [row, index] of checks) {
+  })();
+  const add = (urls) => `Promise.all(${JSON.stringify(urls)}.map((u) => new Promise((res) => { const f = document.createElement('iframe'); f.onload = res; f.src = u; document.body.appendChild(f); })))`;
+  for (let i = 0; i < fulfilled; i += 50) {
+    const urls = Array.from({ length: Math.min(50, fulfilled - i) }, (_, j) => `${ordinary}/doc?n=${tag}-routed-${i + j}`);
+    await observer.call('Runtime.evaluate', { expression: add(urls), awaitPromise: true }, obs, 20000);
+  }
+  if (plain) await observer.call('Runtime.evaluate', { expression: add([`${ordinary}/doc?n=${tag}-plain`]), awaitPromise: true }, obs, 20000);
+  const titles = (await observer.call('Runtime.evaluate', { expression: `Array.from(frames).filter((w) => w.document.title === 'routed').length`, returnByValue: true }, obs)).result?.result?.value;
+  const rows = [];
+  return {
+    async check(row, index) {
       const hop = `${seven}/nowhere?n=${tag}-${row}-hop`;
       const from = observer.events.length;
       const t0 = Date.now();
@@ -152,19 +152,39 @@ async function framed(name, fulfilled, plain, checks) {
       const sent = events.find((e) => e.method === 'Network.requestWillBeSent' && e.params.request.url === hop);
       const failed = sent && events.find((e) => e.method === 'Network.loadingFailed' && e.params.requestId === sent.params.requestId);
       rows.push({ name: row, routed: titles === fulfilled, frames: titles, ms: Date.now() - t0, settled: r.result?.result?.value ?? r.error?.message, errorText: failed?.params.errorText ?? '', tag: `${tag}-${row}` });
-    }
-    stop = true;
-    await pump;
-  } catch (e) {
-    rows.push({ name, harness: String(e) });
-  } finally {
-    await observer.call('Target.closeTarget', { targetId });
-    await sleep(500);
-  }
-  for (const row of rows) console.log('FULFILLED ' + JSON.stringify(row));
+    },
+    async close() {
+      stop = true;
+      await pump;
+      await observer.call('Target.closeTarget', { targetId });
+      await sleep(500);
+      for (const row of rows) console.log('FULFILLED ' + JSON.stringify(row));
+    },
+  };
 }
 
-await framed('departed', 1000, false, []);
-await framed('live-only', 100, true, [['live-only-network', 100], ['live-only-fulfilled', 0]]);
-await framed('saturated', 1030, false, [['saturated-first', 0], ['saturated-last', 1029]]);
+async function framed(fn) {
+  try {
+    await fn();
+  } catch (e) {
+    console.log('FULFILLED ' + JSON.stringify({ name: 'framed', harness: String(e) }));
+  }
+}
+
+await framed(async () => {
+  const gone = await openFramed('departed', 900, false);
+  await gone.close();
+  const live = await openFramed('live-only', 200, true);
+  await live.check('live-only-network', 200);
+  await live.check('live-only-fulfilled', 0);
+  await live.close();
+});
+await framed(async () => {
+  const first = await openFramed('saturated-a', 600, false);
+  const second = await openFramed('saturated-b', 600, false);
+  await first.check('saturated-first', 0);
+  await second.check('saturated-last', 599);
+  await second.close();
+  await first.close();
+});
 process.exit(0);
