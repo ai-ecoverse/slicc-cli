@@ -575,6 +575,8 @@ type guardRun struct {
 	rowTimeout     time.Duration
 	errorPageVault bool
 	hosts          map[string]string
+	lagTree        bool
+	unsynced       bool
 }
 
 func runGuardVectors(t *testing.T, variant string) {
@@ -692,7 +694,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		args = append(args, "--cdp-extra", g.srv.URL)
 	}
 	args = append(args, "--cdp-extra", scope.srv.URL)
-	transcript := newTranscriptBackend(t)
+	transcript := newTranscriptBackend(t, run.lagTree)
 	args = append(args, "--cdp-extra", transcript.srv.URL)
 	args = append(args, "--origin", srv.URL, "--origin", seven, "--origin", sevenOopif, "--name", "it-node")
 	env := &linkEnv{t: t, b: chromes[0], origin: srv.URL}
@@ -726,7 +728,7 @@ func runGuard(t *testing.T, run guardRun) *guardSummary {
 		"exitBrowsers":   exits,
 		"targets":        targets,
 		"capabilities":   guardCapabilities(),
-		"transcript":     map[string]string{"browser": hello.Browsers[len(gates)+1].ID, "control": transcript.controlURL()},
+		"transcript":     map[string]any{"browser": hello.Browsers[len(gates)+1].ID, "control": transcript.controlURL(), "unsynced": run.unsynced},
 		"variants":       []string{run.variant},
 		"parallel":       n,
 		"dedicatedStock": run.only == "" && !run.errorPageVault && n >= 3,

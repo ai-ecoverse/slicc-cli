@@ -258,6 +258,7 @@
     "TestCDPGuardNotRunExpectReasons": 0.1,
     "TestCDPGuardRefusesPeersThatArentLoopback": 0,
     "TestCDPGuardSameSiteCatalogPair": 38,
+    "TestCDPGuardSealedTreeRowWaitsForTheFixtureWire": 16,
     "TestCDPGuardSummaryEdges": 0.3,
     "TestCDPGuardSummaryMutationNotRunAcceptsBadLegs": 0.3,
     "TestCDPGuardSummaryMutationNotRunAcceptsForged": 0.3,
