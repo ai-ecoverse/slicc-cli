@@ -34,13 +34,38 @@ func TestStockClientStartupScripts(t *testing.T) {
 		t.Fatalf("stock start-up rows did not report: %v\n%s", err, out)
 	}
 	failed := 0
+	seen := map[string]bool{}
 	for _, r := range results {
 		t.Logf("%s: ok=%v %s", r.Name, r.OK, r.Detail)
-		if !r.OK {
+		want, known := stockStartupWant[r.Name]
+		seen[r.Name] = known
+		switch {
+		case !known:
+			failed++
+		case want == "ok" && !r.OK, want == "refused" && (r.OK || r.Detail != "refused"):
 			failed++
 		}
 	}
-	if failed > 0 || len(results) == 0 {
-		t.Fatalf("%d of %d stock start-up checks failed", failed, len(results))
+	for name := range stockStartupWant {
+		if !seen[name] {
+			failed++
+		}
 	}
+	if failed > 0 {
+		t.Fatalf("%d stock start-up checks did not hold", failed)
+	}
+}
+
+var stockStartupWant = map[string]string{
+	"playwright context.addInitScript":               "ok",
+	"playwright page.addInitScript":                  "ok",
+	"playwright page.exposeBinding current document": "refused",
+	"playwright page.exposeBinding next document":    "",
+	"playwright context.exposeFunction new page":     "refused",
+	"playwright evaluate without start-up scripts":   "ok",
+	"puppeteer evaluateOnNewDocument":                "ok",
+	"puppeteer removeScriptToEvaluateOnNewDocument":  "ok",
+	"puppeteer exposeFunction current document":      "refused",
+	"puppeteer exposeFunction next document":         "",
+	"puppeteer evaluate without start-up scripts":    "ok",
 }

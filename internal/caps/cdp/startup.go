@@ -398,11 +398,14 @@ func (g *guard) startupPlaceLocked(r *startupRun) (bindingPlace, *worldCtx, bool
 }
 
 func (g *guard) startupPlaceWhyLocked(r *startupRun) (bindingPlace, *worldCtx, string) {
+	if !startupVerifyEnabled() {
+		if g.startup.scripts[r.script.key] != r.script {
+			return bindingPlace{}, nil, "gone"
+		}
+		return bindingPlace{root: bindingDocument{target: r.nav}}, &worldCtx{}, ""
+	}
 	if why := g.startupSessionLiveLocked(r); why != "" {
 		return bindingPlace{}, nil, why
-	}
-	if !startupVerifyEnabled() {
-		return bindingPlace{root: bindingDocument{target: r.nav}}, &worldCtx{}, ""
 	}
 	sc := g.startupContextLocked(r)
 	switch {

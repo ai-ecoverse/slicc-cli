@@ -511,7 +511,7 @@ func (g *guard) bindingRuleLocked(c *command) string {
 	if !allowedBindingName(c.str("name")) || !g.pageSessionLocked(c.session) {
 		return refusedLaterDocuments
 	}
-	if len(c.params) == 1 && startupScriptsEnabled() {
+	if len(c.params) == 1 && startupBindingsEnabled() {
 		return ""
 	}
 	if len(c.params) != 2 {
@@ -522,7 +522,7 @@ func (g *guard) bindingRuleLocked(c *command) string {
 			return refusedLaterDocuments
 		}
 		world := c.str("executionContextName")
-		if world == "" && startupScriptsEnabled() {
+		if world == "" && startupBindingsEnabled() {
 			return ""
 		}
 		if world == "" || len(world) > maxBindingText {

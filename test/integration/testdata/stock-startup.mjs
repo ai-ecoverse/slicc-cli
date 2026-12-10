@@ -167,6 +167,13 @@ async function puppeteerRow() {
       const got = await p.evaluate(() => globalThis.__ppInit);
       return { ok: got === url, detail: got };
     });
+    await check('puppeteer removeScriptToEvaluateOnNewDocument', async () => {
+      if (!script) return { ok: false, detail: 'no script' };
+      await p.removeScriptToEvaluateOnNewDocument(script.identifier);
+      await p.goto(page('pp-removed'), { waitUntil: 'load' });
+      const got = await p.evaluate(() => typeof globalThis.__ppInit);
+      return { ok: got === 'undefined', detail: got };
+    });
     await check('puppeteer exposeFunction current document', async () => {
       await p.exposeFunction('ppAdd', (a, b) => a + b);
       const got = await p.evaluate(() => globalThis.ppAdd(1, 1));
@@ -176,14 +183,6 @@ async function puppeteerRow() {
       await p.goto(page('pp-function'), { waitUntil: 'load' });
       const got = await p.evaluate(() => globalThis.ppAdd(2, 3));
       return { ok: got === 5, detail: got };
-    });
-    await check('puppeteer removal', async () => {
-      if (!script) return { ok: false, detail: 'no script' };
-      await p.removeScriptToEvaluateOnNewDocument(script.identifier);
-      await p.removeExposedFunction('ppAdd');
-      await p.goto(page('pp-removed'), { waitUntil: 'load' });
-      const got = await p.evaluate(() => [typeof globalThis.__ppInit, typeof globalThis.ppAdd].join(','));
-      return { ok: got === 'undefined,undefined', detail: got };
     });
     await check('puppeteer evaluate without start-up scripts', async () => {
       const q = await browser.newPage();

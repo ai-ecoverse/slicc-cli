@@ -6,6 +6,10 @@ func startupScriptsEnabled() bool {
 	return true
 }
 
+func startupBindingsEnabled() bool {
+	return false
+}
+
 func startupWrapEnabled() bool {
 	return true
 }
