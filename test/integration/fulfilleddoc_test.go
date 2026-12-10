@@ -50,8 +50,8 @@ func measureFulfilledDocuments(t *testing.T) map[string]fulfilledRow {
 		}
 		rows[r.Name] = r
 	}
-	if len(rows) != 5 {
-		t.Fatalf("want 5 rows, got %v\n%s", rows, out)
+	if len(rows) != 9 {
+		t.Fatalf("want 9 rows, got %v\n%s", rows, out)
 	}
 	return rows
 }
@@ -69,6 +69,15 @@ func TestCDPFulfilledDocumentsSettleProtectedRequests(t *testing.T) {
 		if r.Settled != "resolved+served" {
 			t.Errorf("%s: a protected request from a document the network served must continue untouched: %+v", name, r)
 		}
+	}
+	for _, name := range []string{"live-only-fulfilled", "saturated-first", "saturated-last"} {
+		r := rows[name]
+		if r.Settled != "rejected" || !strings.HasPrefix(r.ErrorText, "net::ERR_BLOCKED_BY_CLIENT") || r.MS > 5000 {
+			t.Errorf("%s: every live fulfilled document keeps its protected requests failed, also once the records are full: %+v", name, r)
+		}
+	}
+	if r := rows["live-only-network"]; r.Settled != "resolved+served" {
+		t.Errorf("records of documents that are gone must not count, so a network-served document keeps its protected requests continued: %+v", r)
 	}
 	if r := rows["fulfil-rejected"]; r.Rejection == "" || r.Settled != "resolved+served" {
 		t.Errorf("a fulfil the browser rejects must leave no mark, so the document the network then serves keeps its protected requests continued: %+v", r)
