@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -83,4 +84,23 @@ func TestCDPSealedRecoveryRowsFailWithoutTheRules(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCDPSealedRecoveryUnrouteProbe(t *testing.T) {
+	env := setupProtect(t)
+	fixture := stockFixture(t)
+	ordinary := strings.Replace(fixture.URL, "127.0.0.1", "localhost", 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	upstream := linkGuardUpstream(ctx, t, env)
+	out, err := exec.CommandContext(ctx, requireNode(t), "testdata/unrouteprobe.mjs", upstream, env.b.endpoint, ordinary, env.seven).CombinedOutput()
+	for _, line := range strings.Split(string(out), "\n") {
+		if line != "" {
+			t.Log(line)
+		}
+	}
+	if err != nil {
+		t.Errorf("probe: %v", err)
+	}
+	t.Errorf("probe output above")
 }
