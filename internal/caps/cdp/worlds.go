@@ -28,6 +28,7 @@ type worldCtx struct {
 	markLatch      bool
 	unique         string
 	name           string
+	origin         string
 	installed      map[bindingOwner]*bindingInstall
 	placeSeq       uint64
 	bindings       map[string]bindingPlace
@@ -229,6 +230,7 @@ func (g *guard) showContextLocked(target, session string, c execContext) {
 		g.noteBindingContextLocked(sc, target, session, c)
 		sc.seen[session] = true
 		sc.name = c.Name
+		sc.origin = c.Origin
 		sc.isolated = c.AuxData.Type == "isolated"
 		sc.defaultWorld = c.AuxData.IsDefault
 		if c.AuxData.FrameID != "" {
@@ -244,7 +246,7 @@ func (g *guard) showContextLocked(target, session string, c execContext) {
 		s.full = true
 		return
 	}
-	s.contexts[c.ID] = &worldCtx{isolated: c.AuxData.Type == "isolated", name: c.Name, defaultWorld: c.AuxData.IsDefault, frame: c.AuxData.FrameID, unique: c.UniqueID, placeSeq: g.docPlaceSeq[target], seen: map[string]bool{session: true}}
+	s.contexts[c.ID] = &worldCtx{isolated: c.AuxData.Type == "isolated", name: c.Name, defaultWorld: c.AuxData.IsDefault, frame: c.AuxData.FrameID, unique: c.UniqueID, origin: c.Origin, placeSeq: g.docPlaceSeq[target], seen: map[string]bool{session: true}}
 	g.noteBindingContextLocked(s.contexts[c.ID], target, session, c)
 	if c.UniqueID != "" {
 		g.shownUniques[c.UniqueID] = target

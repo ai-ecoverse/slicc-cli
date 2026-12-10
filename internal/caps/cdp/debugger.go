@@ -242,6 +242,12 @@ func (g *guard) debuggerReplyLocked(k callKey, m *message) bool {
 }
 
 func (g *guard) debuggerEventLocked(m *message, data []byte) (browserVerdict, bool) {
+	if nt := g.navSessions[m.SessionID]; nt != nil && m.SessionID != "" {
+		if !strings.HasPrefix(m.Method, "Debugger.") {
+			return browserVerdict{}, false
+		}
+		return browserVerdict{send: g.startupNavEventLocked(nt, m)}, true
+	}
 	switch m.Method {
 	case "Debugger.paused":
 		return g.holdDebuggerLocked(m, data), true

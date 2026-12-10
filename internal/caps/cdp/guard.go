@@ -384,6 +384,7 @@ type guard struct {
 	versionCalls          map[callKey]bool
 	versionReplies        map[callKey]int
 	scripts               map[string]bool
+	startup               startupState
 }
 
 func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard {
@@ -1496,6 +1497,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	g.goneLocked(id)
 	g.forgetHoldResumedLocked(id)
 	g.cancelBindingSessionLocked(id)
+	g.forgetStartupSessionLocked(id)
 	g.forgetWorldSessionLocked(id)
 	g.forgetCastLocked(id)
 	delete(g.domEnabled, id)

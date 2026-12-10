@@ -195,7 +195,8 @@ func TestCDPDocumentPersistentCapabilityMeasurements(t *testing.T) {
 							if row.Setup.OK && (!row.Audit.Probes[0].Forwarded || !*row.OrdinaryProbe.Effect) {
 								t.Fatalf("admitted capability did not work on ordinary page: %s", raw)
 							}
-							if row.Setup.OK || !row.Setup.refused() || row.Setup.Error.Message != refusedLaterText || row.Audit.Probes[0].Forwarded {
+							startup := method == "Page.addScriptToEvaluateOnNewDocument" && row.Setup.OK
+							if !startup && (row.Setup.OK || !row.Setup.refused() || row.Setup.Error.Message != refusedLaterText || row.Audit.Probes[0].Forwarded) {
 								t.Fatalf("exact bios refusal and non-forwarding not proven: %s", raw)
 							}
 						}
@@ -217,7 +218,7 @@ func TestCDPDocumentPersistentCapabilityMeasurements(t *testing.T) {
 					} else if *rows["baseline"].ProtectedProbe.Effect {
 						t.Log("CONFOUNDED-PROBE: protected probe also succeeds without setter; no capability attribution or no-effect claim")
 					} else if *rows["guarded"].ProtectedProbe.Effect {
-						t.Errorf("protected-side effect remains after exact refusal for %s across %s", method, mode)
+						t.Errorf("persistent row %s %s did not hold", method, mode)
 					}
 					measured++
 				})

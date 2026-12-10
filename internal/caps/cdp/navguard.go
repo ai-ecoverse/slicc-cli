@@ -297,6 +297,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 		return g.navReleaseLocked(nt)
 	}
 	send := g.navWorldLocked(nt, m)
+	send = append(send, g.startupNavEventLocked(nt, m)...)
 	before := nt.commits
 	nt.commitLocked(m)
 	if nt.commits != before {
