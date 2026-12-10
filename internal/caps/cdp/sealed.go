@@ -154,11 +154,13 @@ func (g *guard) withholdContentEventLocked(m *message, data []byte) browserVerdi
 		return v
 	case "DOM.documentUpdated":
 		g.holdRecoverySignalLocked(m, data)
-	case "CSS.styleSheetAdded":
-		g.holdRecoverySignalLocked(m, data)
-	case "Log.entryAdded", "Audits.issueAdded":
+	case "CSS.styleSheetAdded", "Log.entryAdded", "Audits.issueAdded":
 		t := g.sessionTargetLocked(m.SessionID)
 		if t != nil && g.recoverySignalCandidate(t, g.navTargets[t.id]) {
+			if m.Method == "CSS.styleSheetAdded" {
+				g.holdRecoverySignalLocked(m, data)
+				return browserVerdict{}
+			}
 			v := eventHandlers[m.Method](g, m, data)
 			if v.forward != nil {
 				g.holdRecoverySignalLocked(m, v.forward)

@@ -12,6 +12,7 @@ type recoverySignal struct {
 	session       *session
 	target        *target
 	stamp         documentStamp
+	sheetOwner    coverageOwner
 	consoleRoot   *consoleFrame
 	opened        *openedConsole
 	childRevision uint64
@@ -144,7 +145,10 @@ func (g *guard) retainRecoverySignalLocked(s *session, t *target, method, unique
 		}
 	}
 	h := &recoverySignal{session: s, target: t, stamp: t.ordinaryDocument, revision: t.documentRevision, method: method, unique: unique, data: data, reservation: r}
-	if method == "Log.entryAdded" {
+	if method == "CSS.styleSheetAdded" {
+		h.sheetOwner = frameOwner(t.console.frames[t.id])
+	}
+	if method == "Log.entryAdded" || method == "CSS.styleSheetAdded" {
 		h.consoleRoot = t.console.frames[t.id]
 		h.childRevision = t.console.childRevision
 	}
@@ -166,6 +170,9 @@ func (g *guard) expireRecoverySignal(h *recoverySignal) {
 }
 
 func (h *recoverySignal) sameDocument(nt *navTarget) bool {
+	if h.method == "CSS.styleSheetAdded" && (h.sheetOwner.frame == nil || h.sheetOwner != frameOwner(h.target.console.frames[h.target.id])) {
+		return false
+	}
 	if h.consoleRoot != nil && nt != nil {
 		d := h.stamp
 		d.commits = nt.commits
@@ -192,6 +199,20 @@ func (g *guard) validRecoverySignalLocked(h *recoverySignal, m *message) bool {
 	return true
 }
 
+func (g *guard) recoveredPayloadLocked(h *recoverySignal) (data []byte, waiting bool) {
+	if h.method != "CSS.styleSheetAdded" {
+		return h.data, false
+	}
+	if g.coverageFrameLocked(h.session.id, h.target.id) == nil {
+		return nil, true
+	}
+	var sheet message
+	if json.Unmarshal(h.data, &sheet) != nil {
+		return nil, false
+	}
+	return g.projectStyleSheetLocked(&sheet, h.data).forward, false
+}
+
 func (g *guard) settleRecoverySignalsLocked(m *message, v *browserVerdict) {
 	var ready [][]byte
 	if len(g.recoverySignals) == 0 {
@@ -211,13 +232,12 @@ func (g *guard) settleRecoverySignalsLocked(m *message, v *browserVerdict) {
 			if !g.recoveryConsoleReadyLocked(h) || g.recoveryEventLocked(h.session.id, h.method) || (h.unique != "" && (nt.defaultUnique != h.unique || nt.defaultLoader != h.stamp.loader)) {
 				return false
 			}
-			if h.method == "CSS.styleSheetAdded" {
-				var sheet message
-				if json.Unmarshal(h.data, &sheet) == nil && g.styleSheetEvent(&sheet, h.data).forward != nil {
-					ready = append(ready, h.data)
-				}
-			} else {
-				ready = append(ready, h.data)
+			data, waiting := g.recoveredPayloadLocked(h)
+			if waiting {
+				return false
+			}
+			if data != nil {
+				ready = append(ready, data)
 			}
 		}
 		h.timer.Stop()

@@ -120,6 +120,9 @@ func (b *Browser) answer(p Packet) (any, []map[string]any, bool) {
 	defer b.mu.Unlock()
 	b.trace = append(b.trace, p)
 	if result, ok := b.replies[p.Method]; ok {
+		if respond, ok := result.(func(Packet) any); ok {
+			result = respond(p)
+		}
 		return result, nil, false
 	}
 	result := any(map[string]any{})

@@ -1,6 +1,9 @@
 package cdp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"github.com/ai-ecoverse/slicc-cli/internal/protect"
+)
 
 const maxCoverageText = 8192
 
@@ -120,10 +123,17 @@ func (g *guard) coverageFrameLocked(session, frame string) *consoleFrame {
 		return nil
 	}
 	f := g.consoleFrameLocked(t, frame, false)
-	if f == nil || f.frame.LoaderID == "" || !g.ordinaryOwnOrigin(f.frame.URL) || !g.ordinaryOwnOrigin(f.frame.SecurityOrigin) || f.frame.UnreachableURL != "" {
+	if f == nil || f.frame.LoaderID == "" || !g.coverageDocumentURL(f) || !g.ordinaryOwnOrigin(f.frame.SecurityOrigin) || f.frame.UnreachableURL != "" {
 		return nil
 	}
 	return f
+}
+
+func (g *guard) coverageDocumentURL(f *consoleFrame) bool {
+	if g.ordinaryOwnOrigin(f.frame.URL) {
+		return true
+	}
+	return protect.Inheriting(f.frame.URL) && f.parent != nil && f.frame.SecurityOrigin == f.parent.frame.SecurityOrigin && g.ordinaryOwnOrigin(f.frame.SecurityOrigin)
 }
 
 func (g *guard) fetchedAssetLocked(a *coverageAsset, kind, url string) bool {
@@ -179,17 +189,29 @@ func (g *guard) publicAssetLocked(session, key string) (coverageAsset, bool) {
 }
 
 func (g *guard) forgetAssetLocked(session, key string) {
+	g.cancelSheetProbeLocked(requestKey{session, key})
 	if s := g.sessions[session]; s != nil {
 		delete(s.assets, key)
 	}
 }
 
 func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
+	v := g.projectStyleSheetLocked(m, data)
+	if v.forward == nil && len(v.send) == 0 {
+		g.holdRecoverySignalLocked(m, data)
+	}
+	return v
+}
+
+func (g *guard) projectStyleSheetLocked(m *message, data []byte) browserVerdict {
 	var p struct {
 		Header struct {
-			StyleSheetID, FrameID, SourceURL, Origin string
-			IsInline                                 *bool
-			HasSourceURL                             bool
+			StyleSheetID, FrameID, Origin string
+			SourceURL                     *string
+			OwnerNode                     int64
+			IsConstructed                 bool
+			IsInline                      *bool
+			HasSourceURL                  bool
 		}
 	}
 	if json.Unmarshal(m.Params, &p) != nil {
@@ -199,11 +221,14 @@ func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
 	key := "sheet:" + h.StyleSheetID
 	g.forgetAssetLocked(m.SessionID, key)
 	f := g.coverageFrameLocked(m.SessionID, h.FrameID)
-	if f == nil || h.StyleSheetID == "" || h.Origin != "regular" || h.IsInline == nil || g.assetURLLocked(m.SessionID, h.SourceURL) {
+	if f == nil || h.StyleSheetID == "" || h.Origin != "regular" || h.IsInline == nil || h.SourceURL == nil || g.assetURLLocked(m.SessionID, *h.SourceURL) {
 		return browserVerdict{}
 	}
-	a := coverageAsset{owner: frameOwner(f), url: h.SourceURL}
-	if !*h.IsInline && (h.HasSourceURL || !g.fetchedAssetLocked(&a, "Stylesheet", h.SourceURL)) {
+	a := coverageAsset{owner: frameOwner(f), url: *h.SourceURL}
+	if !*h.IsInline && !h.HasSourceURL && *h.SourceURL == "" && !h.IsConstructed && h.OwnerNode > 0 {
+		return g.describeStyleOwnerLocked(requestKey{m.SessionID, key}, a, h.OwnerNode, data)
+	}
+	if !*h.IsInline && (h.HasSourceURL || !g.fetchedAssetLocked(&a, "Stylesheet", *h.SourceURL)) {
 		return browserVerdict{}
 	}
 	if !g.rememberAssetLocked(m.SessionID, key, a) {

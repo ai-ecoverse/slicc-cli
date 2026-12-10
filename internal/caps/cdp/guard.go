@@ -190,6 +190,7 @@ type guard struct {
 	reserveCompletion func([]byte) (*link.Reservation, bool)
 	reserveBytes      func(int) (*link.Reservation, bool)
 	tryReserveBytes   func(int) *link.Reservation
+	sheetProbes       map[requestKey]*sheetProbe
 	pendingRelease    []*link.Reservation
 	mu                sync.Mutex
 	o                 *protect.Origins
@@ -1505,6 +1506,11 @@ func (g *guard) forgetSessionLocked(id string) {
 	g.releaseExtensionPaintsForSessionLocked(id)
 	delete(g.sessions, id)
 	delete(g.browserSessions, id)
+	for k := range g.sheetProbes {
+		if k.session == id {
+			g.cancelSheetProbeLocked(k)
+		}
+	}
 	g.forgetSessionContextsLocked(id)
 	for k := range g.sealedRequests {
 		if k.session == id {
@@ -1635,6 +1641,9 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 func (g *guard) releaseAllocations() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for k := range g.sheetProbes {
+		g.cancelSheetProbeLocked(k)
+	}
 	for _, w := range g.windowWork {
 		g.endWindowLocked(w)
 	}

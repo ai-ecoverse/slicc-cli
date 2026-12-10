@@ -3,9 +3,48 @@ package integration
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/test/integration/testdata/stage1"
 )
+
+func TestCoveragePlacesDocumentOwnedSheets(t *testing.T) {
+	client, browser := stage1Link(t)
+	header := func(id string, node int64) {
+		browser.Event(t, "S", "CSS.styleSheetAdded", map[string]any{"header": map[string]any{"frameId": "T", "origin": "regular", "styleSheetId": id, "sourceURL": "", "isInline": false, "isConstructed": false, "ownerNode": node}})
+	}
+	browser.Reply("DOM.describeNode", func(p stage1.Packet) any {
+		id := p.Params["backendNodeId"].(float64)
+		name := "style"
+		if id == 1 {
+			name = "link"
+		}
+		if id == 2 {
+			id = 4
+		}
+		return map[string]any{"node": map[string]any{"backendNodeId": id, "nodeType": 1, "localName": name}}
+	})
+	header("linked", 1)
+	header("wrong-node", 2)
+	header("local", 3)
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case ev := <-client.Events:
+			if ev["method"] != "CSS.styleSheetAdded" {
+				continue
+			}
+			params := ev["params"].(map[string]any)
+			id := params["header"].(map[string]any)["styleSheetId"]
+			if id != "local" {
+				t.Fatalf("unexpected sheet: %v", id)
+			}
+			return
+		case <-deadline:
+			t.Fatal("missing document-owned sheet")
+		}
+	}
+}
 
 func TestCoverageUsesCurrentPublicResources(t *testing.T) {
 	client, browser := stage1Link(t)
