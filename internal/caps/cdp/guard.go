@@ -65,10 +65,6 @@ const (
 	kindDispose
 	kindStorageKey
 	kindCacheNames
-	kindScriptCoverage
-	kindRuleUsage
-	kindCSSDelta
-	kindSheetRead
 )
 
 type relayCall struct {
@@ -78,8 +74,6 @@ type relayCall struct {
 }
 
 type target struct {
-	coverage           coverageNetwork
-	inlineDocs         map[string]*inlineDocument
 	id                 string
 	typ                string
 	url                string
@@ -176,9 +170,6 @@ type session struct {
 	refused         bool
 	waiting         bool
 	emptyAtAnnounce bool
-	assets          map[string]coverageAsset
-	sheetReads      map[int64]sheetRead
-	assetRoot       coverageOwner
 	bindingWorlds   map[bindingWorld]*bindingRequest
 	cookieLossFull  bool
 	eventLoader     string
@@ -191,7 +182,6 @@ type guard struct {
 	reserveCompletion func([]byte) (*link.Reservation, bool)
 	reserveBytes      func(int) (*link.Reservation, bool)
 	tryReserveBytes   func(int) *link.Reservation
-	sheetProbes       map[requestKey]*sheetProbe
 	pendingRelease    []*link.Reservation
 	mu                sync.Mutex
 	o                 *protect.Origins
@@ -355,6 +345,8 @@ type guard struct {
 	navChains             map[requestKey][]string
 	knownRedirects        map[string]*assetSet
 	tainted               map[string]*assetSet
+	clean                 map[string]*assetSet
+	assets                map[string]*assetSet
 	heldPauses            map[requestKey][]heldPause
 	heldPauseCount        int
 	commitMarks           map[callKey]commitMark
@@ -482,6 +474,8 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		navSeen:               map[requestKey]bool{},
 		navChains:             map[requestKey][]string{},
 		tainted:               map[string]*assetSet{},
+		clean:                 map[string]*assetSet{},
+		assets:                map[string]*assetSet{},
 		heldPauses:            map[requestKey][]heldPause{},
 		commitMarks:           map[callKey]commitMark{},
 		casting:               map[string]bool{},
@@ -1507,11 +1501,6 @@ func (g *guard) forgetSessionLocked(id string) {
 	g.releaseExtensionPaintsForSessionLocked(id)
 	delete(g.sessions, id)
 	delete(g.browserSessions, id)
-	for k := range g.sheetProbes {
-		if k.session == id {
-			g.cancelSheetProbeLocked(k)
-		}
-	}
 	g.forgetSessionContextsLocked(id)
 	for k := range g.sealedRequests {
 		if k.session == id {
@@ -1521,6 +1510,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	g.markedCount -= len(g.marked[id])
 	delete(g.marked, id)
 	delete(g.saturated, id)
+	delete(g.assets, id)
 	g.forgetExtrasLocked(id)
 	for k := range g.pending {
 		if k.session == id {
@@ -1642,9 +1632,6 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 func (g *guard) releaseAllocations() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for k := range g.sheetProbes {
-		g.cancelSheetProbeLocked(k)
-	}
 	for _, w := range g.windowWork {
 		g.endWindowLocked(w)
 	}

@@ -313,7 +313,7 @@ func TestCDPCutsProtectedRedirects(t *testing.T) {
 	t.Run("protected stylesheets and scripts can't be read", func(t *testing.T) {
 		var r redirectSeen
 		env.evalJSONWithObserver(t, "linkTest.protect.redirectAssets("+jsArgs("chrome", hop+"/assets")+")", &r)
-		for call, want := range map[string]int{"Page.getResourceContent": 12, "Debugger.getScriptSource": 2, "Debugger.searchInContent": 2, "worker Debugger.getScriptSource": 2, "worker Debugger.searchInContent": 2, "shared Debugger.getScriptSource": 3, "nested Debugger.getScriptSource": 2} {
+		for call, want := range map[string]int{"Page.getResourceContent": 12, "CSS.getStyleSheetText": 2, "Debugger.getScriptSource": 2, "Debugger.searchInContent": 2, "worker Debugger.getScriptSource": 2, "worker Debugger.searchInContent": 2, "shared Debugger.getScriptSource": 3, "nested Debugger.getScriptSource": 2} {
 			refused := 0
 			for _, got := range r.result(call) {
 				if strings.Contains(got, "slicc: refused: ") {
@@ -339,8 +339,8 @@ func TestCDPCutsProtectedRedirects(t *testing.T) {
 		for _, got := range r.result("CSS.getStyleSheetText") {
 			own = own || strings.Contains(got, ".own")
 		}
-		if len(r.result("CSS.getStyleSheetText")) != 1 || !own {
-			t.Errorf("expected only the ordinary stylesheet: %v", r.result("CSS.getStyleSheetText"))
+		if !own {
+			t.Errorf("the page's own stylesheet can't be read: %v", r.result("CSS.getStyleSheetText"))
 		}
 		r.noMarkers(t)
 	})
