@@ -101,8 +101,8 @@ func runStartupRow(t *testing.T) startupRow {
 	for _, line := range strings.Split(env.a.stderr.String(), "\n") {
 		if _, rest, ok := strings.Cut(line, "cdp: startup run ended "); ok {
 			fields := strings.Fields(rest)
-			if len(fields) >= 3 {
-				row.Runs[strings.Join(fields[:3], " ")]++
+			if len(fields) >= 4 {
+				row.Runs[strings.Join(fields[:4], " ")]++
 			}
 		}
 	}

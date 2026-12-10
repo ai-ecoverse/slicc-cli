@@ -508,11 +508,24 @@ func (g *guard) laterDocumentRuleLocked(c *command) string {
 }
 
 func (g *guard) bindingRuleLocked(c *command) string {
-	if len(c.params) != 2 || !allowedBindingName(c.str("name")) || !g.pageSessionLocked(c.session) {
+	if !allowedBindingName(c.str("name")) || !g.pageSessionLocked(c.session) {
+		return refusedLaterDocuments
+	}
+	if len(c.params) == 1 && startupScriptsEnabled() {
+		return ""
+	}
+	if len(c.params) != 2 {
 		return refusedLaterDocuments
 	}
 	if _, named := c.params["executionContextName"]; named {
-		if world := c.str("executionContextName"); world == "" || len(world) > maxBindingText {
+		if _, text := c.params["executionContextName"].(string); !text {
+			return refusedLaterDocuments
+		}
+		world := c.str("executionContextName")
+		if world == "" && startupScriptsEnabled() {
+			return ""
+		}
+		if world == "" || len(world) > maxBindingText {
 			return refusedLaterDocuments
 		}
 		return ""

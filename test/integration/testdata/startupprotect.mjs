@@ -318,6 +318,36 @@ async function registerOn(sessionId) {
   return { attached: true, script: script.result?.identifier ? 'admitted' : refusedOrError(script), binding: binding.error ? refusedOrError(binding) : 'admitted' };
 }
 
+async function plainCase() {
+  const tab = await rawTab(at(ORDINARY, `/plain?n=plain-seed-${tag}`));
+  const g = await guarded(tab.targetId);
+  const setup = { case: 'plain', ...g };
+  delete setup.sessionId;
+  await sleep(300);
+  const nav = await rawNavigate(tab.sessionId, at(ORDINARY, `/plain?n=plain-next-${tag}`));
+  setup.controlMarked = await waitMarked(tab.sessionId, nav.root.id, 8000);
+  record('plain/top-ordinary', 'ordinary', await probe(tab.sessionId, nav.root.id));
+  const rootCtx = defaultContext(tab.sessionId, nav.root.id);
+  if (rootCtx) {
+    await evaluate(tab.sessionId, childScript('o-inherited', `f.srcdoc = '<p>ordinary</p>'`), rootCtx.id);
+    const child = await childByName(tab.sessionId, 'o-inherited');
+    if (child) await waitMarked(tab.sessionId, child.id, 8000);
+    record('plain/ordinary-srcdoc', 'ordinary', child ? await probe(tab.sessionId, child.id) : {});
+    await evaluate(tab.sessionId, childScript('p-frame', `f.src = ${q(at(SEVEN, `/frame?n=plain-${tag}`))}`), rootCtx.id);
+    const late = await childByName(tab.sessionId, 'p-frame');
+    await sleep(1500);
+    const lateFrame = late && (await frames(tab.sessionId)).find((f) => f.id === late.id);
+    record('plain/late-protected-frame', 'protected', late ? await probe(tab.sessionId, late.id) : {}, { blocked: Boolean(lateFrame?.url?.startsWith('chrome-error:')) });
+  }
+  for (const [host, name] of [[SEVEN, 'top-seven'], [VAULT, 'top-vault']]) {
+    const top = await rawNavigate(tab.sessionId, at(host, `/plain?n=plain-${name}-${tag}`));
+    await sleep(1500);
+    record(`plain/${name}`, 'protected', await probe(tab.sessionId, top.root.id), { committed: top.root.securityOrigin === at(host, ''), blocked: top.root.url.startsWith('chrome-error:') });
+  }
+  await raw.call('Target.closeTarget', { targetId: tab.targetId });
+  return setup;
+}
+
 async function protectedTabCase() {
   const tab = await rawTab(at(SEVEN, `/plain?n=own-${tag}`));
   const attempt = await guard.call('Target.attachToTarget', { targetId: tab.targetId, flatten: true });
@@ -327,6 +357,7 @@ async function protectedTabCase() {
 
 const setups = [];
 for (const run of [
+  () => plainCase(),
   () => embedCase('same-site', PAGE, SEVEN),
   () => embedCase('apex-vault', APEX, VAULT),
   () => historyCase('history-seven', SEVEN),

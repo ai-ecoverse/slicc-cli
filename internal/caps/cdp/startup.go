@@ -67,7 +67,9 @@ type startupRun struct {
 	parked   bool
 	sent     bool
 	seq      uint64
+	tried    map[bindingOwner]bool
 	stage    string
+	why      string
 	done     bool
 	born     time.Time
 	deadline time.Time
@@ -371,33 +373,53 @@ func (g *guard) startupContextLocked(r *startupRun) *worldCtx {
 	return sc
 }
 
-func (g *guard) startupSessionLiveLocked(r *startupRun) bool {
+func (g *guard) startupSessionLiveLocked(r *startupRun) string {
 	s := r.script
 	sid := s.sid
-	if g.startup.scripts[s.key] != s || g.sessions[sid] != s.session || g.lost || g.gone[sid] || g.sessionRefusedLocked(sid) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) {
-		return false
+	switch {
+	case g.startup.scripts[s.key] != s || g.sessions[sid] != s.session || g.lost || g.gone[sid]:
+		return "gone"
+	case g.sessionRefusedLocked(sid):
+		return "refused"
+	case g.sealedSessionLocked(sid) != nil:
+		return "sealed"
+	case g.lockedContentEventsLocked(sid):
+		return "locked"
+	case g.navSessions[r.navSid] != r.nav || r.nav.session != r.navSid || g.sessionTargetLocked(sid) == nil || g.sessionTargetLocked(sid).id != r.target:
+		return "nav"
 	}
-	return g.navSessions[r.navSid] == r.nav && r.nav.session == r.navSid && g.sessionTargetLocked(sid) != nil && g.sessionTargetLocked(sid).id == r.target
+	return ""
 }
 
 func (g *guard) startupPlaceLocked(r *startupRun) (bindingPlace, *worldCtx, bool) {
-	if !g.startupSessionLiveLocked(r) {
-		return bindingPlace{}, nil, false
+	place, sc, why := g.startupPlaceWhyLocked(r)
+	r.why = why
+	return place, sc, why == ""
+}
+
+func (g *guard) startupPlaceWhyLocked(r *startupRun) (bindingPlace, *worldCtx, string) {
+	if why := g.startupSessionLiveLocked(r); why != "" {
+		return bindingPlace{}, nil, why
 	}
 	if !startupVerifyEnabled() {
-		return bindingPlace{root: bindingDocument{target: r.nav}}, &worldCtx{}, true
+		return bindingPlace{root: bindingDocument{target: r.nav}}, &worldCtx{}, ""
 	}
 	sc := g.startupContextLocked(r)
-	if sc == nil || (r.ctx != nil && (sc != r.ctx || sc.unique != r.unique)) || !g.ordinaryOwnOrigin(sc.origin) || g.frameUnderProtectedLocked(sc.frame) {
-		return bindingPlace{}, nil, false
+	switch {
+	case sc == nil:
+		return bindingPlace{}, nil, "context"
+	case r.ctx != nil && (sc != r.ctx || sc.unique != r.unique):
+		return bindingPlace{}, nil, "replaced"
+	case !g.ordinaryOwnOrigin(sc.origin) || g.frameUnderProtectedLocked(sc.frame):
+		return bindingPlace{}, nil, "origin"
 	}
 	t := g.targets[r.target]
-	place := g.bindingPlaceLocked(t, sc.frame)
-	if place.root.target == nil || (place.child == nil) != (sc.frame == r.target) {
-		return bindingPlace{}, nil, false
+	if t != nil && !g.bindingRootReadyLocked(t) {
+		return bindingPlace{}, nil, "root"
 	}
-	if place.child != nil && place.child.frame.ID != sc.frame {
-		return bindingPlace{}, nil, false
+	place := g.bindingPlaceLocked(t, sc.frame)
+	if place.root.target == nil || (place.child == nil) != (sc.frame == r.target) || place.child != nil && place.child.frame.ID != sc.frame {
+		return bindingPlace{}, nil, "place"
 	}
 	if protect.StartupSharedSite(protect.Host(sc.origin)) {
 		loader := place.root.loader
@@ -405,10 +427,10 @@ func (g *guard) startupPlaceLocked(r *startupRun) (bindingPlace, *worldCtx, bool
 			loader = place.child.frame.LoaderID
 		}
 		if resp, ok := g.startup.responses[sc.frame]; !ok || resp.loader != loader || !resp.keyed {
-			return bindingPlace{}, nil, false
+			return bindingPlace{}, nil, "shared"
 		}
 	}
-	return place, sc, true
+	return place, sc, ""
 }
 
 func (g *guard) tryStartupLocked(r *startupRun) [][]byte {
@@ -524,6 +546,11 @@ func (g *guard) startupReleasesLocked(target string, context int64) [][]byte {
 		if r.sent || !r.verified {
 			return send
 		}
+		installs, settled := g.startupBindingsLocked(r)
+		send = append(send, installs...)
+		if !settled {
+			return send
+		}
 		if _, _, ok := g.startupPlaceLocked(r); !ok || (startupVerifyEnabled() && !g.startupStillLocked(r)) {
 			send = append(send, g.finishStartupLocked(r)...)
 			continue
@@ -533,6 +560,38 @@ func (g *guard) startupReleasesLocked(target string, context int64) [][]byte {
 		return send
 	}
 	return send
+}
+
+func (g *guard) startupBindingsLocked(r *startupRun) ([][]byte, bool) {
+	if r.ctx == nil || !startupVerifyEnabled() {
+		return nil, true
+	}
+	var send [][]byte
+	settled := true
+	for sid, s := range g.sessions {
+		if s.target != r.target || !r.ctx.seen[sid] || !g.bindingPublishableLocked(sid, r.context) {
+			continue
+		}
+		for w, rule := range s.bindingWorlds {
+			if !w.main {
+				continue
+			}
+			owner := bindingOwner{sid, w.name}
+			if r.ctx.installed[owner] == nil && !r.tried[owner] {
+				if r.tried == nil {
+					r.tried = map[bindingOwner]bool{}
+				}
+				r.tried[owner] = true
+				if msg := g.startBindingLocked(sid, r.context, r.ctx, w.name, rule, nil); msg != nil {
+					send = append(send, msg)
+				}
+			}
+			if i := r.ctx.installed[owner]; i != nil && g.bindingPending[i] {
+				settled = false
+			}
+		}
+	}
+	return send, settled
 }
 
 func (r *startupRun) released(g *guard, m message) []byte {
@@ -584,7 +643,7 @@ func (g *guard) finishStartupLocked(r *startupRun) [][]byte {
 	}
 	delete(g.startup.runs, r)
 	delete(g.relayCalls, r.call)
-	g.logf("cdp: startup run ended stage=%s active=%v released=%v after=%s", r.stage, r.active, r.done, time.Since(r.born).Round(time.Millisecond))
+	g.logf("cdp: startup run ended stage=%s active=%v released=%v why=%s after=%s", r.stage, r.active, r.done, r.why, time.Since(r.born).Round(time.Millisecond))
 	if r.timer != nil {
 		r.timer.Stop()
 	}
