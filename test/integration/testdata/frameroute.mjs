@@ -67,12 +67,13 @@ const uniq = () => `${Date.now().toString(36)}-${++n}`;
 async function framedTab(target) {
   const host = target === 'seven' ? targets.sameSiteSeven : targets.apex;
   const src = `${targets[target]}/page?n=${uniq()}`;
-  const url = `${host}/host?src=${encodeURIComponent(src)}&n=${uniq()}`;
+  const mark = `${host}/host?n=${uniq()}&`;
+  const url = `${mark}src=${encodeURIComponent(src)}`;
   const { targetId } = await observer.send('Target.createTarget', { url });
   const { sessionId: sid } = await observer.send('Target.attachToTarget', { targetId, flatten: true });
   await observer.send('Page.enable', {}, sid);
   await observer.send('Runtime.enable', {}, sid);
-  const tab = { target, host, src, url, targetId, sid };
+  const tab = { target, host, src, url, mark, targetId, sid };
   tab.framed = async () => {
     const tree = (await observer.send('Page.getFrameTree', {}, sid)).frameTree;
     const child = tree.frame.url === url && tree.childFrames?.find((c) => c.frame.url === src);
@@ -98,8 +99,8 @@ async function row(tab) {
   try {
     if (!tab.loaded) throw new Error('the same-process protected frame did not load');
     const context = browser.contexts()[0];
-    const page = await until(async () => context.pages().find((p) => p.url() === tab.url));
-    if (!page) throw new Error('Playwright did not see the framed page');
+    const page = await until(async () => context.pages().find((p) => p.url().startsWith(tab.mark)));
+    if (!page) throw new Error(`Playwright did not see the framed page among ${JSON.stringify(browser.contexts().flatMap((c) => c.pages().map((p) => p.url())))}`);
     const body = (text) => ({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: text });
     r.pageRoute = await page.route(`${tab.host}/ping?n=${tag}-p*`, (route) => route.fulfill(body('routed-page'))).then(() => 'ok', refusal);
     r.pageBody = await fetched(tab, `${tab.host}/ping?n=${tag}-p1`);
