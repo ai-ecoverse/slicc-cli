@@ -541,9 +541,9 @@ func (g *guard) observeBlankAfterCommitLocked(nt *navTarget) [][]byte {
 
 func (g *guard) deferFreshHistoryLocked(nt *navTarget, fresh message) [][]byte {
 	if fresh.Error != nil {
-		nt.historyErrors++
+		nt.initialUnknowns++
 	}
-	if nt.historyErrors < maxInitialUnknowns {
+	if nt.initialUnknowns < maxInitialUnknowns {
 		return g.deferInitialLocked(nt)
 	}
 	nt.historyLocked = true

@@ -112,7 +112,6 @@ type navTarget struct {
 	setupProtectedSeen bool
 	setupProtectedSeq  int64
 	initialUnknowns    int
-	historyErrors      int
 	confirm            *navTarget
 	confirming         bool
 	targetHint         bool
