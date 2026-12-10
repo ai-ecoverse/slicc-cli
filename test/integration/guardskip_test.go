@@ -28,7 +28,7 @@ var gatedGuardVectors = func() map[string]guardVector {
 func requiredGuardSkip(r guardRow, v guardVector, declared map[string]bool) string {
 	if slices.Contains(v.Targets, r.Target) {
 		for _, capability := range v.Requires {
-			if !declared[capability] {
+			if !declared[capability] && (capability != "sealedTreeReplay" || !declared["transcriptReplay"]) {
 				if r.Reason == "not-supported:"+capability {
 					return guardSkipUnsupported
 				}
@@ -365,10 +365,13 @@ func TestGuardSkipExplicitAttachOnlyOnTheExplicitAttachRows(t *testing.T) {
 
 func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
 	declared := guardCapabilities()
-	for _, cap := range []string{"clientStartupScripts", "coverage", "startupDocumentHold", "sealedTreeReplay", "sealedErrorRecovery", "eventRoutes", "transcriptReplay", "signInMarker"} {
+	for _, cap := range []string{"clientStartupScripts", "coverage", "startupDocumentHold", "sealedTreeReplay", "sealedErrorRecovery", "eventRoutes", "signInMarker"} {
 		if _, present := declared[cap]; present {
 			t.Fatalf("unexpected declaration of %s", cap)
 		}
+	}
+	if !declared["transcriptReplay"] {
+		t.Fatal("transcriptReplay must be declared: the link route supplies fixture.openTranscriptReplay")
 	}
 	for _, v := range gatedGuardVectors {
 		r := skippedGuardRow(v.ID, "not-applicable")
@@ -401,7 +404,7 @@ func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
 		{"E7.client-tools.precise", "vault", "coverage", guardSkipUnsupported},
 		{"E7.client-tools.unreleased", "ordinary", "startupDocumentHold", guardSkipUnexplained},
 		{"E7.binding", "ordinary", "clientStartupScripts", guardSkipUnexplained},
-		{"C8.sealed-tree.before-commit", "ordinary", "sealedTreeReplay", guardSkipUnsupported},
+		{"C8.sealed-tree.before-commit", "ordinary", "sealedTreeReplay", guardSkipUnexplained},
 		{"C8.sealed-attach.trees", "ordinary", "sealedTreeReplay", guardSkipUnexplained},
 		{"C8.sealed-recovery.route", "ordinary", "sealedErrorRecovery", guardSkipUnsupported},
 		{"C8.sealed-recovery.route", "ordinary", "fetchInterception", guardSkipUnexplained},
