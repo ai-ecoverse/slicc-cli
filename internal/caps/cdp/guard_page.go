@@ -383,6 +383,12 @@ func (g *guard) afterCloseProof(c *command, res message, ok bool) pageVerdict {
 
 func resultKind(method string) callKind {
 	switch method {
+	case "Profiler.takePreciseCoverage", "Profiler.getBestEffortCoverage", "Profiler.takeTypeProfile":
+		return kindScriptCoverage
+	case "CSS.takeCoverageDelta":
+		return kindCSSDelta
+	case "CSS.stopRuleUsageTracking":
+		return kindRuleUsage
 	case "Target.getTargets":
 		return kindTargets
 	case "Page.getNavigationHistory":
@@ -959,8 +965,10 @@ func (g *guard) scanString(k, s string, c *command) string {
 	switch {
 	case k == "topLevelSite" && g.siteProtected(s):
 		return refusedTarget
-	case assetKinds[k] != "" && g.assets[c.session].has(assetKinds[k]+s):
-		return refusedBody
+	case assetKinds[k] != "":
+		if _, ok := g.publicAssetLocked(c.session, assetKinds[k]+s); !ok {
+			return refusedBody
+		}
 	case urlKeys[k] && g.o.URL(s):
 		return refusedTarget
 	case k == "storageKey" && g.o.StorageKey(s):

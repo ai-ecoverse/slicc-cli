@@ -263,22 +263,20 @@ func (g *guard) fullDebuggerLocked(s *debuggerState) [][]byte {
 	return [][]byte{resume}
 }
 
+func (g *guard) debuggerRecordable(p parsedScript) bool {
+	return p.ScriptID != "" && p.Context != 0 && (p.URL == nil || *p.URL == "" || !g.o.Loaded(*p.URL))
+}
+
 func (g *guard) debuggerScriptLocked(m *message, data []byte) [][]byte {
-	g.noteScriptLocked(m)
 	s := g.debuggers[m.SessionID]
 	if s == nil || s.full {
 		return nil
 	}
-	var p struct {
-		ScriptID     string  `json:"scriptId"`
-		Context      int64   `json:"executionContextId"`
-		URL          *string `json:"url"`
-		EmbedderName *string `json:"embedderName"`
-	}
-	if json.Unmarshal(m.Params, &p) != nil || p.ScriptID == "" || p.Context == 0 || (p.URL != nil && *p.URL != "" && g.o.Loaded(*p.URL)) || len(s.scriptInfo) >= maxWorlds || len(data) > 1<<20 {
+	var p parsedScript
+	if json.Unmarshal(m.Params, &p) != nil || !g.debuggerRecordable(p) || len(s.scriptInfo) >= maxWorlds || len(data) > 1<<20 {
 		return g.fullDebuggerLocked(s)
 	}
-	keep := g.debuggerAdmissionLocked(&command{session: m.SessionID}) == ""
+	keep := g.debuggerAdmissionLocked(&command{session: m.SessionID}) == "" && g.placeScriptLocked(m.SessionID, p)
 	added := 0
 	if _, known := s.scriptInfo[p.ScriptID]; !known {
 		added += len(p.ScriptID)
@@ -511,7 +509,8 @@ func (g *guard) debuggerIDsLocked(s *debuggerState, p *debuggerPause, root any) 
 				case key == "scriptId":
 					script, ok := s.scripts[id]
 					context := g.shown[s.target].contexts[script.context]
-					if !ok || context == nil || script.unique == "" || context.unique != script.unique || !context.defaultWorld || context.frame != s.target {
+					_, public := g.publicAssetLocked(s.owner, "script:"+id)
+					if !ok || !public || context == nil || script.unique == "" || context.unique != script.unique || !context.defaultWorld || context.frame != s.target {
 						return false
 					}
 					p.scripts[id] = true
@@ -817,11 +816,23 @@ func (rl *relay) tryDebuggerFrames(p *debuggerPause, frames []byte, tree *messag
 	s := p.state
 	t := rl.g.targets[s.target]
 	valid := rl.g.debuggers[s.owner] == s && s.pause == p && s.generation == p.generation && t != nil && t.documentRevision == p.generation && t.document == p.document && time.Now().Before(p.deadline) && rl.g.debuggerContextsLocked(s, p) && rl.g.debuggerAdmissionLocked(&command{session: s.owner}) == "" && !rl.g.sessionRefusedLocked(s.owner)
+	for id := range p.scripts {
+		if _, ok := rl.g.publicAssetLocked(s.owner, "script:"+id); !ok {
+			valid = false
+			break
+		}
+	}
 	if !valid || (tree != nil && !rl.g.debuggerTreeLocked(s, *tree)) {
 		return false, true
 	}
 	ok, err := rl.s.TryWrite(frames)
 	if ok && err == nil {
+		for id := range p.scripts {
+			key := "script:" + id
+			a := rl.g.sessions[s.owner].assets[key]
+			a.published = true
+			rl.g.sessions[s.owner].assets[key] = a
+		}
 		p.published = true
 		p.cancel = nil
 		for id, unique := range p.contexts {

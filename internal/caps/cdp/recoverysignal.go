@@ -211,7 +211,14 @@ func (g *guard) settleRecoverySignalsLocked(m *message, v *browserVerdict) {
 			if !g.recoveryConsoleReadyLocked(h) || g.recoveryEventLocked(h.session.id, h.method) || (h.unique != "" && (nt.defaultUnique != h.unique || nt.defaultLoader != h.stamp.loader)) {
 				return false
 			}
-			ready = append(ready, h.data)
+			if h.method == "CSS.styleSheetAdded" {
+				var sheet message
+				if json.Unmarshal(h.data, &sheet) == nil && g.styleSheetEvent(&sheet, h.data).forward != nil {
+					ready = append(ready, h.data)
+				}
+			} else {
+				ready = append(ready, h.data)
+			}
 		}
 		h.timer.Stop()
 		g.pendingRelease = append(g.pendingRelease, h.reservation)

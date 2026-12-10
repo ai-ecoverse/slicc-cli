@@ -126,6 +126,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	}
 	if nt, ok := g.navSessions[m.SessionID]; ok && m.SessionID != "" {
 		v := g.navRequestLocked(nt, &m)
+		g.coverageNetworkLocked(nt, &m)
 		v.send = append(v.send, g.navEventLocked(nt, &m)...)
 		return g.withPendingPageLocked(v)
 	}
@@ -772,6 +773,9 @@ var eventHandlers = map[string]eventHandler{
 	"Runtime.bindingCalled":                      (*guard).contextEvent,
 	"Debugger.scriptParsed":                      (*guard).scriptEvent,
 	"CSS.styleSheetAdded":                        (*guard).styleSheetEvent,
+	"CSS.styleSheetRemoved":                      (*guard).sheetIdentityEvent,
+	"CSS.styleSheetChanged":                      (*guard).sheetIdentityEvent,
+	"Profiler.preciseCoverageDeltaUpdate":        (*guard).coverageDeltaEvent,
 	"Debugger.scriptFailedToParse":               (*guard).scriptEvent,
 	"Debugger.breakpointResolved":                (*guard).breakpointEvent,
 	"Debugger.paused":                            (*guard).debuggerPausedEvent,

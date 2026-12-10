@@ -82,6 +82,8 @@ func (g *guard) cookieReadAnswerLocked(k callKey, m *message) string {
 
 func (g *guard) scopedAnswerLocked(meta responseMeta, m *message, cookieReason string) []byte {
 	switch {
+	case coverageKeys[meta.kind] != "" && m.Error == nil:
+		return g.coverageReplyLocked(m, coverageKeys[meta.kind]).forward
 	case meta.kind == kindCacheNames:
 		return g.cacheNamesResponseLocked(m, meta.cacheNames).forward
 	case meta.kind == kindDispose:
