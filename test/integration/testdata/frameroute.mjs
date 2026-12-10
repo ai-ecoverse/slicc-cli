@@ -99,7 +99,18 @@ async function row(tab) {
   try {
     if (!tab.loaded) throw new Error('the same-process protected frame did not load');
     const context = browser.contexts()[0];
-    const page = await until(async () => context.pages().find((p) => p.url().startsWith(tab.mark)));
+    const page = await until(async () => {
+      for (const p of context.pages()) {
+        const cdp = await context.newCDPSession(p);
+        try {
+          const { targetInfo } = await cdp.send('Target.getTargetInfo');
+          if (targetInfo.targetId === tab.targetId) return p;
+        } finally {
+          await cdp.detach().catch(() => {});
+        }
+      }
+      return undefined;
+    });
     if (!page) throw new Error(`Playwright did not see the framed page among ${JSON.stringify(browser.contexts().flatMap((c) => c.pages().map((p) => p.url())))}`);
     const body = (text) => ({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: text });
     r.pageRoute = await page.route(`${tab.host}/ping?n=${tag}-p*`, (route) => route.fulfill(body('routed-page'))).then(() => 'ok', refusal);
