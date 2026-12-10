@@ -29,7 +29,9 @@ const (
 var debuggerLifetimes = map[string]debuggerLifetime{
 	"Debugger.enable":                       debuggerPersistent,
 	"Debugger.setInstrumentationBreakpoint": debuggerPersistent,
-	"Debugger.getScriptSource":              debuggerDocument,
+	protect.ScriptSource:                    debuggerDocument,
+	"Debugger.setSkipAllPauses":             debuggerPersistent,
+	"Debugger.setBreakpointsActive":         debuggerPersistent,
 	"Debugger.evaluateOnCallFrame":          debuggerDocument,
 	"Debugger.disable":                      debuggerCleanup,
 	"Debugger.removeBreakpoint":             debuggerCleanup,
@@ -51,6 +53,7 @@ func debuggerBudgetFromEnv() int {
 }
 
 type debuggerScript struct {
+	receipt     *scriptReceipt
 	reservation *link.Reservation
 	context     int64
 	unique      string
@@ -95,6 +98,8 @@ type debuggerPause struct {
 }
 
 type debuggerReply struct {
+	script     string
+	receipt    *scriptReceipt
 	state      *debuggerState
 	method     string
 	generation uint64
@@ -119,26 +124,47 @@ func (g *guard) debuggerAdmissionLocked(c *command) string {
 	return g.navCheckLocked(c.session)
 }
 
+func pauseSetting(c *command) bool {
+	return c.method == "Debugger.setSkipAllPauses" && c.params["skip"] == true || c.method == "Debugger.setBreakpointsActive" && c.params["active"] == false
+}
+
 func (g *guard) debuggerCheckLocked(c *command) string {
 	if !debuggerDomain(c.method) {
 		return ""
 	}
 	class := debuggerLifetimes[c.method]
+	s := g.debuggers[c.session]
+	if c.method == protect.ScriptSource {
+		id := c.str("scriptId")
+		if len(c.params) != 1 || s == nil || !g.currentScriptLocked(s, id, s.scripts[id].receipt) {
+			return refusedDebugger
+		}
+		return ""
+	}
 	if class == debuggerUnknown || class == debuggerDocument {
 		return refusedDebugger
 	}
 	if reason := g.debuggerAdmissionLocked(c); reason != "" {
 		return reason
 	}
-	s := g.debuggers[c.session]
 	if s != nil && s.full {
 		return refusedTarget
 	}
+	return g.debuggerOwnerCheckLocked(c, s, class)
+}
+
+func (g *guard) debuggerOwnerCheckLocked(c *command, s *debuggerState, class debuggerLifetime) string {
 	if c.method == "Debugger.enable" {
 		for owner, other := range g.debuggers {
 			if owner != c.session && other.target == g.sessions[c.session].target {
 				return refusedTarget
 			}
+		}
+		return ""
+	}
+	if c.method == "Debugger.setSkipAllPauses" || c.method == "Debugger.setBreakpointsActive" {
+		if s == nil || len(c.params) != 1 || !pauseSetting(c) {
+			return refusedDebugger
 		}
 		return ""
 	}
@@ -167,7 +193,12 @@ func (g *guard) noteDebuggerLocked(k callKey, c *command) {
 		s = &debuggerState{owner: c.session, target: t.id, generation: t.documentRevision, scripts: map[string]debuggerScript{}, scriptInfo: map[string]debuggerScriptInfo{}, publishedContexts: map[int64]string{}, breakpoints: map[string]bool{}}
 		g.debuggers[c.session] = s
 	}
-	g.debuggerReplies[k] = debuggerReply{state: s, method: c.method, generation: s.generation, revocation: s.revocation}
+	r := debuggerReply{state: s, method: c.method, generation: s.generation, revocation: s.revocation}
+	if c.method == protect.ScriptSource {
+		r.script = c.str("scriptId")
+		r.receipt = s.scripts[r.script].receipt
+	}
+	g.debuggerReplies[k] = r
 	if c.method == "Debugger.resume" {
 		g.releaseDebuggerPauseLocked(s.resuming)
 		g.releaseDebuggerPauseLocked(s.pause)
@@ -190,6 +221,8 @@ func (g *guard) debuggerReplyLocked(k callKey, m *message) bool {
 		return false
 	}
 	switch r.method {
+	case protect.ScriptSource:
+		return s.scripts[r.script].receipt == r.receipt && g.currentScriptLocked(s, r.script, r.receipt)
 	case "Debugger.enable":
 		s.enabled = m.Error == nil
 		if !s.enabled {
@@ -213,7 +246,7 @@ func (g *guard) debuggerEventLocked(m *message, data []byte) (browserVerdict, bo
 	case "Debugger.paused":
 		return g.holdDebuggerLocked(m, data), true
 	case "Debugger.scriptParsed", "Debugger.scriptFailedToParse":
-		return browserVerdict{send: g.debuggerScriptLocked(m, data)}, true
+		return g.debuggerScriptLocked(m, data), true
 	case "Debugger.resumed":
 		return g.debuggerResumedLocked(m, data), true
 	}
@@ -275,20 +308,30 @@ func (g *guard) keepDebuggerScriptLocked(s *debuggerState, session, id string, r
 	return false
 }
 
-func (g *guard) debuggerScriptLocked(m *message, data []byte) [][]byte {
+type parsedScript struct {
+	ScriptID     string  `json:"scriptId"`
+	Context      int64   `json:"executionContextId"`
+	URL          *string `json:"url"`
+	EmbedderName *string `json:"embedderName"`
+}
+
+func (p parsedScript) evaluation() bool {
+	return p.URL != nil && *p.URL == "" && p.EmbedderName != nil && *p.EmbedderName == ""
+}
+
+func (g *guard) debuggerScriptLocked(m *message, data []byte) browserVerdict {
 	redirected := g.noteScriptLocked(m)
 	s := g.debuggers[m.SessionID]
 	if s == nil || s.full {
-		return nil
+		return browserVerdict{}
 	}
-	var p struct {
-		ScriptID     string  `json:"scriptId"`
-		Context      int64   `json:"executionContextId"`
-		URL          *string `json:"url"`
-		EmbedderName *string `json:"embedderName"`
-	}
+	var p parsedScript
 	if json.Unmarshal(m.Params, &p) != nil || p.ScriptID == "" || p.Context == 0 || (p.URL != nil && *p.URL != "" && g.o.Loaded(*p.URL)) || len(s.scriptInfo) >= maxWorlds || len(data) > 1<<20 {
-		return g.fullDebuggerLocked(s)
+		return browserVerdict{send: g.fullDebuggerLocked(s)}
+	}
+	if old := s.scripts[p.ScriptID]; old.receipt != nil {
+		old.receipt = nil
+		s.scripts[p.ScriptID] = old
 	}
 	keep := g.keepDebuggerScriptLocked(s, m.SessionID, p.ScriptID, redirected)
 	added := 0
@@ -299,7 +342,7 @@ func (g *guard) debuggerScriptLocked(m *message, data []byte) [][]byte {
 		added += len(data) - len(s.scripts[p.ScriptID].data)
 	}
 	if added > g.debuggerLimit-g.debuggerBytes {
-		return g.fullDebuggerLocked(s)
+		return browserVerdict{send: g.fullDebuggerLocked(s)}
 	}
 	idReservation := s.scriptInfo[p.ScriptID].reservation
 	id := p.ScriptID
@@ -307,7 +350,7 @@ func (g *guard) debuggerScriptLocked(m *message, data []byte) [][]byte {
 		var ok bool
 		idReservation, ok = g.holdBytes(len(id))
 		if !ok {
-			return nil
+			return browserVerdict{}
 		}
 		id = strings.Clone(id)
 	}
@@ -319,13 +362,13 @@ func (g *guard) debuggerScriptLocked(m *message, data []byte) [][]byte {
 			if _, known := s.scriptInfo[id]; !known {
 				idReservation.Release()
 			}
-			return nil
+			return browserVerdict{}
 		}
 	}
 	g.debuggerBytes += added
-	s.scriptInfo[id] = debuggerScriptInfo{reservation: idReservation, context: p.Context, evaluate: p.URL != nil && *p.URL == "" && p.EmbedderName != nil && *p.EmbedderName == ""}
+	s.scriptInfo[id] = debuggerScriptInfo{reservation: idReservation, context: p.Context, evaluate: p.evaluation()}
 	if !keep {
-		return nil
+		return browserVerdict{}
 	}
 	unique := ""
 	if shown := g.shown[s.target]; shown != nil && shown.contexts[p.Context] != nil {
@@ -334,8 +377,12 @@ func (g *guard) debuggerScriptLocked(m *message, data []byte) [][]byte {
 	copyData := make([]byte, len(data))
 	copy(copyData, data)
 	s.scripts[id].reservation.Release()
-	s.scripts[id] = debuggerScript{reservation: reservation, context: p.Context, unique: unique, data: copyData}
-	return nil
+	receipt := g.verifyScriptLocked(s, id, p.Context, p.URL, p.EmbedderName, m.Params)
+	s.scripts[id] = debuggerScript{receipt: receipt, reservation: reservation, context: p.Context, unique: unique, data: copyData}
+	if receipt != nil && len(s.breakpoints) == 0 {
+		return publicScriptEvent(m)
+	}
+	return browserVerdict{}
 }
 
 func (g *guard) resumeDebuggerLocked(s *debuggerState) []byte {

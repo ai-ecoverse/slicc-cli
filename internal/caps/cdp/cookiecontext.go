@@ -82,6 +82,10 @@ func (g *guard) cookieReadAnswerLocked(k callKey, m *message) string {
 
 func (g *guard) scopedAnswerLocked(meta responseMeta, m *message, cookieReason string) []byte {
 	switch {
+	case meta.kind == kindScriptSource && m.Error == nil:
+		return scriptSourceReply(m)
+	case meta.kind == kindPauseSetting && m.Error == nil:
+		return encode(message{ID: m.ID, SessionID: m.SessionID, Result: []byte(`{}`)})
 	case meta.kind == kindCacheNames:
 		return g.cacheNamesResponseLocked(m, meta.cacheNames).forward
 	case meta.kind == kindDispose:

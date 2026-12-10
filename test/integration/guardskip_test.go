@@ -365,10 +365,13 @@ func TestGuardSkipExplicitAttachOnlyOnTheExplicitAttachRows(t *testing.T) {
 
 func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
 	declared := guardCapabilities()
-	for _, cap := range []string{"clientStartupScripts", "coverage", "startupDocumentHold", "sealedTreeReplay", "sealedErrorRecovery", "eventRoutes", "signInMarker"} {
+	for _, cap := range []string{"clientStartupScripts", "startupDocumentHold", "sealedTreeReplay", "sealedErrorRecovery", "eventRoutes", "signInMarker"} {
 		if _, present := declared[cap]; present {
 			t.Fatalf("unexpected declaration of %s", cap)
 		}
+	}
+	if !declared["coverage"] {
+		t.Fatal("coverage must be declared for the measured client-tool rows")
 	}
 	if !declared["transcriptReplay"] {
 		t.Fatal("transcriptReplay must be declared: the link route supplies fixture.openTranscriptReplay")
@@ -401,7 +404,8 @@ func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
 		{"E7.binding-expose", "ordinary", "clientStartupScripts", guardSkipUnsupported},
 		{"E7.binding-expose", "ordinary", "stockPuppeteer", guardSkipUnexplained},
 		{"E7.binding-expose", "vault", "clientStartupScripts", guardSkipUnexplained},
-		{"E7.client-tools.precise", "vault", "coverage", guardSkipUnsupported},
+		{"E7.client-tools.precise", "vault", "coverage", guardSkipUnexplained},
+		{"E7.client-tools.precise", "vault", "protectedFrameDrivable", guardSkipUnsupported},
 		{"E7.client-tools.unreleased", "ordinary", "startupDocumentHold", guardSkipUnexplained},
 		{"E7.binding", "ordinary", "clientStartupScripts", guardSkipUnexplained},
 		{"C8.sealed-tree.before-commit", "ordinary", "sealedTreeReplay", guardSkipUnexplained},

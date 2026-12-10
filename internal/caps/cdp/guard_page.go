@@ -411,6 +411,10 @@ func resultKind(method string) callKind {
 		return kindAffectedURLs
 	case "Storage.getStorageKeyForFrame":
 		return kindStorageKey
+	case protect.ScriptSource:
+		return kindScriptSource
+	case "Debugger.setSkipAllPauses", "Debugger.setBreakpointsActive":
+		return kindPauseSetting
 	case protect.CacheNamesMethod:
 		return kindCacheNames
 	}

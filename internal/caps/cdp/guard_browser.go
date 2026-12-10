@@ -126,6 +126,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	}
 	if nt, ok := g.navSessions[m.SessionID]; ok && m.SessionID != "" {
 		v := g.navRequestLocked(nt, &m)
+		g.coverageNetworkLocked(nt, &m)
 		v.send = append(v.send, g.navEventLocked(nt, &m)...)
 		return g.withPendingPageLocked(v)
 	}
