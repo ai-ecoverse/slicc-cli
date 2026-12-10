@@ -647,6 +647,9 @@ func (g *guard) errorPageCheckLocked(c *command) string {
 	if !g.errorPageSessionLocked(c.session) {
 		return ""
 	}
+	if reason, handled := g.recoveryCommandRuleLocked(c); handled {
+		return reason
+	}
 	if protect.SealedTreeRead(c.method) && g.sealedSessionLocked(c.session) != nil {
 		return ""
 	}

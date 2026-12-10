@@ -120,9 +120,12 @@ func (g *guard) sealedEventLocked(m *message, data []byte) (browserVerdict, bool
 		return browserVerdict{}, false
 	}
 	if strings.HasPrefix(m.Method, "Network.") || strings.HasPrefix(m.Method, "Fetch.") {
+		if v, held := g.holdRecoveryRequestLocked(m); held {
+			return v, true
+		}
 		g.noteSealedRequestLocked(m)
 		if m.Method == "Fetch.requestPaused" || m.Method == "Fetch.authRequired" || m.Method == "Network.requestIntercepted" {
-			return g.sealedPauseLocked(m), true
+			return g.sealedPauseLocked(m, data), true
 		}
 	}
 	if m.Method == "Page.javascriptDialogOpening" || m.Method == "Page.javascriptDialogClosed" {

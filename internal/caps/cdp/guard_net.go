@@ -697,6 +697,9 @@ func (g *guard) continuedLocked(k callKey, failed bool) {
 		return
 	}
 	delete(g.continues, k)
+	if !failed {
+		delete(g.recoveryPauses, h.req)
+	}
 	if !failed && g.handed[h.req] == h.pause {
 		g.dropHandedLocked(h.req)
 	}

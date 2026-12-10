@@ -236,6 +236,13 @@ type guard struct {
 	sealedRequests        map[requestKey]bool
 	sealedFull            bool
 	sealedAcks            map[callKey]bool
+	netSettings           map[string]map[string]bool
+	fetchSessions         map[string]bool
+	recoveryReplies       map[callKey]int
+	recoveryPauses        map[requestKey]*recoveryPause
+	recoveryRequests      map[requestKey]*recoveryNetwork
+	recoveryNetworkPauses map[requestKey]*recoveryPause
+	recoveryExempt        map[recoveryExempt]bool
 	markedCount           int
 	saturated             map[string]bool
 	swProtected           map[string]bool
@@ -1507,6 +1514,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	g.forgetExtensionOwnerCallsLocked(id)
 	g.forgetVersionCallsLocked(id)
 	g.releaseExtensionPaintsForSessionLocked(id)
+	g.forgetRecoverySessionLocked(id)
 	delete(g.sessions, id)
 	delete(g.browserSessions, id)
 	g.forgetSessionContextsLocked(id)

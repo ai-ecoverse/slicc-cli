@@ -31,6 +31,9 @@ func (g *guard) conformanceLocked(c *command) string {
 	if stockHistorySubscription(c) || g.sealedSessionLocked(c.session) != nil && (sealedSetup(c) || c.method == "Page.handleJavaScriptDialog") {
 		return ""
 	}
+	if networkSettingMethods[c.method] && g.errorPageSessionLocked(c.session) {
+		return ""
+	}
 	if navigationControls[c.method] && (c.method != "Page.reload" || c.params["scriptToEvaluateOnLoad"] == nil) {
 		return ""
 	}

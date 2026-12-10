@@ -385,7 +385,7 @@ func (g *guard) restrictedIframeEventLocked(m *message, data []byte, prior frame
 		return browserVerdict{}, false
 	case "Fetch.requestPaused", "Fetch.authRequired", "Network.requestIntercepted":
 		g.noteSealedRequestLocked(m)
-		return g.sealedPauseLocked(m), true
+		return g.sealedPauseLocked(m, data), true
 	case "Runtime.executionContextCreated":
 		v := g.sealedIframeContextLocked(t, m)
 		v.send = append(v.send, g.queueIframePacketLocked(t, m, data, prior)...)

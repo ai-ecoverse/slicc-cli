@@ -86,6 +86,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	defer func() {
 		verdict.send = append(verdict.send, g.futureBindingsLocked(&m)...)
 		verdict.send = append(verdict.send, g.startupRetryLocked(&m)...)
+		verdict.send = append(verdict.send, g.resetFrameSettingsLocked()...)
 		verdict.send = append(verdict.send, g.recheckDebuggersLocked()...)
 		recheck := m.ID != nil
 		switch m.Method {
@@ -361,6 +362,8 @@ type responseMeta struct {
 	body        bool
 	sealedAck   bool
 	outlived    bool
+	netReply    int
+	netCheck    bool
 }
 
 func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
@@ -378,6 +381,8 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	delete(g.extensionMarkCalls, k)
 	meta.sealedAck = g.sealedAcks[k]
 	delete(g.sealedAcks, k)
+	meta.netReply, meta.netCheck = g.recoveryReplies[k]
+	delete(g.recoveryReplies, k)
 	meta.kind = g.pending[k]
 	g.startupAnsweredLocked(k, m)
 	meta.cacheNames = g.cacheNamesCalls[k]
@@ -426,6 +431,9 @@ func (g *guard) staleResponseLocked(m *message, meta responseMeta) (browserVerdi
 	}
 	if meta.sealedAck && !safeSetupReply(meta.kind, m) {
 		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedOutlived)}, true
+	}
+	if meta.netCheck && !recoveryReplyValid(meta.netReply, m) {
+		return browserVerdict{forward: refusal(*m.ID, m.SessionID, refusedNetworkReply)}, true
 	}
 	if meta.outlived {
 		g.logf("cdp: dropped an answer from a previous document")
