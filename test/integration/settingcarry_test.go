@@ -251,9 +251,9 @@ type frameRouteRow struct {
 	Target       string `json:"target"`
 	Framed       bool   `json:"framed"`
 	PageRoute    string `json:"pageRoute"`
-	PageTitle    string `json:"pageTitle"`
+	PageBody     string `json:"pageBody"`
 	ContextRoute string `json:"contextRoute"`
-	ContextTitle string `json:"contextTitle"`
+	ContextBody  string `json:"contextBody"`
 	Offline      string `json:"offline"`
 	Harness      string `json:"harness"`
 }
@@ -279,9 +279,9 @@ func TestCDPPlaywrightRoutesOnAPageWithAProtectedFrame(t *testing.T) {
 		switch {
 		case r.Harness != "" || !r.Framed:
 			t.Errorf("%s: incomplete: %+v", r.Target, r)
-		case r.PageRoute != "ok" || r.PageTitle != "routed-page":
+		case r.PageRoute != "ok" || r.PageBody != "routed-page":
 			t.Errorf("%s: page.route must work on a page holding a same-process protected frame: %+v", r.Target, r)
-		case r.ContextRoute != "ok" || r.ContextTitle != "routed-context":
+		case r.ContextRoute != "ok" || r.ContextBody != "routed-context":
 			t.Errorf("%s: context.route must work on a page holding a same-process protected frame: %+v", r.Target, r)
 		case r.Offline != refusedFrameSettingsText:
 			t.Errorf("%s: context.setOffline must stay refused while the frame is present: %+v", r.Target, r)

@@ -61,68 +61,62 @@ async function until(fn, ms = STEP) {
 
 const version = await (await fetch(`${observerEndpoint}/json/version`)).json();
 const observer = await Raw.open(version.webSocketDebuggerUrl);
-const browser = await chromium.connectOverCDP(upstream, { timeout: STEP });
 let n = 0;
 const uniq = () => `${Date.now().toString(36)}-${++n}`;
 
-async function framedHost(sid, target, host) {
+async function framedTab(target) {
+  const host = target === 'seven' ? targets.sameSiteSeven : targets.apex;
   const src = `${targets[target]}/page?n=${uniq()}`;
   const url = `${host}/host?src=${encodeURIComponent(src)}&n=${uniq()}`;
-  await observer.send('Page.navigate', { url }, sid);
-  const child = await until(async () => {
+  const { targetId } = await observer.send('Target.createTarget', { url });
+  const { sessionId: sid } = await observer.send('Target.attachToTarget', { targetId, flatten: true });
+  await observer.send('Page.enable', {}, sid);
+  await observer.send('Runtime.enable', {}, sid);
+  const tab = { target, host, src, url, targetId, sid };
+  tab.framed = async () => {
     const tree = (await observer.send('Page.getFrameTree', {}, sid)).frameTree;
-    return tree.frame.url === url && tree.childFrames?.find((c) => c.frame.url === src);
-  });
-  if (!child) return false;
-  const { targetInfos } = await observer.send('Target.getTargets');
-  return !targetInfos.some((t) => t.type === 'iframe' && t.url === src);
+    const child = tree.frame.url === url && tree.childFrames?.find((c) => c.frame.url === src);
+    if (!child) return false;
+    const { targetInfos } = await observer.send('Target.getTargets');
+    return !targetInfos.some((t) => t.type === 'iframe' && t.url === src);
+  };
+  tab.loaded = await until(async () => (await tab.framed()) && (await observer.send('Runtime.evaluate', { expression: 'document.readyState', returnByValue: true }, sid)).result.value === 'complete');
+  return tab;
 }
 
-async function routedTitle(sid, url) {
-  await observer.send('Page.navigate', { url }, sid);
-  return (
-    (await until(async () => {
-      const { frame } = (await observer.send('Page.getFrameTree', {}, sid)).frameTree;
-      if (frame.url !== url) return undefined;
-      const { result } = await observer.send('Runtime.evaluate', { expression: 'document.title', returnByValue: true }, sid);
-      return result.value || undefined;
-    })) ?? ''
-  );
+async function fetched(tab, url) {
+  const { result } = await observer.send('Runtime.evaluate', { expression: `fetch(${JSON.stringify(url)}, {cache:'no-store'}).then((r) => r.text(), (e) => 'failed: ' + e)`, awaitPromise: true, returnByValue: true }, tab.sid);
+  return result.value ?? '';
 }
 
-async function row(target) {
-  const r = { target, framed: false, pageRoute: '', pageTitle: '', contextRoute: '', contextTitle: '', offline: '', harness: '' };
-  const host = target === 'seven' ? targets.sameSiteSeven : targets.apex;
+const tabs = [await framedTab('seven'), await framedTab('vault')];
+const browser = await chromium.connectOverCDP(upstream, { timeout: STEP });
+
+async function row(tab) {
+  const r = { target: tab.target, framed: false, pageRoute: '', pageBody: '', contextRoute: '', contextBody: '', offline: '', harness: '' };
   const tag = uniq();
-  const context = await browser.newContext();
   try {
-    const page = await context.newPage();
-    const mark = `${targets.ordinary}/page?n=mark-${tag}`;
-    await page.goto(mark, { waitUntil: 'load' });
-    const found = await until(async () => (await observer.send('Target.getTargets')).targetInfos.find((t) => t.type === 'page' && t.url === mark));
-    if (!found) throw new Error('the Playwright page was not found');
-    const { sessionId: sid } = await observer.send('Target.attachToTarget', { targetId: found.targetId, flatten: true });
-    await observer.send('Page.enable', {}, sid);
-    await observer.send('Runtime.enable', {}, sid);
-    if (!(await framedHost(sid, target, host))) throw new Error('the same-process protected frame did not load');
-    r.framed = true;
-    const body = (title) => ({ status: 200, contentType: 'text/html', body: `<!doctype html><title>${title}</title>` });
-    r.pageRoute = await page.route(`${host}/page?n=${tag}-p*`, (route) => route.fulfill(body('routed-page'))).then(() => 'ok', refusal);
-    r.pageTitle = await routedTitle(sid, `${host}/page?n=${tag}-p1`);
-    if (!(await framedHost(sid, target, host))) throw new Error('the protected frame did not load again');
-    r.contextRoute = await context.route(`${host}/page?n=${tag}-c*`, (route) => route.fulfill(body('routed-context'))).then(() => 'ok', refusal);
-    r.contextTitle = await routedTitle(sid, `${host}/page?n=${tag}-c1`);
-    if (!(await framedHost(sid, target, host))) throw new Error('the protected frame did not load a third time');
+    if (!tab.loaded) throw new Error('the same-process protected frame did not load');
+    const context = browser.contexts()[0];
+    const page = await until(async () => context.pages().find((p) => p.url() === tab.url));
+    if (!page) throw new Error('Playwright did not see the framed page');
+    const body = (text) => ({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: text });
+    r.pageRoute = await page.route(`${tab.host}/ping?n=${tag}-p*`, (route) => route.fulfill(body('routed-page'))).then(() => 'ok', refusal);
+    r.pageBody = await fetched(tab, `${tab.host}/ping?n=${tag}-p1`);
+    r.contextRoute = await context.route(`${tab.host}/ping?n=${tag}-c*`, (route) => route.fulfill(body('routed-context'))).then(() => 'ok', refusal);
+    r.contextBody = await fetched(tab, `${tab.host}/ping?n=${tag}-c1`);
     r.offline = await context.setOffline(true).then(() => 'ok', refusal);
+    await context.setOffline(false).catch(() => {});
+    r.framed = await tab.framed();
+    await page.unrouteAll().catch(() => {});
+    await context.unrouteAll().catch(() => {});
   } catch (error) {
     r.harness = short(error?.message ?? error);
-  } finally {
-    await context.close().catch(() => {});
   }
   console.log('FRAMEROUTE ' + JSON.stringify(r));
 }
 
-await row('seven');
-await row('vault');
+for (const tab of tabs) await row(tab);
 await browser.close().catch(() => {});
+for (const tab of tabs) await observer.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {});
 process.exit(0);
