@@ -115,22 +115,20 @@ func measureSettingCarry(t *testing.T) map[string][]carryRow {
 	legs := map[string][]carryRow{}
 	for _, leg := range []string{"control", "guarded"} {
 		out, err := exec.CommandContext(ctx, requireNode(t), "testdata/settingcarry.mjs", leg, upstream, b.endpoint, string(tj)).CombinedOutput()
+		var other []string
 		for _, line := range strings.Split(string(out), "\n") {
 			if !strings.HasPrefix(line, "CARRY ") {
-				if strings.TrimSpace(line) != "" {
-					t.Log(line)
-				}
+				other = append(other, line)
 				continue
 			}
 			var r carryRow
 			if json.Unmarshal([]byte(strings.TrimPrefix(line, "CARRY ")), &r) != nil {
 				t.Fatalf("bad row %s", line)
 			}
-			t.Logf("%s %s %s %s answer=%q effective=%v reached=%v restore=%s carried=%v affected=%v reset=%v present=%q readmitted=%q harness=%q", r.Leg, r.Phase, r.Target, r.Setting, r.Answer, r.Effective, r.Reached, r.Restore, r.Carried, r.Affected, r.Reset, r.WhilePresent, r.Readmitted, r.Harness)
 			legs[leg] = append(legs[leg], r)
 		}
 		if err != nil {
-			t.Fatalf("%s: %v", leg, err)
+			t.Fatalf("%s: %v\n%s", leg, err, strings.Join(other, "\n"))
 		}
 		if len(legs[leg]) != settingCarryRows {
 			t.Fatalf("%s: %d rows, want %d", leg, len(legs[leg]), settingCarryRows)

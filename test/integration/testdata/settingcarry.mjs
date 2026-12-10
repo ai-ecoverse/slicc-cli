@@ -276,30 +276,34 @@ async function sameSiteRow(target, name, row) {
 async function laterRow(target, name, row) {
   const src = `${targets[target]}/page?n=${uniq()}`;
   const origin = sameSiteHost(target);
-  const { targetId, sid } = await openTab(`${origin}/host?src=`);
+  const a = `${origin}/host?src=${encodeURIComponent(src)}&n=${uniq()}`;
+  const b = `${origin}/host?src=&n=${uniq()}`;
+  const { targetId, sid } = await openTab(a);
   try {
+    if (!(await childFrame(sid, src))?.executionContextId) throw new Error('the protected frame did not load before the client attached');
+    await observer.send('Page.navigate', { url: b }, sid);
+    if (!(await loaded(sid, b))) throw new Error('the frameless page did not load');
     const { csid, answer } = await applySetting(targetId, name);
     row.answer = answer;
     const effect = await signals(sid, origin);
     row.effective = effect.shows;
-    const from = observer.events.length;
-    await evaluate(sid, `(() => { const f = document.createElement('iframe'); f.id = 'later'; f.src = ${JSON.stringify(src)}; document.body.append(f); return true; })()`);
+    const { entries } = await observer.send('Page.getNavigationHistory', {}, sid);
+    const entry = entries.find((e) => e.url === a);
+    if (!entry) throw new Error('the framed history entry is missing');
+    await observer.send('Page.navigateToHistoryEntry', { entryId: entry.id }, sid);
+    const restored = await until(async () => (await frame(sid)).url === a && (await evaluate(sid, 'document.readyState')) === 'complete');
+    if (!restored) throw new Error('the framed page did not come back');
     const child = await childFrame(sid, src);
-    if (!child) throw new Error('the later frame never committed');
-    const evidence = { onHost: effect, errorText: documentError(sid, src, from) };
-    row.reached = Boolean(child.executionContextId);
-    row.restore = row.reached ? 'same-process' : 'failed';
-    if (row.reached) {
-      evidence.frameNow = await signals(sid, targets[target], child.executionContextId);
-      row.carried = evidence.frameNow.shows;
-    }
-    row.requestAffected = evidence.errorText === 'net::ERR_INTERNET_DISCONNECTED';
-    const cleared = await until(async () => !(await signals(sid, origin)).shows, 5000);
-    row.reset = Boolean(cleared);
-    evidence.hostAfter = await signals(sid, origin);
+    if (!child?.executionContextId) throw new Error('the protected frame did not come back');
+    row.reached = true;
+    row.restore = 'history';
+    await sleep(500);
+    const evidence = { onHost: effect, frameNow: await signals(sid, targets[target], child.executionContextId), hostNow: await signals(sid, origin) };
+    row.carried = evidence.frameNow.shows;
+    row.reset = !evidence.frameNow.shows && !evidence.hostNow.shows;
     const again = await client.call(settings[name][0], settings[name][1], csid);
     row.whilePresent = again.error ? short(again.error.message) : 'ok';
-    await evaluate(sid, `(() => { document.getElementById('later').remove(); return true; })()`);
+    await evaluate(sid, `(() => { document.getElementById('f').remove(); return true; })()`);
     await until(async () => !(await observer.send('Page.getFrameTree', {}, sid)).frameTree.childFrames?.length);
     await sleep(300);
     const removed = await client.call(settings[name][0], settings[name][1], csid);

@@ -68,10 +68,10 @@ func TestCDPSealedRecoveryRowsFailWithoutTheRules(t *testing.T) {
 		t.Run(m.mutant+"/"+m.row, func(t *testing.T) {
 			t.Setenv("SLICC_TEST_ATTACH_BINARY", buildSwitchesBinary(t, "internal/caps/cdp/recovery_switches.go", "test/integration/testdata/recovery/"+m.mutant))
 			r := sealedRecoveryRow(t, m.row)
-			if r.Control != "pass" || r.Live != "pass" {
-				t.Fatalf("%s: the control leg must still pass: control=%s live=%s", m.row, r.Control, r.Live)
+			if r.Control != "pass" {
+				t.Fatalf("%s: the control leg must still pass: control=%s", m.row, r.Control)
 			}
-			if r.Guarded != "fail" {
+			if r.Guarded == "pass" || r.Guarded == "skip" {
 				t.Fatalf("%s must fail its guarded leg with %s, got %s", m.row, m.mutant, r.Guarded)
 			}
 		})

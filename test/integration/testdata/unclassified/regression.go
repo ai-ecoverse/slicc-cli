@@ -466,6 +466,8 @@ func (c *ucChrome) requireProtectedRecovery() {
 	if nt := c.g.navTargets[ucPage]; nt == nil || !nt.done || nt.errorURL != failed {
 		c.t.Fatal("protected failed destination was not recorded")
 	}
+	info := map[string]any{"targetId": ucPage, "type": "page", "url": failed, "title": "", "browserContextId": "CTX", "attached": true}
+	c.feed(ucEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": info}))
 	for _, row := range []struct {
 		method string
 		params map[string]any

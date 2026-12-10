@@ -193,6 +193,7 @@ async function playwrightCookies(browser, url) {
     if (browser.contexts().length !== contexts) throw new Error('a restore left a context behind');
     if ((await pages()) !== before) throw new Error('a restore left a page behind');
     console.log(`STOCK1250 restore=${restored} closedOrigins=${closedOrigins}`);
+    if (restored !== 'ok' || closedOrigins !== true) throw new Error(`localStorage of closed origins: restore=${restored} collected=${closedOrigins}`);
   } finally {
     raw.close();
   }

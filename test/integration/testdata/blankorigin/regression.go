@@ -1190,6 +1190,8 @@ func TestBlankOriginErrorRecovery(t *testing.T) {
 			if row.blank {
 				c.requireUnproven()
 			}
+			c.url = failedURL
+			c.feed(boEvent("RELAY", "Target.targetInfoChanged", map[string]any{"targetInfo": c.info()}))
 
 			for _, probe := range probes {
 				label := probe.label
