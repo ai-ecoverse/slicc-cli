@@ -239,6 +239,18 @@ func (g *guard) startupDebuggerLocked(target string) [][]byte {
 	}
 }
 
+func (g *guard) privateStartupSourceLocked(source string) {
+	if g.startup.retired == nil || len(g.startup.retired) >= maxStartupRetired {
+		g.startup.retired = map[string]bool{}
+	}
+	for _, h := range startupHashes(source) {
+		g.startup.retired[h] = true
+	}
+	for _, h := range startupHashes("(" + source + ")") {
+		g.startup.retired[h] = true
+	}
+}
+
 func (g *guard) startupPrivateLocked(hash string) bool {
 	if hash == "" || !startupWrapEnabled() {
 		return false
@@ -475,6 +487,8 @@ func (g *guard) tryStartupLocked(r *startupRun) [][]byte {
 	r.timer = time.AfterFunc(HistoryTimeout, func() { g.expireStartup(r) })
 	g.openStartupGateLocked(r.target)
 	expr := strings.Replace(startupLookup, "%s", string(encode("__sliccStartup"+r.script.hook)), 1)
+	g.privateStartupSourceLocked(expr)
+	g.privateStartupSourceLocked(startupRelease)
 	params := map[string]any{"expression": expr, "silent": true, "returnByValue": false, "includeCommandLineAPI": false, "disableBreaks": true, "throwOnSideEffect": true}
 	if r.unique != "" {
 		params["uniqueContextId"] = r.unique

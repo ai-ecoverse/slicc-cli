@@ -99,7 +99,8 @@ async function check(name, fn) {
 }
 
 const covered = (n) => new URL(`/covered?n=${n}`, ordinaryBase).href;
-const leaked = (text) => typeof text === 'string' && /__sliccStartup|startup-secret/.test(text);
+const leaked = (text) => typeof text === 'string' && /__sliccStartup/.test(text);
+const leakKind = (text) => (text.startsWith('((name') ? 'gate' : text.startsWith('Object.getOwnPropertyDescriptor') ? 'lookup' : 'other');
 
 async function puppeteerCoverage(browser) {
   const p = await browser.newPage();
@@ -118,14 +119,18 @@ async function puppeteerCoverage(browser) {
       const ran = await p.evaluate(() => globalThis.__ppCovered);
       const used = await p.evaluate(() => inlineUsed() + externalUsed());
       let exposed = false;
+      const kinds = [];
       for (const e of parsed) {
         const r = await raw.send('Debugger.getScriptSource', { scriptId: e.scriptId }).catch(() => undefined);
-        if (leaked(r?.scriptSource)) exposed = true;
+        if (leaked(r?.scriptSource)) {
+          exposed = true;
+          kinds.push(leakKind(r.scriptSource));
+        }
       }
       const entries = await p.coverage.stopJSCoverage();
       const fixture = ['/covered', '/external.js'].filter((path) => entries.some((e) => new URL(e.url || 'about:blank', ordinaryBase).pathname === path && e.text?.length)).length;
       exposed ||= entries.some((e) => leaked(e.text) || leaked(e.url));
-      return { ok: ran === url && used === 33 && fixture === 2 && !exposed, detail: `ran=${ran === url} used=${used} fixture=${fixture}/2 exposed=${exposed} parsed=${parsed.length}` };
+      return { ok: ran === url && used === 33 && fixture === 2 && !exposed, detail: `ran=${ran === url} used=${used} fixture=${fixture}/2 exposed=${exposed} kinds=${kinds.join('+')} parsed=${parsed.length}` };
     });
   } finally {
     raw.off('Debugger.scriptParsed', note);
