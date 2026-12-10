@@ -239,6 +239,12 @@ func (g *guard) noteNetworkSettingLocked(k callKey, c *command) {
 		g.fetchSessions[c.session] = true
 	case c.method == "Fetch.disable":
 		delete(g.fetchSessions, c.session)
+		if c.session != "" {
+			if g.fetchDisables == nil {
+				g.fetchDisables = map[callKey]string{}
+			}
+			g.fetchDisables[k] = c.session
+		}
 	}
 	if !recoveryReplyMethod(c.method) || c.session == "" {
 		return
@@ -324,17 +330,22 @@ func (g *guard) resetFrameSettingsLocked() [][]byte {
 	return send
 }
 
-func (g *guard) forgetRecoverySessionLocked(sid string) {
-	delete(g.netSettings, sid)
-	delete(g.fetchSessions, sid)
+func (g *guard) fetchDisabledLocked(k callKey, failed bool) {
+	sid, ok := g.fetchDisables[k]
+	if !ok {
+		return
+	}
+	delete(g.fetchDisables, k)
+	if failed {
+		return
+	}
+	g.retireSessionPausesLocked(sid)
+}
+
+func (g *guard) retireSessionPausesLocked(sid string) {
 	for k := range g.recoveryPauses {
 		if k.session == sid {
 			delete(g.recoveryPauses, k)
-		}
-	}
-	for k := range g.recoveryRequests {
-		if k.session == sid {
-			delete(g.recoveryRequests, k)
 		}
 	}
 	for k := range g.recoveryNetworkPauses {
@@ -345,6 +356,22 @@ func (g *guard) forgetRecoverySessionLocked(sid string) {
 	for k := range g.documentPauses {
 		if k.session == sid {
 			delete(g.documentPauses, k)
+		}
+	}
+}
+
+func (g *guard) forgetRecoverySessionLocked(sid string) {
+	delete(g.netSettings, sid)
+	delete(g.fetchSessions, sid)
+	for k := range g.fetchDisables {
+		if k.session == sid {
+			delete(g.fetchDisables, k)
+		}
+	}
+	g.retireSessionPausesLocked(sid)
+	for k := range g.recoveryRequests {
+		if k.session == sid {
+			delete(g.recoveryRequests, k)
 		}
 	}
 	for k := range g.pauseAnswers {

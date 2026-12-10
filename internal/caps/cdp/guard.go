@@ -246,6 +246,7 @@ type guard struct {
 	documentPauses        map[requestKey]documentPause
 	fulfilledDocuments    map[fulfilledFrame]fulfilledDocument
 	pauseAnswers          map[callKey]pauseAnswer
+	fetchDisables         map[callKey]string
 	fulfilledSaturated    map[string]bool
 	markedCount           int
 	saturated             map[string]bool

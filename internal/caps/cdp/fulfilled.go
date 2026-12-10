@@ -45,6 +45,7 @@ func (g *guard) noteDocumentPauseLocked(session, id string, p map[string]any) {
 	}
 	k := requestKey{session, id}
 	if _, ok := g.documentPauses[k]; !ok && len(g.documentPauses) >= maxFulfilledDocuments {
+		g.logf("cdp: document pause records are full; failing protected requests from this target's documents target=%s session=%s", s.target, session)
 		g.saturateFulfilledLocked(s.target)
 		return
 	}
@@ -56,7 +57,7 @@ func (g *guard) noteDocumentPauseLocked(session, id string, p map[string]any) {
 
 func (g *guard) noteFulfilledDocumentLocked(k callKey, c *command) {
 	switch c.method {
-	case "Fetch.fulfillRequest", "Fetch.continueRequest", "Fetch.failRequest":
+	case "Fetch.fulfillRequest", "Fetch.continueRequest", "Fetch.continueResponse", "Fetch.failRequest":
 	default:
 		return
 	}
