@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +88,16 @@ func jsString(s string) string {
 	return string(b)
 }
 
+var releasedAssetReads = map[string][]string{
+	"service-worker tab loaded before attach": {"header", "text", "matched", "ruleUsage", "preciseCoverage"},
+	"service-worker tab after reload":         {"header", "text", "matched", "ruleUsage", "pause", "scriptRecord", "preciseCoverage"},
+	"network tab loaded before attach":        {"header", "text", "matched", "ruleUsage", "preciseCoverage"},
+	"network tab after reload":                {"header", "text", "matched", "ruleUsage", "pause", "scriptRecord", "preciseCoverage"},
+	"back/forward cache return":               {"header", "text", "matched", "ruleUsage", "pause", "scriptRecord", "preciseCoverage"},
+	"data: assets":                            {"header", "text", "matched", "ruleUsage", "pause", "scriptRecord", "preciseCoverage"},
+	"blob: assets":                            {"header", "text", "matched", "ruleUsage", "pause", "scriptRecord", "preciseCoverage"},
+}
+
 func TestCoverageOnAlreadyLoadedPages(t *testing.T) {
 	reports := assetAvailability(t)
 	want := []string{"service-worker tab loaded before attach", "service-worker tab after reload", "network tab loaded before attach", "network tab after reload", "back/forward cache return", "data: assets", "blob: assets"}
@@ -94,12 +105,14 @@ func TestCoverageOnAlreadyLoadedPages(t *testing.T) {
 		t.Fatalf("got %d reports, want %d: %v", len(reports), len(want), reports)
 	}
 	for i, r := range reports {
-		if r["case"] != want[i] {
-			t.Errorf("report %d is %v, want %s", i, r["case"], want[i])
+		name, _ := r["case"].(string)
+		if name != want[i] {
+			t.Errorf("report %d is %q, want %q", i, name, want[i])
 		}
-		for k, v := range r {
-			if k != "case" && v != true {
-				t.Errorf("%s: %s is %v, want available", r["case"], k, v)
+		for _, k := range []string{"header", "text", "matched", "ruleUsage", "pause", "scriptRecord", "preciseCoverage"} {
+			expected := slices.Contains(releasedAssetReads[name], k)
+			if r[k] != expected {
+				t.Errorf("%s: %s is %v, want %t", name, k, r[k], expected)
 			}
 		}
 	}

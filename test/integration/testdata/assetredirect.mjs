@@ -34,6 +34,9 @@ for (const domain of ['Page', 'Runtime']) {
   await raw(domain + '.enable');
   await call(domain + '.enable');
 }
+const fresh = reader.events.length;
+await raw('Page.navigate', { url: top + '/blank?n=fresh' });
+await reader.waitEvent(e => e.sessionId === rs && e.method === 'Page.loadEventFired' && reader.events.indexOf(e) >= fresh);
 
 const names = (value, id) => {
   if (Array.isArray(value)) return value.some(v => names(v, id));
