@@ -183,10 +183,6 @@ func (g *guard) scrubSealedEvent(m map[string]any) (changed, drop bool) {
 	sid, _ := m["sessionId"].(string)
 	p, _ := m["params"].(map[string]any)
 	g.mu.Lock()
-	if !g.coverageEventCurrentLocked(sid, method, p) {
-		g.mu.Unlock()
-		return false, true
-	}
 	if consoleMethod(method) && !g.consoleEventAllowedLocked(sid, method, p) {
 		g.mu.Unlock()
 		return false, true

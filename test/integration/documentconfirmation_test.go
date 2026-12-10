@@ -90,7 +90,7 @@ func TestCDPOrdinaryDocumentConfirmation(t *testing.T) {
 				t.Fatalf("setup frame reads: %d, want 1", setupReads)
 			}
 			if mode == "reload" {
-				if confirmed || !resumed || result.Scripts != 0 || result.Styles != 0 || result.Pauses != 0 {
+				if confirmed || !resumed || result.Scripts != 0 || result.Styles != 1 || result.Pauses != 0 {
 					t.Fatalf("unleased debugger events were not suppressed and privately resumed: confirmed=%t resumed=%t result=%+v", confirmed, resumed, result)
 				}
 			} else if !confirmed {

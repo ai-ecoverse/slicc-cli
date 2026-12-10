@@ -340,7 +340,7 @@ func TestCDPCutsProtectedRedirects(t *testing.T) {
 			own = own || strings.Contains(got, ".own")
 		}
 		if len(r.result("CSS.getStyleSheetText")) != 1 || !own {
-			t.Errorf("expected only the ordinary stylesheet: %v", r.result("CSS.getStyleSheetText"))
+			t.Errorf("expected only the ordinary stylesheet to be announced and read: %v", r.result("CSS.getStyleSheetText"))
 		}
 		r.noMarkers(t)
 	})

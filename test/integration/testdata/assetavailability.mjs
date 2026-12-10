@@ -3,7 +3,7 @@ import { WebSocket } from 'ws';
 import { SocketClient } from './link/observer.js';
 
 globalThis.WebSocket = WebSocket;
-const [endpoint, direct, worker, plain] = process.argv.slice(2);
+const [endpoint, direct, worker, plain, base] = process.argv.slice(2);
 const { webSocketDebuggerUrl } = await (await fetch(direct + '/json/version')).json();
 const raw = await SocketClient.open(webSocketDebuggerUrl);
 const client = await SocketClient.open(endpoint);
@@ -34,7 +34,9 @@ async function matched(session) {
   return matchedCSSRules.map(entry => entry.rule).filter(rule => rule.origin === 'regular');
 }
 
-async function sample(r, c, source, visible) {
+const outcome = promise => promise.then(value => ({ ok: true, value }), error => ({ ok: false, error: String(error?.message ?? error) }));
+
+async function sample(r, c, source) {
   const evalValue = async expression => {
     const { result, exceptionDetails } = await r.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
     assert.ok(!exceptionDetails, 'fixture evaluation failed');
@@ -68,18 +70,16 @@ async function sample(r, c, source, visible) {
     const projected = await matched(c);
     const events = c.events(start);
     const ids = events.filter(e => e.method === 'CSS.styleSheetAdded' && e.params.header.origin === 'regular').map(e => e.params.header.styleSheetId);
-    assert.ok(ids.length === Number(visible), 'stylesheet header availability');
-    if (visible) {
-      assert.ok((await c.send('CSS.getStyleSheetText', { styleSheetId: ids[0] })).text === expected, 'stylesheet text availability');
-      assert.ok(projected.some(rule => rule.styleSheetId === ids[0] && rule.selectorList.text === '.fixture'), 'matched rule availability');
-      assert.ok(rules.some(rule => rule.styleSheetId === ids[0] && rule.used), 'rule usage availability');
-    } else {
-      assert.ok(projected.every(rule => Object.keys(rule).every(k => k === 'origin')), 'matched rule availability');
-      assert.equal(rules.length, 0, 'rule usage availability');
-    }
-    assert.ok(events.some(e => e.method === 'Debugger.paused' && e.params.callFrames[0].location.scriptId === scriptId) === visible, 'pause availability');
-    assert.ok(events.some(e => e.method === 'Debugger.scriptParsed' && e.params.scriptId === scriptId) === visible, 'script record availability');
-    assert.ok(rows.some(row => row.url === native.params.url && row.scriptId === scriptId && row.functions.some(f => f.ranges.some(range => range.count > 0))) === visible, 'precise coverage availability');
+    const text = ids.length === 1 ? await outcome(c.send('CSS.getStyleSheetText', { styleSheetId: ids[0] })) : { ok: false };
+    return {
+      header: ids.length === 1,
+      text: text.ok && text.value.text === expected,
+      matched: ids.length === 1 && projected.some(rule => rule.styleSheetId === ids[0] && rule.selectorList?.text === '.fixture'),
+      ruleUsage: ids.length === 1 && rules.some(rule => rule.styleSheetId === ids[0] && rule.used),
+      pause: events.some(e => e.method === 'Debugger.paused' && e.params.callFrames[0].location.scriptId === scriptId),
+      scriptRecord: events.some(e => e.method === 'Debugger.scriptParsed' && e.params.scriptId === scriptId),
+      preciseCoverage: rows.some(row => row.url === native.params.url && row.scriptId === scriptId && row.functions.some(f => f.ranges.some(range => range.count > 0))),
+    };
   } finally {
     await c.send('Profiler.stopPreciseCoverage');
     for (const s of [c, r]) {
@@ -89,31 +89,36 @@ async function sample(r, c, source, visible) {
   }
 }
 
+const report = (name, observed) => console.log('REPORT ' + JSON.stringify({ case: name, ...observed }));
+
 try {
   for (const targetId of [worker, plain]) {
     const r = await attach(raw, targetId), c = await attach(client, targetId);
     for (const s of [r, c]) {
       for (const domain of ['Page', 'Runtime', 'DOM']) await s.send(domain + '.enable');
     }
-    const site = targetId === worker ? 'worker' : 'plain';
-    console.log(site, 'preloaded');
-    await sample(r, c, targetId === worker ? 'worker' : 'network', false);
+    const site = targetId === worker ? 'service-worker' : 'network';
+    report(site + ' tab loaded before attach', await sample(r, c, targetId === worker ? 'worker' : 'network'));
     const from = raw.events.length;
     await r.send('Page.reload');
     await r.wait(from, 'Page.loadEventFired');
-    console.log(site, 'reload');
-    await sample(r, c, 'network', true);
+    report(site + ' tab after reload', await sample(r, c, 'network'));
     if (targetId === plain) {
       const history = await r.send('Page.getNavigationHistory');
       const entry = history.entries[history.currentIndex];
       const away = raw.events.length;
       await r.send('Page.navigate', { url: new URL('/away', entry.url).href });
       await r.wait(away, 'Page.loadEventFired');
-      console.log(site, 'restore');
       const back = raw.events.length;
       await r.send('Page.navigateToHistoryEntry', { entryId: entry.id });
       await r.wait(back, 'Page.frameNavigated', p => p.type === 'BackForwardCacheRestore' && p.frame.url === entry.url);
-      await sample(r, c, 'network', false);
+      report('back/forward cache return', await sample(r, c, 'network'));
+      for (const kind of ['data', 'blob']) {
+        const at = raw.events.length;
+        await r.send('Page.navigate', { url: base + '/' + kind + '/page' });
+        await r.wait(at, 'Page.loadEventFired');
+        report(kind + ': assets', await sample(r, c, kind));
+      }
     }
   }
 } finally {

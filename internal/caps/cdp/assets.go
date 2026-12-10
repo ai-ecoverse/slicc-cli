@@ -1,6 +1,10 @@
 package cdp
 
-import "github.com/ai-ecoverse/slicc-cli/internal/protect"
+import (
+	"encoding/json"
+
+	"github.com/ai-ecoverse/slicc-cli/internal/protect"
+)
 
 const (
 	maxAssets = 65536
@@ -16,6 +20,10 @@ type assetSet struct {
 
 func (s *assetSet) has(k string) bool {
 	return s != nil && (s.full || s.keys[k])
+}
+
+func (s *assetSet) surely(k string) bool {
+	return s != nil && !s.full && s.keys[k]
 }
 
 func addAsset(m map[string]*assetSet, owner, k string) {
@@ -43,19 +51,20 @@ func (g *guard) chainLocked(k requestKey, p map[string]any) {
 		chain = chain[len(chain)-maxChain:]
 	}
 	g.navChains[k] = chain
+	into := g.clean
 	protected := false
 	for _, c := range chain {
 		if g.o.Loaded(c) {
+			into = g.tainted
 			protected = true
 		}
 	}
-	if !protected {
-		return
-	}
 	for _, t := range chain {
 		if canon, ok := protect.Canonical(t); ok {
-			addAsset(g.tainted, k.session, canon)
-			addAsset(g.knownRedirects, "", canon)
+			addAsset(into, k.session, canon)
+			if protected {
+				addAsset(g.knownRedirects, "", canon)
+			}
 		}
 	}
 }
@@ -77,6 +86,76 @@ func (g *guard) assetURLLocked(session, u string) bool {
 	return u != "" && (g.o.Loaded(u) || g.taintedLocked(session, u))
 }
 
+func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
+	var p struct {
+		Header struct {
+			StyleSheetID string `json:"styleSheetId"`
+			SourceURL    string `json:"sourceURL"`
+		} `json:"header"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	key := assetKinds["styleSheetId"] + p.Header.StyleSheetID
+	if g.assetURLLocked(m.SessionID, p.Header.SourceURL) {
+		addAsset(g.assets, m.SessionID, key)
+	}
+	if g.redirectedURLLocked(m.SessionID, p.Header.SourceURL) {
+		addAsset(g.redirected, m.SessionID, key)
+	}
+	if g.redirected[m.SessionID].has(key) {
+		return browserVerdict{}
+	}
+	return browserVerdict{forward: data}
+}
+
+func (g *guard) sheetIdentityEvent(m *message, data []byte) browserVerdict {
+	var p struct {
+		StyleSheetID string `json:"styleSheetId"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	if g.redirected[m.SessionID].has(assetKinds["styleSheetId"] + p.StyleSheetID) {
+		return browserVerdict{}
+	}
+	return browserVerdict{forward: data}
+}
+
+func (g *guard) unseenWorkerScriptLocked(session, u string) bool {
+	t := g.sessionTargetLocked(session)
+	if t == nil || !workerTypes[t.typ] || u == "" {
+		return false
+	}
+	canon, ok := protect.Canonical(u)
+	if main, _ := protect.Canonical(t.url); ok && canon == main {
+		return false
+	}
+	return !ok || g.tainted[t.id].has(canon) || !g.clean[t.id].surely(canon)
+}
+
+func (g *guard) noteScriptLocked(m *message) bool {
+	var p struct {
+		ScriptID     string `json:"scriptId"`
+		URL          string `json:"url"`
+		EmbedderName string `json:"embedderName"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	key := assetKinds["scriptId"] + p.ScriptID
+	redirected := g.redirectedURLLocked(m.SessionID, p.URL) || g.redirectedURLLocked(m.SessionID, p.EmbedderName)
+	if redirected {
+		addAsset(g.redirected, m.SessionID, key)
+	}
+	if redirected || g.assetURLLocked(m.SessionID, p.URL) || g.unseenWorkerScriptLocked(m.SessionID, p.URL) {
+		addAsset(g.assets, m.SessionID, key)
+	}
+	return g.redirected[m.SessionID].has(key)
+}
+
+func (g *guard) redirectedURLLocked(session, u string) bool {
+	if u == "" {
+		return false
+	}
+	canon, ok := protect.Canonical(u)
+	return ok && (g.o.URL(u) || g.tainted[g.worldTargetLocked(session)].has(canon))
+}
+
 func (g *guard) resourceRule(c *command) string {
 	u := c.str("url")
 	if protect.Unparseable(u) {
@@ -88,11 +167,14 @@ func (g *guard) resourceRule(c *command) string {
 	return ""
 }
 
+var keptRuleKeys = map[string]bool{"styleSheetId": true, "origin": true}
+
 func (g *guard) scrubAssets(m map[string]any) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	session, _ := m["sessionId"].(string)
-	if m["method"] == "CSS.styleSheetRemoved" {
+	set := g.assets[session]
+	if set == nil && g.redirected[session] == nil && g.tainted[g.worldTargetLocked(session)] == nil {
 		return false
 	}
 	changed := false
@@ -102,23 +184,74 @@ func (g *guard) scrubAssets(m map[string]any) bool {
 		stack = stack[:len(stack)-1]
 		switch t := v.(type) {
 		case map[string]any:
-			if id, ok := t["styleSheetId"].(string); ok {
-				if _, public := g.publicAssetLocked(session, "sheet:"+id); !public {
-					for k := range t {
-						if k != "origin" {
-							delete(t, k)
-							changed = true
-						}
-					}
-					continue
-				}
+			if id, ok := t["styleSheetId"].(string); ok && set.has(assetKinds["styleSheetId"]+id) {
+				changed = stripRule(t) || changed
+				continue
 			}
-			for _, val := range t {
-				stack = append(stack, val)
-			}
+			cut, more := g.usageMapLocked(session, t)
+			changed = cut || changed
+			stack = append(stack, more...)
 		case []any:
 			stack = append(stack, t...)
 		}
 	}
 	return changed
+}
+
+func stripRule(t map[string]any) bool {
+	changed := false
+	for k := range t {
+		if !keptRuleKeys[k] {
+			delete(t, k)
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (g *guard) usageMapLocked(session string, t map[string]any) (bool, []any) {
+	changed := false
+	more := make([]any, 0, len(t))
+	for k, val := range t {
+		if list, ok := val.([]any); ok && usageList(k, list) {
+			if kept := g.usageRowsLocked(session, list); len(kept) != len(list) {
+				t[k], val, changed = kept, kept, true
+			}
+		}
+		more = append(more, val)
+	}
+	return changed, more
+}
+
+func usageList(k string, list []any) bool {
+	if coverageList(list) {
+		return true
+	}
+	if k != "coverage" && k != "ruleUsage" {
+		return false
+	}
+	for _, item := range list {
+		if r, _ := item.(map[string]any); r != nil && r["styleSheetId"] != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *guard) usageRowsLocked(session string, list []any) []any {
+	set := g.redirected[session]
+	kept := make([]any, 0, len(list))
+	for _, item := range list {
+		r, _ := item.(map[string]any)
+		script, isScript := r["scriptId"].(string)
+		sheet, isSheet := r["styleSheetId"].(string)
+		u, _ := r["url"].(string)
+		switch {
+		case isScript && (set.has(assetKinds["scriptId"]+script) || g.redirectedURLLocked(session, u)):
+		case isSheet && set.has(assetKinds["styleSheetId"]+sheet):
+		default:
+			kept = append(kept, item)
+		}
+	}
+	return kept
 }

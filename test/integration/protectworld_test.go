@@ -401,8 +401,8 @@ func (e *protectEnv) testExtensionProfile(t *testing.T) {
 			t.Errorf("%s shows the extension's world: %s", name, got)
 		}
 	}
-	if !strings.Contains(r.Profile, "(program)") || r.Best != "[]" || r.Precise != "[]" || !strings.Contains(r.Stacks, "slicc-page.js") {
-		t.Errorf("unexpected profile, stacks or coverage without published scripts: %s %s %s %s", r.Profile, r.Stacks, r.Best, r.Precise)
+	if !strings.Contains(r.Profile, "(program)") || !strings.Contains(r.Best, "slicc-warm.js") || !strings.Contains(r.Precise, "slicc-page.js") || !strings.Contains(r.Stacks, "slicc-page.js") {
+		t.Errorf("the profile or coverage lost the page's own scripts: %s %s", r.Profile, r.Best)
 	}
 }
 
