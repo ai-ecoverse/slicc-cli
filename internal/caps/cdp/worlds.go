@@ -20,6 +20,7 @@ const (
 var heapOK = map[string]bool{"HeapProfiler.enable": true, "HeapProfiler.disable": true, "HeapProfiler.collectGarbage": true, "HeapProfiler.getHeapObjectId": true}
 
 type worldCtx struct {
+	scriptOwner    coverageOwner
 	isolated       bool
 	defaultWorld   bool
 	frame          string
@@ -464,6 +465,7 @@ func (g *guard) worldContextLocked(target, session string, c execContext) bool {
 			g.forgetContextLocked(w, c.ID)
 		}
 		g.showContextLocked(target, session, c)
+		g.noteScriptContextLocked(target, session, c)
 		return false
 	}
 	g.hideContextLocked(target, session, c)
