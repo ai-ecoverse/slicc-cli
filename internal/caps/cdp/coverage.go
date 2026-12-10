@@ -2,6 +2,7 @@ package cdp
 
 import (
 	"encoding/json"
+
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
@@ -203,17 +204,20 @@ func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
 	return v
 }
 
+type coverageSheetHeader struct {
+	StyleSheetID, FrameID, Origin string
+	SourceURL                     *string
+	OwnerNode                     int64
+	IsConstructed, HasSourceURL   bool
+	IsInline                      *bool
+}
+
+func (h coverageSheetHeader) needsOwner() bool {
+	return h.IsInline != nil && !*h.IsInline && !h.HasSourceURL && h.SourceURL != nil && *h.SourceURL == "" && !h.IsConstructed && h.OwnerNode > 0 && h.Origin == "regular"
+}
+
 func (g *guard) projectStyleSheetLocked(m *message, data []byte) browserVerdict {
-	var p struct {
-		Header struct {
-			StyleSheetID, FrameID, Origin string
-			SourceURL                     *string
-			OwnerNode                     int64
-			IsConstructed                 bool
-			IsInline                      *bool
-			HasSourceURL                  bool
-		}
-	}
+	var p struct{ Header coverageSheetHeader }
 	if json.Unmarshal(m.Params, &p) != nil {
 		return browserVerdict{}
 	}
@@ -225,7 +229,7 @@ func (g *guard) projectStyleSheetLocked(m *message, data []byte) browserVerdict 
 		return browserVerdict{}
 	}
 	a := coverageAsset{owner: frameOwner(f), url: *h.SourceURL}
-	if !*h.IsInline && !h.HasSourceURL && *h.SourceURL == "" && !h.IsConstructed && h.OwnerNode > 0 {
+	if h.needsOwner() {
 		return g.describeStyleOwnerLocked(requestKey{m.SessionID, key}, a, h.OwnerNode, data)
 	}
 	if !*h.IsInline && (h.HasSourceURL || !g.fetchedAssetLocked(&a, "Stylesheet", *h.SourceURL)) {

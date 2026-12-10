@@ -103,10 +103,8 @@ func recoveryWitness(m *message, t *target, nt *navTarget) (string, bool) {
 		}
 		return p.Context.UniqueID, defaultContextOf(p.Context, t) && p.Context.UniqueID != "" && p.Context.Origin == nt.securityOrigin
 	case "CSS.styleSheetAdded":
-		var p struct {
-			Header struct{ FrameID, SourceURL string }
-		}
-		return "", json.Unmarshal(m.Params, &p) == nil && p.Header.FrameID == t.id && p.Header.SourceURL == nt.documentURL
+		var p struct{ Header coverageSheetHeader }
+		return "", json.Unmarshal(m.Params, &p) == nil && p.Header.FrameID == t.id && p.Header.SourceURL != nil && (*p.Header.SourceURL == nt.documentURL || p.Header.needsOwner())
 	case "Log.entryAdded":
 		var p struct {
 			Entry struct{ URL, WorkerID, NetworkRequestID string }
@@ -199,7 +197,7 @@ func (g *guard) validRecoverySignalLocked(h *recoverySignal, m *message) bool {
 	return true
 }
 
-func (g *guard) recoveredPayloadLocked(h *recoverySignal) (data []byte, waiting bool) {
+func (g *guard) recoveredPayloadLocked(h *recoverySignal, v *browserVerdict) (data []byte, waiting bool) {
 	if h.method != "CSS.styleSheetAdded" {
 		return h.data, false
 	}
@@ -210,7 +208,9 @@ func (g *guard) recoveredPayloadLocked(h *recoverySignal) (data []byte, waiting 
 	if json.Unmarshal(h.data, &sheet) != nil {
 		return nil, false
 	}
-	return g.projectStyleSheetLocked(&sheet, h.data).forward, false
+	projected := g.projectStyleSheetLocked(&sheet, h.data)
+	v.send = append(v.send, projected.send...)
+	return projected.forward, false
 }
 
 func (g *guard) settleRecoverySignalsLocked(m *message, v *browserVerdict) {
@@ -232,7 +232,7 @@ func (g *guard) settleRecoverySignalsLocked(m *message, v *browserVerdict) {
 			if !g.recoveryConsoleReadyLocked(h) || g.recoveryEventLocked(h.session.id, h.method) || (h.unique != "" && (nt.defaultUnique != h.unique || nt.defaultLoader != h.stamp.loader)) {
 				return false
 			}
-			data, waiting := g.recoveredPayloadLocked(h)
+			data, waiting := g.recoveredPayloadLocked(h, v)
 			if waiting {
 				return false
 			}
