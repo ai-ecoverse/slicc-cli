@@ -64,6 +64,7 @@ func TestCDPSealedRecoveryRowsFailWithoutTheRules(t *testing.T) {
 		{"mutation_pauses_withheld.go", "C8.sealed-recovery.puppeteer-fulfill"},
 		{"mutation_pauses_disclosed.go", "C8.sealed-recovery.private-pause"},
 		{"mutation_settings_refused.go", "C8.sealed-recovery.offline"},
+		{"mutation_fulfilled_continued.go", "C8.sealed-recovery.unroute"},
 	} {
 		t.Run(m.mutant+"/"+m.row, func(t *testing.T) {
 			t.Setenv("SLICC_TEST_ATTACH_BINARY", buildSwitchesBinary(t, "internal/caps/cdp/recovery_switches.go", "test/integration/testdata/recovery/"+m.mutant))

@@ -298,6 +298,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 	}
 	send := g.navWorldLocked(nt, m)
 	send = append(send, g.startupNavEventLocked(nt, m)...)
+	g.noteFulfilledCommitLocked(nt.target, m)
 	before := nt.commits
 	nt.commitLocked(m)
 	if nt.commits != before {
@@ -342,7 +343,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 		g.noteSetupProtectedNavLocked(nt, m)
 		return send
 	}
-	if g.o.Loaded(p.Request.URL) && (p.ResourceType == "Document" || g.clientOwnedLocked(nt.target, p.NetworkID)) {
+	if g.o.Loaded(p.Request.URL) && (p.ResourceType == "Document" || g.clientOwnedLocked(nt.target, p.NetworkID) || g.fulfilledDocumentLocked(nt.target, p.FrameID, p.ResourceType)) {
 		if p.ResourceType == "Document" {
 			if nt.documentLocks(p.FrameID) {
 				nt.blockHistory(p.Request.URL)
@@ -424,6 +425,7 @@ func (g *guard) navForgetLocked(targetID string) {
 	g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[targetID])...)
 	g.forgetClientTargetLocked(targetID)
 	delete(g.navTargets, targetID)
+	g.forgetFulfilledTargetLocked(targetID)
 	delete(g.keptURLLatch, targetID)
 	delete(g.tainted, targetID)
 	delete(g.clean, targetID)

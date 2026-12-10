@@ -264,6 +264,7 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	g.noteClientRequestLocked(k, c)
 	g.noteContinueLocked(k, c)
 	g.noteNetworkSettingLocked(k, c)
+	g.noteFulfilledDocumentLocked(c)
 	g.noteCommitLocked(k, c)
 	g.noteDebuggerLocked(k, c)
 	g.noteDocIdentityAdmitLocked(c)

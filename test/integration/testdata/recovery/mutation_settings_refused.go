@@ -15,3 +15,7 @@ func recoveryNetworkSettingsAdmitted() bool {
 func frameSettingsGuarded() bool {
 	return true
 }
+
+func fulfilledRequestsFailed() bool {
+	return true
+}

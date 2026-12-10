@@ -642,6 +642,7 @@ func (g *guard) pausedEvent(m *message, data []byte) browserVerdict {
 			return false, false, g.settlePausedLocked(m, p, id)
 		}
 		g.handOutLocked(requestKey{m.SessionID, id}, u)
+		g.noteDocumentPauseLocked(m.SessionID, id, p)
 		if u != "" {
 			g.noteURLLocked(requestKey{m.SessionID, other})
 		}
@@ -716,6 +717,8 @@ func (g *guard) settlePausedLocked(m *message, p map[string]any, id string) [][]
 	var method string
 	frameID, _ := p["frameId"].(string)
 	targetID := g.worldTargetLocked(m.SessionID)
+	resourceType, _ := p["resourceType"].(string)
+	fulfilled := m.Method == "Fetch.requestPaused" && g.fulfilledDocumentLocked(targetID, frameID, resourceType)
 	params := map[string]any{"requestId": id}
 	switch m.Method {
 	case "Network.requestIntercepted":
@@ -732,7 +735,11 @@ func (g *guard) settlePausedLocked(m *message, p map[string]any, id string) [][]
 		method = "Fetch.continueWithAuth"
 		params["authChallengeResponse"] = defaultAuth
 	default:
-		if document || owned {
+		if fulfilled {
+			g.logf("cdp: failed a request into a protected origin from a document the client fulfilled target=%s session=%s frame=%s", targetID, m.SessionID, frameID)
+			method = "Fetch.failRequest"
+			params["errorReason"] = "BlockedByClient"
+		} else if document || owned {
 			g.logf("cdp: failed a document request into a protected origin that a page session paused target=%s session=%s frame=%s", targetID, m.SessionID, frameID)
 			method = "Fetch.failRequest"
 			params["errorReason"] = "BlockedByClient"

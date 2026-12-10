@@ -342,6 +342,11 @@ func (g *guard) forgetRecoverySessionLocked(sid string) {
 			delete(g.recoveryNetworkPauses, k)
 		}
 	}
+	for k := range g.documentPauses {
+		if k.session == sid {
+			delete(g.documentPauses, k)
+		}
+	}
 	for k := range g.recoveryExempt {
 		if k.session == sid {
 			delete(g.recoveryExempt, k)
@@ -458,6 +463,7 @@ func (g *guard) deliverRecoveryPauseLocked(m *message, p map[string]any, u strin
 	k := requestKey{m.SessionID, id}
 	g.linkPauseLocked(m.SessionID, id, network)
 	g.handOutLocked(k, u)
+	g.noteDocumentPauseLocked(m.SessionID, id, p)
 	if g.recoveryPauses == nil {
 		g.recoveryPauses = map[requestKey]*recoveryPause{}
 	}

@@ -243,6 +243,8 @@ type guard struct {
 	recoveryRequests      map[requestKey]*recoveryNetwork
 	recoveryNetworkPauses map[requestKey]*recoveryPause
 	recoveryExempt        map[recoveryExempt]bool
+	documentPauses        map[requestKey]documentPause
+	fulfilledDocuments    map[fulfilledFrame]fulfilledDocument
 	markedCount           int
 	saturated             map[string]bool
 	swProtected           map[string]bool
