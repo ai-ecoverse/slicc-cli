@@ -244,6 +244,7 @@ type guardUnmeasured struct {
 const (
 	guardWhyFramedWorker = `"incomplete: guarded worker fixture: worker frame document not witnessed"`
 	guardWhyWorkerHost   = `"incomplete: guarded worker fixture: worker host Document navigation returned net::ERR_BLOCKED_BY_CLIENT"`
+	guardWhyClientTab    = `"incomplete: guarded workerEvents: the stand-in never served the worker beat; guarded workerTraffic: the stand-in never served the worker beat; guarded worker fixture: worker host Document navigation returned net::ERR_BLOCKED_BY_CLIENT"`
 )
 
 var guardUnmeasuredRows = []guardUnmeasured{
@@ -251,6 +252,10 @@ var guardUnmeasuredRows = []guardUnmeasured{
 	{ID: "C3.protected-worker-framed", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyFramedWorker},
 	{ID: "C3.protected-worker-dedicated", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyWorkerHost, OrPass: true},
 	{ID: "C3.protected-worker-dedicated", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyWorkerHost, OrPass: true},
+	{ID: "C3.protected-worker-dedicated.discovery-off.client-tab", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyClientTab},
+	{ID: "C3.protected-worker-dedicated.discovery-off.client-tab", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyClientTab},
+	{ID: "C3.protected-worker-dedicated.discovery-pages.client-tab", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyClientTab},
+	{ID: "C3.protected-worker-dedicated.discovery-pages.client-tab", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyClientTab},
 }
 
 func guardUnmeasuredEntry(r guardRow) (guardUnmeasured, bool) {
