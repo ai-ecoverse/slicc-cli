@@ -600,7 +600,15 @@ func brFetchRows(t *testing.T, failed bool) {
 		for _, dest := range []string{"ordinary", "seven"} {
 			t.Run(stage+"/"+dest, func(t *testing.T) {
 				c, session, target, reason := setup(t)
-				c.forwarded(session, "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*", "requestStage": stage}}})
+				enable := map[string]any{"patterns": []any{map[string]any{"urlPattern": "*", "requestStage": stage}}}
+				if failed {
+					id, out := c.send(session, "Fetch.enable", enable)
+					if out != "reply "+string(refusal(id, session, refusedErrorPage)) {
+						t.Fatalf("Fetch.enable on an error document without the failed URL as its live URL: %s", out)
+					}
+				} else {
+					c.forwarded(session, "Fetch.enable", enable)
+				}
 				c.forwarded(session, "Network.enable", nil)
 				url := "https://ordinary.test/app.js"
 				if dest == "seven" {
@@ -628,7 +636,14 @@ func brFetchRows(t *testing.T, failed bool) {
 	}
 	t.Run("auth", func(t *testing.T) {
 		c, session, target, reason := setup(t)
-		c.forwarded(session, "Fetch.enable", map[string]any{"handleAuthRequests": true})
+		if failed {
+			id, out := c.send(session, "Fetch.enable", map[string]any{"handleAuthRequests": true})
+			if out != "reply "+string(refusal(id, session, refusedErrorPage)) {
+				t.Fatalf("Fetch.enable on an error document without the failed URL as its live URL: %s", out)
+			}
+		} else {
+			c.forwarded(session, "Fetch.enable", map[string]any{"handleAuthRequests": true})
+		}
 		v := c.g.fromBrowser(ucEvent(session, "Fetch.authRequired", map[string]any{"requestId": "A1", "request": map[string]any{"url": "https://ordinary.test/auth", "method": "GET", "headers": map[string]any{}}, "frameId": target, "resourceType": "XHR", "authChallenge": map[string]any{"source": "Server", "origin": ucOrigin, "scheme": "basic", "realm": "r"}}))
 		if v.forward != nil || len(v.page) != 0 || len(v.send) != 1 {
 			t.Fatalf("auth challenge reached the client: %+v", v)

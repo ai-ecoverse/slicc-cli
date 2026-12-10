@@ -25,7 +25,7 @@ class Raw {
   call(method, params = {}, sessionId) {
     const id = ++this.next;
     return new Promise((resolve) => {
-      const t = setTimeout(() => resolve({ error: { message: 'timeout' } }), 10000);
+      const t = setTimeout(() => resolve({ error: { message: 'timeout' } }), 20000);
       this.waiting.set(id, (m) => {
         clearTimeout(t);
         resolve(m);
@@ -88,4 +88,43 @@ for (const [i, url] of [`${ordinary}/doc?n=probe-one`, `${ordinary}/doc?n=probe-
   }
 }
 log('fetch.disable', (await client.call('Fetch.disable', {}, sid)).error ?? 'ok');
+
+async function hop(label, osid, csid, url) {
+  const of = observer.events.length;
+  const cf = client.events.length;
+  const t0 = Date.now();
+  const r = await observer.call('Runtime.evaluate', { expression: `fetch(${JSON.stringify(url)}, {mode:'no-cors', cache:'no-store'}).then(()=>true,(e)=>String(e))`, awaitPromise: true, returnByValue: true }, osid);
+  const net = observer.events.slice(of).filter((e) => e.sessionId === osid && e.method.startsWith('Network.')).map((e) => [e.method, e.params.errorText ?? e.params.type ?? '']);
+  log(label, { value: r.result?.result?.value, error: r.error?.message, ms: Date.now() - t0, net: net.slice(0, 12), client: client.events.slice(cf).filter((e) => e.sessionId === csid).map(brief).slice(0, 12) });
+}
+
+async function tab(url) {
+  const { result } = await observer.call('Target.createTarget', { url });
+  const { result: a } = await observer.call('Target.attachToTarget', { targetId: result.targetId, flatten: true });
+  await observer.call('Page.enable', {}, a.sessionId);
+  await observer.call('Network.enable', {}, a.sessionId);
+  await until(async () => (await observer.call('Page.getFrameTree', {}, a.sessionId)).result?.frameTree?.frame?.url === url);
+  const c = await client.call('Target.attachToTarget', { targetId: result.targetId, flatten: true });
+  return { targetId: result.targetId, osid: a.sessionId, csid: c.result?.sessionId };
+}
+
+log('fetch.reenable', (await client.call('Fetch.enable', { patterns: [{ urlPattern: '*' }], handleAuthRequests: true }, sid)).error ?? 'ok');
+await hop('hop.recovered.again', obs, sid, failed + '&again');
+await client.call('Fetch.disable', {}, sid);
+await hop('hop.recovered.nofetch', obs, sid, failed + '&nofetch');
+
+const plain = await tab(`${ordinary}/doc?n=probe-plain`);
+log('plain.fetch', (await client.call('Fetch.enable', { patterns: [{ urlPattern: '*' }], handleAuthRequests: true }, plain.csid)).error ?? 'ok');
+await hop('hop.plain', plain.osid, plain.csid, `${seven}/nowhere?n=plain`);
+await client.call('Fetch.disable', {}, plain.csid);
+await hop('hop.plain.nofetch', plain.osid, plain.csid, `${seven}/nowhere?n=plain-nofetch`);
+
+const locked = await tab(`${ordinary}/doc?n=probe-locked`);
+await observer.call('Runtime.evaluate', { expression: `setTimeout(()=>{location.href=${JSON.stringify(seven + '/nowhere?n=locked')}},0);1` }, locked.osid);
+await until(async () => (await observer.call('Page.getFrameTree', {}, locked.osid)).result?.frameTree?.frame?.unreachableUrl === seven + '/nowhere?n=locked');
+const back = `${ordinary}/doc?n=probe-locked-back`;
+await observer.call('Page.navigate', { url: back }, locked.osid);
+await until(async () => (await observer.call('Page.getFrameTree', {}, locked.osid)).result?.frameTree?.frame?.url === back);
+log('locked.fetch', (await client.call('Fetch.enable', { patterns: [{ urlPattern: '*' }], handleAuthRequests: true }, locked.csid)).error ?? 'ok');
+await hop('hop.locked', locked.osid, locked.csid, `${seven}/nowhere?n=locked-hop`);
 process.exit(0);
