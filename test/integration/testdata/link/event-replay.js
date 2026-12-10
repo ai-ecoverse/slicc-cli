@@ -146,6 +146,18 @@ const brief = (m) => {
   return `${m.method}${m.sessionId ? ' on ' + m.sessionId : ''}${hint ? ' ' + String(hint).slice(0, 120) : ''}`;
 };
 
+const witnessed = (client, control) => ({
+  get events() {
+    return client.events;
+  },
+  async send(method, params, sessionId) {
+    const answer = await Promise.allSettled([client.send(method, params, sessionId)]);
+    await control.request({ type: 'sync' });
+    if (answer[0].status === 'rejected') throw answer[0].reason;
+    return answer[0].value;
+  },
+});
+
 export function transcriptReplay(getLink, opts, settleScale = 1) {
   const ms = Math.round(20000 * settleScale);
   return async ({ name, side, seed, record }) => {
@@ -250,7 +262,7 @@ export function transcriptReplay(getLink, opts, settleScale = 1) {
       }
       report.sessions = { sessionId, privateSessionId, unknownSessionId: opened.unknownSessionId, popupSessionId: opened.popupSessionId };
       return {
-        client,
+        client: side === 'control' || opts.unsynced ? client : witnessed(client, control),
         sessionId,
         privateSessionId,
         unknownSessionId: opened.unknownSessionId,

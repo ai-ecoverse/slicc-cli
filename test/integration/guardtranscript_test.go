@@ -30,6 +30,7 @@ type transcriptBackend struct {
 	replays map[string]*transcriptReplay
 	pending *transcriptReplay
 	next    int
+	lagTree bool
 }
 
 type transcriptTarget struct {
@@ -78,6 +79,8 @@ type transcriptReplay struct {
 	unhandled map[string]int
 	contexts  map[string]map[int64]string
 	bindings  map[string]map[string]bool
+	lagged    bool
+	deferred  []string
 }
 
 type transcriptMessage struct {
@@ -87,10 +90,10 @@ type transcriptMessage struct {
 	Params    json.RawMessage `json:"params,omitempty"`
 }
 
-func newTranscriptBackend(t *testing.T) *transcriptBackend {
+func newTranscriptBackend(t *testing.T, lagTree bool) *transcriptBackend {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &transcriptBackend{ctx: ctx, replays: map[string]*transcriptReplay{}}
+	b := &transcriptBackend{ctx: ctx, replays: map[string]*transcriptReplay{}, lagTree: lagTree}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/json/version", func(w http.ResponseWriter, r *http.Request) {
 		key := transcriptLobby
@@ -245,7 +248,30 @@ func (rp *transcriptReplay) command(c *transcriptConn, m transcriptMessage, data
 		rp.commands = append(rp.commands, who+" "+m.Method+" on "+rp.sessionNameLocked(session))
 	}
 	events, field := rp.answerLocked(c, m)
+	if rp.lagTreeLocked(m) {
+		rp.lagged = true
+		reply := transcriptReply(m, field)
+		rp.writeLocked(c, events...)
+		c.write.Lock()
+		_ = c.ws.Write(rp.b.ctx, websocket.MessageText, []byte(reply))
+		c.write.Unlock()
+		rp.deferred = append(rp.deferred, reply)
+		return
+	}
 	rp.writeLocked(c, append(events, transcriptReply(m, field))...)
+}
+
+func (rp *transcriptReplay) lagTreeLocked(m transcriptMessage) bool {
+	return rp.b.lagTree && !rp.lagged && rp.side != "control" && m.Method == "Page.getResourceTree" && *m.ID < scopeGuardIDs && m.SessionID != "" && m.SessionID == rp.public
+}
+
+func (rp *transcriptReplay) flushDeferred() {
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	for _, raw := range rp.deferred {
+		rp.recordLocked(raw)
+	}
+	rp.deferred = nil
 }
 
 func (rp *transcriptReplay) sessionNameLocked(id string) string {
@@ -739,6 +765,9 @@ func (b *transcriptBackend) serveControl(w http.ResponseWriter, r *http.Request)
 		if json.Unmarshal(data, &m) != nil {
 			continue
 		}
+		if rp != nil {
+			rp.flushDeferred()
+		}
 		reply := map[string]any{"type": "reply", "ref": m.Ref, "ok": true}
 		fail := func(err error) {
 			reply["ok"] = false
@@ -769,6 +798,7 @@ func (b *transcriptBackend) serveControl(w http.ResponseWriter, r *http.Request)
 			if err := rp.emit(m.Message); err != nil {
 				fail(err)
 			}
+		case m.Type == "sync":
 		case m.Type == "drains":
 			rp.mu.Lock()
 			reply["drains"] = append([]int{}, rp.drains...)
