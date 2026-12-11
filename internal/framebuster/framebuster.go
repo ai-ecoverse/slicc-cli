@@ -281,6 +281,12 @@ func (b *buster) pass(ctx context.Context, s *cdp.Session, id string) {
 	}
 }
 
+func (b *buster) refuse(ctx context.Context, s *cdp.Session, id string) {
+	if err := b.call(ctx, s, "Fetch.failRequest", map[string]any{"requestId": id, "errorReason": "BlockedByResponse"}, nil, settleTimeout); err != nil && ctx.Err() == nil {
+		b.o.Logf("framebuster: fail a framebuster frame's document: %v", err)
+	}
+}
+
 func (b *buster) settle(ctx context.Context, s *cdp.Session, own string, p paused) {
 	if !b.eligible(ctx, own, p) {
 		b.pass(ctx, s, p.RequestID)
@@ -292,7 +298,7 @@ func (b *buster) settle(ctx context.Context, s *cdp.Session, own string, p pause
 	}
 	if err := b.call(ctx, s, "Fetch.getResponseBody", map[string]any{"requestId": p.RequestID}, &body, bodyTimeout); err != nil {
 		b.o.Logf("framebuster: read a framebuster frame's document: %v", err)
-		b.pass(ctx, s, p.RequestID)
+		b.refuse(ctx, s, p.RequestID)
 		return
 	}
 	data := body.Body
@@ -305,7 +311,7 @@ func (b *buster) settle(ctx context.Context, s *cdp.Session, own string, p pause
 	}
 	if err := b.call(ctx, s, "Fetch.fulfillRequest", params, nil, bodyTimeout); err != nil {
 		b.o.Logf("framebuster: fulfill a framebuster frame's document: %v", err)
-		b.pass(ctx, s, p.RequestID)
+		b.refuse(ctx, s, p.RequestID)
 		return
 	}
 	b.o.Logf("framebuster: lifted the framing headers of %s in a framebuster frame", protect.Redact(p.Request.URL))
