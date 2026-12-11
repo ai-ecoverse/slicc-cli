@@ -134,47 +134,77 @@ func inputType(c [2]any) string {
 	return k
 }
 
+type gesture struct {
+	held    map[string]int
+	pressed bool
+	armed   uint64
+}
+
+func (g *gesture) sent(kind string, gen uint64) {
+	if r, ok := releases[kind]; ok {
+		if !g.pressed {
+			g.pressed, g.armed = true, gen
+		}
+		g.held[r]++
+	} else if g.held[kind] > 0 {
+		g.held[kind]--
+	}
+}
+
+func (bs *browserSession) recheck(ctx context.Context, t *tab, st, now stamp, g *gesture, live func() bool, guard func(stamp) error) (stamp, bool, error) {
+	bs.mu.Lock()
+	same := t.generation == now.gen
+	bs.mu.Unlock()
+	if !same {
+		next, e := bs.stamp(ctx, t)
+		if e != nil || next.f != st.f {
+			if !g.pressed {
+				return now, false, denied
+			}
+			return now, false, nil
+		}
+		now = next
+	}
+	if guard == nil {
+		return now, true, nil
+	}
+	e := guard(now)
+	if e == nil {
+		return now, true, nil
+	}
+	bs.mu.Lock()
+	gone := t.generation != now.gen && !t.lost
+	bs.mu.Unlock()
+	if g.pressed && gone && live() {
+		return now, false, nil
+	}
+	return now, false, e
+}
+
 func (bs *browserSession) dispatch(ctx context.Context, t *tab, st stamp, live func() bool, guard func(stamp) error, calls ...[2]any) error {
 	now := st
-	held := map[string]int{}
+	g := &gesture{held: map[string]int{}}
 	for i, c := range calls {
 		bs.mu.Lock()
 		same, lost := t.generation == now.gen, t.lost
-		moved := t.generation != st.gen
+		moved := g.pressed && t.generation != g.armed
 		bs.mu.Unlock()
 		if lost || !live() || !same && i == 0 {
 			return denied
 		}
 		kind := inputType(c)
-		if moved && held[kind] == 0 {
+		if moved && g.held[kind] == 0 {
 			continue
 		}
-		if !same {
-			next, e := bs.stamp(ctx, t)
-			if e != nil || next.f != st.f {
-				return nil
-			}
-			now = next
-		}
-		if guard != nil {
-			if e := guard(now); e != nil {
-				bs.mu.Lock()
-				gone := t.generation != now.gen && !t.lost
-				bs.mu.Unlock()
-				if i > 0 && gone && live() {
-					return nil
-				}
-				return e
-			}
+		var ok bool
+		var e error
+		if now, ok, e = bs.recheck(ctx, t, st, now, g, live, guard); !ok {
+			return e
 		}
 		if t.call(ctx, bs, c[0].(string), c[1], nil) != nil {
 			return unsupported
 		}
-		if r, ok := releases[kind]; ok {
-			held[r]++
-		} else if held[kind] > 0 {
-			held[kind]--
-		}
+		g.sent(kind, now.gen)
 	}
 	return nil
 }

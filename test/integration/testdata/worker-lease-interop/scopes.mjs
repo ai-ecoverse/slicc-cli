@@ -354,6 +354,9 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const twice = await sent("dblclick", "Twice");
 	assert.equal(twice.status, 0, twice.stderr);
 	assert.match((await act("snapshot")).stdout, /- button "Pressed once"/);
+	const hovered = await sent("click", "Hovered");
+	assert.equal(hovered.status, 0, hovered.stderr);
+	assert.match((await act("snapshot")).stdout, /- button "Clicked"/);
 	assert.equal((await act("goto", origin + "/form")).status, 0);
 	const asked = await cli("expand", h, "--scopes", "storage");
 	assert.equal(asked.status, 0, asked.stderr);
