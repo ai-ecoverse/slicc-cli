@@ -65,4 +65,7 @@ require (
 	golang.org/x/time v0.14.0 // indirect
 )
 
-retract v1.70.0
+retract (
+	v1.88.4
+	v1.70.0
+)
