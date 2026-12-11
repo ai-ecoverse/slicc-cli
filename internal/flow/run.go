@@ -477,18 +477,22 @@ func (r *run) serveLink(ctx context.Context) (bool, error) {
 		}
 	}()
 	sig := signal.NewCDP(signal.CDPOptions{
-		Client:  r.client,
-		Origins: r.allowed,
-		Tab:     r.tab,
-		Logf:    r.cfg.Logf,
-		Status:  func(format string, a ...any) { r.emit(Event{Event: Status, Message: fmt.Sprintf(format, a...)}) },
-		Waiting: func(w signal.Waiting) { r.emit(WaitingEvent(w)) },
+		Client:      r.client,
+		Origins:     r.allowed,
+		Tab:         r.tab,
+		Logf:        r.cfg.Logf,
+		Status:      func(format string, a ...any) { r.emit(Event{Event: Status, Message: fmt.Sprintf(format, a...)}) },
+		Waiting:     func(w signal.Waiting) { r.emit(WaitingEvent(w)) },
+		Framebuster: true,
 	})
 	r.mu.Lock()
 	r.host = sig.HostTarget
 	r.mu.Unlock()
 	if caps.SetHostTarget != nil {
 		caps.SetHostTarget(sig.HostTarget)
+	}
+	for _, c := range sig.Promises() {
+		n.Advertise(c)
 	}
 	r.emit(Event{Event: Serving, Caps: n.Caps(), Policy: pol.Summary(), Compute: r.cfg.Compute})
 	defer r.watchBrowsers(lctx, caps.Live, caps.Unlisted)()

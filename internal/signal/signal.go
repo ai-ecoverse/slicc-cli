@@ -101,6 +101,10 @@ type Conn interface {
 	Close() error
 }
 
+type Promiser interface {
+	Promises() []string
+}
+
 type Relinker interface {
 	Linked(nonce string)
 	Failed(nonce string, err error)
