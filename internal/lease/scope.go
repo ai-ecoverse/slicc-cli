@@ -15,18 +15,16 @@ const (
 	CanRead     = "read"
 	CanInteract = "interact"
 	CanEval     = "eval"
-	CanCookies  = "cookies"
 	CanStorage  = "storage"
 )
 
-var Capabilities = []string{CanRead, CanInteract, CanEval, CanCookies, CanStorage}
+var Capabilities = []string{CanRead, CanInteract, CanEval, CanStorage}
 
 var CapabilityText = map[string]string{
 	CanRead:     "navigate, go back and forward, reload, read page text and element refs",
 	CanInteract: "click, hover, type, fill, press keys, select, check and scroll",
 	CanEval:     "run JavaScript in the page with the signed-in account's privileges",
-	CanCookies:  "read the page's cookies, including HttpOnly session cookies",
-	CanStorage:  "read localStorage and sessionStorage",
+	CanStorage:  "read cookies (HttpOnly included), localStorage and sessionStorage",
 }
 
 var opCan = map[string]string{
@@ -34,7 +32,7 @@ var opCan = map[string]string{
 	"click": CanInteract, "dblclick": CanInteract, "hover": CanInteract, "fill": CanInteract, "type": CanInteract,
 	"press": CanInteract, "select": CanInteract, "check": CanInteract, "uncheck": CanInteract, "scroll": CanInteract,
 	"eval":    CanEval,
-	"cookies": CanCookies,
+	"cookies": CanStorage,
 	"storage": CanStorage,
 }
 

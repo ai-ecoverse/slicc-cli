@@ -42,7 +42,7 @@ function rule(raw) {
 		throw Error("EINVAL");
 	return { kind: u.origin === raw ? "origin" : "exact", url: raw };
 }
-const CAPS = ["read", "interact", "eval", "cookies", "storage"];
+const CAPS = ["read", "interact", "eval", "storage"];
 const OPS = {
 	goto: ["read", { url: "url" }],
 	snapshot: ["read", {}],
@@ -60,7 +60,7 @@ const OPS = {
 	select: ["interact", { ref: "ref", value: "value" }],
 	scroll: ["interact", { dx: "int", dy: "int" }],
 	eval: ["eval", { expression: "expression" }],
-	cookies: ["cookies", { name: "name?" }],
+	cookies: ["storage", { name: "name?" }],
 	storage: ["storage", { area: "area", key: "name?" }],
 };
 const LIMITS = { url: 2048, ref: 16, text: 4096, key: 32, value: 1024, expression: 6144, name: 256, area: 8 };

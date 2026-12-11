@@ -21,18 +21,19 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/joinurl"
 )
 
-const wasiLeaseUsage = `usage: slicc lease start --allow <https-origin-or-url> [--allow <url>]... [--can <scope>[,<scope>]]... --for <duration>
-       slicc lease expand <handle> [--allow <url>]... [--can <scope>[,<scope>]]...
+const wasiLeaseUsage = `usage: slicc lease start --allow <https-origin-or-url> [--allow <url>]... [--scope <scope>[,<scope>]...]... --for <duration>
+       slicc lease expand <handle> [--allow <url>]... [--scope <scope>[,<scope>]...]...
        slicc lease pair <broker-sha256>
        slicc lease exec playwright-cli --lease <handle> <command> [args]
        slicc lease status | stop
 
-Scopes: read (always), interact, eval, cookies, storage.
+Scopes: read (always), interact, eval, storage. --scopes and --can are aliases of --scope;
+  each takes one or more scopes, space- or comma-separated.
 Commands: goto <url>, snapshot, go-back, go-forward, reload (read);
   click|dblclick|hover|check|uncheck <ref>, fill <ref> <text>, type <text>,
   press <key>, select <ref> <value>, mousewheel <dx> <dy> (interact);
-  eval <expression> (eval); cookie-list, cookie-get <name> (cookies);
-  localstorage-list|sessionstorage-list, localstorage-get|sessionstorage-get <key> (storage).
+  eval <expression> (eval); cookie-list, cookie-get <name>, localstorage-list|sessionstorage-list,
+  localstorage-get|sessionstorage-get <key> (storage).
 Refs like e12 come from the latest snapshot.
 
 Start prints a review command for the owner to run on the browser's machine.
@@ -44,35 +45,57 @@ Stop ends the requester job. Only the native owner can review, grant, extend or 
 var wasiBrokerPin = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var wasiHandle = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 var wasiRef = regexp.MustCompile(`^e[1-9][0-9]{0,6}$`)
-var wasiScopes = []string{"read", "interact", "eval", "cookies", "storage"}
+var wasiScopes = []string{"read", "interact", "eval", "storage"}
 
 func wasiHTTPS(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && len(s) <= 2048 && !strings.ContainsAny(s, " \\") && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
+func wasiScopeFlag(f string) bool { return f == "--scope" || f == "--scopes" || f == "--can" }
+
+func wasiScopeValues(args []string, i int, can *[]string) (int, bool) {
+	n := 0
+	for ; i < len(args) && !strings.HasPrefix(args[i], "--"); i++ {
+		for _, c := range strings.Split(args[i], ",") {
+			if c == "" {
+				continue
+			}
+			if !slices.Contains(wasiScopes, c) {
+				return i, false
+			}
+			if !slices.Contains(*can, c) {
+				*can = append(*can, c)
+			}
+			n++
+		}
+	}
+	return i, n > 0
+}
+
 func wasiScopeFlags(args []string, open map[string]any, withFor bool) bool {
 	var allow, can []string
-	for i := 0; i < len(args); i += 2 {
+	for i := 0; i < len(args); {
+		f := args[i]
+		if wasiScopeFlag(f) {
+			next, ok := wasiScopeValues(args, i+1, &can)
+			if !ok {
+				return false
+			}
+			i = next
+			continue
+		}
 		if i+1 >= len(args) {
 			return false
 		}
 		v := args[i+1]
-		switch args[i] {
+		i += 2
+		switch f {
 		case "--allow":
 			if !wasiHTTPS(v) || slices.Contains(allow, v) || len(allow) == 8 {
 				return false
 			}
 			allow = append(allow, v)
-		case "--can":
-			for _, c := range strings.Split(v, ",") {
-				if !slices.Contains(wasiScopes, c) {
-					return false
-				}
-				if !slices.Contains(can, c) {
-					can = append(can, c)
-				}
-			}
 		case "--for":
 			d, err := time.ParseDuration(v)
 			if !withFor || err != nil || d <= 0 || len(v) > 16 || open["for"] != nil {

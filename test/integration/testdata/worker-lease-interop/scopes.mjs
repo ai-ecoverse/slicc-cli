@@ -248,8 +248,9 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 		"start",
 		"--allow",
 		origin,
-		"--can",
-		"interact,eval,cookies",
+		"--scope",
+		"interact",
+		"eval",
 		"--can",
 		"storage",
 		"--for",
@@ -259,15 +260,15 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const h = /^Lease: ([\w-]+)/m.exec(started.stdout)[1];
 	const act = (...args) => cli("exec", "playwright-cli", "--lease", h, ...args);
 	await see(/a allow selected/);
-	await see(/storage\s+read localStorage/);
+	await see(/storage\s+read cookies \(HttpOnly included\)/);
 	assert.match((await act("snapshot")).stderr, /E_PENDING/);
-	await press("j", "j", "j", "j", "j", " ", "a");
+	await press("j", "j", "j", "j", " ", "a");
 	await until(
 		async () => JSON.parse((await cli("status")).stdout).active,
 		"console approval did not reach the requester",
 	);
 	let status = JSON.parse((await cli("status")).stdout);
-	assert.deepEqual(status.can, ["read", "interact", "eval", "cookies"]);
+	assert.deepEqual(status.can, ["read", "interact", "eval"]);
 	assert.deepEqual(status.allow, [{ kind: "origin", url: origin }]);
 	await see(/● active/);
 	assert.equal((await act("goto", origin + "/form")).status, 0);
@@ -286,25 +287,26 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const thrown = await act("eval", "() => { throw new Error('boom') }");
 	assert.equal(thrown.status, 1);
 	assert.match(thrown.stderr, /boom/);
-	const cookies = JSON.parse((await act("cookie-list")).stdout);
-	assert.ok(cookies.some((c) => c.name === "fixture" && c.value === "private" && c.httpOnly));
+	assert.match((await act("cookie-list")).stderr, /E_SCOPE/);
 	assert.match((await act("localstorage-list")).stderr, /E_SCOPE/);
 	assert.match((await act("click", "e999")).stderr, /E_STALE/);
 	assert.match(
 		(await act("goto", "https://other.example.test/x")).stderr,
 		/E_SCOPE/,
 	);
-	const asked = await cli("expand", h, "--can", "storage");
+	const asked = await cli("expand", h, "--scopes", "storage");
 	assert.equal(asked.status, 0, asked.stderr);
 	assert.match(asked.stdout, /waiting for the owner/);
 	await see(/ASKED FOR/);
 	await see(/◌ storage/);
-	await press("j", "j", "j", "j", "j", "j", "y");
+	await press("j", "j", "j", "j", "j", "y");
 	await until(
 		async () => JSON.parse((await cli("status")).stdout).can?.includes("storage"),
 		"approved ask did not reach the requester",
 	);
 	assert.match((await act("localstorage-get", "k")).stdout, /"v1"/);
+	const cookies = JSON.parse((await act("cookie-list")).stdout);
+	assert.ok(cookies.some((c) => c.name === "fixture" && c.value === "private" && c.httpOnly));
 	const before = Date.parse(JSON.parse((await cli("status")).stdout).expires);
 	await press("e");
 	await until(
@@ -313,7 +315,7 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 		"extension did not reach the requester",
 	);
 	await see(/Extended to/);
-	await press("k", "k", " ");
+	await press("k", " ");
 	await until(
 		async () => !JSON.parse((await cli("status")).stdout).can.includes("eval"),
 		"revoked eval scope did not reach the requester",
