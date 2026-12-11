@@ -204,10 +204,8 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 			dev.url + "/waiting/a",
 			"--thread",
 			"a",
-			"--browser",
-			"http://127.0.0.1:" + cdpPort,
 		],
-		{ env: { ...env, TERM: "xterm-256color", NO_COLOR: "1" }, stdio: ["pipe", "pipe", "pipe"] },
+		{ env: { ...env, TERM: "xterm-256color", NO_COLOR: "1", SLICC_DISCOVERY: "isolated" }, stdio: ["pipe", "pipe", "pipe"] },
 	);
 	t.after(() => owner.kill());
 	const exit = new Promise((resolve) => owner.once("exit", resolve));
@@ -259,6 +257,9 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	assert.equal(started.status, 0, started.stderr);
 	const h = /^Lease: ([\w-]+)/m.exec(started.stdout)[1];
 	const act = (...args) => cli("exec", "playwright-cli", "--lease", h, ...args);
+	await see(/No running browser sessions found/);
+	await press("m", "http://127.0.0.1:" + cdpPort, "\r");
+	await see(/browser\s+http:\/\/127\.0\.0\.1:\d+/);
 	await see(/a allow selected/);
 	await see(/storage\s+read cookies \(HttpOnly included\)/);
 	assert.match((await act("snapshot")).stderr, /E_PENDING/);

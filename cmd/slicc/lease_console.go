@@ -345,7 +345,6 @@ func (c *leaseConsole) leaseAct(b *lease.Broker, l lease.Active, a tui.ConsoleAc
 		if e := b.Revoke(l.Lease); e != nil {
 			return refusedBy(e)
 		}
-		c.note(tui.NoteWarn, "Lease revoked. No further reads.")
 		return "Revoked.", false
 	case "ask":
 		if e := b.AnswerAsk(l.Lease, a.ID, a.Approve); e != nil {

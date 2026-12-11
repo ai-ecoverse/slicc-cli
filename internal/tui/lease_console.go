@@ -254,9 +254,12 @@ func (m consoleModel) key(v tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.status = ""
 			return m, nil
 		case "enter":
-			kind := m.entry
 			value := strings.TrimSpace(m.input.Value())
-			m = m.act(ConsoleAction{Kind: kind, Value: value})
+			if m.entry == "browser" {
+				m = m.answer(value)
+			} else {
+				m = m.act(ConsoleAction{Kind: m.entry, Value: value})
+			}
 			if !m.bad {
 				m.entry = ""
 				m.input.Blur()
@@ -442,9 +445,9 @@ func (m consoleModel) bar(left, total time.Duration) string {
 
 func (m consoleModel) scopeRow(sc ConsoleScope, on, cur bool, off string) string {
 	st := m.st
-	mark := st.faint.Render("○")
+	mark := span{st.faint, "○ "}
 	if on {
-		mark = st.good.Render("●")
+		mark = span{st.good, "● "}
 	}
 	label := sc.Kind
 	if sc.Kind == "can" {
@@ -454,18 +457,17 @@ func (m consoleModel) scopeRow(sc ConsoleScope, on, cur bool, off string) string
 	if sc.Kind == "site" {
 		name = sc.Name
 	}
-	spans := []span{{st.title, fmt.Sprintf("%-9s", label)}, {lipgloss.NewStyle(), " " + name}}
 	tail := ""
 	if sc.Kind == "site" {
 		tail = sc.Detail
 	} else if !on {
 		tail = off
 	}
-	row := m.st.rowOf(m.width, m.cfg.Color, cur, append([]span{{lipgloss.NewStyle(), mark + " "}}, spans...)...)
+	spans := []span{mark, {st.title, fmt.Sprintf("%-9s", label)}, {lipgloss.NewStyle(), " " + name}}
 	if tail != "" {
-		row += "  " + st.faint.Render(tail)
+		spans = append(spans, span{st.faint, "  " + tail})
 	}
-	return lipgloss.NewStyle().MaxWidth(m.width).Render(row)
+	return lipgloss.NewStyle().MaxWidth(m.width).Render(m.st.rowOf(m.width, m.cfg.Color, cur, spans...))
 }
 
 func (m consoleModel) requester() []string {
@@ -588,7 +590,10 @@ func (m consoleModel) historyLines(room int) []string {
 		if lipgloss.Width(detail) > room {
 			detail = string([]rune(detail)[:max(1, room-1)]) + "…"
 		}
-		b = append(b, fmt.Sprintf("  %s  %s %s  %s", st.faint.Render(r.At.Format("15:04:05")), st.title.Render(fmt.Sprintf("%-9s", r.Op)), detail, out))
+		if detail != "" {
+			detail += "  "
+		}
+		b = append(b, fmt.Sprintf("  %s  %s %s%s", st.faint.Render(r.At.Format("15:04:05")), st.title.Render(fmt.Sprintf("%-9s", r.Op)), detail, out))
 	}
 	return b
 }
