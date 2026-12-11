@@ -332,6 +332,26 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 		(await act("goto", "https://other.example.test/x")).stderr,
 		/E_SCOPE/,
 	);
+	const sent = async (op, name, ...rest) => {
+		assert.equal((await act("goto", origin + "/form")).status, 0);
+		const page = (await act("snapshot")).stdout;
+		const ref = new RegExp('- \\w+ "' + name + '" \\[(e\\d+)\\]').exec(page)?.[1];
+		assert.ok(ref, page);
+		return act(op, ref, ...rest);
+	};
+	for (const [name, q] of [["Query", "lease"], ["Go", "go"]]) {
+		const typed = await sent("fill", name, q);
+		assert.equal(typed.status, 0, typed.stderr);
+		const submitted = await act("press", "Enter");
+		assert.equal(submitted.status, 0, name + " " + submitted.stderr);
+		assert.match((await act("snapshot")).stdout, new RegExp("# Sent " + q), name);
+	}
+	for (const [op, name, q, ...rest] of [["click", "Down", "down"], ["dblclick", "Down", "down"], ["fill", "Wipe", "wipe", ""]]) {
+		const r = await sent(op, name, ...rest);
+		assert.equal(r.status, 0, op + " " + r.stderr);
+		assert.match((await act("snapshot")).stdout, new RegExp("# Sent " + q), op);
+	}
+	assert.equal((await act("goto", origin + "/form")).status, 0);
 	const asked = await cli("expand", h, "--scopes", "storage");
 	assert.equal(asked.status, 0, asked.stderr);
 	assert.match(asked.stdout, /waiting for the owner/);

@@ -111,8 +111,8 @@ func (bs *browserSession) settle(ctx context.Context, t *tab, c claims, o *prote
 
 const focusJS = `let a=document.activeElement;while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;return {ok:true,frame:!!a&&['iframe','frame','object','embed','portal','fencedframe'].includes(a.localName)}`
 
-func (bs *browserSession) focusGuard(ctx context.Context, t *tab, c claims, st stamp, live func() bool) func() error {
-	return func() error {
+func (bs *browserSession) focusGuard(ctx context.Context, t *tab, c claims, live func() bool) func(stamp) error {
+	return func(st stamp) error {
 		var f struct{ OK, Frame bool }
 		if e := bs.isolated(ctx, t, c, st, focusJS, &f, live); e != nil {
 			return e
@@ -124,16 +124,30 @@ func (bs *browserSession) focusGuard(ctx context.Context, t *tab, c claims, st s
 	}
 }
 
-func (bs *browserSession) dispatch(ctx context.Context, t *tab, st stamp, live func() bool, guard func() error, calls ...[2]any) error {
-	for _, c := range calls {
+func (bs *browserSession) dispatch(ctx context.Context, t *tab, st stamp, live func() bool, guard func(stamp) error, calls ...[2]any) error {
+	now := st
+	for i, c := range calls {
 		bs.mu.Lock()
-		same := t.generation == st.gen
+		same, lost := t.generation == now.gen, t.lost
 		bs.mu.Unlock()
-		if !same || !live() {
+		if lost || !live() || !same && i == 0 {
 			return denied
 		}
+		if !same {
+			next, e := bs.stamp(ctx, t)
+			if e != nil || next.f != st.f {
+				return nil
+			}
+			now = next
+		}
 		if guard != nil {
-			if e := guard(); e != nil {
+			if e := guard(now); e != nil {
+				bs.mu.Lock()
+				moved := t.generation != now.gen && !t.lost
+				bs.mu.Unlock()
+				if i > 0 && moved && live() {
+					return nil
+				}
 				return e
 			}
 		}
@@ -163,7 +177,7 @@ func clicks(x, y float64, count int) [][2]any {
 
 func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *protect.Origins, st stamp, op string, k call, live func() bool) (map[string]any, stamp, error) {
 	var steps [][2]any
-	var guard func() error
+	var guard func(stamp) error
 	switch op {
 	case "type":
 		steps = [][2]any{{"Input.insertText", map[string]any{"text": k.Text}}}
@@ -177,7 +191,7 @@ func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *pro
 		if p.Scrolled {
 			return bs.settle(ctx, t, c, o, st, map[string]any{})
 		}
-		guard = bs.hitGuard(ctx, t, c, st, live, p.X, p.Y)
+		guard = bs.hitGuard(ctx, t, c, live, p.X, p.Y)
 		steps = [][2]any{{"Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": p.X, "y": p.Y, "deltaX": k.DX, "deltaY": k.DY}}}
 	case "select":
 		var p point
@@ -212,10 +226,10 @@ func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *pro
 		if done {
 			return map[string]any{}, st, nil
 		}
-		guard = bs.hitGuard(ctx, t, c, st, live, p.X, p.Y)
+		guard = bs.hitGuard(ctx, t, c, live, p.X, p.Y)
 	}
 	if op == "type" || op == "press" || op == "fill" {
-		guard = bs.focusGuard(ctx, t, c, st, live)
+		guard = bs.focusGuard(ctx, t, c, live)
 	}
 	if e := bs.dispatch(ctx, t, st, live, guard, steps...); e != nil {
 		return nil, stamp{}, e
@@ -247,8 +261,8 @@ func (bs *browserSession) pointer(ctx context.Context, t *tab, c claims, st stam
 	return clicks(p.X, p.Y, 1), p, false, nil
 }
 
-func (bs *browserSession) hitGuard(ctx context.Context, t *tab, c claims, st stamp, live func() bool, x, y float64) func() error {
-	return func() error {
+func (bs *browserSession) hitGuard(ctx context.Context, t *tab, c claims, live func() bool, x, y float64) func(stamp) error {
+	return func(st stamp) error {
 		var p point
 		if e := bs.isolated(ctx, t, c, st, hitGuardJS(x, y), &p, live); e != nil {
 			return e
