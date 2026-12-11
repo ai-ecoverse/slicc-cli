@@ -257,14 +257,19 @@ func (bs *browserSession) hitGuard(ctx context.Context, t *tab, c claims, st sta
 	}
 }
 
-func (bs *browserSession) history(ctx context.Context, t *tab, c claims, o *protect.Origins, st stamp, back bool) (map[string]any, stamp, error) {
-	var h struct {
-		CurrentIndex int
-		Entries      []struct {
-			ID  int
-			URL string
-		}
+type entries struct {
+	CurrentIndex int
+	Entries      []struct {
+		ID  int
+		URL string
 	}
+}
+
+func (bs *browserSession) history(ctx context.Context, t *tab, c claims, o *protect.Origins, st stamp, back bool) (map[string]any, stamp, error) {
+	bs.mu.Lock()
+	within := t.within
+	bs.mu.Unlock()
+	var h entries
 	if t.call(ctx, bs, "Page.getNavigationHistory", map[string]any{}, &h) != nil {
 		return nil, stamp{}, unsupported
 	}
@@ -278,10 +283,19 @@ func (bs *browserSession) history(ctx context.Context, t *tab, c claims, o *prot
 	if !matches(c.Allow, h.Entries[i].URL, o) {
 		return nil, stamp{}, denied
 	}
-	if t.call(ctx, bs, "Page.navigateToHistoryEntry", map[string]any{"entryId": h.Entries[i].ID}, nil) != nil {
+	dest := h.Entries[i]
+	if t.call(ctx, bs, "Page.navigateToHistoryEntry", map[string]any{"entryId": dest.ID}, nil) != nil {
 		return nil, stamp{}, unsupported
 	}
-	return bs.navigation(ctx, t, c, o, st)
+	return bs.arrival(ctx, t, c, o, st, func(now stamp) bool {
+		var n entries
+		if now.f.URL != dest.URL || t.call(ctx, bs, "Page.getNavigationHistory", map[string]any{}, &n) != nil || n.CurrentIndex < 0 || n.CurrentIndex >= len(n.Entries) || n.Entries[n.CurrentIndex].ID != dest.ID || n.Entries[n.CurrentIndex].URL != now.f.URL {
+			return false
+		}
+		bs.mu.Lock()
+		defer bs.mu.Unlock()
+		return t.within != within && t.generation == now.gen
+	})
 }
 
 func (bs *browserSession) evaluate(ctx context.Context, t *tab, c claims, o *protect.Origins, st stamp, expression string, live func() bool) (map[string]any, stamp, error) {

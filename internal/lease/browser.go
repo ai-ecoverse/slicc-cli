@@ -24,7 +24,7 @@ type tab struct {
 	unique, main           string
 	context, mainContext   int
 	refs                   int
-	generation             uint64
+	generation, within     uint64
 	changed                chan struct{}
 	lost, cut, closing     bool
 	rootLoadFailed         bool
@@ -81,6 +81,9 @@ func (bs *browserSession) observe(e cdp.Event) {
 		}
 		if json.Unmarshal(e.Params, &p) != nil || p.ID != t.target {
 			return
+		}
+		if e.Method == "Page.navigatedWithinDocument" {
+			t.within++
 		}
 	default:
 		return
@@ -389,6 +392,9 @@ func (bs *browserSession) isolated(ctx context.Context, t *tab, c claims, st sta
 	return nil
 }
 func (bs *browserSession) navigation(ctx context.Context, t *tab, c claims, o *protect.Origins, st stamp) (map[string]any, stamp, error) {
+	return bs.arrival(ctx, t, c, o, st, nil)
+}
+func (bs *browserSession) arrival(ctx context.Context, t *tab, c claims, o *protect.Origins, st stamp, arrived func(stamp) bool) (map[string]any, stamp, error) {
 	knownBad := false
 	for {
 		bs.mu.Lock()
@@ -396,7 +402,7 @@ func (bs *browserSession) navigation(ctx context.Context, t *tab, c claims, o *p
 		bs.mu.Unlock()
 		now, e := bs.stamp(ctx, t)
 		allowed := e == nil && now.allowed(c, o)
-		if allowed && (now.f.LoaderID != st.f.LoaderID || now.f.URL != st.f.URL) {
+		if allowed && (now.f.LoaderID != st.f.LoaderID || now.f.URL != st.f.URL || arrived != nil && arrived(now)) {
 			return map[string]any{}, now, nil
 		}
 		if allowed {
