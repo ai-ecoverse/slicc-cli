@@ -48,6 +48,7 @@ type leaseConsole struct {
 	notes    []tui.ConsoleNote
 	profiles map[string]string
 	quit     context.CancelFunc
+	quitting bool
 	done     bool
 	partial  string
 }
@@ -309,6 +310,7 @@ func (c *leaseConsole) act(a tui.ConsoleAction) (string, bool) {
 	case "quit":
 		c.mu.Lock()
 		quit := c.quit
+		c.quitting = true
 		c.mu.Unlock()
 		if quit != nil {
 			quit()
@@ -572,6 +574,11 @@ func runConsole(ctx context.Context, l *workerListener) error {
 	uiErr := tui.RunLeaseConsole(context.Background(), cfg, os.Stdin, l.screen)
 	cancel()
 	e := <-result
+	c.mu.Lock()
+	if c.quitting {
+		e = nil
+	}
+	c.mu.Unlock()
 	s := c.state()
 	fmt.Fprintln(l.screen, tui.LeaseReceipt("disconnected", fmt.Sprintf("%d commands this session", len(s.History)), "", cfg.Color, true))
 	if e == nil {

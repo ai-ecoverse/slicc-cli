@@ -298,7 +298,11 @@ async function exchange(j, wire) {
 		j.action = void 0;
 	}
 }
-function whole(s) {
+function whole(json) {
+	const s = json.replace(
+		/[\u007f-\u009f\u2028\u2029]/g,
+		(c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+	);
 	return encoder.encode(JSON.stringify(s + "\n")).length > 60000
 		? refused("E_TOO_LARGE")
 		: ok(s + "\n");

@@ -352,6 +352,9 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const listed = JSON.parse(all.stdout);
 	assert.equal(listed[long].length, 5000);
 	assert.equal(Object.getOwnPropertyDescriptor(listed, "__proto__")?.value, "own");
+	assert.equal(listed.sep, "left\u2028right\u0085end");
+	const sep = await act("localstorage-get", "sep");
+	assert.equal(JSON.parse(sep.stdout).sep, "left\u2028right\u0085end", sep.stdout);
 	assert.equal((await act("goto", origin + "/other")).status, 0);
 	const other = (await act("snapshot")).stdout;
 	const del = /- button "Delete" \[(e\d+)\]/.exec(other)?.[1];
@@ -421,5 +424,6 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	assert.deepEqual(JSON.parse((await cli("status")).stdout).can, ["read", "interact", "eval", "storage"]);
 	await small.see(/more lines (above|below)/);
 	await small.press("q", "q");
-	assert.equal(await small.exit, 0);
+	assert.equal(await small.exit, 0, small.raw.slice(-400));
+	assert.doesNotMatch(small.raw, /slicc lease: /);
 }

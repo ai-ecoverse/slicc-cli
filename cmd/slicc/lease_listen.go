@@ -174,12 +174,18 @@ func (l *workerListener) wait(parent context.Context, ch *lease.RequesterChannel
 		}
 		if l.browser == "" {
 			if l.browser, profile, e = l.pickBrowser(ctx); e != nil {
+				if parent.Err() != nil {
+					return nil
+				}
 				return e
 			}
 		}
 		endpoint := *l.endpoint
 		endpoint.Path += "/job/" + job
 		e = serveWorkerJob(ctx, &endpoint, cert, l.browser, profile, jkt, l.out, l)
+		if e != nil && parent.Err() != nil {
+			return nil
+		}
 		switch {
 		case errors.Is(e, errWorkerJobGone):
 			fmt.Fprintln(l.out, "Request no longer pending. Nothing issued.")
@@ -189,6 +195,9 @@ func (l *workerListener) wait(parent context.Context, ch *lease.RequesterChannel
 			return e
 		}
 		if e = ch.Finished(); e != nil {
+			if parent.Err() != nil {
+				return nil
+			}
 			return e
 		}
 	}
