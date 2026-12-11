@@ -25,6 +25,7 @@ type tab struct {
 	context, mainContext   int
 	refs                   int
 	generation, within     uint64
+	started                uint64
 	changed                chan struct{}
 	lost, cut, closing     bool
 	rootLoadFailed         bool
@@ -77,13 +78,17 @@ func (bs *browserSession) observe(e cdp.Event) {
 		t.unique = ""
 	case "Page.navigatedWithinDocument", "Page.frameStartedNavigating", "Page.frameDetached":
 		var p struct {
-			ID string `json:"frameId"`
+			ID   string `json:"frameId"`
+			Type string `json:"navigationType"`
 		}
 		if json.Unmarshal(e.Params, &p) != nil || p.ID != t.target {
 			return
 		}
-		if e.Method == "Page.navigatedWithinDocument" {
+		switch {
+		case e.Method == "Page.navigatedWithinDocument":
 			t.within++
+		case e.Method == "Page.frameStartedNavigating" && p.Type != "sameDocument" && p.Type != "historySameDocument":
+			t.started++
 		}
 	default:
 		return
@@ -224,9 +229,10 @@ func (bs *browserSession) closeTabLocked(t *tab, cut bool) {
 }
 
 type stamp struct {
-	f          frame
-	gen        uint64
-	failedRoot bool
+	f               frame
+	gen             uint64
+	within, started uint64
+	failedRoot      bool
 }
 
 func (bs *browserSession) stamp(ctx context.Context, t *tab) (stamp, error) {
@@ -243,7 +249,7 @@ func (bs *browserSession) stamp(ctx context.Context, t *tab) (stamp, error) {
 		return stamp{f: f, gen: g, failedRoot: t.rootLoadFailed}, e
 	}
 	t.rootLoadFailed = false
-	return stamp{f: f, gen: g}, nil
+	return stamp{f: f, gen: g, within: t.within, started: t.started}, nil
 }
 func (st stamp) allowed(c claims, o *protect.Origins) bool {
 	u, ok := safeURL(st.f.URL, o)

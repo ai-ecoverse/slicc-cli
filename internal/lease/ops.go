@@ -102,7 +102,9 @@ func (bs *browserSession) settle(ctx context.Context, t *tab, c claims, o *prote
 	if gen == st.gen {
 		return result, st, nil
 	}
-	_, now, e := bs.navigation(ctx, t, c, o, st)
+	_, now, e := bs.arrival(ctx, t, c, o, st, func(now stamp) bool {
+		return now.within != st.within && now.started == st.started && now.f.LoaderID == st.f.LoaderID
+	})
 	if e != nil {
 		return nil, stamp{}, e
 	}
