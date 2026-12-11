@@ -74,8 +74,19 @@ func TestGuardUnmeasuredEntriesAreExact(t *testing.T) {
 		if (guardUnmeasuredMismatch(e, passed) == "") != e.OrPass {
 			t.Errorf("%s %s: a passing row accepted=%t, want %t", e.ID, e.Target, !e.OrPass, e.OrPass)
 		}
-		if e.OrPass != (e.ID == "C3.protected-worker-dedicated") {
+		if e.OrPass != (e.ID == "C3.protected-worker-dedicated.client-tab") {
 			t.Errorf("%s %s: only the dedicated worker rows may also pass", e.ID, e.Target)
+		}
+	}
+	for _, id := range []string{"C3.protected-worker-dedicated", "C3.protected-worker-framed"} {
+		for _, target := range []string{"seven", "vault"} {
+			for _, v := range []string{"prompt", "lagging"} {
+				for _, r := range []guardRow{row(id, target, v, "pass", "incomplete", "incomplete", guardWhyWorkerHost), row(id, target, v, "pass", "incomplete", "incomplete", guardWhyFramedWorker)} {
+					if _, listed := guardUnmeasuredEntry(r); listed {
+						t.Errorf("%s %s %s: the host loads before the client attaches, so the row must pass and must not be listed as unmeasured", id, target, v)
+					}
+				}
+			}
 		}
 	}
 	if got := guardUnmeasuredMissing(nil, "prompt"); len(got) != len(guardUnmeasuredRows) {
@@ -86,7 +97,7 @@ func TestGuardUnmeasuredEntriesAreExact(t *testing.T) {
 			t.Errorf("%s ordinary %s: the row runs on the link route, so it must not be listed as unmeasured", guardScopeVector, v)
 		}
 	}
-	sum := &guardSummary{Results: []guardRow{row("C3.protected-worker-framed", "seven", "prompt", "pass", "incomplete", "incomplete", guardWhyFramedWorker), row("C1.href", "seven", "prompt", "pass", "pass", "pass", "")}}
+	sum := &guardSummary{Results: []guardRow{row("C3.protected-worker-framed.client-tab", "seven", "prompt", "pass", "incomplete", "incomplete", guardWhyFramedWorker), row("C1.href", "seven", "prompt", "pass", "pass", "pass", "")}}
 	if !guardOnlyListedUnmeasured(sum) {
 		t.Error("a run with only listed unmeasured rows was refused")
 	}
@@ -140,10 +151,10 @@ func TestGuardCheckHoldsUnmeasuredRowsToTheirEntry(t *testing.T) {
 		t.Errorf("the listed unmeasured rows were not accepted: %s", got)
 	}
 	for _, r := range []guardRow{
-		{ID: "C3.protected-worker-framed", Target: "vault", Variant: "prompt", Control: "pass", Guarded: "pass", Live: "pass"},
-		{ID: "C3.protected-worker-framed", Target: "seven", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "fail", Why: []byte(guardWhyFramedWorker)},
-		{ID: "C3.protected-worker-dedicated", Target: "vault", Variant: "prompt", Control: "pass", Guarded: "incomplete", Live: "incomplete", Why: []byte(`"incomplete: other"`)},
-		{ID: "C3.protected-worker-dedicated", Target: "seven", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "incomplete", Why: []byte(guardWhyWorkerHost)},
+		{ID: "C3.protected-worker-framed.client-tab", Target: "vault", Variant: "prompt", Control: "pass", Guarded: "pass", Live: "pass"},
+		{ID: "C3.protected-worker-framed.client-tab", Target: "seven", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "fail", Why: []byte(guardWhyFramedWorker)},
+		{ID: "C3.protected-worker-dedicated.client-tab", Target: "vault", Variant: "prompt", Control: "pass", Guarded: "incomplete", Live: "incomplete", Why: []byte(`"incomplete: other"`)},
+		{ID: "C3.protected-worker-dedicated.client-tab", Target: "seven", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "incomplete", Why: []byte(guardWhyWorkerHost)},
 	} {
 		if got := errs(base(r)); !strings.Contains(got, "listed as unmeasured") {
 			t.Errorf("%s %s %s/%s/%s: the check accepted it: %s", r.ID, r.Target, r.Control, r.Guarded, r.Live, got)

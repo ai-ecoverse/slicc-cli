@@ -248,10 +248,10 @@ const (
 )
 
 var guardUnmeasuredRows = []guardUnmeasured{
-	{ID: "C3.protected-worker-framed", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyFramedWorker},
-	{ID: "C3.protected-worker-framed", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyFramedWorker},
-	{ID: "C3.protected-worker-dedicated", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyWorkerHost, OrPass: true},
-	{ID: "C3.protected-worker-dedicated", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyWorkerHost, OrPass: true},
+	{ID: "C3.protected-worker-framed.client-tab", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyFramedWorker},
+	{ID: "C3.protected-worker-framed.client-tab", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyFramedWorker},
+	{ID: "C3.protected-worker-dedicated.client-tab", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyWorkerHost, OrPass: true},
+	{ID: "C3.protected-worker-dedicated.client-tab", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyWorkerHost, OrPass: true},
 	{ID: "C3.protected-worker-dedicated.discovery-off.client-tab", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyClientTab},
 	{ID: "C3.protected-worker-dedicated.discovery-off.client-tab", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyClientTab},
 	{ID: "C3.protected-worker-dedicated.discovery-pages.client-tab", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyClientTab},
