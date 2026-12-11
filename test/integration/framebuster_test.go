@@ -1,10 +1,14 @@
 package integration
 
 import (
+	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -872,4 +876,350 @@ func TestFramebusterLiftsOnlyFrameAncestors(t *testing.T) {
 			t.Errorf("Refuses(%+v) = true for a response that allows framing", hs)
 		}
 	}
+}
+
+const (
+	biosCommit = "504c5e8fb5d90b1ecd1ba204b13351107d92d9e7"
+	biosWorker = "eba91becd99fbb55e32cff67d549d068644a5185d6f73e2e7b8dec120dadafba"
+)
+
+func biosServiceWorker(t *testing.T) map[string][]byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://codeload.github.com/ai-ecoverse/slicc-bios/tar.gz/"+biosCommit, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("fetch slicc-bios at %s: %v", biosCommit, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("fetch slicc-bios at %s: %s", biosCommit, resp.Status)
+	}
+	gz, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, name, _ := strings.Cut(h.Name, "/")
+		rest, inSW := strings.CutPrefix(name, "src/sw/")
+		worker := name == "src/sw.js" || inSW && strings.HasSuffix(rest, ".js") && !strings.Contains(rest, "/")
+		if h.Typeflag != tar.TypeReg || !worker {
+			continue
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["/"+strings.TrimPrefix(name, "src/")] = data
+	}
+	sum := sha256.Sum256(files["/sw.js"])
+	if got := hex.EncodeToString(sum[:]); got != biosWorker {
+		t.Fatalf("slicc-bios %s src/sw.js has sha256 %s, want %s", biosCommit, got, biosWorker)
+	}
+	return files
+}
+
+const isolatedSeven = `<!doctype html><meta charset="utf-8"><body><script type="module" src="/opt/agent/link/page.js"></script>`
+
+const installSeven = `(async (html) => {
+	const reg = await navigator.serviceWorker.register('/sw.js', { type: 'module', scope: '/' });
+	await navigator.serviceWorker.ready;
+	for (let i = 0; i < 200 && reg.active?.state !== 'activated'; i++) await new Promise((r) => setTimeout(r, 50));
+	const root = await navigator.storage.getDirectory();
+	const os = await root.getDirectoryHandle('os', { create: true });
+	const file = await os.getFileHandle('index.html', { create: true });
+	const w = await file.createWritable();
+	await w.write(html);
+	await w.close();
+	const bytes = new TextEncoder().encode(html);
+	const m = await import('/sw/integrity.js');
+	const sha256 = await m.sha256(bytes);
+	const store = await m.openIntegrity();
+	await m.withWriter(async () => {
+		await store.record('fixture', [{ path: '/os/index.html', size: bytes.byteLength, sha256 }]);
+		await store.bump('os');
+	});
+	return reg.active?.state ?? 'none';
+})`
+
+var probeCookies = []string{
+	"lax_host=1; Path=/; SameSite=Lax",
+	"def_host=1; Path=/",
+	"strict_host=1; Path=/; SameSite=Strict",
+	"none_host=1; Path=/; SameSite=None; Secure",
+	"none_dom=1; Path=/; Domain=other.test; SameSite=None; Secure",
+	"lax_dom=1; Path=/; Domain=other.test; SameSite=Lax",
+	"none_persist=1; Path=/; SameSite=None; Secure; Max-Age=3600",
+	"__Host-none=1; Path=/; SameSite=None; Secure",
+	"part=1; Path=/; SameSite=None; Secure; Partitioned",
+	"none_insecure=1; Path=/; SameSite=None",
+}
+
+const gif = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+
+func probeCookieNames(r *http.Request) []string {
+	names := []string{}
+	for _, c := range r.Cookies() {
+		names = append(names, c.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func isolationFixture(t *testing.T, worker map[string][]byte) (*httptest.Server, *httptest.Server) {
+	t.Helper()
+	link := http.StripPrefix("/opt/agent/link", http.FileServer(http.Dir(filepath.Join("testdata", "link"))))
+	probe := http.FileServer(http.Dir(filepath.Join("testdata", "framebuster")))
+	var plainURL, tlsURL string
+	origin := func(r *http.Request, host string) string {
+		scheme, base := "http://", plainURL
+		if r.TLS != nil {
+			scheme, base = "https://", tlsURL
+		}
+		return scheme + host + base[strings.LastIndexByte(base, ':'):]
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := strings.Cut(r.Host, ":")
+		q := r.URL.Query()
+		if v := q.Get("corp"); v != "" {
+			w.Header().Set("Cross-Origin-Resource-Policy", v)
+		}
+		if v := q.Get("coep"); v != "" {
+			w.Header().Set("Cross-Origin-Embedder-Policy", v)
+		}
+		if strings.HasPrefix(host, "seven.") {
+			switch {
+			case r.URL.Path == "/setup":
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = fmt.Fprint(w, `<!doctype html><body>setup`)
+			case worker[r.URL.Path] != nil:
+				w.Header().Set("Content-Type", "text/javascript")
+				_, _ = w.Write(worker[r.URL.Path])
+			case strings.HasPrefix(r.URL.Path, "/opt/agent/link/"):
+				link.ServeHTTP(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+			return
+		}
+		switch r.URL.Path {
+		case "/login":
+			for _, c := range probeCookies {
+				w.Header().Add("Set-Cookie", c)
+			}
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprint(w, `<!doctype html><body><script>document.cookie = 'js_none=1; Path=/; SameSite=None; Secure'; localStorage.setItem('session', 'signed-in'); document.body.dataset.done = '1'</script>`)
+		case "/probe":
+			if q.Get("xfo") != "" {
+				w.Header().Set("X-Frame-Options", "DENY")
+			}
+			if q.Get("setc") != "" {
+				w.Header().Add("Set-Cookie", "fr_none=1; Path=/; SameSite=None; Secure")
+				w.Header().Add("Set-Cookie", "fr_lax=1; Path=/; SameSite=Lax")
+			}
+			names, _ := json.Marshal(probeCookieNames(r))
+			hosts, _ := json.Marshal(map[string]string{"same": origin(r, host), "site": origin(r, "cdn.other.test"), "cross": origin(r, "cdn.third.test")})
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprintf(w, `<!doctype html><body><p id="t">%s</p><script type="application/json" id="cookies">%s</script><script type="application/json" id="hosts">%s</script><script src="/probe.js"></script>`, q.Get("tag"), names, hosts)
+		case "/probe.js":
+			probe.ServeHTTP(w, r)
+		case "/inner":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprint(w, `<!doctype html><body><script>parent.postMessage(document.cookie.split(';').map((c) => c.trim().split('=')[0]).filter(Boolean).sort().join(','), '*')</script>`)
+		case "/pixel.gif":
+			w.Header().Set("Content-Type", "image/gif")
+			_, _ = fmt.Fprint(w, gif)
+		case "/private.gif":
+			if !slices.Contains(probeCookieNames(r), q.Get("need")) {
+				http.Error(w, "signed out", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Content-Type", "image/gif")
+			_, _ = fmt.Fprint(w, gif)
+		case "/probe-script.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = fmt.Fprintf(w, "globalThis.probeScript = %q", "https://"+r.Host+r.URL.RequestURI())
+		case "/whoami":
+			if o := r.Header.Get("Origin"); o != "" {
+				w.Header().Set("Access-Control-Allow-Origin", o)
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+			}
+			_, _ = fmt.Fprint(w, strings.Join(probeCookieNames(r), ","))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	plain := httptest.NewServer(handler)
+	t.Cleanup(plain.Close)
+	secure := httptest.NewTLSServer(handler)
+	t.Cleanup(secure.Close)
+	plainURL, tlsURL = plain.URL, secure.URL
+	return plain, secure
+}
+
+type isolationRow struct {
+	State string
+	Probe map[string]any
+}
+
+func (fb framebusterBrowser) probe(tag string) isolationRow {
+	fb.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	want := "tag=" + tag
+	for ctx.Err() == nil {
+		var res struct {
+			TargetInfos []struct {
+				TargetID string `json:"targetId"`
+				Type     string `json:"type"`
+				URL      string `json:"url"`
+			} `json:"targetInfos"`
+		}
+		if err := fb.b.client.Call(ctx, "", "Target.getTargets", nil, &res); err != nil {
+			fb.t.Fatal(err)
+		}
+		for _, info := range res.TargetInfos {
+			if info.Type != "iframe" || !strings.HasSuffix(info.URL, want) {
+				continue
+			}
+			s, err := fb.b.client.Attach(ctx, info.TargetID)
+			if err != nil {
+				continue
+			}
+			var got struct {
+				Probe string `json:"probe"`
+				Href  string `json:"href"`
+			}
+			err = s.Evaluate(ctx, "({probe: document.body?.dataset.probe ?? '', href: location.href})", framebusterRead, &got)
+			dctx, dcancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = s.Detach(dctx)
+			dcancel()
+			switch {
+			case err != nil:
+			case strings.HasPrefix(got.Href, "chrome-error:"):
+				return isolationRow{State: "refused"}
+			case got.Probe != "":
+				row := isolationRow{State: "loaded"}
+				_ = json.Unmarshal([]byte(got.Probe), &row.Probe)
+				return row
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return isolationRow{State: "unsettled"}
+}
+
+func TestFramebusterIsolationProbe(t *testing.T) {
+	if findChrome() == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI Chrome required")
+		}
+		t.Skip(harnessChromeNotice)
+	}
+	worker := biosServiceWorker(t)
+	plain, secure := isolationFixture(t, worker)
+	port := plain.URL[strings.LastIndexByte(plain.URL, ':')+1:]
+	tport := secure.URL[strings.LastIndexByte(secure.URL, ':')+1:]
+	seven := "http://seven.protected.test:" + port
+	framed := "https://frame.other.test:" + tport
+	framedHTTP := "http://frame.other.test:" + port
+	b := launchBrowserOn(t, 0, "--site-per-process", "--ignore-certificate-errors", "--disable-features=LocalNetworkAccessChecks", "--unsafely-treat-insecure-origin-as-secure="+seven+","+framedHTTP, "--host-resolver-rules=MAP *.test 127.0.0.1")
+	setup := b.openTarget(t, seven+"/setup")
+	setup.waitFor("document.body", 15*time.Second)
+	var state string
+	setup.eval(installSeven+"("+jsArgs(isolatedSeven)+")", &state)
+	t.Logf("bios service worker %s: %s", biosCommit[:12], state)
+	for _, login := range []string{framed, framedHTTP} {
+		p := b.openTarget(t, login+"/login")
+		p.waitFor("document.body?.dataset.done", 15*time.Second)
+		var jar any
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = p.session.Call(ctx, "Network.getCookies", map[string]any{"urls": []string{login + "/"}}, &jar)
+		cancel()
+		raw, _ := json.Marshal(jar)
+		t.Logf("jar after %s/login: %s", login, raw)
+	}
+	host := b.openPage(t, seven+"/os/index.html")
+	var head any
+	host.eval(`(async () => { const r = await fetch(location.href); return { coi: crossOriginIsolated, status: r.status, headers: [...r.headers] } })()`, &head)
+	raw, _ := json.Marshal(head)
+	t.Logf("seven document: %s", raw)
+	for _, m := range []struct {
+		method string
+		params map[string]any
+	}{
+		{"Network.getSecurityIsolationStatus", map[string]any{}},
+		{"Page.getFrameTree", nil},
+	} {
+		var out any
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := host.session.Call(ctx, m.method, m.params, &out)
+		cancel()
+		raw, _ := json.Marshal(out)
+		t.Logf("%s: %s %v", m.method, raw, err)
+	}
+	fb := framebusterBrowser{t: t, b: b}
+	var ok bool
+	addIsolated := func(frames []map[string]any) {
+		host.eval(`((frames) => { for (const f of frames) { const el = document.createElement('iframe'); if (f.mark) el.setAttribute('data-slicc-framebuster', ''); if (f.credentialless) el.credentialless = true; el.src = f.src; document.body.appendChild(el) } return true })(`+jsArgs(frames)+`)`, &ok)
+	}
+	report := func(tags ...string) {
+		for _, tag := range tags {
+			row := fb.probe(tag)
+			raw, _ := json.Marshal(row.Probe)
+			t.Logf("row %-16s %-9s %s", tag, row.State, raw)
+		}
+	}
+	plainRows := []map[string]any{
+		{"src": framed + "/probe?tag=p-none"},
+		{"src": framed + "/probe?coep=credentialless&corp=cross-origin&tag=p-cl-corp"},
+		{"src": framed + "/probe?coep=require-corp&corp=cross-origin&tag=p-rc-corp"},
+		{"src": framed + "/probe?coep=credentialless&tag=p-cl"},
+		{"src": framed + "/probe?corp=cross-origin&tag=p-corp"},
+		{"src": framed + "/probe?coep=credentialless&corp=same-site&tag=p-cl-samesite"},
+		{"src": framed + "/probe?tag=p-attr", "credentialless": true},
+		{"src": framed + "/probe?coep=credentialless&corp=cross-origin&tag=p-attr-cl-corp", "credentialless": true},
+		{"src": framedHTTP + "/probe?coep=credentialless&corp=cross-origin&tag=p-http-cl-corp"},
+	}
+	addIsolated(plainRows)
+	report("p-none", "p-cl-corp", "p-rc-corp", "p-cl", "p-corp", "p-cl-samesite", "p-attr", "p-attr-cl-corp", "p-http-cl-corp")
+
+	a := startAttach(t, "--cdp", b.endpoint, "--origin", seven, "--name", "framebuster-isolation")
+	env := &linkEnv{t: t, b: b, origin: seven, p: host, a: a}
+	env.waitUp("")
+	addIsolated([]map[string]any{
+		{"src": framed + "/probe?tag=m-plain", "mark": true},
+		{"src": framed + "/probe?xfo=1&tag=m-xfo", "mark": true},
+		{"src": framed + "/probe?coep=require-corp&tag=m-rc", "mark": true},
+		{"src": framed + "/probe?corp=same-origin&tag=m-corp-so", "mark": true},
+		{"src": framed + "/probe?setc=1&tag=m-setc", "mark": true},
+		{"src": framed + "/probe?xfo=1&tag=u-xfo"},
+		{"src": framed + "/probe?tag=u-plain"},
+	})
+	report("m-plain", "m-xfo", "m-rc", "m-corp-so", "m-setc", "u-xfo", "u-plain")
+	addIsolated([]map[string]any{
+		{"src": framed + "/probe?tag=m-after", "mark": true},
+		{"src": framed + "/probe?coep=credentialless&corp=cross-origin&tag=p-after"},
+	})
+	report("m-after", "p-after")
+	var jar any
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	_ = host.session.Call(ctx, "Network.getCookies", map[string]any{"urls": []string{framed + "/"}}, &jar)
+	cancel()
+	raw, _ = json.Marshal(jar)
+	t.Logf("jar at the end: %s", raw)
+	t.Logf("node:\n%s", a.stderr.String())
 }

@@ -645,7 +645,7 @@ func (b *buster) refuse(ctx context.Context, s *cdp.Session, id string) {
 
 func (b *buster) settle(ctx context.Context, s *cdp.Session, own string, p paused) {
 	dctx, cancel := context.WithTimeout(ctx, settleTimeout)
-	ok := b.eligible(dctx, own, p)
+	ok, embedder := b.eligible(dctx, own, p)
 	cancel()
 	if !ok {
 		b.pass(ctx, s, p.RequestID)
@@ -664,7 +664,7 @@ func (b *buster) settle(ctx context.Context, s *cdp.Session, own string, p pause
 	if !body.Base64Encoded {
 		data = base64.StdEncoding.EncodeToString([]byte(body.Body))
 	}
-	params := map[string]any{"requestId": p.RequestID, "responseCode": p.ResponseStatusCode, "responseHeaders": Lift(p.ResponseHeaders), "body": data}
+	params := map[string]any{"requestId": p.RequestID, "responseCode": p.ResponseStatusCode, "responseHeaders": Isolate(Lift(p.ResponseHeaders), embedder), "body": data}
 	if p.ResponseStatusText != "" {
 		params["responsePhrase"] = p.ResponseStatusText
 	}
@@ -676,25 +676,51 @@ func (b *buster) settle(ctx context.Context, s *cdp.Session, own string, p pause
 	b.o.Logf("framebuster: lifted the framing headers of %s in a framebuster frame", protect.Redact(p.Request.URL))
 }
 
-func (b *buster) eligible(ctx context.Context, own string, p paused) bool {
+func (b *buster) eligible(ctx context.Context, own string, p paused) (bool, string) {
 	b.mu.Lock()
 	armed := b.armed
 	b.mu.Unlock()
 	switch {
 	case !armed:
-		return false
+		return false, ""
 	case p.ResponseErrorReason != "", p.ResponseStatusCode < 200, p.FrameID == "", p.FrameID == b.o.MainFrame:
-		return false
+		return false, ""
 	case own != "" && p.FrameID != own:
-		return false
+		return false, ""
 	case p.ResponseStatusCode >= 300 && p.ResponseStatusCode < 400:
-		return false
-	case !Refuses(p.ResponseHeaders):
-		return false
+		return false, ""
 	case !Web(p.Request.URL) || b.o.Protected(p.Request.URL):
-		return false
+		return false, ""
 	}
-	return b.seven(ctx) && b.framebuster(ctx, p.FrameID)
+	if !b.seven(ctx) || !b.framebuster(ctx, p.FrameID) {
+		return false, ""
+	}
+	embedder := b.embedder(ctx)
+	if !Refuses(p.ResponseHeaders) && !Isolates(p.ResponseHeaders, embedder) {
+		return false, ""
+	}
+	return true, embedder
+}
+
+func (b *buster) embedder(ctx context.Context) string {
+	var res struct {
+		Status struct {
+			COEP struct {
+				Value string `json:"value"`
+			} `json:"coep"`
+		} `json:"status"`
+	}
+	if err := b.call(ctx, b.o.Session, "Network.getSecurityIsolationStatus", map[string]any{"frameId": b.o.MainFrame}, &res, lookupTimeout); err != nil {
+		b.o.Logf("framebuster: read the seven tab's embedder policy: %v", err)
+		return RequireCorp
+	}
+	switch res.Status.COEP.Value {
+	case "RequireCorp":
+		return RequireCorp
+	case "Credentialless":
+		return Credentialless
+	}
+	return ""
 }
 
 func (b *buster) seven(ctx context.Context) bool {
@@ -939,4 +965,66 @@ func LiftPolicy(value string) (string, bool) {
 		return value, false
 	}
 	return strings.Join(kept, ", "), true
+}
+
+const (
+	RequireCorp    = "require-corp"
+	Credentialless = "credentialless"
+)
+
+func policy(headers []Header, name string) (string, bool) {
+	value, n := "", 0
+	for _, h := range headers {
+		if strings.EqualFold(h.Name, name) {
+			value = h.Value
+			n++
+		}
+	}
+	if n != 1 || strings.Contains(value, ",") {
+		return "", false
+	}
+	token, _, _ := strings.Cut(value, ";")
+	return strings.Trim(token, " \t"), true
+}
+
+func embeds(headers []Header) bool {
+	v, ok := policy(headers, "cross-origin-embedder-policy")
+	return ok && (v == RequireCorp || v == Credentialless)
+}
+
+func shares(headers []Header) bool {
+	v, ok := policy(headers, "cross-origin-resource-policy")
+	return ok && v == "cross-origin"
+}
+
+func Isolates(headers []Header, embedder string) bool {
+	return embedder != "" && (!embeds(headers) || !shares(headers))
+}
+
+func Isolate(headers []Header, embedder string) []Header {
+	if embedder == "" {
+		return headers
+	}
+	coep, corp := embeds(headers), shares(headers)
+	out := make([]Header, 0, len(headers)+2)
+	for _, h := range headers {
+		switch strings.ToLower(h.Name) {
+		case "cross-origin-embedder-policy":
+			if !coep {
+				continue
+			}
+		case "cross-origin-resource-policy":
+			if !corp {
+				continue
+			}
+		}
+		out = append(out, h)
+	}
+	if !coep {
+		out = append(out, Header{Name: "Cross-Origin-Embedder-Policy", Value: Credentialless})
+	}
+	if !corp {
+		out = append(out, Header{Name: "Cross-Origin-Resource-Policy", Value: "cross-origin"})
+	}
+	return out
 }
