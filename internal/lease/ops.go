@@ -126,14 +126,28 @@ func (bs *browserSession) focusGuard(ctx context.Context, t *tab, c claims, live
 	}
 }
 
+var releases = map[string]string{"keyDown": "keyUp", "rawKeyDown": "keyUp", "mousePressed": "mouseReleased"}
+
+func inputType(c [2]any) string {
+	p, _ := c[1].(map[string]any)
+	k, _ := p["type"].(string)
+	return k
+}
+
 func (bs *browserSession) dispatch(ctx context.Context, t *tab, st stamp, live func() bool, guard func(stamp) error, calls ...[2]any) error {
 	now := st
+	held := map[string]int{}
 	for i, c := range calls {
 		bs.mu.Lock()
 		same, lost := t.generation == now.gen, t.lost
+		moved := t.generation != st.gen
 		bs.mu.Unlock()
 		if lost || !live() || !same && i == 0 {
 			return denied
+		}
+		kind := inputType(c)
+		if moved && held[kind] == 0 {
+			continue
 		}
 		if !same {
 			next, e := bs.stamp(ctx, t)
@@ -145,9 +159,9 @@ func (bs *browserSession) dispatch(ctx context.Context, t *tab, st stamp, live f
 		if guard != nil {
 			if e := guard(now); e != nil {
 				bs.mu.Lock()
-				moved := t.generation != now.gen && !t.lost
+				gone := t.generation != now.gen && !t.lost
 				bs.mu.Unlock()
-				if i > 0 && moved && live() {
+				if i > 0 && gone && live() {
 					return nil
 				}
 				return e
@@ -155,6 +169,11 @@ func (bs *browserSession) dispatch(ctx context.Context, t *tab, st stamp, live f
 		}
 		if t.call(ctx, bs, c[0].(string), c[1], nil) != nil {
 			return unsupported
+		}
+		if r, ok := releases[kind]; ok {
+			held[r]++
+		} else if held[kind] > 0 {
+			held[kind]--
 		}
 	}
 	return nil
