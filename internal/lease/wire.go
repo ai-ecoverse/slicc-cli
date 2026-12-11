@@ -15,14 +15,15 @@ import (
 )
 
 type open struct {
-	Kind   string `json:"kind"`
-	Mode   string `json:"mode"`
-	Key    jwk    `json:"jwk"`
-	Allow  []Rule `json:"allow,omitempty"`
-	TTL    int    `json:"ttlSeconds,omitempty"`
-	Parent string `json:"parent,omitempty"`
-	Reason string `json:"reason,omitempty"`
-	JWT    string `json:"jwt,omitempty"`
+	Kind   string   `json:"kind"`
+	Mode   string   `json:"mode"`
+	Key    jwk      `json:"jwk"`
+	Allow  []Rule   `json:"allow,omitempty"`
+	Can    []string `json:"can,omitempty"`
+	TTL    int      `json:"ttlSeconds,omitempty"`
+	Parent string   `json:"parent,omitempty"`
+	Reason string   `json:"reason,omitempty"`
+	JWT    string   `json:"jwt,omitempty"`
 }
 
 func read(s io.Reader, v any) bool {
@@ -51,8 +52,15 @@ func send(s *link.Stream, v any) bool {
 }
 func failure(err error, id int) map[string]any {
 	m := map[string]any{"type": "error", "reason": err.Error(), "message": "Lease operation refused."}
-	if errors.Is(err, denied) {
-		m["message"] = "Outside scope or document changed. Request the exact URL or ask the owner for help; do not retry a site action automatically."
+	switch {
+	case errors.Is(err, denied):
+		m["message"] = "Outside the granted scope, or the document changed. Request the scope or ask the owner for help; do not retry a site action automatically."
+	case errors.Is(err, stale):
+		m["message"] = "Unknown or detached element ref. Take a new snapshot and use its refs."
+	case errors.Is(err, refusal("E_NOT_ACTIONABLE")):
+		m["message"] = "The element is hidden, covered, disabled or of the wrong kind for this action."
+	case errors.Is(err, tooLarge):
+		m["message"] = "The result is too large for the lease channel; narrow the request."
 	}
 	if id > 0 {
 		m["id"] = id
@@ -95,13 +103,13 @@ func (b *Broker) handshake(s *link.Stream) {
 	var binding []byte
 	switch o.Mode {
 	case "request":
-		if !b.validRequest(o) {
+		if !b.validRequest(o) || len(o.Can) > 1 {
 			_ = s.Reset("E_INVALID")
 			return
 		}
 		binding = decode(jkt, 32)
 	case "data":
-		if o.TTL != 0 || o.Parent != "" || o.Allow != nil || o.Reason != "" {
+		if o.TTL != 0 || o.Parent != "" || o.Allow != nil || o.Can != nil || o.Reason != "" {
 			_ = s.Reset("E_INVALID")
 			return
 		}
@@ -146,7 +154,7 @@ func (b *Broker) handshake(s *link.Stream) {
 	b.data(s, a)
 }
 func (b *Broker) validRequest(o open) bool {
-	return o.JWT == "" && len(o.Reason) <= 256 && ValidRules(o.Allow, b.origins) && (o.Parent == "" && o.TTL > 0 && o.TTL <= MaxTTL || o.Parent != "" && o.TTL == 0 && len(o.Parent) <= 128)
+	return o.JWT == "" && len(o.Reason) <= 256 && ValidRules(o.Allow, b.origins) && ValidCan(o.Can) && (o.Parent == "" && o.TTL > 0 && o.TTL <= MaxTTL || o.Parent != "" && o.TTL == 0 && len(o.Parent) <= 128)
 }
 func (b *Broker) request(s *link.Stream, o open, jkt string) {
 	p, e := b.register(jkt, o, s.Done())
@@ -217,7 +225,7 @@ func (b *Broker) data(s *link.Stream, a *active) {
 			return
 		}
 		last = r.ID
-		if _, e := b.current(a.claims); e != nil {
+		if _, e := b.live(a); e != nil {
 			_ = s.Reset(e.Error())
 			return
 		}

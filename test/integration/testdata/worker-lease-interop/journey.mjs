@@ -1,5 +1,6 @@
 import { waitingJourney } from "./waiting.mjs";
 import { headlessJourney } from "./headless.mjs";
+import { scopesJourney } from "./scopes.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
@@ -47,7 +48,7 @@ function watch(child) {
 		);
 }
 test("workerd WASI requester and native terminal: signed-in scope, denial and revoke (no Seven or helper)", {
-	timeout: 180000,
+	timeout: 240000,
 }, async (t) => {
 	assert.ok(
 		native && pkg && chrome,
@@ -89,6 +90,16 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 	const site = createServer({ key, cert }, (req, res) => {
 		if (req.headers.host.startsWith("other.")) offsite++;
 		res.setHeader("Content-Type", "text/html");
+		if (req.url === "/form") {
+			res.end(
+				"<html><head><title>Lease form</title></head><body><h1>Form</h1><label>Name <input id=n></label> <button onclick=\"document.getElementById('out').textContent='Hello '+document.getElementById('n').value\">Greet</button><p id=out></p><label><input type=checkbox id=c> Notify</label><div id=h></div><h2><a href=/other>Other page</a></h2><iframe srcdoc='<input id=f>'></iframe><div id=wrap role=button aria-label=Wrapper style='position:relative;width:240px;height:80px'><iframe srcdoc='<button style=&quot;width:100%;height:100%&quot; onclick=&quot;parent.document.body.dataset.inside=1&quot; onmouseover=&quot;parent.document.body.dataset.inside=1&quot;>Inside</button>' style='position:absolute;inset:0;width:100%;height:100%;border:0'></iframe></div><script>localStorage.setItem('k','v1');localStorage.setItem('__proto__','own');localStorage.setItem('sep','left\\u2028right\\u0085end');localStorage.setItem('preference.workspace.layout.sidebar','x'.repeat(5000));document.getElementById('h').attachShadow({mode:'open'}).innerHTML='<input aria-label=Inner><button>Shadow</button>';document.getElementById('h').shadowRoot.querySelector('button').onclick=()=>{document.getElementById('out').textContent='Shadow clicked'}</script></body></html>",
+			);
+			return;
+		}
+		if (req.url === "/other") {
+			res.end("<html><body><h1>Other</h1><button>Delete</button></body></html>");
+			return;
+		}
 		if (req.url === "/signin") {
 			res.setHeader("Set-Cookie", "fixture=private; HttpOnly; Secure; Path=/");
 			signedIn = true;
@@ -367,4 +378,5 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 		pkg,
 	});
 	await headlessJourney({ t, dev, native, env, origin, cdpPort, watch, until });
+	await scopesJourney({ t, dev, native, env, origin, cdpPort, until });
 });

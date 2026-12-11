@@ -21,8 +21,9 @@ type browserSession struct {
 type tab struct {
 	gate                   sync.Mutex
 	target, session, world string
-	unique                 string
-	context                int
+	unique, main           string
+	context, mainContext   int
+	refs                   int
 	generation             uint64
 	changed                chan struct{}
 	lost, cut, closing     bool
@@ -56,22 +57,14 @@ func (bs *browserSession) observe(e cdp.Event) {
 	}
 	switch e.Method {
 	case "Runtime.executionContextCreated":
-		var p struct{ Context cdp.ExecutionContext }
-		if json.Unmarshal(e.Params, &p) == nil && p.Context.Name == t.world && p.Context.AuxData.FrameID == t.target && p.Context.AuxData.Type == "isolated" && !p.Context.AuxData.IsDefault {
-			t.unique = p.Context.UniqueID
-			t.context = p.Context.ID
-		}
+		t.created(e.Params)
 		return
 	case "Runtime.executionContextDestroyed":
-		var p struct {
-			ID int `json:"executionContextId"`
-		}
-		if json.Unmarshal(e.Params, &p) != nil || p.ID != t.context {
+		if !t.destroyed(e.Params) {
 			return
 		}
-		t.unique = ""
 	case "Runtime.executionContextsCleared":
-		t.unique = ""
+		t.unique, t.main = "", ""
 	case "Page.frameNavigated":
 		var p struct{ Frame frame }
 		if json.Unmarshal(e.Params, &p) != nil || p.Frame.ID != t.target {
@@ -81,6 +74,7 @@ func (bs *browserSession) observe(e cdp.Event) {
 			return
 		}
 		t.rootLoadFailed = p.Frame.UnreachableURL != ""
+		t.unique = ""
 	case "Page.navigatedWithinDocument", "Page.frameStartedNavigating", "Page.frameDetached":
 		var p struct {
 			ID string `json:"frameId"`
@@ -94,6 +88,37 @@ func (bs *browserSession) observe(e cdp.Event) {
 	t.generation++
 	close(t.changed)
 	t.changed = make(chan struct{})
+}
+
+func (t *tab) created(raw json.RawMessage) {
+	var p struct{ Context cdp.ExecutionContext }
+	if json.Unmarshal(raw, &p) != nil || p.Context.AuxData.FrameID != t.target {
+		return
+	}
+	if p.Context.Name == t.world && p.Context.AuxData.Type == "isolated" && !p.Context.AuxData.IsDefault {
+		t.unique = p.Context.UniqueID
+		t.context = p.Context.ID
+	}
+	if p.Context.AuxData.IsDefault && p.Context.AuxData.Type == "default" {
+		t.main = p.Context.UniqueID
+		t.mainContext = p.Context.ID
+	}
+}
+
+func (t *tab) destroyed(raw json.RawMessage) bool {
+	var p struct {
+		ID int `json:"executionContextId"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.ID != t.context && p.ID != t.mainContext {
+		return false
+	}
+	if p.ID == t.context {
+		t.unique = ""
+	}
+	if p.ID == t.mainContext {
+		t.main = ""
+	}
+	return true
 }
 
 type frame struct{ ID, ParentID, URL, URLFragment, SecurityOrigin, LoaderID, UnreachableURL string }
@@ -234,8 +259,11 @@ func (st stamp) refusedNavigation(previous stamp, allowed bool, readErr error) (
 }
 func (bs *browserSession) world(ctx context.Context, t *tab) (string, error) {
 	bs.mu.Lock()
-	target := t.target
+	target, reuse := t.target, t.unique
 	bs.mu.Unlock()
+	if reuse != "" {
+		return reuse, nil
+	}
 	var w struct{ ExecutionContextID int }
 	if bs.c.Call(ctx, t.session, "Page.createIsolatedWorld", map[string]any{"frameId": target, "worldName": t.world}, &w) != nil {
 		return "", unsupported
@@ -248,10 +276,8 @@ func (bs *browserSession) world(ctx context.Context, t *tab) (string, error) {
 	return t.unique, nil
 }
 
-const snapshotBody = `let out=[],n=0,size=0;const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{acceptNode(x){if(x.nodeType===1 && (x.matches('script,style,noscript,template,object,embed,textarea,input,select') || !x.checkVisibility({visibilityProperty:true,opacityProperty:true})))return NodeFilter.FILTER_REJECT;return NodeFilter.FILTER_ACCEPT}});while(n++<2048 && size<8000 && walk.nextNode()){const x=walk.currentNode;if(x.nodeType===1){if(x.localName==='iframe')out.push('[frame]');continue}const v=x.substringData(0,512).trim();if(v){out.push(v);size+=v.length}}return {ok:true,text:out.join('\n').slice(0,8192)}`
-
 func literal(v any) string { b, _ := json.Marshal(v); return string(b) }
-func (bs *browserSession) action(ctx context.Context, t *tab, c claims, o *protect.Origins, op, url string, live func() bool) (map[string]any, stamp, error) {
+func (bs *browserSession) action(ctx context.Context, t *tab, c claims, o *protect.Origins, op string, k call, live func() bool) (map[string]any, stamp, error) {
 	if !live() {
 		return nil, stamp{}, retired
 	}
@@ -264,6 +290,7 @@ func (bs *browserSession) action(ctx context.Context, t *tab, c claims, o *prote
 	if lost {
 		return nil, stamp{}, retired
 	}
+	url := k.URL
 	if op == "goto" {
 		var ok bool
 		if url, ok = canonical(c.Allow, url, o); !ok {
@@ -286,40 +313,80 @@ func (bs *browserSession) action(ctx context.Context, t *tab, c claims, o *prote
 	if !st.allowed(c, o) {
 		return nil, stamp{}, denied
 	}
+	switch op {
+	case "goto":
+		var r struct{ OK bool }
+		if e := bs.isolated(ctx, t, c, st, "location.assign("+literal(url)+");return {ok:true}", &r, live); e != nil {
+			return nil, stamp{}, e
+		}
+		return bs.navigation(ctx, t, c, o, st)
+	case "snapshot":
+		var r struct {
+			OK   bool
+			Text string
+			N    int
+		}
+		bs.mu.Lock()
+		base := t.refs
+		bs.mu.Unlock()
+		if e := bs.isolated(ctx, t, c, st, snapshotJS(base), &r, live); e != nil {
+			return nil, stamp{}, e
+		}
+		bs.mu.Lock()
+		t.refs = max(t.refs, r.N)
+		bs.mu.Unlock()
+		now, e := bs.stamp(ctx, t)
+		if e != nil || st != now || !live() {
+			return nil, stamp{}, denied
+		}
+		return map[string]any{"text": r.Text}, st, nil
+	case "back", "forward":
+		return bs.history(ctx, t, c, o, st, op == "back")
+	case "reload":
+		if t.call(ctx, bs, "Page.reload", map[string]any{}, nil) != nil {
+			return nil, stamp{}, unsupported
+		}
+		return bs.navigation(ctx, t, c, o, st)
+	case "eval":
+		return bs.evaluate(ctx, t, c, o, st, k.Expression, live)
+	case "cookies":
+		return bs.cookies(ctx, t, st, k.Name, live)
+	case "storage":
+		return bs.storage(ctx, t, c, st, k, live)
+	}
+	return bs.interact(ctx, t, c, o, st, op, k, live)
+}
+func (t *tab) call(ctx context.Context, bs *browserSession, method string, params, result any) error {
+	return bs.c.Call(ctx, t.session, method, params, result)
+}
+func (bs *browserSession) isolated(ctx context.Context, t *tab, c claims, st stamp, body string, out any, live func() bool) error {
 	w, e := bs.world(ctx, t)
 	if e != nil {
-		return nil, stamp{}, e
-	}
-	body := snapshotBody
-	if op == "goto" {
-		body = "location.assign(" + literal(url) + ");return {ok:true}"
+		return e
 	}
 	expr := "(()=>{if(self!==top||self.origin!==" + literal(st.f.SecurityOrigin) + "||location.href!==" + literal(st.f.URL) + "||Date.now()>=" + literal(c.Exp*1000) + ")return null;" + body + "})()"
 	bs.mu.Lock()
 	same := t.generation == st.gen && t.unique == w
 	bs.mu.Unlock()
 	if !same || !live() {
-		return nil, stamp{}, denied
+		return denied
 	}
 	var r struct {
-		Result struct {
-			Value struct {
-				OK   bool
-				Text string
-			}
+		Result struct{ Value json.RawMessage }
+	}
+	var ok struct{ OK bool }
+	if bs.c.Call(ctx, t.session, "Runtime.evaluate", map[string]any{"expression": expr, "uniqueContextId": w, "returnByValue": true, "timeout": 2000}, &r) != nil || json.Unmarshal(r.Result.Value, &ok) != nil || !ok.OK {
+		bs.mu.Lock()
+		if t.unique == w {
+			t.unique = ""
 		}
+		bs.mu.Unlock()
+		return denied
 	}
-	if bs.c.Call(ctx, t.session, "Runtime.evaluate", map[string]any{"expression": expr, "uniqueContextId": w, "returnByValue": true, "timeout": 2000}, &r) != nil || !r.Result.Value.OK {
-		return nil, stamp{}, denied
+	if json.Unmarshal(r.Result.Value, out) != nil {
+		return denied
 	}
-	if op == "snapshot" {
-		now, e := bs.stamp(ctx, t)
-		if e != nil || st != now || !live() {
-			return nil, stamp{}, denied
-		}
-		return map[string]any{"text": r.Result.Value.Text}, st, nil
-	}
-	return bs.navigation(ctx, t, c, o, st)
+	return nil
 }
 func (bs *browserSession) navigation(ctx context.Context, t *tab, c claims, o *protect.Origins, st stamp) (map[string]any, stamp, error) {
 	knownBad := false

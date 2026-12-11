@@ -94,7 +94,7 @@ func savePin(path string, r requesterPin) error {
 	}
 	return os.Rename(tmp.Name(), path)
 }
-func trustDecision(ctx context.Context, out io.Writer, r requesterPin, desk *listenerDesk) (func(), error) {
+func trustDecision(ctx context.Context, out io.Writer, r requesterPin, desk listenerAsker) (func(), error) {
 	dir, e := trustDir()
 	if e != nil {
 		return nil, e

@@ -42,6 +42,102 @@ function rule(raw) {
 		throw Error("EINVAL");
 	return { kind: u.origin === raw ? "origin" : "exact", url: raw };
 }
+const CAPS = ["read", "interact", "eval", "storage"];
+const OPS = {
+	goto: ["read", { url: "url" }],
+	snapshot: ["read", {}],
+	back: ["read", {}],
+	forward: ["read", {}],
+	reload: ["read", {}],
+	click: ["interact", { ref: "ref" }],
+	dblclick: ["interact", { ref: "ref" }],
+	hover: ["interact", { ref: "ref" }],
+	check: ["interact", { ref: "ref" }],
+	uncheck: ["interact", { ref: "ref" }],
+	fill: ["interact", { ref: "ref", text: "text?" }],
+	type: ["interact", { text: "text" }],
+	press: ["interact", { key: "key" }],
+	select: ["interact", { ref: "ref", value: "value" }],
+	scroll: ["interact", { dx: "int", dy: "int" }],
+	eval: ["eval", { expression: "expression" }],
+	cookies: ["storage", { name: "name?" }],
+	storage: ["storage", { area: "area", key: "name?" }],
+};
+const LIMITS = { url: 2048, ref: 16, text: 4096, key: 32, value: 1024, expression: 6144, name: 256, area: 8 };
+function opArgs(op, raw) {
+	const spec = OPS[op];
+	if (!spec || !raw || typeof raw !== "object" || Array.isArray(raw)) throw Error("EINVAL");
+	const out = {};
+	for (const k of Object.keys(raw)) if (!Object.hasOwn(spec[1], k)) throw Error("EINVAL");
+	for (const [k, kind] of Object.entries(spec[1])) {
+		const v = raw[k];
+		const optional = kind.endsWith("?");
+		const base = kind.replace("?", "");
+		if (v === void 0) {
+			if (optional) continue;
+			if (base === "int") continue;
+			throw Error("EINVAL");
+		}
+		if (base === "int") {
+			if (!Number.isSafeInteger(v) || Math.abs(v) > 1e4) throw Error("EINVAL");
+		} else if (typeof v !== "string" || encoder.encode(v).length > LIMITS[base]) throw Error("EINVAL");
+		if (base === "url") rule(v);
+		if (base === "ref" && !/^e[1-9]\d{0,6}$/.test(v)) throw Error("EINVAL");
+		if (base === "area" && v !== "local" && v !== "session") throw Error("EINVAL");
+		out[k] = v;
+	}
+	return out;
+}
+function canList(raw) {
+	if (raw === void 0) return ["read"];
+	const list = Array.isArray(raw) ? raw : [raw];
+	if (!list.every((c) => typeof c === "string" && CAPS.includes(c))) throw Error("EINVAL");
+	return CAPS.filter((c) => c === "read" || list.includes(c));
+}
+function rules(raw) {
+	const list = Array.isArray(raw) ? raw : [raw];
+	if (!list.length || list.length > 8) throw Error("EINVAL");
+	const out = list.map(rule);
+	if (new Set(out.map((r) => r.url)).size !== out.length) throw Error("EINVAL");
+	return out;
+}
+function within(list, url) {
+	let u;
+	try {
+		u = new URL(url);
+	} catch {
+		return false;
+	}
+	return list.some((r) =>
+		r.kind === "origin"
+			? u.origin === r.url
+			: r.kind === "path-prefix"
+				? u.origin + u.pathname === r.url ||
+					(u.origin + u.pathname).startsWith(r.url.replace(/\/$/, "") + "/")
+				: url === r.url,
+	);
+}
+const sameRule = (a, b) => a.kind === b.kind && a.url === b.url;
+function validScope(v) {
+	return (
+		Array.isArray(v.allow) &&
+		v.allow.length >= 1 &&
+		v.allow.length <= 8 &&
+		v.allow.every(
+			(r) =>
+				r &&
+				keys(r, "kind", "url") &&
+				["origin", "exact", "path-prefix"].includes(r.kind) &&
+				typeof r.url === "string" &&
+				r.url.startsWith("https://") &&
+				encoder.encode(r.url).length <= 2048,
+		) &&
+		Array.isArray(v.can) &&
+		v.can[0] === "read" &&
+		v.can.every((c) => CAPS.includes(c)) &&
+		new Set(v.can).size === v.can.length
+	);
+}
 function duration(s) {
 	const m = typeof s === "string" && /^([1-9]\d{0,4})(s|m|h)$/.exec(s);
 	if (!m) throw Error("EINVAL");
@@ -102,17 +198,19 @@ function expiration(jwt, j) {
 		throw broken();
 	const p = JSON.parse(new TextDecoder().decode(un64(parts[1], 8192)));
 	const exp = p.exp * 1e3;
+	const can = p.can ?? ["read"];
 	if (
 		p.cnf?.jkt !== j.jkt ||
-		!Array.isArray(p.allow) ||
-		p.allow.length !== 1 ||
-		p.allow[0]?.kind !== j.rule.kind ||
-		p.allow[0]?.url !== j.rule.url ||
+		!validScope({ allow: p.allow, can }) ||
+		!p.allow.every((r) => j.rules.some((x) => sameRule(r, x))) ||
+		!can.every((c) => j.can.includes(c)) ||
 		!Number.isSafeInteger(exp) ||
 		exp <= Date.now() ||
 		exp > Date.now() + (j.ttl + 5) * 1e3
 	)
 		throw broken();
+	j.rules = p.allow.map((r) => ({ kind: r.kind, url: r.url }));
+	j.can = [...can];
 	return exp;
 }
 async function exchange(j, wire) {
@@ -121,7 +219,7 @@ async function exchange(j, wire) {
 	const challenge = await wire.read();
 	if (challenge.type !== "challenge") throw broken();
 	const offer = encoder.encode(
-		JSON.stringify({ allow: [j.rule], ttlSeconds: j.ttl }),
+		JSON.stringify({ allow: j.rules, can: j.can, ttlSeconds: j.ttl }),
 	);
 	await wire.write({
 		jwk: j.jwk,
@@ -158,18 +256,38 @@ async function exchange(j, wire) {
 	j.notify();
 	for (;;) {
 		const m = await wire.read();
+		if (m.type === "scope") {
+			const exp = m.exp * 1e3;
+			if (
+				j.phase !== "active" ||
+				!keys(m, "type", "allow", "can", "exp") ||
+				!validScope(m) ||
+				!Number.isSafeInteger(exp) ||
+				exp <= Date.now() ||
+				exp > Date.now() + 86400e3
+			)
+				throw broken();
+			j.rules = m.allow.map((r) => ({ kind: r.kind, url: r.url }));
+			j.can = [...m.can];
+			j.exp = exp;
+			deadline(j, exp - Date.now(), "E_EXPIRED");
+			j.notify();
+			continue;
+		}
 		const a = j.action;
-		if (j.phase !== "active" || !a || a.id !== m.id || Date.now() >= expires)
+		if (j.phase !== "active" || !a || a.id !== m.id || Date.now() >= j.exp)
 			throw broken();
 		if (m.type === "result") {
 			const v = m.result;
 			if (
 				!v ||
 				typeof v !== "object" ||
-				(v.text !== void 0 && typeof v.text !== "string")
+				Array.isArray(v) ||
+				(v.text !== void 0 && typeof v.text !== "string") ||
+				(v.exception !== void 0 && typeof v.exception !== "string")
 			)
 				throw broken();
-			a.resolve(ok((v.text ?? "OK") + "\n"));
+			a.resolve(render(a.op, v));
 		} else if (
 			m.type === "error" &&
 			typeof m.reason === "string" &&
@@ -180,6 +298,36 @@ async function exchange(j, wire) {
 		j.action = void 0;
 	}
 }
+function whole(json) {
+	const s = json.replace(
+		/[\u007f-\u009f\u2028\u2029]/g,
+		(c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+	);
+	return encoder.encode(JSON.stringify(s + "\n")).length > 60000
+		? refused("E_TOO_LARGE")
+		: ok(s + "\n");
+}
+function fit(s) {
+	let out = s;
+	while (encoder.encode(JSON.stringify(out)).length > 60000)
+		out = out.slice(0, Math.floor(out.length * 0.9));
+	return out;
+}
+function render(op, v) {
+	if (v.exception !== void 0)
+		return { status: 1, stdout: "", stderr: fit(v.exception) + "\n", page: true };
+	if (v.text !== void 0) return ok(fit(v.text) + "\n");
+	if (op === "expand")
+		return ok(
+			v.granted
+				? "Already granted.\n"
+				: "Requested; waiting for the owner. Check slicc lease status.\n",
+		);
+	if (op === "eval") return whole(JSON.stringify(v.value ?? null));
+	if (op === "cookies") return whole(JSON.stringify(v.cookies ?? [], null, 1));
+	if (op === "storage") return whole(JSON.stringify(v.items ?? {}, null, 1));
+	return ok("OK\n");
+}
 async function action(j, o, signal) {
 	if (o.handle !== j.handle) return refused("E_REVOKED");
 	if (j.phase !== "active" || !j.wire)
@@ -188,32 +336,23 @@ async function action(j, o, signal) {
 		stop(j, "E_EXPIRED");
 		return refused(j.reason);
 	}
-	if (
-		o.op === "goto" &&
-		(j.rule.kind === "origin"
-			? new URL(o.url).origin !== j.rule.url
-			: o.url !== j.rule.url)
-	)
-		return refused("E_SCOPE");
+	if (o.op !== "expand" && !j.can.includes(OPS[o.op][0])) return refused("E_SCOPE");
+	if (o.op === "goto" && !within(j.rules, o.args.url)) return refused("E_SCOPE");
 	if (j.action) return refused("E_BUSY");
 	const id = ++j.seq;
 	let accept;
 	const result = new Promise((r) => {
 		accept = r;
 	});
-	j.action = { id, resolve: accept };
+	j.action = { id, op: o.op, resolve: accept };
 	const withdraw = () => stop(j, "E_OUTCOME_UNKNOWN");
 	signal.addEventListener("abort", withdraw, { once: true });
-	const timer = setTimeout(withdraw, 10000);
+	const timer = setTimeout(withdraw, 15000);
 	try {
-		await j.wire.write({
-			id,
-			op: o.op,
-			args: o.op === "goto" ? { url: o.url } : {},
-		});
+		await j.wire.write({ id, op: o.op, args: o.args });
 		const reply = await result;
 		if (
-			reply.status === 0 &&
+			(reply.status === 0 || reply.page) &&
 			(j.phase !== "active" || Date.now() >= j.exp || signal.aborted)
 		)
 			return refused(j.phase === "ended" ? j.reason : "E_EXPIRED");
@@ -292,14 +431,7 @@ function bindBroker(job, fingerprint) {
 	job.pin = fingerprint;
 	return { ok: true };
 }
-const gateOps = new Set([
-	"start",
-	"pair",
-	"status",
-	"stop",
-	"goto",
-	"snapshot",
-]);
+const gateOps = new Set(["start", "pair", "status", "stop", "expand", ...Object.keys(OPS)]);
 function policyGate(check) {
 	let pending = 0;
 	return async (stamp, op, stage, signal) => {
@@ -363,7 +495,9 @@ export function createWorkerLeaseRequester(opts) {
 			command: j.jkt && !opts.notifyOnly
 				? `slicc lease worker --endpoint ${url.href} --to jkt:${j.jkt}`
 				: null,
-			scope: { ...j.rule },
+			scope: { ...j.rules[0] },
+			scopes: j.rules.map((r) => ({ ...r })),
+			can: [...j.can],
 			ttlSeconds: j.ttl,
 			paired: Boolean(j.pin),
 			...(j.phase === "active" ? { expires: j.exp } : {}),
@@ -373,14 +507,17 @@ export function createWorkerLeaseRequester(opts) {
 	async function start(s, o, signal) {
 		if (job && job.phase !== "ended") return refused("E_BUSY");
 		if (closed || (once && used)) return refused("E_REVOKED");
-		const scope = rule(o.allow),
+		const scope = rules(o.allow),
+			can = canList(o.can),
 			ttl = duration(o.for);
-		if (new URL(scope.url).origin === url.origin) return refused("E_SCOPE");
+		if (scope.some((r) => new URL(r.url).origin === url.origin))
+			return refused("E_SCOPE");
 		const j = {
 			uid: s.uid,
 			handle: crypto.randomUUID(),
 			ttl,
-			rule: scope,
+			rules: scope,
+			can,
 			phase: "starting",
 			reason: "E_REVOKED",
 			seq: 0,
@@ -432,7 +569,11 @@ slicc lease worker --endpoint ${url.href} --to jkt:${j.jkt}
 		if (!gateOps.has(o.op)) throw Error("EINVAL");
 		if (!(await allowed(s, o.op, "request", signal, initial))) return denied();
 		if (o.op === "pair" && !guestPair) return denied();
-		if (o.op === "start" && keys(o, "kind", "op", "allow", "for"))
+		if (
+			o.op === "start" &&
+			(keys(o, "kind", "op", "allow", "for") ||
+				keys(o, "kind", "op", "allow", "can", "for"))
+		)
 			return start(s, o, signal);
 		const j = job;
 		if (o.op === "status" && keys(o, "kind", "op"))
@@ -443,6 +584,15 @@ slicc lease worker --endpoint ${url.href} --to jkt:${j.jkt}
 								job: j.phase === "ended" ? "ended" : "running",
 								active: j.phase === "active",
 								...(j.phase === "ended" ? { reason: j.reason } : {}),
+								...(j.phase === "ended"
+									? {}
+									: {
+											allow: j.rules,
+											can: j.can,
+											...(j.phase === "active"
+												? { expires: new Date(j.exp).toISOString() }
+												: {}),
+										}),
 							}
 						: { job: "none" },
 				) + "\n",
@@ -466,11 +616,26 @@ slicc lease worker --endpoint ${url.href} --to jkt:${j.jkt}
 				"Worker broker pinned; finish the review on the owner\u2019s machine.\n",
 			);
 		}
-		if (o.op === "goto" && keys(o, "kind", "op", "handle", "url")) rule(o.url);
-		else if (o.op !== "snapshot" || !keys(o, "kind", "op", "handle"))
-			throw Error("EINVAL");
-		const reply = await action(j, o, signal);
-		if (reply.status === 0) {
+		let call;
+		if (o.op === "goto" && keys(o, "kind", "op", "handle", "url"))
+			call = { op: "goto", handle: o.handle, args: opArgs("goto", { url: o.url }) };
+		else if (o.op === "snapshot" && keys(o, "kind", "op", "handle"))
+			call = { op: "snapshot", handle: o.handle, args: {} };
+		else if (o.op === "expand" && keys(o, "kind", "op", "handle", "args")) {
+			const a = o.args;
+			if (!a || typeof a !== "object" || Array.isArray(a)) throw Error("EINVAL");
+			for (const k of Object.keys(a))
+				if (k !== "allow" && k !== "can") throw Error("EINVAL");
+			const args = {};
+			if (a.allow !== void 0) args.allow = rules(a.allow);
+			if (a.can !== void 0) args.can = canList(a.can).filter((c) => c !== "read");
+			if (!args.allow && !args.can?.length) throw Error("EINVAL");
+			call = { op: "expand", handle: o.handle, args };
+		} else if (OPS[o.op] && keys(o, "kind", "op", "handle", "args"))
+			call = { op: o.op, handle: o.handle, args: opArgs(o.op, o.args) };
+		else throw Error("EINVAL");
+		const { page, ...reply } = await action(j, call, signal);
+		if (reply.status === 0 || page) {
 			if (!(await allowed(s, o.op, "result", signal, j))) return denied();
 			if (j.phase !== "active" || Date.now() >= j.exp)
 				return refused(j.phase === "ended" ? j.reason : "E_EXPIRED");
