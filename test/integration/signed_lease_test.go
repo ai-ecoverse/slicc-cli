@@ -235,6 +235,11 @@ func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
 			t.Fatalf("not pending: %v", req)
 		}
 	}
+	var refused string
+	p.eval("leaseTest.request("+jsArgs([]any{map[string]string{"kind": "origin", "url": site.Sites.Billing}}, map[string]any{"ttlSeconds": 300, "can": []string{"read", "interact", "eval", "storage"}})+").then(r => 'accepted ' + JSON.stringify(r), e => e.code || String(e))", &refused)
+	if refused != "E_INVALID" || strings.Contains(cli(true, "status"), `"jkt":"`+jkt+`"`) {
+		t.Fatalf("native request with capabilities beyond read: %q", refused)
+	}
 	request("origin", site.Sites.Billing, map[string]int{"ttlSeconds": 300})
 	approve := []string{"--to", "jkt:" + jkt, "--allow", site.Sites.Billing, "--for", "5m"}
 	cli(false, append([]string{"review"}, approve...)...)

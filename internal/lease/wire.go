@@ -103,7 +103,7 @@ func (b *Broker) handshake(s *link.Stream) {
 	var binding []byte
 	switch o.Mode {
 	case "request":
-		if !b.validRequest(o) {
+		if !b.validRequest(o) || len(o.Can) > 1 {
 			_ = s.Reset("E_INVALID")
 			return
 		}
