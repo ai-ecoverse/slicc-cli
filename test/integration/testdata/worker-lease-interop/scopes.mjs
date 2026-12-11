@@ -188,60 +188,64 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 		return r.json();
 	};
 	const cli = (...args) => call("/cone", args);
-	const info = await call("/listen", { thread: "a", rotate: false });
-	const rows = 50,
-		cols = 120;
-	const owner = spawn(
-		"python3",
-		[
-			"-c",
-			"import os,pty,sys;sys.exit(os.waitstatus_to_exitcode(pty.spawn([sys.executable,'-c',*sys.argv[1:]])))",
-			`import fcntl,termios,struct,os,sys;fcntl.ioctl(1,termios.TIOCSWINSZ,struct.pack('HHHH',${rows},${cols},0,0));os.execv(sys.argv[1],sys.argv[1:])`,
-			native,
-			"lease",
-			"listen",
-			"--endpoint",
-			dev.url + "/waiting/a",
-			"--thread",
-			"a",
-		],
-		{ env: { ...env, TERM: "xterm-256color", NO_COLOR: "1", SLICC_DISCOVERY: "isolated" }, stdio: ["pipe", "pipe", "pipe"] },
-	);
-	t.after(() => owner.kill());
-	const exit = new Promise((resolve) => owner.once("exit", resolve));
-	const screen = new Screen(rows, cols);
-	let raw = "";
-	owner.stdout.setEncoding("utf8");
-	owner.stdout.on("data", (d) => {
-		raw += d;
-		screen.write(d);
-	});
-	owner.stderr.on("data", (d) => (raw += d));
-	const see = (re) =>
-		until(() => {
-			const m = re.exec(screen.text());
-			if (m) return m;
-			if (owner.exitCode !== null)
-				throw Error("console exited: " + screen.text() + raw.slice(-400));
-		}, "console never showed " + re + "\n" + screen.text());
-	const press = async (...keys) => {
-		for (const k of keys) {
-			owner.stdin.write(k);
-			await new Promise((r) => setTimeout(r, 80));
-		}
+	const open = async (rows, cols, extra = []) => {
+		const info = await call("/listen", { thread: "a", rotate: false });
+		const owner = spawn(
+			"python3",
+			[
+				"-c",
+				"import os,pty,sys;sys.exit(os.waitstatus_to_exitcode(pty.spawn([sys.executable,'-c',*sys.argv[1:]])))",
+				`import fcntl,termios,struct,os,sys;fcntl.ioctl(1,termios.TIOCSWINSZ,struct.pack('HHHH',${rows},${cols},0,0));os.execv(sys.argv[1],sys.argv[1:])`,
+				native,
+				"lease",
+				"listen",
+				"--endpoint",
+				dev.url + "/waiting/a",
+				"--thread",
+				"a",
+				...extra,
+			],
+			{ env: { ...env, TERM: "xterm-256color", NO_COLOR: "1", SLICC_DISCOVERY: "isolated" }, stdio: ["pipe", "pipe", "pipe"] },
+		);
+		t.after(() => owner.kill());
+		const c = { owner, raw: "", exit: new Promise((resolve) => owner.once("exit", resolve)) };
+		const screen = new Screen(rows, cols);
+		owner.stdout.setEncoding("utf8");
+		owner.stdout.on("data", (d) => {
+			c.raw += d;
+			screen.write(d);
+		});
+		owner.stderr.on("data", (d) => (c.raw += d));
+		c.text = () => screen.text();
+		c.see = (re) =>
+			until(() => {
+				const m = re.exec(screen.text());
+				if (m) return m;
+				if (owner.exitCode !== null)
+					throw Error("console exited: " + screen.text() + c.raw.slice(-400));
+			}, "console never showed " + re + "\n" + screen.text());
+		c.press = async (...keys) => {
+			for (const k of keys) {
+				owner.stdin.write(k);
+				await new Promise((r) => setTimeout(r, 80));
+			}
+		};
+		const [, pin] = await c.see(/broker\s+([a-f0-9]{64})/);
+		await c.see(/c connect/);
+		assert.equal(await call("/listener-pin", pin), true);
+		await c.press("c");
+		const [, fp] = await c.see(/JKT\s+([\w-]{43})/);
+		assert.equal(fp, info.fingerprint);
+		await c.press("o");
+		await until(
+			async () => (await call("/listener-state", {})).waiting,
+			"console listener did not become trusted",
+		);
+		await c.see(/trusted once/);
+		return c;
 	};
-	const [, pin] = await see(/broker\s+([a-f0-9]{64})/);
-	await see(/c connect/);
-	assert.equal(await call("/listener-pin", pin), true);
-	await press("c");
-	const [, fp] = await see(/JKT\s+([\w-]{43})/);
-	assert.equal(fp, info.fingerprint);
-	await press("o");
-	await until(
-		async () => (await call("/listener-state", {})).waiting,
-		"console listener did not become trusted",
-	);
-	await see(/trusted once/);
+	const first = await open(50, 120);
+	const { see, press, exit } = first;
 	const started = await cli(
 		"start",
 		"--allow",
@@ -301,6 +305,12 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const pressed = await act("click", shadow);
 	assert.equal(pressed.status, 0, pressed.stderr);
 	assert.match((await act("snapshot")).stdout, /Shadow clicked/);
+	const wrapper = /- button "Wrapper" \[(e\d+)\]/.exec(later)?.[1];
+	assert.ok(wrapper, later);
+	for (const op of ["click", "dblclick", "hover"])
+		assert.match((await act(op, wrapper)).stderr, /E_SCOPE/, op);
+	const inside = await act("eval", "() => document.body.dataset.inside ?? null");
+	assert.equal(inside.stdout, "null\n", inside.stderr);
 	const framed = await act("eval", "() => { document.querySelector('iframe').contentDocument.getElementById('f').focus(); return document.activeElement.localName }");
 	assert.equal(framed.stdout, JSON.stringify("iframe") + "\n", framed.stderr);
 	assert.match((await act("type", "typed into the frame")).stderr, /E_SCOPE/);
@@ -354,7 +364,7 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const named = await act("cookie-get", hostile);
 	assert.equal(named.status, 0, named.stderr);
 	await see(/cookies\s+sid\\x1b\]52;c;aGk=\\a\\x1b\[2J\s+ok/);
-	assert.ok(!raw.includes("\x1b]52;c;aGk="), "the console wrote the requester's escape sequence to the terminal");
+	assert.ok(!first.raw.includes("\x1b]52;c;aGk="), "the console wrote the requester's escape sequence to the terminal");
 	const before = Date.parse(JSON.parse((await cli("status")).stdout).expires);
 	await press("e");
 	await until(
@@ -389,5 +399,27 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	await see(/WAITING/);
 	await press("q", "q");
 	assert.equal(await exit, 0);
-	assert.match(raw, /disconnected/);
+	assert.match(first.raw, /disconnected/);
+	const small = await open(24, 80, ["--browser", "http://127.0.0.1:" + cdpPort]);
+	const sites = ["--allow", origin];
+	for (let i = 1; i < 8; i++) sites.push("--allow", origin + "/r/" + i);
+	const wide = await cli("start", ...sites, "--scope", "interact,eval,storage", "--for", "2m");
+	assert.equal(wide.status, 0, wide.stderr);
+	await small.see(/more lines below/);
+	await small.see(/a allow selected/);
+	assert.doesNotMatch(small.text(), /storage\s+read cookies/);
+	await small.press("a");
+	await small.see(/Not every requested scope has been on screen/);
+	assert.equal(JSON.parse((await cli("status")).stdout).active, false);
+	await small.press(..."jjjjjjjjjjj");
+	await small.see(/storage\s+read cookies/);
+	await small.press("a");
+	await until(
+		async () => JSON.parse((await cli("status")).stdout).active,
+		"scrolled review did not approve",
+	);
+	assert.deepEqual(JSON.parse((await cli("status")).stdout).can, ["read", "interact", "eval", "storage"]);
+	await small.see(/more lines (above|below)/);
+	await small.press("q", "q");
+	assert.equal(await small.exit, 0);
 }

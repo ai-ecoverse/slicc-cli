@@ -108,7 +108,7 @@ type consoleModel struct {
 	s             ConsoleState
 	width, height int
 	cursor        int
-	picks         []bool
+	picks, seen   []bool
 	ticket        string
 	input         textinput.Model
 	entry         string
@@ -226,7 +226,7 @@ func (m *consoleModel) sync() {
 		m.ticket, m.cursor, m.entry, m.status, m.bad = ticket, 0, "", "", false
 		m.input.Blur()
 		m.input.SetValue("")
-		m.picks = nil
+		m.picks, m.seen = nil, nil
 		if c := m.s.Card; c != nil {
 			for _, sc := range c.Scopes {
 				m.picks = append(m.picks, sc.On)
@@ -266,6 +266,15 @@ func (m consoleModel) act(a ConsoleAction) consoleModel {
 }
 
 func (m consoleModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	if c, ok := next.(consoleModel); ok {
+		c.markSeen()
+		return c, cmd
+	}
+	return next, cmd
+}
+
+func (m consoleModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(20, v.Width-2), v.Height
@@ -409,6 +418,10 @@ func (m consoleModel) cardKey(c *ConsoleCard, k string) (tea.Model, tea.Cmd) {
 				m.picks[m.cursor] = !m.picks[m.cursor]
 			}
 		case "a":
+			if slices.Contains(m.seen, false) {
+				m.status, m.bad = "Not every requested scope has been on screen yet. Scroll with ↓ to review them all, then press a.", true
+				return m, nil
+			}
 			return m.answer("approve"), nil
 		}
 	}
@@ -557,11 +570,12 @@ func (m consoleModel) requester() []string {
 	return b
 }
 
-func (m consoleModel) cardView(c *ConsoleCard) ([]string, [][2]string) {
+func (m consoleModel) cardView(c *ConsoleCard) ([]string, [][2]string, []int) {
 	st := m.st
 	left := clock(c.Until.Sub(m.now))
 	var b []string
 	var keys [][2]string
+	var rows []int
 	switch c.Kind {
 	case "connect":
 		b = append(b, st.sectionLine("LINK THIS TERMINAL", "review closes in "+left))
@@ -582,6 +596,7 @@ func (m consoleModel) cardView(c *ConsoleCard) ([]string, [][2]string) {
 			b = append(b, "  "+st.faint.Render("No running browser sessions found. Press m to enter an address."))
 		}
 		for i, ss := range c.Sessions {
+			rows = append(rows, len(b))
 			row := m.st.rowOf(m.width, m.cfg.Color, i == m.cursor, span{st.faint, "○ "}, span{st.title, ss.Name}, span{st.faint, "   " + hostPort(ss.Endpoint)})
 			b = append(b, lipgloss.NewStyle().MaxWidth(m.width).Render(row))
 		}
@@ -596,18 +611,20 @@ func (m consoleModel) cardView(c *ConsoleCard) ([]string, [][2]string) {
 		b = append(b, "", st.sectionLine("SCOPES", "space to leave a scope out"))
 		for i, sc := range c.Scopes {
 			on := i < len(m.picks) && m.picks[i]
+			rows = append(rows, len(b))
 			b = append(b, m.scopeRow(sc, on, i == m.cursor, "left out"))
 		}
 		b = append(b, "", "  "+st.faint.Render("An approved site runs its own scripts with your account. Allow only what the task needs."))
 		keys = [][2]string{{"↑↓", "move"}, {"space", "toggle"}, {"a", "allow selected"}, {"d", "deny"}}
 	}
-	return b, keys
+	return b, keys, rows
 }
 
-func (m consoleModel) leaseView(l *ConsoleLease) ([]string, [][2]string) {
+func (m consoleModel) leaseView(l *ConsoleLease) ([]string, [][2]string, []int) {
 	st := m.st
 	left := l.Exp.Sub(m.now)
 	var b []string
+	var rows []int
 	b = append(b, st.sectionLine("LEASE", st.faint.Render(l.ID)))
 	b = append(b, st.field("expires", l.Exp.Format("15:04:05")+"  "+st.title.Render(clock(left))+" left  "+m.bar(left, l.Exp.Sub(l.Granted))))
 	b = append(b, st.field("holder", l.Holder))
@@ -617,12 +634,14 @@ func (m consoleModel) leaseView(l *ConsoleLease) ([]string, [][2]string) {
 	}
 	b = append(b, "", st.sectionLine("SCOPES", desc))
 	for i, sc := range l.Scopes {
+		rows = append(rows, len(b))
 		b = append(b, m.scopeRow(sc, sc.On, i == m.cursor, "not granted"))
 	}
 	if len(l.Asks) > 0 {
 		b = append(b, "", st.sectionLine("ASKED FOR", "y approve · n deny"))
 		for i, a := range l.Asks {
 			cur := len(l.Scopes)+i == m.cursor
+			rows = append(rows, len(b))
 			row := m.st.rowOf(m.width, m.cfg.Color, cur, span{st.warn, "◌ "}, span{lipgloss.NewStyle(), a.Text})
 			b = append(b, lipgloss.NewStyle().MaxWidth(m.width).Render(row))
 		}
@@ -631,7 +650,7 @@ func (m consoleModel) leaseView(l *ConsoleLease) ([]string, [][2]string) {
 	if !l.Mutable {
 		keys = [][2]string{{"r", "revoke"}}
 	}
-	return b, keys
+	return b, keys, rows
 }
 
 func (m consoleModel) historyLines(room int) []string {
@@ -693,57 +712,123 @@ func (m consoleModel) notes() []string {
 	return b
 }
 
-func (m consoleModel) View() tea.View {
+type screen struct {
+	lines   []string
+	visible func(row int) bool
+}
+
+func (m consoleModel) render() screen {
 	st := m.st
 	right := ""
 	if l := m.s.Lease; l != nil {
 		right = st.faint.Render(clock(l.Exp.Sub(m.now)) + " left")
 	}
-	lines := []string{spread(m.width, st.title.Render("slicc")+st.faint.Render(" · browser lease · ")+m.chip(), right), ""}
-	lines = append(lines, m.requester()...)
-	lines = append(lines, "")
+	top := []string{spread(m.width, st.title.Render("slicc")+st.faint.Render(" · browser lease · ")+m.chip(), right), ""}
+	main := append(m.requester(), "")
 	var keys [][2]string
+	var body []string
+	var rows []int
 	switch {
 	case m.s.Card != nil:
-		var b []string
-		b, keys = m.cardView(m.s.Card)
-		lines = append(lines, b...)
+		body, keys, rows = m.cardView(m.s.Card)
 	case m.s.Lease != nil:
-		var b []string
-		b, keys = m.leaseView(m.s.Lease)
-		lines = append(lines, b...)
+		body, keys, rows = m.leaseView(m.s.Lease)
 	case m.s.Phase == "waiting for requests":
-		lines = append(lines, st.sectionLine("WAITING", ""), "  Waiting for the next request from this thread. Nothing is approved automatically.")
+		body = []string{st.sectionLine("WAITING", ""), "  Waiting for the next request from this thread. Nothing is approved automatically."}
 	default:
-		lines = append(lines, st.sectionLine(strings.ToUpper(m.s.Phase), ""), "  "+st.faint.Render("…"))
+		body = []string{st.sectionLine(strings.ToUpper(m.s.Phase), ""), "  " + st.faint.Render("…")}
 	}
+	for i := range rows {
+		rows[i] += len(main)
+	}
+	main = append(main, body...)
+	var bottom []string
 	if m.entry != "" {
 		label := "Browser address"
 		if m.entry == "site" {
 			label = "Add a site"
 		}
-		lines = append(lines, "", st.sectionLine(label, "↵ save · esc cancel"), "  "+m.input.View())
+		bottom = append(bottom, "", st.sectionLine(label, "↵ save · esc cancel"), "  "+m.input.View())
 	}
 	if m.status != "" {
 		tone := st.faint
 		if m.bad {
 			tone = st.bad
 		}
-		lines = append(lines, "", "  "+tone.Render(m.status))
+		bottom = append(bottom, "", "  "+tone.Render(m.status))
 	}
-	tail := m.notes()
-	footer := []string{"", st.keyBar(append(keys, [2]string{"q", "disconnect"})...)}
-	room := 8
-	if m.height > 0 {
-		room = m.height - len(lines) - len(tail) - len(footer) - 2
+	bottom = append(bottom, "", st.keyBar(append(keys, [2]string{"q", "disconnect"})...))
+	sc := screen{visible: func(int) bool { return true }}
+	if m.height <= 0 {
+		sc.lines = concat(top, main, m.historyLines(8), m.notes(), bottom)
+		return sc.clip(m.width)
 	}
-	lines = append(lines, m.historyLines(room)...)
-	lines = append(lines, tail...)
-	lines = append(lines, footer...)
-	if m.height > 0 && len(lines) > m.height {
-		lines = lines[:m.height]
+	avail := m.height - len(top) - len(bottom)
+	if len(main) <= avail {
+		rest := avail - len(main)
+		tail := m.notes()
+		if len(tail) > rest {
+			tail = nil
+		}
+		sc.lines = concat(top, main, m.historyLines(rest-len(tail)-2), tail, bottom)
+		return sc.clip(m.width)
 	}
-	v := tea.NewView(strings.Join(lines, "\n"))
+	n := max(1, avail-2)
+	from := 0
+	if m.cursor >= 0 && m.cursor < len(rows) {
+		from = min(max(0, rows[m.cursor]-n/2), len(main)-n)
+	}
+	sc.visible = func(r int) bool { return r >= 0 && r < len(rows) && rows[r] >= from && rows[r] < from+n }
+	above, below := "", ""
+	if from > 0 {
+		above = "  " + st.warn.Render(fmt.Sprintf("↑ %d more lines above", from))
+	}
+	if left := len(main) - from - n; left > 0 {
+		below = "  " + st.warn.Render(fmt.Sprintf("↓ %d more lines below · ↑↓ to scroll", left))
+	}
+	sc.lines = concat(top, []string{above}, main[from:from+n], []string{below}, bottom)
+	return sc.clip(m.width)
+}
+
+func concat(parts ...[]string) []string {
+	var out []string
+	for _, p := range parts {
+		out = append(out, p...)
+	}
+	return out
+}
+
+func (sc screen) clip(width int) screen {
+	for i, l := range sc.lines {
+		if width > 0 && lipgloss.Width(l) > width {
+			sc.lines[i] = ansi.Truncate(l, width, "")
+		}
+	}
+	return sc
+}
+
+func (m *consoleModel) markSeen() {
+	c := m.s.Card
+	if c == nil || c.Kind != "lease" {
+		m.seen = nil
+		return
+	}
+	if len(m.seen) != len(c.Scopes) {
+		m.seen = make([]bool, len(c.Scopes))
+	}
+	if m.height <= 0 {
+		return
+	}
+	sc := m.render()
+	for i := range m.seen {
+		if sc.visible(i) {
+			m.seen[i] = true
+		}
+	}
+}
+
+func (m consoleModel) View() tea.View {
+	v := tea.NewView(strings.Join(m.render().lines, "\n"))
 	v.AltScreen = true
 	return v
 }

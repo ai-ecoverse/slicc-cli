@@ -45,11 +45,23 @@ func resolveJS(ref string) string {
 	return refsJS(0) + `const w=R.map.get(` + literal(ref) + `);const el=w&&w.deref();if(!el||!el.isConnected)return {ok:true,stale:true};`
 }
 
+const hitJS = `let hit=document.elementFromPoint(x,y);while(hit&&hit.shadowRoot){const inner=hit.shadowRoot.elementFromPoint(x,y);if(!inner||inner===hit)break;hit=inner}`
+
+const embedJS = `const embed=n=>!!n&&['iframe','frame','object','embed','portal','fencedframe'].includes(n.localName);`
+
+func scrollJS(dx, dy int) string {
+	return `const x=innerWidth/2,y=innerHeight/2;` + hitJS + embedJS + `if(embed(hit)){(document.scrollingElement||document.documentElement).scrollBy(` + literal(dx) + `,` + literal(dy) + `);return {ok:true,scrolled:true}}return {ok:true,x,y}`
+}
+
+func hitGuardJS(x, y float64) string {
+	return `const x=` + literal(x) + `,y=` + literal(y) + `;` + hitJS + embedJS + `return {ok:true,frame:embed(hit)}`
+}
+
 const pointJS = `const vis=x=>x.checkVisibility({visibilityProperty:true,opacityProperty:true});let t=el;if(!vis(t)&&t.labels)t=[...t.labels].find(vis)||t;if(!vis(t))return {ok:true,hidden:true};` +
 	`t.scrollIntoView({block:'center',inline:'center',behavior:'instant'});const r=t.getBoundingClientRect();if(r.width<1||r.height<1)return {ok:true,hidden:true};` +
-	`const x=r.left+r.width/2,y=r.top+r.height/2;let hit=document.elementFromPoint(x,y);` +
-	`while(hit&&hit.shadowRoot){const inner=hit.shadowRoot.elementFromPoint(x,y);if(!inner||inner===hit)break;hit=inner}` +
+	`const x=r.left+r.width/2,y=r.top+r.height/2;` + hitJS + embedJS +
 	`const inside=(a,b)=>{for(let n=b;n;n=n.parentNode||n.host)if(n===a)return true;return false};` +
+	`if(embed(el)||embed(t)||embed(hit))return {ok:true,frame:true};` +
 	`if(!hit||!inside(t,hit)&&!(inside(hit,t)&&hit.getBoundingClientRect().width<=r.width+1))return {ok:true,covered:true};` +
 	`const role=el.getAttribute('role');const native=el.localName==='input'&&(el.type==='checkbox'||el.type==='radio');` +
 	`const checkable=native||['checkbox','radio','switch','menuitemcheckbox','menuitemradio'].includes(role);` +
@@ -57,12 +69,14 @@ const pointJS = `const vis=x=>x.checkVisibility({visibilityProperty:true,opacity
 	`return {ok:true,x,y,checkable,radio,checked:native?!!el.checked:el.getAttribute('aria-checked')==='true',disabled:!!el.disabled||el.getAttribute('aria-disabled')==='true'}`
 
 type point struct {
-	OK, Stale, Hidden, Covered, Wrong, Missing, Checked, Disabled, Checkable, Radio bool
-	X, Y                                                                            float64
+	OK, Stale, Hidden, Covered, Wrong, Missing, Checked, Disabled, Checkable, Radio, Frame, Scrolled bool
+	X, Y                                                                                             float64
 }
 
 func (p point) refusal() error {
 	switch {
+	case p.Frame:
+		return denied
 	case p.Stale:
 		return stale
 	case p.Hidden, p.Covered, p.Disabled, p.Wrong, p.Missing:
@@ -149,6 +163,7 @@ func clicks(x, y float64, count int) [][2]any {
 
 func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *protect.Origins, st stamp, op string, k call, live func() bool) (map[string]any, stamp, error) {
 	var steps [][2]any
+	var guard func() error
 	switch op {
 	case "type":
 		steps = [][2]any{{"Input.insertText", map[string]any{"text": k.Text}}}
@@ -156,9 +171,13 @@ func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *pro
 		steps = keyOf(k.Key).events()
 	case "scroll":
 		var p point
-		if e := bs.isolated(ctx, t, c, st, `return {ok:true,x:innerWidth/2,y:innerHeight/2}`, &p, live); e != nil {
+		if e := bs.isolated(ctx, t, c, st, scrollJS(k.DX, k.DY), &p, live); e != nil {
 			return nil, stamp{}, e
 		}
+		if p.Scrolled {
+			return bs.settle(ctx, t, c, o, st, map[string]any{})
+		}
+		guard = bs.hitGuard(ctx, t, c, st, live, p.X, p.Y)
 		steps = [][2]any{{"Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": p.X, "y": p.Y, "deltaX": k.DX, "deltaY": k.DY}}}
 	case "select":
 		var p point
@@ -172,7 +191,7 @@ func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *pro
 		return bs.settle(ctx, t, c, o, st, map[string]any{})
 	case "fill":
 		var p point
-		body := resolveJS(k.Ref) + `const y=(el.type||'').toLowerCase();const field=el.localName==='textarea'||el.localName==='input'&&!['checkbox','radio','file','button','submit','reset','image','hidden','range','color'].includes(y);if(!field&&!el.isContentEditable)return {ok:true,wrong:true};if(el.disabled||el.readOnly)return {ok:true,disabled:true};el.scrollIntoView({block:'center',behavior:'instant'});el.focus();let a=document.activeElement;while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;if(a!==el&&!el.contains(a))return {ok:true,covered:true};if(field)el.select();else{const s=getSelection();s.removeAllRanges();const r=document.createRange();r.selectNodeContents(el);s.addRange(r)}return {ok:true}`
+		body := resolveJS(k.Ref) + `const y=(el.type||'').toLowerCase();const field=el.localName==='textarea'||el.localName==='input'&&!['checkbox','radio','file','button','submit','reset','image','hidden','range','color'].includes(y);if(['iframe','frame','object','embed','portal','fencedframe'].includes(el.localName))return {ok:true,frame:true};if(!field&&!el.isContentEditable)return {ok:true,wrong:true};if(el.disabled||el.readOnly)return {ok:true,disabled:true};el.scrollIntoView({block:'center',behavior:'instant'});el.focus();let a=document.activeElement;while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;if(a!==el&&!el.contains(a))return {ok:true,covered:true};if(field)el.select();else{const s=getSelection();s.removeAllRanges();const r=document.createRange();r.selectNodeContents(el);s.addRange(r)}return {ok:true}`
 		if e := bs.isolated(ctx, t, c, st, body, &p, live); e != nil {
 			return nil, stamp{}, e
 		}
@@ -184,16 +203,17 @@ func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *pro
 			steps = [][2]any{{"Input.insertText", map[string]any{"text": k.Text}}}
 		}
 	default:
+		var p point
 		var done bool
 		var e error
-		if steps, done, e = bs.pointer(ctx, t, c, st, op, k, live); e != nil {
+		if steps, p, done, e = bs.pointer(ctx, t, c, st, op, k, live); e != nil {
 			return nil, stamp{}, e
 		}
 		if done {
 			return map[string]any{}, st, nil
 		}
+		guard = bs.hitGuard(ctx, t, c, st, live, p.X, p.Y)
 	}
-	var guard func() error
 	if op == "type" || op == "press" || op == "fill" {
 		guard = bs.focusGuard(ctx, t, c, st, live)
 	}
@@ -203,28 +223,38 @@ func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *pro
 	return bs.settle(ctx, t, c, o, st, map[string]any{})
 }
 
-func (bs *browserSession) pointer(ctx context.Context, t *tab, c claims, st stamp, op string, k call, live func() bool) ([][2]any, bool, error) {
+func (bs *browserSession) pointer(ctx context.Context, t *tab, c claims, st stamp, op string, k call, live func() bool) ([][2]any, point, bool, error) {
 	var p point
 	if e := bs.isolated(ctx, t, c, st, resolveJS(k.Ref)+pointJS, &p, live); e != nil {
-		return nil, false, e
+		return nil, p, false, e
 	}
 	if e := p.refusal(); e != nil {
-		return nil, false, e
+		return nil, p, false, e
 	}
 	switch op {
 	case "hover":
-		return [][2]any{mouse("mouseMoved", p.X, p.Y, "", 0)}, false, nil
+		return [][2]any{mouse("mouseMoved", p.X, p.Y, "", 0)}, p, false, nil
 	case "dblclick":
-		return clicks(p.X, p.Y, 2), false, nil
+		return clicks(p.X, p.Y, 2), p, false, nil
 	case "check", "uncheck":
 		if !p.Checkable || op == "uncheck" && p.Radio && p.Checked {
-			return nil, false, refusal("E_NOT_ACTIONABLE")
+			return nil, p, false, refusal("E_NOT_ACTIONABLE")
 		}
 		if p.Checked == (op == "check") {
-			return nil, true, nil
+			return nil, p, true, nil
 		}
 	}
-	return clicks(p.X, p.Y, 1), false, nil
+	return clicks(p.X, p.Y, 1), p, false, nil
+}
+
+func (bs *browserSession) hitGuard(ctx context.Context, t *tab, c claims, st stamp, live func() bool, x, y float64) func() error {
+	return func() error {
+		var p point
+		if e := bs.isolated(ctx, t, c, st, hitGuardJS(x, y), &p, live); e != nil {
+			return e
+		}
+		return p.refusal()
+	}
 }
 
 func (bs *browserSession) history(ctx context.Context, t *tab, c claims, o *protect.Origins, st stamp, back bool) (map[string]any, stamp, error) {
