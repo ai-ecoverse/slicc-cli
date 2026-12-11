@@ -271,7 +271,7 @@ async function readTags() {
   const url = `${registry()}/-/package/sliccy/dist-tags`;
   let why = '';
   while (left() > 0) {
-    const got = await getJSON(url, Math.min(30000, left()));
+    const got = await getJSON(url, Math.min(30000, Math.max(1000, left())));
     if (got.why) why = got.why;
     else if (!got.body || typeof got.body !== 'object' || Array.isArray(got.body)) why = 'the answer is not a JSON object';
     else {
@@ -292,7 +292,7 @@ async function onRegistry(V) {
   const url = docURL(registry(), 'sliccy', V);
   let why = '';
   while (left() > 0) {
-    const got = await getJSON(url, Math.min(30000, left()));
+    const got = await getJSON(url, Math.min(30000, Math.max(1000, left())));
     if (got.status === 404) return false;
     if (!got.why && got.body?.version === V) return true;
     why = got.why ?? `it answers ${plain(got.body?.version)}`;
