@@ -27,7 +27,7 @@ type RecoveryRequest struct {
 
 const recoveryGeneration = "g"
 
-func (r RecoveryRoot) facts(req *RecoveryRequest) (engine.MeasuredPage, json.RawMessage, error) {
+func (r RecoveryRoot) facts(req *RecoveryRequest, command bool) (engine.MeasuredPage, json.RawMessage, error) {
 	page := engine.MeasuredPage{
 		Frames:   []engine.MeasuredFrame{{ReadPageFrame: engine.ReadPageFrame{PageFrame: engine.PageFrame{ID: r.Target, LoaderID: r.Loader, URL: r.Document, UnreachableURL: r.Failed}}}},
 		Revision: r.Revision,
@@ -37,6 +37,9 @@ func (r RecoveryRoot) facts(req *RecoveryRequest) (engine.MeasuredPage, json.Raw
 		"signInHold": r.SignInHold, "sessionId": r.Session, "revision": r.Revision, "level": "page", "visibility": "public",
 		"boundFrames": []string{r.Target}, "frame": frame, "targetId": r.Target,
 		"targetInfo": map[string]any{"targetId": r.Target, "attached": r.Attached, "type": "page", "url": r.LiveURL},
+	}
+	if command {
+		addressed["ownFrames"] = []string{r.Target}
 	}
 	if req != nil {
 		addressed["requestGeneration"] = recoveryGeneration
@@ -51,7 +54,7 @@ func (r RecoveryRoot) facts(req *RecoveryRequest) (engine.MeasuredPage, json.Raw
 }
 
 func (o *Origins) RecoveryCommand(root RecoveryRoot, req *RecoveryRequest, method string, params json.RawMessage) (string, bool) {
-	page, addressed, err := root.facts(req)
+	page, addressed, err := root.facts(req, true)
 	if err != nil || root.Revision == "" || root.Session == "" {
 		return "", false
 	}
@@ -63,7 +66,7 @@ func (o *Origins) RecoveryCommand(root RecoveryRoot, req *RecoveryRequest, metho
 }
 
 func (o *Origins) RecoveryPause(root RecoveryRoot, req RecoveryRequest, method string, params json.RawMessage) (json.RawMessage, bool) {
-	page, context, err := root.facts(&req)
+	page, context, err := root.facts(&req, false)
 	if err != nil || root.Revision == "" || root.Session == "" {
 		return nil, false
 	}
