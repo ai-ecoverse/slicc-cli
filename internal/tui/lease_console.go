@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -133,9 +136,73 @@ func newConsole(c LeaseConsole) consoleModel {
 	in.CharLimit = 2048
 	in.SetWidth(56)
 	m := consoleModel{cfg: c, st: newStyles(c.Color, true), input: in, width: 78, now: c.Now()}
-	m.s = c.State()
+	m.s = cleanState(c.State())
 	m.sync()
 	return m
+}
+
+func safeText(s string) string {
+	if !strings.ContainsFunc(s, unsafeRune) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if unsafeRune(r) {
+			b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func unsafeRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u2028' || r == '\u2029'
+}
+
+func cleanScopes(in []ConsoleScope) []ConsoleScope {
+	out := make([]ConsoleScope, len(in))
+	for i, sc := range in {
+		sc.Kind, sc.Name, sc.Detail = safeText(sc.Kind), safeText(sc.Name), safeText(sc.Detail)
+		out[i] = sc
+	}
+	return out
+}
+
+func cleanState(s ConsoleState) ConsoleState {
+	for _, f := range []*string{&s.Phase, &s.Origin, &s.Thread, &s.Label, &s.Requester, &s.Trust, &s.Broker, &s.Browser} {
+		*f = safeText(*f)
+	}
+	if s.Card != nil {
+		c := *s.Card
+		c.Pin, c.Requester, c.Holder, c.Browser = safeText(c.Pin), safeText(c.Requester), safeText(c.Holder), safeText(c.Browser)
+		c.Scopes = cleanScopes(c.Scopes)
+		c.Sessions = slices.Clone(c.Sessions)
+		for i := range c.Sessions {
+			c.Sessions[i].Name = safeText(c.Sessions[i].Name)
+		}
+		s.Card = &c
+	}
+	if s.Lease != nil {
+		l := *s.Lease
+		l.ID, l.Holder = safeText(l.ID), safeText(l.Holder)
+		l.Scopes = cleanScopes(l.Scopes)
+		l.Asks = slices.Clone(l.Asks)
+		for i := range l.Asks {
+			l.Asks[i].Text = safeText(l.Asks[i].Text)
+		}
+		s.Lease = &l
+	}
+	s.History = slices.Clone(s.History)
+	for i := range s.History {
+		r := &s.History[i]
+		r.Op, r.Detail, r.Outcome = safeText(r.Op), safeText(r.Detail), safeText(r.Outcome)
+	}
+	s.Notes = slices.Clone(s.Notes)
+	for i := range s.Notes {
+		s.Notes[i].Text = safeText(s.Notes[i].Text)
+	}
+	return s
 }
 
 func consoleNext() tea.Cmd {
@@ -192,8 +259,8 @@ func (m consoleModel) act(a ConsoleAction) consoleModel {
 		a.Ticket = m.s.Card.Ticket
 	}
 	msg, bad := m.cfg.Act(a)
-	m.status, m.bad = msg, bad
-	m.s = m.cfg.State()
+	m.status, m.bad = safeText(msg), bad
+	m.s = cleanState(m.cfg.State())
 	m.sync()
 	return m
 }
@@ -209,7 +276,7 @@ func (m consoleModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case consoleTick:
 		m.now = time.Time(v)
-		m.s = m.cfg.State()
+		m.s = cleanState(m.cfg.State())
 		m.sync()
 		if m.s.Done {
 			return m, tea.Quit

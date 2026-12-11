@@ -350,6 +350,11 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	assert.equal((await act("goto", origin + "/form")).status, 0);
 	const cookies = JSON.parse((await act("cookie-list")).stdout);
 	assert.ok(cookies.some((c) => c.name === "fixture" && c.value === "private" && c.httpOnly));
+	const hostile = "sid\x1b]52;c;aGk=\x07\x1b[2J";
+	const named = await act("cookie-get", hostile);
+	assert.equal(named.status, 0, named.stderr);
+	await see(/cookies\s+sid\\x1b\]52;c;aGk=\\a\\x1b\[2J\s+ok/);
+	assert.ok(!raw.includes("\x1b]52;c;aGk="), "the console wrote the requester's escape sequence to the terminal");
 	const before = Date.parse(JSON.parse((await cli("status")).stdout).expires);
 	await press("e");
 	await until(
