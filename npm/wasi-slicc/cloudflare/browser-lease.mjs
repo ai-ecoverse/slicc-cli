@@ -80,7 +80,7 @@ function opArgs(op, raw) {
 		}
 		if (base === "int") {
 			if (!Number.isSafeInteger(v) || Math.abs(v) > 1e4) throw Error("EINVAL");
-		} else if (typeof v !== "string" || encoder.encode(v).length > LIMITS[k]) throw Error("EINVAL");
+		} else if (typeof v !== "string" || encoder.encode(v).length > LIMITS[base]) throw Error("EINVAL");
 		if (base === "url") rule(v);
 		if (base === "ref" && !/^e[1-9]\d{0,6}$/.test(v)) throw Error("EINVAL");
 		if (base === "area" && v !== "local" && v !== "session") throw Error("EINVAL");

@@ -318,6 +318,19 @@ func (b *Broker) liveLocked(a *active) (claims, error) {
 	c.Allow, c.Can = slices.Clone(a.Allow), slices.Clone(a.Can)
 	return c, nil
 }
+func (b *Broker) permits(a *active, then claims, op, doc string) error {
+	cur, e := b.liveLocked(a)
+	if e != nil {
+		return e
+	}
+	if !slices.Contains(effective(cur.Can), opCan[op]) || !subset(then.Allow, cur.Allow) {
+		return denied
+	}
+	if doc != "" && doc != "about:blank" && !matches(cur.Allow, doc, b.origins) {
+		return denied
+	}
+	return nil
+}
 func (b *Broker) live(a *active) (claims, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -499,7 +512,11 @@ func (b *Broker) action(parent context.Context, a *active, op string, args json.
 	defer a.tab.gate.Unlock()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	live := func() bool { _, e := b.live(a); return e == nil }
+	live := func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.permits(a, now, op, "") == nil
+	}
 	result, st, e := b.bs.action(ctx, a.tab, now, b.origins, op, c, live)
 	if e != nil {
 		return e
@@ -508,7 +525,7 @@ func (b *Broker) action(parent context.Context, a *active, op string, args json.
 	defer b.bs.mu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, e := b.liveLocked(a); e != nil {
+	if e := b.permits(a, now, op, st.f.URL); e != nil {
 		return e
 	}
 	if a.tab.generation != st.gen {

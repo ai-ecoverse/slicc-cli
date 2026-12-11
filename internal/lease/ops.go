@@ -15,9 +15,13 @@ const tooLarge refusal = "E_TOO_LARGE"
 
 const maxResult = 48 << 10
 
-const refsJS = `const R=globalThis.__sliccRefs||(globalThis.__sliccRefs={map:new Map(),els:new WeakMap(),n:0});`
+func refsJS(base int) string {
+	return `const R=globalThis.__sliccRefs||(globalThis.__sliccRefs={map:new Map(),els:new WeakMap(),n:` + literal(base) + `});`
+}
 
-const snapshotBody = refsJS + `const ref=el=>{let r=R.els.get(el);if(!r){r='e'+(++R.n);R.els.set(el,r);R.map.set(r,new WeakRef(el))}return r};` +
+func snapshotJS(base int) string { return refsJS(base) + snapshotBody }
+
+const snapshotBody = `const ref=el=>{let r=R.els.get(el);if(!r){r='e'+(++R.n);R.els.set(el,r);R.map.set(r,new WeakRef(el))}return r};` +
 	`const vis=el=>el.checkVisibility({visibilityProperty:true,opacityProperty:true});` +
 	`const clean=s=>(s||'').replace(/\s+/g,' ').trim().slice(0,160);` +
 	`const name=el=>clean(el.getAttribute('aria-label')||(el.labels&&el.labels[0]&&el.labels[0].innerText)||el.getAttribute('title')||el.getAttribute('alt')||el.getAttribute('placeholder')||(el.localName==='input'?'':el.innerText)||el.getAttribute('name')||'');` +
@@ -35,21 +39,26 @@ const snapshotBody = refsJS + `const ref=el=>{let r=R.els.get(el);if(!r){r='e'+(
 	`if(x.disabled)line+=' disabled';push(line);return}` +
 	`for(const c of x.childNodes)visit(c);if(x.shadowRoot)for(const c of x.shadowRoot.childNodes)visit(c)};` +
 	`visit(document.body||document.documentElement);` +
-	`let text=out.join('\n');while(new TextEncoder().encode(text).length>32000)text=text.slice(0,Math.floor(text.length*0.9));return {ok:true,text}`
+	`let text=out.join('\n');while(new TextEncoder().encode(text).length>32000)text=text.slice(0,Math.floor(text.length*0.9));return {ok:true,text,n:R.n}`
 
 func resolveJS(ref string) string {
-	return refsJS + `const w=R.map.get(` + literal(ref) + `);const el=w&&w.deref();if(!el||!el.isConnected)return {ok:true,stale:true};`
+	return refsJS(0) + `const w=R.map.get(` + literal(ref) + `);const el=w&&w.deref();if(!el||!el.isConnected)return {ok:true,stale:true};`
 }
 
 const pointJS = `const vis=x=>x.checkVisibility({visibilityProperty:true,opacityProperty:true});let t=el;if(!vis(t)&&t.labels)t=[...t.labels].find(vis)||t;if(!vis(t))return {ok:true,hidden:true};` +
 	`t.scrollIntoView({block:'center',inline:'center',behavior:'instant'});const r=t.getBoundingClientRect();if(r.width<1||r.height<1)return {ok:true,hidden:true};` +
-	`const x=r.left+r.width/2,y=r.top+r.height/2;const hit=document.elementFromPoint(x,y);` +
-	`if(!hit||hit!==t&&!t.contains(hit)&&!(hit.contains&&hit.contains(t)&&hit.getBoundingClientRect().width<=r.width+1))return {ok:true,covered:true};` +
-	`return {ok:true,x,y,checked:!!el.checked,disabled:!!el.disabled}`
+	`const x=r.left+r.width/2,y=r.top+r.height/2;let hit=document.elementFromPoint(x,y);` +
+	`while(hit&&hit.shadowRoot){const inner=hit.shadowRoot.elementFromPoint(x,y);if(!inner||inner===hit)break;hit=inner}` +
+	`const inside=(a,b)=>{for(let n=b;n;n=n.parentNode||n.host)if(n===a)return true;return false};` +
+	`if(!hit||!inside(t,hit)&&!(inside(hit,t)&&hit.getBoundingClientRect().width<=r.width+1))return {ok:true,covered:true};` +
+	`const role=el.getAttribute('role');const native=el.localName==='input'&&(el.type==='checkbox'||el.type==='radio');` +
+	`const checkable=native||['checkbox','radio','switch','menuitemcheckbox','menuitemradio'].includes(role);` +
+	`const radio=native?el.type==='radio':role==='radio'||role==='menuitemradio';` +
+	`return {ok:true,x,y,checkable,radio,checked:native?!!el.checked:el.getAttribute('aria-checked')==='true',disabled:!!el.disabled||el.getAttribute('aria-disabled')==='true'}`
 
 type point struct {
-	OK, Stale, Hidden, Covered, Wrong, Missing, Checked, Disabled bool
-	X, Y                                                          float64
+	OK, Stale, Hidden, Covered, Wrong, Missing, Checked, Disabled, Checkable, Radio bool
+	X, Y                                                                            float64
 }
 
 func (p point) refusal() error {
@@ -168,6 +177,9 @@ func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *pro
 		case "dblclick":
 			steps = clicks(p.X, p.Y, 2)
 		case "check", "uncheck":
+			if !p.Checkable || op == "uncheck" && p.Radio && p.Checked {
+				return nil, stamp{}, refusal("E_NOT_ACTIONABLE")
+			}
 			if p.Checked == (op == "check") {
 				return map[string]any{}, st, nil
 			}
@@ -297,14 +309,18 @@ func (bs *browserSession) storage(ctx context.Context, t *tab, c claims, st stam
 	if k.Key != "" {
 		body += `return {ok:true,items:{[` + literal(k.Key) + `]:s.getItem(` + literal(k.Key) + `)}}`
 	} else {
-		body += `const items={};let size=0;for(let i=0;i<s.length&&size<40000;i++){const key=s.key(i);const v=(s.getItem(key)||'').slice(0,4000);items[key]=v;size+=key.length+v.length}return {ok:true,items}`
+		body += `const items={};let size=2;for(let i=0;i<s.length;i++){const key=s.key(i);const v=s.getItem(key);size+=JSON.stringify(key).length+JSON.stringify(v).length+2;if(size>` + literal(maxResult) + `)return {ok:true,tooLarge:true};items[key]=v}return {ok:true,items}`
 	}
 	var r struct {
-		OK    bool
-		Items map[string]*string
+		OK       bool
+		TooLarge bool
+		Items    map[string]*string
 	}
 	if e := bs.isolated(ctx, t, c, st, body, &r, live); e != nil {
 		return nil, stamp{}, e
+	}
+	if r.TooLarge {
+		return nil, stamp{}, tooLarge
 	}
 	raw, _ := json.Marshal(r.Items)
 	if len(raw) > maxResult {

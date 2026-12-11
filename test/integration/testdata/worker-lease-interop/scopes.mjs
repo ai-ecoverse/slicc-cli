@@ -281,7 +281,19 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	assert.equal((await act("fill", field, "Ada")).status, 0);
 	const clicked = await act("click", button);
 	assert.equal(clicked.status, 0, clicked.stderr);
-	assert.match((await act("snapshot")).stdout, /Hello Ada/);
+	const later = (await act("snapshot")).stdout;
+	assert.match(later, /Hello Ada/);
+	const box = /- checkbox "Notify" \[(e\d+)\]/.exec(later)?.[1];
+	const shadow = /- button "Shadow" \[(e\d+)\]/.exec(later)?.[1];
+	assert.ok(box && shadow, later);
+	assert.match((await act("check", button)).stderr, /E_NOT_ACTIONABLE/);
+	assert.match((await act("uncheck", field)).stderr, /E_NOT_ACTIONABLE/);
+	const checked = await act("check", box);
+	assert.equal(checked.status, 0, checked.stderr);
+	assert.match((await act("snapshot")).stdout, /- checkbox "Notify" \[e\d+\] checked/);
+	const pressed = await act("click", shadow);
+	assert.equal(pressed.status, 0, pressed.stderr);
+	assert.match((await act("snapshot")).stdout, /Shadow clicked/);
 	const evaluated = await act("eval", "() => document.title + ':' + localStorage.getItem('k')");
 	assert.equal(evaluated.status, 0, evaluated.stderr);
 	assert.equal(evaluated.stdout, JSON.stringify("Lease form:v1") + "\n");
@@ -306,6 +318,19 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 		"approved ask did not reach the requester",
 	);
 	assert.match((await act("localstorage-get", "k")).stdout, /"v1"/);
+	const long = "preference.workspace.layout.sidebar";
+	const one = await act("localstorage-get", long);
+	assert.equal(one.status, 0, one.stderr);
+	assert.equal(JSON.parse(one.stdout)[long].length, 5000);
+	const all = await act("localstorage-list");
+	assert.equal(all.status, 0, all.stderr);
+	assert.equal(JSON.parse(all.stdout)[long].length, 5000);
+	assert.equal((await act("goto", origin + "/other")).status, 0);
+	const other = (await act("snapshot")).stdout;
+	const del = /- button "Delete" \[(e\d+)\]/.exec(other)?.[1];
+	assert.ok(del && ![field, button, box, shadow].includes(del), other);
+	assert.match((await act("click", button)).stderr, /E_STALE/);
+	assert.equal((await act("goto", origin + "/form")).status, 0);
 	const cookies = JSON.parse((await act("cookie-list")).stdout);
 	assert.ok(cookies.some((c) => c.name === "fixture" && c.value === "private" && c.httpOnly));
 	const before = Date.parse(JSON.parse((await cli("status")).stdout).expires);
@@ -323,7 +348,8 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	);
 	assert.match((await act("eval", "1")).stderr, /E_SCOPE/);
 	await see(/HISTORY\s+\d+ commands/);
-	await see(/fill\s+e\d+ "Ada"\s+ok/);
+	await see(/storage\s+local preference\.workspace\.layout\.sidebar\s+ok/);
+	await see(/click\s+e\d+\s+E_STALE/);
 	await see(/expand\s+storage\s+queued/);
 	await press("r", "r");
 	await until(

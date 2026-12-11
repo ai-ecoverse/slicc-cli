@@ -157,7 +157,7 @@ func parseCall(op string, raw json.RawMessage) (call, bool) {
 }
 
 func (c call) valid(op string) bool {
-	if !utf8.ValidString(c.Text) || len(c.Text) > 4096 || len(c.Expression) > 6144 || len(c.Ref) > 16 || len(c.Key) > 32 || len(c.Value) > 1024 || len(c.Name) > 256 || len(c.URL) > 2048 {
+	if !utf8.ValidString(c.Text) || len(c.Text) > 4096 || len(c.Expression) > 6144 || len(c.Ref) > 16 || len(c.Key) > 256 || len(c.Value) > 1024 || len(c.Name) > 256 || len(c.URL) > 2048 {
 		return false
 	}
 	if c.Ref != "" && !validRef(c.Ref) || c.Area != "" && c.Area != "local" && c.Area != "session" || c.DX < -10000 || c.DX > 10000 || c.DY < -10000 || c.DY > 10000 {

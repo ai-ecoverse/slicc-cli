@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type ConsoleScope struct {
@@ -587,9 +588,7 @@ func (m consoleModel) historyLines(room int) []string {
 		}
 		detail := r.Detail
 		room := max(8, m.width-lipgloss.Width(r.Op)-30)
-		if lipgloss.Width(detail) > room {
-			detail = string([]rune(detail)[:max(1, room-1)]) + "…"
-		}
+		detail = ansi.Truncate(detail, room, "…")
 		if detail != "" {
 			detail += "  "
 		}

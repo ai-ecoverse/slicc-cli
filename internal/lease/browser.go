@@ -23,6 +23,7 @@ type tab struct {
 	target, session, world string
 	unique, main           string
 	context, mainContext   int
+	refs                   int
 	generation             uint64
 	changed                chan struct{}
 	lost, cut, closing     bool
@@ -323,10 +324,17 @@ func (bs *browserSession) action(ctx context.Context, t *tab, c claims, o *prote
 		var r struct {
 			OK   bool
 			Text string
+			N    int
 		}
-		if e := bs.isolated(ctx, t, c, st, snapshotBody, &r, live); e != nil {
+		bs.mu.Lock()
+		base := t.refs
+		bs.mu.Unlock()
+		if e := bs.isolated(ctx, t, c, st, snapshotJS(base), &r, live); e != nil {
 			return nil, stamp{}, e
 		}
+		bs.mu.Lock()
+		t.refs = max(t.refs, r.N)
+		bs.mu.Unlock()
 		now, e := bs.stamp(ctx, t)
 		if e != nil || st != now || !live() {
 			return nil, stamp{}, denied
