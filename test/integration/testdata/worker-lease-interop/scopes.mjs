@@ -286,6 +286,8 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const box = /- checkbox "Notify" \[(e\d+)\]/.exec(later)?.[1];
 	const shadow = /- button "Shadow" \[(e\d+)\]/.exec(later)?.[1];
 	assert.ok(box && shadow, later);
+	assert.match(later, /^# Other page$/m);
+	assert.match(later, /- link "Other page" \[e\d+\] \/other/);
 	assert.match((await act("check", button)).stderr, /E_NOT_ACTIONABLE/);
 	assert.match((await act("uncheck", field)).stderr, /E_NOT_ACTIONABLE/);
 	const checked = await act("check", box);
@@ -299,6 +301,14 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const pressed = await act("click", shadow);
 	assert.equal(pressed.status, 0, pressed.stderr);
 	assert.match((await act("snapshot")).stdout, /Shadow clicked/);
+	const framed = await act("eval", "() => { document.querySelector('iframe').contentDocument.getElementById('f').focus(); return document.activeElement.localName }");
+	assert.equal(framed.stdout, JSON.stringify("iframe") + "\n", framed.stderr);
+	assert.match((await act("type", "typed into the frame")).stderr, /E_SCOPE/);
+	assert.match((await act("press", "x")).stderr, /E_SCOPE/);
+	const frameValue = await act("eval", "() => document.querySelector('iframe').contentDocument.getElementById('f').value");
+	assert.equal(frameValue.stdout, JSON.stringify("") + "\n");
+	const refocused = await act("fill", field, "Ada");
+	assert.equal(refocused.status, 0, refocused.stderr);
 	const evaluated = await act("eval", "() => document.title + ':' + localStorage.getItem('k')");
 	assert.equal(evaluated.status, 0, evaluated.stderr);
 	assert.equal(evaluated.stdout, JSON.stringify("Lease form:v1") + "\n");
@@ -329,7 +339,9 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	assert.equal(JSON.parse(one.stdout)[long].length, 5000);
 	const all = await act("localstorage-list");
 	assert.equal(all.status, 0, all.stderr);
-	assert.equal(JSON.parse(all.stdout)[long].length, 5000);
+	const listed = JSON.parse(all.stdout);
+	assert.equal(listed[long].length, 5000);
+	assert.equal(Object.getOwnPropertyDescriptor(listed, "__proto__")?.value, "own");
 	assert.equal((await act("goto", origin + "/other")).status, 0);
 	const other = (await act("snapshot")).stdout;
 	const del = /- button "Delete" \[(e\d+)\]/.exec(other)?.[1];

@@ -29,15 +29,15 @@ const snapshotBody = `const ref=el=>{let r=R.els.get(el);if(!r){r='e'+(++R.n);R.
 	`const act=new Set(['link','button','combobox','textbox','checkbox','radio','slider','file','tab','menuitem','option','switch','searchbox','spinbutton','menuitemcheckbox','menuitemradio','treeitem']);` +
 	`let out=[],n=0,size=0;const push=s=>{out.push(s);size+=s.length+1};` +
 	`const shown=x=>vis(x)||getComputedStyle(x).display==='contents';` +
-	`const visit=node=>{if(n++>6000||size>30000)return;if(node.nodeType===3){const v=node.substringData(0,512).replace(/\s+/g,' ').trim();if(v)push(v);return}if(node.nodeType!==1)return;const x=node;` +
+	`const visit=(node,quiet)=>{if(n++>6000||size>30000)return;if(node.nodeType===3){if(quiet)return;const v=node.substringData(0,512).replace(/\s+/g,' ').trim();if(v)push(v);return}if(node.nodeType!==1)return;const x=node;` +
 	`if(x.matches('script,style,noscript,template,object,embed')||!shown(x))return;if(x.localName==='iframe'){push('[frame]');return}` +
-	`const role=roleOf(x);if(role==='heading'){push('# '+clean(x.innerText));return}` +
+	`const role=roleOf(x);if(role==='heading'){if(!quiet)push('# '+clean(x.innerText));quiet=true}` +
 	`if(role&&act.has(role)){let line='- '+role+' "'+name(x)+'" ['+ref(x)+']';` +
 	`if(role==='link'){const h=x.getAttribute('href');if(h)line+=' '+clean(h)}` +
 	`if(role==='checkbox'||role==='radio'||role==='switch')line+=x.checked||x.getAttribute('aria-checked')==='true'?' checked':'';` +
 	`if(role==='textbox'||role==='combobox'||role==='slider'){const v=x.localName==='input'&&x.type==='password'?(x.value?'••••':''):clean(x.value!==undefined?String(x.value):x.innerText);if(v)line+=' value="'+v+'"'}` +
 	`if(x.disabled)line+=' disabled';push(line);return}` +
-	`for(const c of x.childNodes)visit(c);if(x.shadowRoot)for(const c of x.shadowRoot.childNodes)visit(c)};` +
+	`for(const c of x.childNodes)visit(c,quiet);if(x.shadowRoot)for(const c of x.shadowRoot.childNodes)visit(c,quiet)};` +
 	`visit(document.body||document.documentElement);` +
 	`let text=out.join('\n');while(new TextEncoder().encode(text).length>32000)text=text.slice(0,Math.floor(text.length*0.9));return {ok:true,text,n:R.n}`
 
@@ -95,13 +95,33 @@ func (bs *browserSession) settle(ctx context.Context, t *tab, c claims, o *prote
 	return result, now, nil
 }
 
-func (bs *browserSession) dispatch(ctx context.Context, t *tab, st stamp, live func() bool, calls ...[2]any) error {
+const focusJS = `let a=document.activeElement;while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;return {ok:true,frame:!!a&&['iframe','frame','object','embed','portal','fencedframe'].includes(a.localName)}`
+
+func (bs *browserSession) focusGuard(ctx context.Context, t *tab, c claims, st stamp, live func() bool) func() error {
+	return func() error {
+		var f struct{ OK, Frame bool }
+		if e := bs.isolated(ctx, t, c, st, focusJS, &f, live); e != nil {
+			return e
+		}
+		if f.Frame {
+			return denied
+		}
+		return nil
+	}
+}
+
+func (bs *browserSession) dispatch(ctx context.Context, t *tab, st stamp, live func() bool, guard func() error, calls ...[2]any) error {
 	for _, c := range calls {
 		bs.mu.Lock()
 		same := t.generation == st.gen
 		bs.mu.Unlock()
 		if !same || !live() {
 			return denied
+		}
+		if guard != nil {
+			if e := guard(); e != nil {
+				return e
+			}
 		}
 		if t.call(ctx, bs, c[0].(string), c[1], nil) != nil {
 			return unsupported
@@ -164,34 +184,47 @@ func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *pro
 			steps = [][2]any{{"Input.insertText", map[string]any{"text": k.Text}}}
 		}
 	default:
-		var p point
-		if e := bs.isolated(ctx, t, c, st, resolveJS(k.Ref)+pointJS, &p, live); e != nil {
+		var done bool
+		var e error
+		if steps, done, e = bs.pointer(ctx, t, c, st, op, k, live); e != nil {
 			return nil, stamp{}, e
 		}
-		if e := p.refusal(); e != nil {
-			return nil, stamp{}, e
-		}
-		switch op {
-		case "hover":
-			steps = [][2]any{mouse("mouseMoved", p.X, p.Y, "", 0)}
-		case "dblclick":
-			steps = clicks(p.X, p.Y, 2)
-		case "check", "uncheck":
-			if !p.Checkable || op == "uncheck" && p.Radio && p.Checked {
-				return nil, stamp{}, refusal("E_NOT_ACTIONABLE")
-			}
-			if p.Checked == (op == "check") {
-				return map[string]any{}, st, nil
-			}
-			steps = clicks(p.X, p.Y, 1)
-		default:
-			steps = clicks(p.X, p.Y, 1)
+		if done {
+			return map[string]any{}, st, nil
 		}
 	}
-	if e := bs.dispatch(ctx, t, st, live, steps...); e != nil {
+	var guard func() error
+	if op == "type" || op == "press" || op == "fill" {
+		guard = bs.focusGuard(ctx, t, c, st, live)
+	}
+	if e := bs.dispatch(ctx, t, st, live, guard, steps...); e != nil {
 		return nil, stamp{}, e
 	}
 	return bs.settle(ctx, t, c, o, st, map[string]any{})
+}
+
+func (bs *browserSession) pointer(ctx context.Context, t *tab, c claims, st stamp, op string, k call, live func() bool) ([][2]any, bool, error) {
+	var p point
+	if e := bs.isolated(ctx, t, c, st, resolveJS(k.Ref)+pointJS, &p, live); e != nil {
+		return nil, false, e
+	}
+	if e := p.refusal(); e != nil {
+		return nil, false, e
+	}
+	switch op {
+	case "hover":
+		return [][2]any{mouse("mouseMoved", p.X, p.Y, "", 0)}, false, nil
+	case "dblclick":
+		return clicks(p.X, p.Y, 2), false, nil
+	case "check", "uncheck":
+		if !p.Checkable || op == "uncheck" && p.Radio && p.Checked {
+			return nil, false, refusal("E_NOT_ACTIONABLE")
+		}
+		if p.Checked == (op == "check") {
+			return nil, true, nil
+		}
+	}
+	return clicks(p.X, p.Y, 1), false, nil
 }
 
 func (bs *browserSession) history(ctx context.Context, t *tab, c claims, o *protect.Origins, st stamp, back bool) (map[string]any, stamp, error) {
@@ -309,7 +342,7 @@ func (bs *browserSession) storage(ctx context.Context, t *tab, c claims, st stam
 	if k.Key != "" {
 		body += `return {ok:true,items:{[` + literal(k.Key) + `]:s.getItem(` + literal(k.Key) + `)}}`
 	} else {
-		body += `const items={};let size=2;for(let i=0;i<s.length;i++){const key=s.key(i);const v=s.getItem(key);size+=JSON.stringify(key).length+JSON.stringify(v).length+2;if(size>` + literal(maxResult) + `)return {ok:true,tooLarge:true};items[key]=v}return {ok:true,items}`
+		body += `const items=Object.create(null);let size=2;for(let i=0;i<s.length;i++){const key=s.key(i);const v=s.getItem(key);size+=JSON.stringify(key).length+JSON.stringify(v).length+2;if(size>` + literal(maxResult) + `)return {ok:true,tooLarge:true};items[key]=v}return {ok:true,items}`
 	}
 	var r struct {
 		OK       bool
