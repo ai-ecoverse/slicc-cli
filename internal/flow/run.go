@@ -477,12 +477,13 @@ func (r *run) serveLink(ctx context.Context) (bool, error) {
 		}
 	}()
 	sig := signal.NewCDP(signal.CDPOptions{
-		Client:  r.client,
-		Origins: r.allowed,
-		Tab:     r.tab,
-		Logf:    r.cfg.Logf,
-		Status:  func(format string, a ...any) { r.emit(Event{Event: Status, Message: fmt.Sprintf(format, a...)}) },
-		Waiting: func(w signal.Waiting) { r.emit(WaitingEvent(w)) },
+		Client:      r.client,
+		Origins:     r.allowed,
+		Tab:         r.tab,
+		Logf:        r.cfg.Logf,
+		Status:      func(format string, a ...any) { r.emit(Event{Event: Status, Message: fmt.Sprintf(format, a...)}) },
+		Waiting:     func(w signal.Waiting) { r.emit(WaitingEvent(w)) },
+		Framebuster: true,
 	})
 	r.mu.Lock()
 	r.host = sig.HostTarget

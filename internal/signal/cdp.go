@@ -69,6 +69,7 @@ type CDPOptions struct {
 	RetryMin      time.Duration
 	RetryMax      time.Duration
 	ReloadTimeout time.Duration
+	Framebuster   bool
 }
 
 type CDP struct {
@@ -86,7 +87,7 @@ type CDP struct {
 	prefer  string
 	waited  string
 
-	guard func() *protect.Origins
+	guard *protect.Origins
 
 	wake      chan struct{}
 	due       string
@@ -130,14 +131,14 @@ func NewCDP(opts CDPOptions) *CDP {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &CDP{opts: opts, in: make(chan Message, 64), done: make(chan struct{}), ran: make(chan struct{}), stop: cancel, wake: make(chan struct{}, 1), retryWait: opts.RetryMin}
-	c.guard = sync.OnceValue(func() *protect.Origins {
+	if opts.Framebuster {
 		p, err := protect.New(opts.Origins.Extra())
 		if err != nil {
 			opts.Logf("signal: framebuster frames stay unframable: %v", err)
-			return nil
+		} else {
+			c.guard = p
 		}
-		return p
-	})
+	}
 	go func() {
 		defer close(c.ran)
 		c.run(ctx)
@@ -525,10 +526,15 @@ func (c *CDP) serveTarget(ctx context.Context, sub *cdp.Subscription, t cdp.Targ
 	return true, err
 }
 
-func (c *CDP) Promises() []string { return []string{framebuster.Cap} }
+func (c *CDP) Promises() []string {
+	if c.guard == nil {
+		return nil
+	}
+	return []string{framebuster.Cap}
+}
 
 func (c *CDP) bust(ctx context.Context, s *cdp.Session, mainFrame string) func() {
-	p := c.guard()
+	p := c.guard
 	if p == nil {
 		return func() {}
 	}
@@ -537,7 +543,10 @@ func (c *CDP) bust(ctx context.Context, s *cdp.Session, mainFrame string) func()
 		Session:   s,
 		MainFrame: mainFrame,
 		Protected: func(raw string) bool { return p.URL(raw) || p.Loaded(raw) },
-		Logf:      c.opts.Logf,
+		Seven: func(rawURL, origin string) bool {
+			return c.opts.Origins.AllowedURL(rawURL) && c.opts.Origins.Allowed(origin) && c.opts.Tab(rawURL)
+		},
+		Logf: c.opts.Logf,
 	})
 }
 

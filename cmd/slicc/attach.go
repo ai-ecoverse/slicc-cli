@@ -285,7 +285,7 @@ func openSignal(ctx context.Context, f attachFlags, origins *signal.Origins, std
 		return nil, nil, err
 	}
 	status("connected to %s", cdp.Redact(target))
-	s := signal.NewCDP(signal.CDPOptions{Client: client, Origins: origins, Logf: logf, Status: status, Waiting: waiting})
+	s := signal.NewCDP(signal.CDPOptions{Client: client, Origins: origins, Logf: logf, Status: status, Waiting: waiting, Framebuster: true})
 	return s, func() { _ = s.Close(); _ = client.Close() }, nil
 }
 

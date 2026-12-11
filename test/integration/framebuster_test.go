@@ -273,6 +273,18 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 			t.Fatalf("the seven tab became reachable: %s", raw)
 		}
 	})
+
+	t.Run("seven-tab-left-seven", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := host.session.Call(ctx, "Page.navigate", map[string]any{"url": ordinary + "/ordinary"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		host.eval("new Promise((r) => { const go = () => document.body && location.href.endsWith('/ordinary') ? r(true) : setTimeout(go, 50); go() })", &ok)
+		host.eval(addFrames+"("+jsArgs([]map[string]any{{"src": framed + "/deny?tag=left", "mark": true}})+")", &ok)
+		fb := framebusterBrowser{t: t, b: b}
+		fb.want("left", "refused")
+	})
 }
 
 func TestFramebusterLiftsOnlyFrameAncestors(t *testing.T) {

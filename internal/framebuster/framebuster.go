@@ -34,6 +34,7 @@ type Options struct {
 	Session   *cdp.Session
 	MainFrame string
 	Protected func(rawURL string) bool
+	Seven     func(rawURL, origin string) bool
 	Logf      func(format string, args ...any)
 }
 
@@ -81,6 +82,9 @@ func Start(ctx context.Context, o Options) (wait func()) {
 	}
 	if o.Protected == nil {
 		o.Protected = func(string) bool { return true }
+	}
+	if o.Seven == nil {
+		o.Seven = func(string, string) bool { return false }
 	}
 	b := &buster{
 		o:       o,
@@ -320,7 +324,24 @@ func (b *buster) eligible(ctx context.Context, own string, p paused) bool {
 	case !Web(p.Request.URL) || b.o.Protected(p.Request.URL):
 		return false
 	}
-	return b.framebuster(ctx, p.FrameID)
+	return b.seven(ctx) && b.framebuster(ctx, p.FrameID)
+}
+
+func (b *buster) seven(ctx context.Context) bool {
+	var tree struct {
+		FrameTree struct {
+			Frame struct {
+				ID             string `json:"id"`
+				URL            string `json:"url"`
+				SecurityOrigin string `json:"securityOrigin"`
+			} `json:"frame"`
+		} `json:"frameTree"`
+	}
+	if err := b.call(ctx, b.o.Session, "Page.getFrameTree", nil, &tree, lookupTimeout); err != nil {
+		return false
+	}
+	f := tree.FrameTree.Frame
+	return f.ID == b.o.MainFrame && b.o.Seven(f.URL, f.SecurityOrigin)
 }
 
 func Web(raw string) bool {
