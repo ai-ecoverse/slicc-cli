@@ -1,0 +1,335 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+
+class Screen {
+	constructor(rows, cols) {
+		this.rows = rows;
+		this.cols = cols;
+		this.clear();
+		this.pending = "";
+	}
+	clear() {
+		this.grid = Array.from({ length: this.rows }, () =>
+			Array(this.cols).fill(" "),
+		);
+		this.r = 0;
+		this.c = 0;
+		this.last = " ";
+		this.top = 0;
+		this.bottom = this.rows - 1;
+	}
+	blank() {
+		return Array(this.cols).fill(" ");
+	}
+	scroll(n = 1, from = this.top) {
+		for (let i = 0; i < n; i++) {
+			this.grid.splice(from, 1);
+			this.grid.splice(this.bottom, 0, this.blank());
+		}
+	}
+	down(n = 1, from = this.top) {
+		for (let i = 0; i < n; i++) {
+			this.grid.splice(this.bottom, 1);
+			this.grid.splice(from, 0, this.blank());
+		}
+	}
+	put(ch) {
+		if (this.c >= this.cols) {
+			this.c = 0;
+			this.lf();
+		}
+		this.grid[this.r][this.c++] = ch;
+		this.last = ch;
+	}
+	lf() {
+		if (this.r === this.bottom) this.scroll();
+		else if (this.r < this.rows - 1) this.r++;
+	}
+	csi(params, final, priv) {
+		const n = params.map((p) => (p === "" ? NaN : Number(p)));
+		const a = (i, d = 1) => (Number.isNaN(n[i]) || n[i] === void 0 ? d : n[i]);
+		const row = this.grid[this.r];
+		if (priv && final !== "J" && final !== "K") {
+			if ((final === "h" || final === "l") && params.includes("1049"))
+				this.clear();
+			return;
+		}
+		switch (final) {
+			case "H":
+			case "f":
+				this.r = Math.min(this.rows - 1, a(0) - 1);
+				this.c = Math.min(this.cols - 1, a(1) - 1);
+				break;
+			case "A":
+				this.r = Math.max(0, this.r - a(0));
+				break;
+			case "B":
+				this.r = Math.min(this.rows - 1, this.r + a(0));
+				break;
+			case "C":
+				this.c = Math.min(this.cols - 1, this.c + a(0));
+				break;
+			case "D":
+				this.c = Math.max(0, this.c - a(0));
+				break;
+			case "G":
+				this.c = Math.min(this.cols - 1, a(0) - 1);
+				break;
+			case "d":
+				this.r = Math.min(this.rows - 1, a(0) - 1);
+				break;
+			case "J": {
+				const m = a(0, 0);
+				if (m === 2 || m === 3)
+					this.grid.forEach((l) => l.fill(" "));
+				else if (m === 0) {
+					row.fill(" ", this.c);
+					for (let i = this.r + 1; i < this.rows; i++) this.grid[i].fill(" ");
+				} else {
+					row.fill(" ", 0, this.c + 1);
+					for (let i = 0; i < this.r; i++) this.grid[i].fill(" ");
+				}
+				break;
+			}
+			case "K": {
+				const m = a(0, 0);
+				if (m === 0) row.fill(" ", this.c);
+				else if (m === 1) row.fill(" ", 0, this.c + 1);
+				else row.fill(" ");
+				break;
+			}
+			case "X":
+				row.fill(" ", this.c, Math.min(this.cols, this.c + a(0)));
+				break;
+			case "b":
+				for (let i = 0; i < a(0); i++) this.put(this.last);
+				break;
+			case "L":
+				if (this.r >= this.top && this.r <= this.bottom) this.down(a(0), this.r);
+				break;
+			case "M":
+				if (this.r >= this.top && this.r <= this.bottom) this.scroll(a(0), this.r);
+				break;
+			case "r":
+				this.top = a(0) - 1;
+				this.bottom = Math.min(this.rows - 1, a(1, this.rows) - 1);
+				this.r = 0;
+				this.c = 0;
+				break;
+			case "T":
+				this.down(a(0));
+				break;
+			case "P":
+				row.splice(this.c, a(0));
+				while (row.length < this.cols) row.push(" ");
+				break;
+			case "@":
+				row.splice(this.c, 0, ...Array(a(0)).fill(" "));
+				row.length = this.cols;
+				break;
+			case "S":
+				this.scroll(a(0));
+				break;
+		}
+	}
+	write(data) {
+		const s = this.pending + data;
+		this.pending = "";
+		let i = 0;
+		while (i < s.length) {
+			const ch = s[i];
+			if (ch === "\x1b") {
+				const rest = s.slice(i);
+				const csi = /^\x1b\[([<>=?]?)([0-9;:]*)([ -/]*)([@-~])/.exec(rest);
+				if (csi) {
+					this.csi(csi[2].split(";"), csi[4], csi[1]);
+					i += csi[0].length;
+					continue;
+				}
+				const osc = /^\x1b\][^\x07\x1b]*(\x07|\x1b\\)/.exec(rest);
+				if (osc) {
+					i += osc[0].length;
+					continue;
+				}
+				if (rest.length < 2 || /^\x1b(\[[<>=?]?[0-9;:]*[ -/]*|\][^\x07\x1b]*)$/.test(rest)) {
+					this.pending = rest;
+					return;
+				}
+				const two = rest[1];
+				if (two === "M") {
+					if (this.r === this.top) this.down();
+					else if (this.r > 0) this.r--;
+				}
+				i += two === "(" || two === ")" ? 3 : 2;
+				continue;
+			}
+			if (ch === "\r") this.c = 0;
+			else if (ch === "\n") this.lf();
+			else if (ch === "\b") this.c = Math.max(0, this.c - 1);
+			else if (ch === "\t") this.c = Math.min(this.cols - 1, (this.c + 8) & ~7);
+			else if (ch >= " ") this.put(ch);
+			i++;
+		}
+	}
+	text() {
+		return this.grid.map((l) => l.join("").trimEnd()).join("\n");
+	}
+}
+
+export async function scopesJourney({ t, dev, native, env, origin, cdpPort, until }) {
+	const call = async (path, body) => {
+		const r = await fetch(dev.url + path, {
+			method: "POST",
+			headers: { "x-slicc-key": dev.key, "x-fixture-thread": "a" },
+			body: JSON.stringify(body),
+			signal: AbortSignal.timeout(20000),
+		});
+		assert.equal(r.status, 200);
+		return r.json();
+	};
+	const cli = (...args) => call("/cone", args);
+	const info = await call("/listen", { thread: "a", rotate: false });
+	const rows = 50,
+		cols = 120;
+	const owner = spawn(
+		"python3",
+		[
+			"-c",
+			"import os,pty,sys;sys.exit(os.waitstatus_to_exitcode(pty.spawn([sys.executable,'-c',*sys.argv[1:]])))",
+			`import fcntl,termios,struct,os,sys;fcntl.ioctl(1,termios.TIOCSWINSZ,struct.pack('HHHH',${rows},${cols},0,0));os.execv(sys.argv[1],sys.argv[1:])`,
+			native,
+			"lease",
+			"listen",
+			"--endpoint",
+			dev.url + "/waiting/a",
+			"--thread",
+			"a",
+			"--browser",
+			"http://127.0.0.1:" + cdpPort,
+		],
+		{ env: { ...env, TERM: "xterm-256color", NO_COLOR: "1" }, stdio: ["pipe", "pipe", "pipe"] },
+	);
+	t.after(() => owner.kill());
+	const exit = new Promise((resolve) => owner.once("exit", resolve));
+	const screen = new Screen(rows, cols);
+	let raw = "";
+	owner.stdout.setEncoding("utf8");
+	owner.stdout.on("data", (d) => {
+		raw += d;
+		screen.write(d);
+	});
+	owner.stderr.on("data", (d) => (raw += d));
+	const see = (re) =>
+		until(() => {
+			const m = re.exec(screen.text());
+			if (m) return m;
+			if (owner.exitCode !== null)
+				throw Error("console exited: " + screen.text() + raw.slice(-400));
+		}, "console never showed " + re + "\n" + screen.text());
+	const press = async (...keys) => {
+		for (const k of keys) {
+			owner.stdin.write(k);
+			await new Promise((r) => setTimeout(r, 80));
+		}
+	};
+	const [, pin] = await see(/broker\s+([a-f0-9]{64})/);
+	await see(/c connect/);
+	assert.equal(await call("/listener-pin", pin), true);
+	await press("c");
+	const [, fp] = await see(/JKT\s+([\w-]{43})/);
+	assert.equal(fp, info.fingerprint);
+	await press("o");
+	await until(
+		async () => (await call("/listener-state", {})).waiting,
+		"console listener did not become trusted",
+	);
+	await see(/trusted once/);
+	const started = await cli(
+		"start",
+		"--allow",
+		origin,
+		"--can",
+		"interact,eval,cookies",
+		"--can",
+		"storage",
+		"--for",
+		"2m",
+	);
+	assert.equal(started.status, 0, started.stderr);
+	const h = /^Lease: ([\w-]+)/m.exec(started.stdout)[1];
+	const act = (...args) => cli("exec", "playwright-cli", "--lease", h, ...args);
+	await see(/a allow selected/);
+	await see(/storage\s+read localStorage/);
+	assert.match((await act("snapshot")).stderr, /E_PENDING/);
+	await press("j", "j", "j", "j", "j", " ", "a");
+	await until(
+		async () => JSON.parse((await cli("status")).stdout).active,
+		"console approval did not reach the requester",
+	);
+	let status = JSON.parse((await cli("status")).stdout);
+	assert.deepEqual(status.can, ["read", "interact", "eval", "cookies"]);
+	assert.deepEqual(status.allow, [{ kind: "origin", url: origin }]);
+	await see(/● active/);
+	assert.equal((await act("goto", origin + "/form")).status, 0);
+	const snap = await act("snapshot");
+	assert.equal(snap.status, 0, snap.stderr);
+	const field = /- textbox "Name" \[(e\d+)\]/.exec(snap.stdout)?.[1];
+	const button = /- button "Greet" \[(e\d+)\]/.exec(snap.stdout)?.[1];
+	assert.ok(field && button, snap.stdout);
+	assert.equal((await act("fill", field, "Ada")).status, 0);
+	const clicked = await act("click", button);
+	assert.equal(clicked.status, 0, clicked.stderr);
+	assert.match((await act("snapshot")).stdout, /Hello Ada/);
+	const evaluated = await act("eval", "() => document.title + ':' + localStorage.getItem('k')");
+	assert.equal(evaluated.status, 0, evaluated.stderr);
+	assert.equal(evaluated.stdout, JSON.stringify("Lease form:v1") + "\n");
+	const thrown = await act("eval", "() => { throw new Error('boom') }");
+	assert.equal(thrown.status, 1);
+	assert.match(thrown.stderr, /boom/);
+	const cookies = JSON.parse((await act("cookie-list")).stdout);
+	assert.ok(cookies.some((c) => c.name === "fixture" && c.value === "private" && c.httpOnly));
+	assert.match((await act("localstorage-list")).stderr, /E_SCOPE/);
+	assert.match((await act("click", "e999")).stderr, /E_STALE/);
+	assert.match(
+		(await act("goto", "https://other.example.test/x")).stderr,
+		/E_SCOPE/,
+	);
+	const asked = await cli("expand", h, "--can", "storage");
+	assert.equal(asked.status, 0, asked.stderr);
+	assert.match(asked.stdout, /waiting for the owner/);
+	await see(/ASKED FOR/);
+	await see(/◌ storage/);
+	await press("j", "j", "j", "j", "j", "j", "y");
+	await until(
+		async () => JSON.parse((await cli("status")).stdout).can?.includes("storage"),
+		"approved ask did not reach the requester",
+	);
+	assert.match((await act("localstorage-get", "k")).stdout, /"v1"/);
+	const before = Date.parse(JSON.parse((await cli("status")).stdout).expires);
+	await press("e");
+	await until(
+		async () =>
+			Date.parse(JSON.parse((await cli("status")).stdout).expires) >= before + 290000,
+		"extension did not reach the requester",
+	);
+	await see(/Extended to/);
+	await press("k", "k", " ");
+	await until(
+		async () => !JSON.parse((await cli("status")).stdout).can.includes("eval"),
+		"revoked eval scope did not reach the requester",
+	);
+	assert.match((await act("eval", "1")).stderr, /E_SCOPE/);
+	await see(/HISTORY\s+\d+ commands/);
+	await see(/fill\s+e\d+ "Ada"\s+ok/);
+	await see(/expand\s+storage\s+queued/);
+	await press("r", "r");
+	await until(
+		async () => !JSON.parse((await cli("status")).stdout).active,
+		"console revoke did not end the lease",
+	);
+	assert.match((await act("snapshot")).stderr, /E_REVOKED/);
+	await see(/WAITING/);
+	await press("q", "q");
+	assert.equal(await exit, 0);
+	assert.match(raw, /disconnected/);
+}

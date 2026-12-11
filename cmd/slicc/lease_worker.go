@@ -123,8 +123,27 @@ func dialWorker(ctx context.Context, u *url.URL, cert tls.Certificate) (*tls.Con
 	return conn, nil
 }
 
+func scopeLines(p lease.Pending) string {
+	var b strings.Builder
+	for _, r := range p.Allow {
+		fmt.Fprintf(&b, "Scope (%s): %s\n", r.Kind, strconv.QuoteToASCII(r.URL))
+	}
+	if p.Can == nil {
+		b.WriteString("Allows navigation and visible page text. No clicks, forms or unrelated tabs.\n")
+		return b.String()
+	}
+	for _, c := range p.Can {
+		fmt.Fprintf(&b, "Can %s: %s\n", c, lease.CapabilityText[c])
+	}
+	return b.String()
+}
+
 func confirmWorkerGrant(ctx context.Context, out io.Writer, b *lease.Broker, p lease.Pending, origin, jkt, profile string) error {
-	fmt.Fprintf(out, "Read-only browser lease\nWorker: %s\nHolder: jkt:%s\nBrowser: %s\nScope (%s): %s\nDuration: %s from approval\nAllows navigation and visible page text. No clicks, forms or unrelated tabs.\n", origin, jkt, strconv.QuoteToASCII(profile), p.Allow[0].Kind, strconv.QuoteToASCII(p.Allow[0].URL), time.Duration(p.TTL)*time.Second)
+	title := "Read-only browser lease"
+	if len(p.Can) > 1 {
+		title = "Browser lease"
+	}
+	fmt.Fprintf(out, "%s\nWorker: %s\nHolder: jkt:%s\nBrowser: %s\n%sDuration: %s from approval\n", title, origin, jkt, strconv.QuoteToASCII(profile), scopeLines(p), time.Duration(p.TTL)*time.Second)
 	review, endReview := context.WithDeadline(ctx, time.Unix(p.ReviewBy, 0))
 	defer endReview()
 	if !workerConfirm(review, out, "APPROVE "+p.Request[:6]) {
@@ -205,6 +224,9 @@ func serveWorkerJob(parent context.Context, u *url.URL, cert tls.Certificate, br
 	}
 	if l != nil && l.reviews != nil {
 		return l.reviews.grant(ctx, ended, b, p, l)
+	}
+	if l != nil && l.console != nil {
+		return l.console.grant(ctx, ended, b, p)
 	}
 	if e := confirmWorkerGrant(ctx, out, b, p, origin, jkt, profile); e != nil {
 		return e

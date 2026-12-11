@@ -1,0 +1,678 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+)
+
+type ConsoleScope struct {
+	Kind   string
+	Name   string
+	Detail string
+	On     bool
+	Fixed  bool
+}
+
+type ConsoleSession struct{ Name, Endpoint string }
+
+type ConsoleCard struct {
+	Ticket    string
+	Kind      string
+	Until     time.Time
+	Pin       string
+	Requester string
+	Holder    string
+	Browser   string
+	TTL       time.Duration
+	Scopes    []ConsoleScope
+	Sessions  []ConsoleSession
+}
+
+type ConsoleAsk struct{ ID, Text string }
+
+type ConsoleRecord struct {
+	At                  time.Time
+	Op, Detail, Outcome string
+	Size                int
+}
+
+type ConsoleLease struct {
+	ID      string
+	Holder  string
+	Granted time.Time
+	Exp     time.Time
+	Scopes  []ConsoleScope
+	Asks    []ConsoleAsk
+	Mutable bool
+}
+
+type ConsoleNote struct {
+	At    time.Time
+	Text  string
+	Level int
+}
+
+const (
+	NoteInfo = iota
+	NoteGood
+	NoteWarn
+	NoteBad
+)
+
+type ConsoleState struct {
+	Phase                 string
+	Origin, Thread, Label string
+	Requester, Trust      string
+	Broker, Browser       string
+	Card                  *ConsoleCard
+	Lease                 *ConsoleLease
+	History               []ConsoleRecord
+	Notes                 []ConsoleNote
+	Done                  bool
+}
+
+type ConsoleAction struct {
+	Kind    string
+	Ticket  string
+	Value   string
+	Picks   []bool
+	Index   int
+	Seconds int
+	Approve bool
+	ID      string
+}
+
+type LeaseConsole struct {
+	State func() ConsoleState
+	Act   func(ConsoleAction) (string, bool)
+	Color bool
+	Now   func() time.Time
+}
+
+type consoleTick time.Time
+
+type consoleModel struct {
+	cfg           LeaseConsole
+	st            styles
+	s             ConsoleState
+	width, height int
+	cursor        int
+	picks         []bool
+	ticket        string
+	input         textinput.Model
+	entry         string
+	status        string
+	bad           bool
+	confirm       string
+	confirmAt     time.Time
+	now           time.Time
+}
+
+func RunLeaseConsole(ctx context.Context, c LeaseConsole, in io.Reader, out io.Writer) error {
+	_, err := tea.NewProgram(newConsole(c), tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out)).Run()
+	return err
+}
+
+func newConsole(c LeaseConsole) consoleModel {
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	in := textinput.New()
+	if !c.Color {
+		in.SetStyles(textinput.Styles{})
+	}
+	in.Prompt = "› "
+	in.CharLimit = 2048
+	in.SetWidth(56)
+	m := consoleModel{cfg: c, st: newStyles(c.Color, true), input: in, width: 78, now: c.Now()}
+	m.s = c.State()
+	m.sync()
+	return m
+}
+
+func consoleNext() tea.Cmd {
+	return tea.Tick(250*time.Millisecond, func(t time.Time) tea.Msg { return consoleTick(t) })
+}
+
+func (m consoleModel) Init() tea.Cmd {
+	cmds := []tea.Cmd{consoleNext()}
+	if m.cfg.Color {
+		cmds = append(cmds, tea.RequestBackgroundColor)
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m *consoleModel) sync() {
+	ticket := ""
+	if m.s.Card != nil {
+		ticket = m.s.Card.Ticket
+	}
+	if ticket != m.ticket {
+		m.ticket, m.cursor, m.entry, m.status, m.bad = ticket, 0, "", "", false
+		m.input.Blur()
+		m.input.SetValue("")
+		m.picks = nil
+		if c := m.s.Card; c != nil {
+			for _, sc := range c.Scopes {
+				m.picks = append(m.picks, sc.On)
+			}
+		}
+	}
+	if n := m.rows(); m.cursor >= n {
+		m.cursor = max(0, n-1)
+	}
+}
+
+func (m consoleModel) rows() int {
+	if c := m.s.Card; c != nil {
+		switch c.Kind {
+		case "lease":
+			return len(c.Scopes)
+		case "browser":
+			return len(c.Sessions)
+		}
+		return 0
+	}
+	if l := m.s.Lease; l != nil {
+		return len(l.Scopes) + len(l.Asks)
+	}
+	return 0
+}
+
+func (m consoleModel) act(a ConsoleAction) consoleModel {
+	if a.Ticket == "" && m.s.Card != nil {
+		a.Ticket = m.s.Card.Ticket
+	}
+	msg, bad := m.cfg.Act(a)
+	m.status, m.bad = msg, bad
+	m.s = m.cfg.State()
+	m.sync()
+	return m
+}
+
+func (m consoleModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch v := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = max(20, v.Width-2), v.Height
+		m.input.SetWidth(max(10, min(72, m.width-6)))
+		return m, nil
+	case tea.BackgroundColorMsg:
+		m.st = newStyles(m.cfg.Color, v.IsDark())
+		return m, nil
+	case consoleTick:
+		m.now = time.Time(v)
+		m.s = m.cfg.State()
+		m.sync()
+		if m.s.Done {
+			return m, tea.Quit
+		}
+		return m, consoleNext()
+	case tea.PasteMsg:
+		if m.entry != "" {
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(v)
+			return m, cmd
+		}
+		return m, nil
+	case tea.KeyPressMsg:
+		return m.key(v)
+	}
+	return m, nil
+}
+
+func (m consoleModel) confirmed(what string) bool {
+	if m.confirm == what && m.now.Sub(m.confirmAt) < 4*time.Second {
+		return true
+	}
+	return false
+}
+
+func (m consoleModel) arm(what, prompt string) consoleModel {
+	m.confirm, m.confirmAt, m.status, m.bad = what, m.now, prompt, false
+	return m
+}
+
+func (m consoleModel) key(v tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	k := v.String()
+	if k == "ctrl+c" {
+		m = m.act(ConsoleAction{Kind: "quit"})
+		return m, tea.Quit
+	}
+	if m.entry != "" {
+		switch k {
+		case "esc":
+			m.entry = ""
+			m.input.Blur()
+			m.input.SetValue("")
+			m.status = ""
+			return m, nil
+		case "enter":
+			kind := m.entry
+			value := strings.TrimSpace(m.input.Value())
+			m = m.act(ConsoleAction{Kind: kind, Value: value})
+			if !m.bad {
+				m.entry = ""
+				m.input.Blur()
+				m.input.SetValue("")
+			}
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(v)
+		return m, cmd
+	}
+	switch k {
+	case "up", "k", "shift+tab":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+		return m, nil
+	case "down", "j", "tab":
+		if m.cursor < m.rows()-1 {
+			m.cursor++
+		}
+		return m, nil
+	case "q":
+		if m.confirmed("quit") {
+			m = m.act(ConsoleAction{Kind: "quit"})
+			return m, tea.Quit
+		}
+		prompt := "Press q again to disconnect this terminal."
+		if m.s.Lease != nil {
+			prompt = "Press q again to disconnect; this ends the active lease."
+		}
+		return m.arm("quit", prompt), nil
+	}
+	if c := m.s.Card; c != nil {
+		return m.cardKey(c, k)
+	}
+	if l := m.s.Lease; l != nil {
+		return m.leaseKey(l, k)
+	}
+	return m, nil
+}
+
+func (m consoleModel) answer(value string) consoleModel {
+	return m.act(ConsoleAction{Kind: "answer", Value: value, Picks: append([]bool(nil), m.picks...)})
+}
+
+func (m consoleModel) cardKey(c *ConsoleCard, k string) (tea.Model, tea.Cmd) {
+	if k == "d" || k == "esc" {
+		return m.answer("deny"), nil
+	}
+	switch c.Kind {
+	case "connect":
+		if k == "c" {
+			return m.answer("connect"), nil
+		}
+	case "trust":
+		switch k {
+		case "o":
+			return m.answer("once"), nil
+		case "r":
+			return m.answer("remember"), nil
+		}
+	case "browser":
+		switch k {
+		case "enter":
+			if m.cursor < len(c.Sessions) {
+				return m.answer(c.Sessions[m.cursor].Endpoint), nil
+			}
+		case "m":
+			m.entry = "browser"
+			m.input.Placeholder = "http://127.0.0.1:9222"
+			m.status, m.bad = "", false
+			return m, m.input.Focus()
+		}
+	case "lease":
+		switch k {
+		case "space", " ":
+			if m.cursor < len(c.Scopes) && !c.Scopes[m.cursor].Fixed {
+				m.picks[m.cursor] = !m.picks[m.cursor]
+			}
+		case "a":
+			return m.answer("approve"), nil
+		}
+	}
+	return m, nil
+}
+
+func (m consoleModel) leaseKey(l *ConsoleLease, k string) (tea.Model, tea.Cmd) {
+	ask := m.cursor - len(l.Scopes)
+	switch k {
+	case "e", "E":
+		if !l.Mutable {
+			m.status, m.bad = "This requester can't be told about a new deadline; update it to extend.", true
+			return m, nil
+		}
+		secs := 300
+		if k == "E" {
+			secs = 3600
+		}
+		return m.act(ConsoleAction{Kind: "extend", Seconds: secs}), nil
+	case "r":
+		if m.confirmed("revoke") {
+			m.confirm = ""
+			return m.act(ConsoleAction{Kind: "revoke"}), nil
+		}
+		return m.arm("revoke", "Press r again to revoke the lease now."), nil
+	case "space", " ", "x", "w":
+		if m.cursor >= len(l.Scopes) {
+			return m, nil
+		}
+		if !l.Mutable {
+			m.status, m.bad = "This requester can't follow scope changes; revoke the lease instead.", true
+			return m, nil
+		}
+		kind := map[string]string{"space": "toggle", " ": "toggle", "x": "remove", "w": "widen"}[k]
+		return m.act(ConsoleAction{Kind: kind, Index: m.cursor}), nil
+	case "+", "a":
+		if !l.Mutable {
+			m.status, m.bad = "This requester can't follow scope changes.", true
+			return m, nil
+		}
+		m.entry = "site"
+		m.input.Placeholder = "https://example.com or an exact https URL"
+		m.status, m.bad = "", false
+		return m, m.input.Focus()
+	case "y", "n":
+		if ask >= 0 && ask < len(l.Asks) {
+			return m.act(ConsoleAction{Kind: "ask", ID: l.Asks[ask].ID, Approve: k == "y"}), nil
+		}
+	}
+	return m, nil
+}
+
+func clock(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	s := int(d.Round(time.Second).Seconds())
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
+func shortID(s string) string {
+	if len(s) <= 16 {
+		return s
+	}
+	return s[:8] + "…" + s[len(s)-6:]
+}
+
+func (m consoleModel) chip() string {
+	st := m.st
+	switch {
+	case m.s.Done:
+		return st.faint.Render("closed")
+	case m.s.Lease != nil:
+		return st.good.Render("● active")
+	case m.s.Card != nil && m.s.Card.Kind == "lease":
+		return st.warn.Render("◌ request to review")
+	case m.s.Card != nil:
+		return st.warn.Render("◌ " + m.s.Phase)
+	}
+	return st.faint.Render("◌ " + m.s.Phase)
+}
+
+func (m consoleModel) bar(left, total time.Duration) string {
+	const n = 20
+	if total <= 0 {
+		return ""
+	}
+	full := int(float64(n) * float64(max(left, 0)) / float64(total))
+	full = min(max(full, 0), n)
+	tone := m.st.good
+	switch {
+	case left < time.Minute:
+		tone = m.st.bad
+	case left < 5*time.Minute:
+		tone = m.st.warn
+	}
+	return tone.Render(strings.Repeat("█", full)) + m.st.faint.Render(strings.Repeat("░", n-full))
+}
+
+func (m consoleModel) scopeRow(sc ConsoleScope, on, cur bool, off string) string {
+	st := m.st
+	mark := st.faint.Render("○")
+	if on {
+		mark = st.good.Render("●")
+	}
+	label := sc.Kind
+	if sc.Kind == "can" {
+		label = sc.Name
+	}
+	name := sc.Detail
+	if sc.Kind == "site" {
+		name = sc.Name
+	}
+	spans := []span{{st.title, fmt.Sprintf("%-9s", label)}, {lipgloss.NewStyle(), " " + name}}
+	tail := ""
+	if sc.Kind == "site" {
+		tail = sc.Detail
+	} else if !on {
+		tail = off
+	}
+	row := m.st.rowOf(m.width, m.cfg.Color, cur, append([]span{{lipgloss.NewStyle(), mark + " "}}, spans...)...)
+	if tail != "" {
+		row += "  " + st.faint.Render(tail)
+	}
+	return lipgloss.NewStyle().MaxWidth(m.width).Render(row)
+}
+
+func (m consoleModel) requester() []string {
+	s, st := m.s, m.st
+	var b []string
+	b = append(b, st.sectionLine("REQUESTER", ""))
+	host := strings.TrimPrefix(strings.TrimPrefix(s.Origin, "https://"), "http://")
+	b = append(b, st.field("thread", host+" / "+shortID(s.Thread)+st.faint.Render(" · "+s.Label)))
+	if s.Requester != "" {
+		id := s.Requester
+		if s.Trust != "" {
+			id += st.faint.Render(" · " + s.Trust)
+		}
+		b = append(b, st.field("identity", id))
+	}
+	if s.Browser != "" {
+		b = append(b, st.field("browser", s.Browser))
+	}
+	return b
+}
+
+func (m consoleModel) cardView(c *ConsoleCard) ([]string, [][2]string) {
+	st := m.st
+	left := clock(c.Until.Sub(m.now))
+	var b []string
+	var keys [][2]string
+	switch c.Kind {
+	case "connect":
+		b = append(b, st.sectionLine("LINK THIS TERMINAL", "review closes in "+left))
+		b = append(b, st.field("broker", st.accent.Render(c.Pin)))
+		b = append(b, "", "  1. In the staff inbox, open this thread's Browser session dialog.",
+			"  2. Paste the broker fingerprint above and choose "+st.title.Render("Link terminal")+".",
+			"  3. Then press "+st.key.Render("c")+" here. Connecting before linking is refused.")
+		keys = [][2]string{{"c", "connect"}, {"d", "cancel"}}
+	case "trust":
+		b = append(b, st.sectionLine("TRUST THIS REQUESTER", "decide within "+left))
+		b = append(b, st.field("JKT", st.accent.Render(c.Requester)))
+		b = append(b, "", "  Compare this fingerprint with the one the staff inbox shows.",
+			"  "+st.faint.Render("Trust only lets it send requests; each lease still needs your approval."))
+		keys = [][2]string{{"o", "trust once"}, {"r", "remember"}, {"d", "reject"}}
+	case "browser":
+		b = append(b, st.sectionLine("CHOOSE A BROWSER", "the signed-in session the lease will use · "+left))
+		if len(c.Sessions) == 0 {
+			b = append(b, "  "+st.faint.Render("No running browser sessions found. Press m to enter an address."))
+		}
+		for i, ss := range c.Sessions {
+			row := m.st.rowOf(m.width, m.cfg.Color, i == m.cursor, span{st.faint, "○ "}, span{st.title, ss.Name}, span{st.faint, "   " + hostPort(ss.Endpoint)})
+			b = append(b, lipgloss.NewStyle().MaxWidth(m.width).Render(row))
+		}
+		keys = [][2]string{{"↑↓", "move"}, {"↵", "choose"}, {"m", "enter an address"}, {"d", "decline"}}
+	case "lease":
+		b = append(b, st.sectionLine("REQUEST", "review closes in "+left))
+		b = append(b, st.field("holder", c.Holder))
+		if c.Browser != "" && c.Browser != m.s.Browser {
+			b = append(b, st.field("browser", c.Browser))
+		}
+		b = append(b, st.field("duration", c.TTL.String()+" from approval"))
+		b = append(b, "", st.sectionLine("SCOPES", "space to leave a scope out"))
+		for i, sc := range c.Scopes {
+			on := i < len(m.picks) && m.picks[i]
+			b = append(b, m.scopeRow(sc, on, i == m.cursor, "left out"))
+		}
+		b = append(b, "", "  "+st.faint.Render("An approved site runs its own scripts with your account. Allow only what the task needs."))
+		keys = [][2]string{{"↑↓", "move"}, {"space", "toggle"}, {"a", "allow selected"}, {"d", "deny"}}
+	}
+	return b, keys
+}
+
+func (m consoleModel) leaseView(l *ConsoleLease) ([]string, [][2]string) {
+	st := m.st
+	left := l.Exp.Sub(m.now)
+	var b []string
+	b = append(b, st.sectionLine("LEASE", st.faint.Render(l.ID)))
+	b = append(b, st.field("expires", l.Exp.Format("15:04:05")+"  "+st.title.Render(clock(left))+" left  "+m.bar(left, l.Exp.Sub(l.Granted))))
+	b = append(b, st.field("holder", l.Holder))
+	desc := "space grant/revoke · w widen · x remove · + add site"
+	if !l.Mutable {
+		desc = "fixed for this requester"
+	}
+	b = append(b, "", st.sectionLine("SCOPES", desc))
+	for i, sc := range l.Scopes {
+		b = append(b, m.scopeRow(sc, sc.On, i == m.cursor, "not granted"))
+	}
+	if len(l.Asks) > 0 {
+		b = append(b, "", st.sectionLine("ASKED FOR", "y approve · n deny"))
+		for i, a := range l.Asks {
+			cur := len(l.Scopes)+i == m.cursor
+			row := m.st.rowOf(m.width, m.cfg.Color, cur, span{st.warn, "◌ "}, span{lipgloss.NewStyle(), a.Text})
+			b = append(b, lipgloss.NewStyle().MaxWidth(m.width).Render(row))
+		}
+	}
+	keys := [][2]string{{"e", "+5 min"}, {"E", "+1 h"}, {"r", "revoke"}}
+	if !l.Mutable {
+		keys = [][2]string{{"r", "revoke"}}
+	}
+	return b, keys
+}
+
+func (m consoleModel) historyLines(room int) []string {
+	st := m.st
+	h := m.s.History
+	if len(h) == 0 || room < 2 {
+		return nil
+	}
+	b := []string{"", st.sectionLine("HISTORY", fmt.Sprintf("%d commands", len(h)))}
+	start := max(0, len(h)-room)
+	for _, r := range h[start:] {
+		out := st.good.Render(r.Outcome)
+		switch {
+		case r.Outcome == "queued":
+			out = st.warn.Render(r.Outcome)
+		case r.Outcome != "ok" && r.Outcome != "granted":
+			out = st.bad.Render(r.Outcome)
+		}
+		if r.Size > 0 && r.Outcome == "ok" {
+			out += st.faint.Render(" · " + size(r.Size))
+		}
+		detail := r.Detail
+		room := max(8, m.width-lipgloss.Width(r.Op)-30)
+		if lipgloss.Width(detail) > room {
+			detail = string([]rune(detail)[:max(1, room-1)]) + "…"
+		}
+		b = append(b, fmt.Sprintf("  %s  %s %s  %s", st.faint.Render(r.At.Format("15:04:05")), st.title.Render(fmt.Sprintf("%-9s", r.Op)), detail, out))
+	}
+	return b
+}
+
+func size(n int) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	return fmt.Sprintf("%.1f kB", float64(n)/1024)
+}
+
+func (m consoleModel) notes() []string {
+	st := m.st
+	n := m.s.Notes
+	if len(n) == 0 {
+		return nil
+	}
+	b := []string{"", st.sectionLine("RECENT", "")}
+	for _, x := range n[max(0, len(n)-4):] {
+		text := x.Text
+		switch x.Level {
+		case NoteGood:
+			text = st.good.Render(text)
+		case NoteWarn:
+			text = st.warn.Render(text)
+		case NoteBad:
+			text = st.bad.Render(text)
+		}
+		b = append(b, "  "+st.faint.Render(x.At.Format("15:04:05"))+"  "+text)
+	}
+	return b
+}
+
+func (m consoleModel) View() tea.View {
+	st := m.st
+	right := ""
+	if l := m.s.Lease; l != nil {
+		right = st.faint.Render(clock(l.Exp.Sub(m.now)) + " left")
+	}
+	lines := []string{spread(m.width, st.title.Render("slicc")+st.faint.Render(" · browser lease · ")+m.chip(), right), ""}
+	lines = append(lines, m.requester()...)
+	lines = append(lines, "")
+	var keys [][2]string
+	switch {
+	case m.s.Card != nil:
+		var b []string
+		b, keys = m.cardView(m.s.Card)
+		lines = append(lines, b...)
+	case m.s.Lease != nil:
+		var b []string
+		b, keys = m.leaseView(m.s.Lease)
+		lines = append(lines, b...)
+	case m.s.Phase == "waiting for requests":
+		lines = append(lines, st.sectionLine("WAITING", ""), "  Waiting for the next request from this thread. Nothing is approved automatically.")
+	default:
+		lines = append(lines, st.sectionLine(strings.ToUpper(m.s.Phase), ""), "  "+st.faint.Render("…"))
+	}
+	if m.entry != "" {
+		label := "Browser address"
+		if m.entry == "site" {
+			label = "Add a site"
+		}
+		lines = append(lines, "", st.sectionLine(label, "↵ save · esc cancel"), "  "+m.input.View())
+	}
+	if m.status != "" {
+		tone := st.faint
+		if m.bad {
+			tone = st.bad
+		}
+		lines = append(lines, "", "  "+tone.Render(m.status))
+	}
+	tail := m.notes()
+	footer := []string{"", st.keyBar(append(keys, [2]string{"q", "disconnect"})...)}
+	room := 8
+	if m.height > 0 {
+		room = m.height - len(lines) - len(tail) - len(footer) - 2
+	}
+	lines = append(lines, m.historyLines(room)...)
+	lines = append(lines, tail...)
+	lines = append(lines, footer...)
+	if m.height > 0 && len(lines) > m.height {
+		lines = lines[:m.height]
+	}
+	v := tea.NewView(strings.Join(lines, "\n"))
+	v.AltScreen = true
+	return v
+}

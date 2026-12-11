@@ -1,5 +1,6 @@
 import { waitingJourney } from "./waiting.mjs";
 import { headlessJourney } from "./headless.mjs";
+import { scopesJourney } from "./scopes.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
@@ -47,7 +48,7 @@ function watch(child) {
 		);
 }
 test("workerd WASI requester and native terminal: signed-in scope, denial and revoke (no Seven or helper)", {
-	timeout: 180000,
+	timeout: 240000,
 }, async (t) => {
 	assert.ok(
 		native && pkg && chrome,
@@ -89,6 +90,12 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 	const site = createServer({ key, cert }, (req, res) => {
 		if (req.headers.host.startsWith("other.")) offsite++;
 		res.setHeader("Content-Type", "text/html");
+		if (req.url === "/form") {
+			res.end(
+				"<html><head><title>Lease form</title></head><body><h1>Form</h1><label>Name <input id=n></label> <button onclick=\"document.getElementById('out').textContent='Hello '+document.getElementById('n').value\">Greet</button><p id=out></p><script>localStorage.setItem('k','v1')</script></body></html>",
+			);
+			return;
+		}
 		if (req.url === "/signin") {
 			res.setHeader("Set-Cookie", "fixture=private; HttpOnly; Secure; Path=/");
 			signedIn = true;
@@ -367,4 +374,5 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 		pkg,
 	});
 	await headlessJourney({ t, dev, native, env, origin, cdpPort, watch, until });
+	await scopesJourney({ t, dev, native, env, origin, cdpPort, until });
 });

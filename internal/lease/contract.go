@@ -215,6 +215,7 @@ type claims struct {
 	CNF   confirmation `json:"cnf"`
 	Epoch string       `json:"browser_session"`
 	Allow []Rule       `json:"allow"`
+	Can   []string     `json:"can,omitempty"`
 }
 
 func (b *Broker) sign(c claims) (string, error) {
@@ -253,7 +254,7 @@ func (b *Broker) verify(jwt, jkt string) (claims, error) {
 		return c, invalid
 	}
 	raw, e := j.Verify(b.public)
-	if e != nil || !strict(raw, &c) || c.Iss != b.issuer || c.Aud != b.audience || c.Epoch != b.epoch || c.CNF.JKT != jkt || !ValidRules(c.Allow, b.origins) {
+	if e != nil || !strict(raw, &c) || c.Iss != b.issuer || c.Aud != b.audience || c.Epoch != b.epoch || c.CNF.JKT != jkt || !ValidRules(c.Allow, b.origins) || !ValidCan(c.Can) {
 		return c, invalid
 	}
 	return c, nil

@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -114,13 +116,14 @@ func (b *Broker) workerRequest(w *workerWire, expected string) (*pending, ed2551
 		return nil, nil, errors.New("worker proof refused")
 	}
 	var offer struct {
-		Allow []Rule `json:"allow"`
-		TTL   int    `json:"ttlSeconds"`
+		Allow []Rule   `json:"allow"`
+		Can   []string `json:"can,omitempty"`
+		TTL   int      `json:"ttlSeconds"`
 	}
-	if !strict(raw, &offer) || len(offer.Allow) != 1 || !b.validRequest(open{Allow: offer.Allow, TTL: offer.TTL}) {
+	if !strict(raw, &offer) || offer.Can == nil && len(offer.Allow) != 1 || !b.validRequest(open{Allow: offer.Allow, Can: offer.Can, TTL: offer.TTL}) {
 		return nil, nil, invalid
 	}
-	p, e := b.register(jkt, open{Allow: offer.Allow, TTL: offer.TTL}, w.ctx.Done())
+	p, e := b.register(jkt, open{Allow: offer.Allow, Can: offer.Can, TTL: offer.TTL}, w.ctx.Done())
 	return p, pub, e
 }
 func (b *Broker) workerDecision(w *workerWire, p *pending, pendingID chan<- Pending) (string, error) {
@@ -157,7 +160,7 @@ func (b *Broker) WorkerSession(parent context.Context, conn *tls.Conn, expected 
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	w := &workerWire{ctx, cancel, conn, make(chan []byte, 2), make(chan []byte, 4)}
+	w := &workerWire{ctx, cancel, conn, make(chan []byte, 2), make(chan []byte, 16)}
 	w.pump()
 	p, pub, e := b.workerRequest(w, expected)
 	if e != nil {
@@ -197,7 +200,56 @@ func (b *Broker) WorkerSession(parent context.Context, conn *tls.Conn, expected 
 		return busy
 	}
 	_ = w.conn.SetReadDeadline(time.Unix(c.Exp, 0))
+	if c.Can != nil {
+		b.mu.Lock()
+		if b.active[a.ID] == a {
+			a.live = true
+			a.notify = func(s Scope) {
+				_ = w.conn.SetReadDeadline(time.Unix(s.Exp, 0))
+				if !w.emit(map[string]any{"type": "scope", "allow": s.Allow, "can": s.Can, "exp": s.Exp}) {
+					w.cancel()
+				}
+			}
+		}
+		b.mu.Unlock()
+	}
 	return b.workerActions(w, a)
+}
+
+type expandArgs struct {
+	Allow []Rule   `json:"allow,omitempty"`
+	Can   []string `json:"can,omitempty"`
+}
+
+func (b *Broker) expand(a *active, raw json.RawMessage) (map[string]any, error) {
+	var x expandArgs
+	if !strict(raw, &x) || len(x.Allow) > 8 || len(x.Can) > len(Capabilities) || len(x.Allow)+len(x.Can) == 0 {
+		return nil, invalid
+	}
+	for _, r := range x.Allow {
+		if !r.Valid(b.origins) {
+			return nil, invalid
+		}
+	}
+	for _, c := range x.Can {
+		if !slices.Contains(Capabilities, c) {
+			return nil, invalid
+		}
+	}
+	out, e := b.ask(a, x)
+	detail := []string{}
+	for _, r := range x.Allow {
+		detail = append(detail, r.URL)
+	}
+	detail = append(detail, x.Can...)
+	outcome := "queued"
+	if e != nil {
+		outcome = e.Error()
+	} else if out["granted"] == true {
+		outcome = "granted"
+	}
+	b.record(Record{At: time.Now(), Lease: a.ID, Op: "expand", Detail: strings.Join(detail, " "), Outcome: outcome})
+	return out, e
 }
 func (b *Broker) workerActions(w *workerWire, a *active) error {
 	for id := 1; id <= 1<<30; id++ {
@@ -209,10 +261,18 @@ func (b *Broker) workerActions(w *workerWire, a *active) error {
 		if !w.recv(&action) || action.ID != id {
 			return invalid
 		}
-		if _, e := b.current(a.claims); e != nil {
+		if _, e := b.live(a); e != nil {
 			return e
 		}
-		e := b.action(w.ctx, a, action.Op, action.Args, func(result any) bool { return w.emit(map[string]any{"type": "result", "id": id, "result": result}) })
+		var e error
+		if action.Op == "expand" && a.live {
+			var out map[string]any
+			if out, e = b.expand(a, action.Args); e == nil && !w.emit(map[string]any{"type": "result", "id": id, "result": out}) {
+				return busy
+			}
+		} else {
+			e = b.action(w.ctx, a, action.Op, action.Args, func(result any) bool { return w.emit(map[string]any{"type": "result", "id": id, "result": result}) })
+		}
 		if e != nil && !w.emit(failure(e, id)) {
 			return busy
 		}

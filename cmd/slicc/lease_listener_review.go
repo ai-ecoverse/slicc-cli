@@ -43,7 +43,7 @@ func (c listenerCard) valid() bool {
 		return lease.ValidJKT(c.Requester)
 	case "lease":
 		p := c.Offer
-		return lease.ValidJKT(c.Requester) && p != nil && brokerID.MatchString(p.Request) && lease.ValidJKT(p.JKT) && guarded.LocalEndpoint(p.Browser) && p.TTL > 0 && p.TTL <= lease.MaxTTL && len(p.Allow) == 1 && p.Allow[0].Valid(nil) && c.Until == time.Unix(p.ReviewBy, 0).UnixMilli()
+		return lease.ValidJKT(c.Requester) && p != nil && brokerID.MatchString(p.Request) && lease.ValidJKT(p.JKT) && guarded.LocalEndpoint(p.Browser) && p.TTL > 0 && p.TTL <= lease.MaxTTL && lease.ValidRules(p.Allow, nil) && lease.ValidCan(p.Can) && c.Until == time.Unix(p.ReviewBy, 0).UnixMilli()
 	}
 	return false
 }
@@ -153,7 +153,7 @@ func (c listenerCard) prompt(ctx context.Context, out io.Writer) string {
 		}
 	case "lease":
 		p := c.Offer
-		fmt.Fprintf(out, "Holder: jkt:%s\nBrowser: %s\nScope (%s): %s\nDuration: %s from approval\nAllows navigation and visible page text. No clicks, forms or unrelated tabs.\n", p.JKT, strconv.QuoteToASCII(p.Browser), p.Allow[0].Kind, strconv.QuoteToASCII(p.Allow[0].URL), time.Duration(p.TTL)*time.Second)
+		fmt.Fprintf(out, "Holder: jkt:%s\nBrowser: %s\n%sDuration: %s from approval\n", p.JKT, strconv.QuoteToASCII(p.Browser), scopeLines(*p), time.Duration(p.TTL)*time.Second)
 		if workerConfirm(ctx, out, "APPROVE "+p.Request[:6]) {
 			return "approve"
 		}

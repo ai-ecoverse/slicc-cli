@@ -15,22 +15,27 @@ import (
 )
 
 type Pending struct {
-	Request  string `json:"request"`
-	JKT      string `json:"jkt"`
-	Browser  string `json:"browser"`
-	Link     string `json:"link"`
-	Allow    []Rule `json:"allow"`
-	TTL      int    `json:"ttlSeconds,omitempty"`
-	Parent   string `json:"parent,omitempty"`
-	ReviewBy int64  `json:"reviewBy,omitempty"`
+	Request  string   `json:"request"`
+	JKT      string   `json:"jkt"`
+	Browser  string   `json:"browser"`
+	Link     string   `json:"link"`
+	Allow    []Rule   `json:"allow"`
+	Can      []string `json:"can,omitempty"`
+	TTL      int      `json:"ttlSeconds,omitempty"`
+	Parent   string   `json:"parent,omitempty"`
+	ReviewBy int64    `json:"reviewBy,omitempty"`
 }
 type Active struct {
-	Lease   string `json:"lease"`
-	JKT     string `json:"jkt"`
-	Browser string `json:"browser"`
-	Link    string `json:"link"`
-	Allow   []Rule `json:"allow"`
-	Exp     int64  `json:"exp"`
+	Lease   string   `json:"lease"`
+	JKT     string   `json:"jkt"`
+	Browser string   `json:"browser"`
+	Link    string   `json:"link"`
+	Allow   []Rule   `json:"allow"`
+	Can     []string `json:"can,omitempty"`
+	Exp     int64    `json:"exp"`
+	Granted int64    `json:"granted,omitempty"`
+	Asks    []Ask    `json:"asks,omitempty"`
+	Live    bool     `json:"live,omitempty"`
 }
 type Snapshot struct {
 	Pending []Pending `json:"pending"`
@@ -48,10 +53,14 @@ type pending struct {
 }
 type active struct {
 	claims
-	tab    *tab
-	ctx    context.Context
-	cancel context.CancelFunc
-	timer  *time.Timer
+	tab     *tab
+	ctx     context.Context
+	cancel  context.CancelFunc
+	timer   *time.Timer
+	granted int64
+	live    bool
+	asks    []Ask
+	notify  func(Scope)
 }
 type Broker struct {
 	retiring                               sync.WaitGroup
@@ -65,6 +74,7 @@ type Broker struct {
 	active                                 map[string]*active
 	slots                                  chan struct{}
 	closed                                 bool
+	history                                []Record
 }
 
 func New(ctx context.Context, browser, label string, protected []string) (*Broker, error) {
@@ -172,7 +182,7 @@ func (b *Broker) register(jkt string, o open, done <-chan struct{}) (*pending, e
 		if a == nil || a.CNF.JKT != jkt || a.Exp <= time.Now().Unix() {
 			return nil, retired
 		}
-		if len(o.Allow)+len(a.Allow) > 8 {
+		if len(o.Allow)+len(a.Allow) > 8 || o.Can != nil && !slices.Equal(o.Can, effective(a.Can)) {
 			return nil, invalid
 		}
 		for _, r := range o.Allow {
@@ -182,7 +192,7 @@ func (b *Broker) register(jkt string, o open, done <-chan struct{}) (*pending, e
 		}
 	}
 	until := time.Now().Add(5 * time.Minute)
-	p := &pending{Pending: Pending{id(), jkt, b.browser, b.link, slices.Clone(o.Allow), o.TTL, o.Parent, until.Unix()}, deliver: make(chan Decision, 1), done: done, until: until}
+	p := &pending{Pending: Pending{Request: id(), JKT: jkt, Browser: b.browser, Link: b.link, Allow: slices.Clone(o.Allow), Can: slices.Clone(o.Can), TTL: o.TTL, Parent: o.Parent, ReviewBy: until.Unix()}, deliver: make(chan Decision, 1), done: done, until: until}
 	b.pending[p.Request] = p
 	return p, nil
 }
@@ -197,7 +207,7 @@ func (b *Broker) List() Snapshot {
 	}
 	for _, a := range b.active {
 		if time.Now().Unix() < a.Exp {
-			s.Active = append(s.Active, Active{a.ID, a.CNF.JKT, b.browser, b.link, slices.Clone(a.Allow), a.Exp})
+			s.Active = append(s.Active, Active{Lease: a.ID, JKT: a.CNF.JKT, Browser: b.browser, Link: b.link, Allow: slices.Clone(a.Allow), Can: slices.Clone(a.Can), Exp: a.Exp, Granted: a.granted, Asks: slices.Clone(a.asks), Live: a.live})
 		}
 	}
 	sort.Slice(s.Pending, func(i, j int) bool { return s.Pending[i].Request < s.Pending[j].Request })
@@ -227,17 +237,33 @@ func (b *Broker) Approve(id_ string) error {
 	return err
 }
 func (b *Broker) ApproveID(id_ string) (string, error) {
+	return b.ApproveScope(id_, nil, nil)
+}
+func (b *Broker) ApproveScope(id_ string, allow []Rule, can []string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.pending[id_]
 	if b.closed || p == nil || p.stale() {
 		return "", retired
 	}
+	if allow != nil && (p.Parent != "" || len(allow) == 0 || !subset(allow, p.Allow) || !ValidRules(allow, b.origins)) {
+		return "", invalid
+	}
+	if can != nil && (p.Parent != "" || !ValidCan(can) || !subset(can, effective(p.Can))) {
+		return "", invalid
+	}
 	if len(b.active) >= 4 && p.Parent == "" {
 		return "", busy
 	}
 	end := time.Now().Unix() + int64(p.TTL)
 	rules := slices.Clone(p.Allow)
+	if allow != nil {
+		rules = slices.DeleteFunc(rules, func(r Rule) bool { return !slices.Contains(allow, r) })
+	}
+	grantCan := slices.Clone(p.Can)
+	if can != nil && p.Can != nil {
+		grantCan = slices.DeleteFunc(grantCan, func(c string) bool { return !slices.Contains(can, c) })
+	}
 	t := new(tab)
 	if p.Parent != "" {
 		a := b.active[p.Parent]
@@ -247,8 +273,9 @@ func (b *Broker) ApproveID(id_ string) (string, error) {
 		t = a.tab
 		rules = append(slices.Clone(a.Allow), rules...)
 		end = a.Exp
+		grantCan = slices.Clone(a.Can)
 	}
-	c := claims{b.issuer, b.audience, id(), end, confirmation{p.JKT}, b.epoch, rules}
+	c := claims{Iss: b.issuer, Aud: b.audience, ID: id(), Exp: end, CNF: confirmation{p.JKT}, Epoch: b.epoch, Allow: rules, Can: grantCan}
 	jwt, e := b.sign(c)
 	if e != nil {
 		return "", e
@@ -260,9 +287,9 @@ func (b *Broker) ApproveID(id_ string) (string, error) {
 	if p.Parent != "" {
 		b.retire(p.Parent, true)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), time.Unix(end, 0))
-	a := &active{claims: c, ctx: ctx, cancel: cancel, tab: t}
-	a.timer = time.AfterFunc(time.Until(time.Unix(end, 0)), func() { _ = b.Revoke(c.ID) })
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &active{claims: c, ctx: ctx, cancel: cancel, tab: t, granted: time.Now().Unix()}
+	a.timer = time.AfterFunc(time.Until(time.Unix(end, 0)), func() { b.expire(a) })
 	b.active[c.ID] = a
 	p.deliver <- Decision{jwt: jwt}
 	return c.ID, nil
@@ -275,29 +302,196 @@ func (b *Broker) currentAt(c claims, now time.Time) (*active, error) {
 		return nil, expired
 	}
 	a := b.active[c.ID]
-	if a == nil || b.closed || a.ctx.Err() != nil || a.CNF != c.CNF || a.Exp != c.Exp || !slices.Equal(a.Allow, c.Allow) {
+	if a == nil || b.closed || a.ctx.Err() != nil || a.CNF != c.CNF || a.Exp != c.Exp || !slices.Equal(a.Allow, c.Allow) || !slices.Equal(a.Can, c.Can) {
 		return nil, retired
 	}
 	return a, nil
 }
-func (b *Broker) action(parent context.Context, a *active, op string, args json.RawMessage, send func(any) bool) error {
-	var dest string
-	switch op {
-	case "goto":
-		var p struct {
-			URL string `json:"url"`
+func (b *Broker) liveLocked(a *active) (claims, error) {
+	if b.closed || b.active[a.ID] != a || a.ctx.Err() != nil {
+		return claims{}, retired
+	}
+	if time.Now().Unix() >= a.Exp {
+		return claims{}, expired
+	}
+	c := a.claims
+	c.Allow, c.Can = slices.Clone(a.Allow), slices.Clone(a.Can)
+	return c, nil
+}
+func (b *Broker) live(a *active) (claims, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.liveLocked(a)
+}
+func (b *Broker) record(r Record) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.history = append(b.history, r)
+	if len(b.history) > 256 {
+		b.history = slices.Clone(b.history[len(b.history)-256:])
+	}
+}
+func (b *Broker) History() []Record {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.history)
+}
+func (b *Broker) changed(a *active) {
+	if a.notify != nil {
+		a.notify(Scope{Allow: slices.Clone(a.Allow), Can: effective(slices.Clone(a.Can)), Exp: a.Exp})
+	}
+}
+func (b *Broker) mutable(lease string) (*active, error) {
+	a := b.active[lease]
+	if b.closed || a == nil || a.ctx.Err() != nil || time.Now().Unix() >= a.Exp {
+		return nil, retired
+	}
+	if !a.live {
+		return nil, unsupported
+	}
+	return a, nil
+}
+func (b *Broker) expire(a *active) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.active[a.ID] != a {
+		return
+	}
+	if left := time.Until(time.Unix(a.Exp, 0)); left > 0 {
+		a.timer.Reset(left)
+		return
+	}
+	b.retire(a.ID, false)
+}
+func (b *Broker) Extend(lease string, d time.Duration) (int64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a, e := b.mutable(lease)
+	if e != nil {
+		return 0, e
+	}
+	now := time.Now().Unix()
+	end := min(a.Exp+int64(d/time.Second), now+MaxTTL)
+	if d <= 0 || end <= a.Exp {
+		return a.Exp, invalid
+	}
+	a.Exp = end
+	a.timer.Reset(time.Until(time.Unix(end, 0)))
+	b.changed(a)
+	return end, nil
+}
+func (b *Broker) SetCan(lease string, can []string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a, e := b.mutable(lease)
+	if e != nil {
+		return e
+	}
+	if !ValidCan(can) || can == nil {
+		return invalid
+	}
+	a.Can = slices.Clone(can)
+	b.changed(a)
+	return nil
+}
+func (b *Broker) SetAllow(lease string, allow []Rule) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a, e := b.mutable(lease)
+	if e != nil {
+		return e
+	}
+	if !ValidRules(allow, b.origins) {
+		return invalid
+	}
+	a.Allow = slices.Clone(allow)
+	b.changed(a)
+	return nil
+}
+func (b *Broker) ask(a *active, c expandArgs) (map[string]any, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, e := b.liveLocked(a); e != nil {
+		return nil, e
+	}
+	var rules []Rule
+	for _, r := range c.Allow {
+		if !slices.Contains(a.Allow, r) && !slices.Contains(rules, r) {
+			rules = append(rules, r)
 		}
-		if !strict(args, &p) || !matches(a.Allow, p.URL, b.origins) {
-			return denied
+	}
+	var can []string
+	for _, x := range c.Can {
+		if !slices.Contains(effective(a.Can), x) && !slices.Contains(can, x) {
+			can = append(can, x)
 		}
-		dest = p.URL
-	case "snapshot":
-		var empty struct{}
-		if !strict(args, &empty) {
-			return invalid
+	}
+	if len(rules) == 0 && len(can) == 0 {
+		return map[string]any{"granted": true}, nil
+	}
+	if len(a.asks) >= 4 || len(rules)+len(a.Allow) > 8 || len(rules) > 0 && !ValidRules(append(slices.Clone(a.Allow), rules...), b.origins) {
+		return nil, busy
+	}
+	k := Ask{ID: id(), Allow: rules, Can: can, At: time.Now().Unix()}
+	a.asks = append(a.asks, k)
+	return map[string]any{"queued": true, "ask": k.ID}, nil
+}
+func (b *Broker) AnswerAsk(lease, ask string, approve bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a, e := b.mutable(lease)
+	if e != nil {
+		return e
+	}
+	i := slices.IndexFunc(a.asks, func(k Ask) bool { return k.ID == ask })
+	if i < 0 {
+		return retired
+	}
+	k := a.asks[i]
+	a.asks = slices.Delete(a.asks, i, i+1)
+	if !approve {
+		return nil
+	}
+	allow := append(slices.Clone(a.Allow), k.Allow...)
+	can := CanonicalCan(append(effective(slices.Clone(a.Can)), k.Can...))
+	if !ValidRules(allow, b.origins) || !ValidCan(can) {
+		return invalid
+	}
+	a.Allow, a.Can = allow, can
+	b.changed(a)
+	return nil
+}
+func (b *Broker) action(parent context.Context, a *active, op string, args json.RawMessage, send func(any) bool) (err error) {
+	c, ok := parseCall(op, args)
+	start := time.Now()
+	size, outcome := 0, ""
+	defer func() {
+		out := "ok"
+		if err != nil {
+			out = err.Error()
+		} else if outcome != "" {
+			out = outcome
 		}
-	default:
+		b.record(Record{At: start, Lease: a.ID, Op: op, Detail: c.detail(op), Outcome: out, Size: size})
+	}()
+	if _, known := callFields[op]; !known {
 		return unsupported
+	}
+	if !ok {
+		return invalid
+	}
+	now, e := b.live(a)
+	if e != nil {
+		return e
+	}
+	if now.Can == nil && op != "goto" && op != "snapshot" {
+		return unsupported
+	}
+	if !slices.Contains(effective(now.Can), opCan[op]) {
+		return denied
+	}
+	if op == "goto" && !matches(now.Allow, c.URL, b.origins) {
+		return denied
 	}
 	if !a.tab.gate.TryLock() {
 		return busy
@@ -305,8 +499,8 @@ func (b *Broker) action(parent context.Context, a *active, op string, args json.
 	defer a.tab.gate.Unlock()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	live := func() bool { _, e := b.current(a.claims); return e == nil }
-	result, st, e := b.bs.action(ctx, a.tab, a.claims, b.origins, op, dest, live)
+	live := func() bool { _, e := b.live(a); return e == nil }
+	result, st, e := b.bs.action(ctx, a.tab, now, b.origins, op, c, live)
 	if e != nil {
 		return e
 	}
@@ -314,11 +508,17 @@ func (b *Broker) action(parent context.Context, a *active, op string, args json.
 	defer b.bs.mu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.closed || b.active[a.ID] != a || time.Now().Unix() >= a.Exp {
-		return retired
+	if _, e := b.liveLocked(a); e != nil {
+		return e
 	}
 	if a.tab.generation != st.gen {
 		return denied
+	}
+	if _, thrown := result["exception"]; thrown {
+		outcome = "exception"
+	}
+	if raw, e := json.Marshal(result); e == nil && len(result) > 0 {
+		size = len(raw)
 	}
 	if !send(result) {
 		return busy
