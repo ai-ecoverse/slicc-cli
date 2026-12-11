@@ -200,6 +200,11 @@ const byeTimeout = 2 * time.Second
 
 func (n *Node) Serve(ctx context.Context, conn signal.Conn) error {
 	relink, _ := conn.(signal.Relinker)
+	if p, ok := conn.(signal.Promiser); ok {
+		for _, c := range p.Promises() {
+			n.Advertise(c)
+		}
+	}
 	var cur *current
 	closeCur := func(reason string, bye bool) {
 		if cur == nil {

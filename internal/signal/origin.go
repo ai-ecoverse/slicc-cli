@@ -3,6 +3,7 @@ package signal
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/browser"
@@ -52,6 +53,13 @@ func protectedExtra(n string, p *protect.Origins) bool {
 
 func authorityHost(u *url.URL) string {
 	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+}
+
+func (o *Origins) Extra() []string {
+	if o == nil {
+		return nil
+	}
+	return slices.Clone(o.extra)
 }
 
 func (o *Origins) Allowed(origin string) bool {

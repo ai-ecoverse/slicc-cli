@@ -490,6 +490,9 @@ func (r *run) serveLink(ctx context.Context) (bool, error) {
 	if caps.SetHostTarget != nil {
 		caps.SetHostTarget(sig.HostTarget)
 	}
+	for _, c := range sig.Promises() {
+		n.Advertise(c)
+	}
 	r.emit(Event{Event: Serving, Caps: n.Caps(), Policy: pol.Summary(), Compute: r.cfg.Compute})
 	defer r.watchBrowsers(lctx, caps.Live, caps.Unlisted)()
 	err = n.Serve(lctx, sig)

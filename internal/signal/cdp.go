@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/cdp"
+	"github.com/ai-ecoverse/slicc-cli/internal/framebuster"
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
@@ -85,6 +86,8 @@ type CDP struct {
 	prefer  string
 	waited  string
 
+	guard func() *protect.Origins
+
 	wake      chan struct{}
 	due       string
 	retryWait time.Duration
@@ -127,6 +130,14 @@ func NewCDP(opts CDPOptions) *CDP {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &CDP{opts: opts, in: make(chan Message, 64), done: make(chan struct{}), ran: make(chan struct{}), stop: cancel, wake: make(chan struct{}, 1), retryWait: opts.RetryMin}
+	c.guard = sync.OnceValue(func() *protect.Origins {
+		p, err := protect.New(opts.Origins.Extra())
+		if err != nil {
+			opts.Logf("signal: framebuster frames stay unframable: %v", err)
+			return nil
+		}
+		return p
+	})
 	go func() {
 		defer close(c.ran)
 		c.run(ctx)
@@ -503,11 +514,31 @@ func (c *CDP) serveTarget(ctx context.Context, sub *cdp.Subscription, t cdp.Targ
 	}
 	c.avoid = ""
 	c.setHostTarget(t.TargetID)
+	bctx, unbust := context.WithCancel(ctx)
+	busted := c.bust(bctx, s, t.TargetID)
 	w := &watch{c: c, s: s, targetID: t.TargetID, mainFrame: t.TargetID}
 	err = w.loop(ctx, sub, early)
+	unbust()
+	busted()
 	c.setHostTarget("")
 	c.detach(s)
 	return true, err
+}
+
+func (c *CDP) Promises() []string { return []string{framebuster.Cap} }
+
+func (c *CDP) bust(ctx context.Context, s *cdp.Session, mainFrame string) func() {
+	p := c.guard()
+	if p == nil {
+		return func() {}
+	}
+	return framebuster.Start(ctx, framebuster.Options{
+		Client:    c.opts.Client,
+		Session:   s,
+		MainFrame: mainFrame,
+		Protected: func(raw string) bool { return p.URL(raw) || p.Loaded(raw) },
+		Logf:      c.opts.Logf,
+	})
 }
 
 func (c *CDP) bounded(ctx context.Context, fn func(context.Context) error) error {
@@ -1074,4 +1105,5 @@ func (w *watch) bindingCalled(ctx context.Context, p cdp.BindingCalled) {
 var (
 	_ Conn     = (*CDP)(nil)
 	_ Relinker = (*CDP)(nil)
+	_ Promiser = (*CDP)(nil)
 )
