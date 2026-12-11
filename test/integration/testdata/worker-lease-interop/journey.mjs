@@ -92,12 +92,16 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 		res.setHeader("Content-Type", "text/html");
 		if (req.url === "/form") {
 			res.end(
-				"<html><head><title>Lease form</title></head><body><h1>Form</h1><label>Name <input id=n></label> <button onclick=\"document.getElementById('out').textContent='Hello '+document.getElementById('n').value\">Greet</button><p id=out></p><label><input type=checkbox id=c> Notify</label><div id=h></div><h2><a href=/other>Other page</a></h2><iframe srcdoc='<input id=f>'></iframe><div id=wrap role=button aria-label=Wrapper style='position:relative;width:240px;height:80px'><iframe srcdoc='<button style=&quot;width:100%;height:100%&quot; onclick=&quot;parent.document.body.dataset.inside=1&quot; onmouseover=&quot;parent.document.body.dataset.inside=1&quot;>Inside</button>' style='position:absolute;inset:0;width:100%;height:100%;border:0'></iframe></div><script>localStorage.setItem('k','v1');localStorage.setItem('__proto__','own');localStorage.setItem('sep','left\\u2028right\\u0085end');localStorage.setItem('preference.workspace.layout.sidebar','x'.repeat(5000));document.getElementById('h').attachShadow({mode:'open'}).innerHTML='<input aria-label=Inner><button>Shadow</button>';document.getElementById('h').shadowRoot.querySelector('button').onclick=()=>{document.getElementById('out').textContent='Shadow clicked'}</script></body></html>",
+				"<html><head><title>Lease form</title></head><body><h1>Form</h1><label>Name <input id=n></label> <button onclick=\"document.getElementById('out').textContent='Hello '+document.getElementById('n').value\">Greet</button><p id=out></p><form action=/sent><input name=q aria-label=Query></form><input aria-label=Go onkeydown=\"if(event.key==='Enter')location='/sent?q='+this.value\"><button onmousedown=\"location='/sent?q=down'\">Down</button><input aria-label=Wipe value=x onkeydown=\"if(event.key==='Delete')location='/sent?q=wipe'\"><label><input type=checkbox id=c> Notify</label><div id=h></div><h2><a href=/other>Other page</a></h2><iframe srcdoc='<input id=f>'></iframe><div id=wrap role=button aria-label=Wrapper style='position:relative;width:240px;height:80px'><iframe srcdoc='<button style=&quot;width:100%;height:100%&quot; onclick=&quot;parent.document.body.dataset.inside=1&quot; onmouseover=&quot;parent.document.body.dataset.inside=1&quot;>Inside</button>' style='position:absolute;inset:0;width:100%;height:100%;border:0'></iframe></div><script>localStorage.setItem('k','v1');localStorage.setItem('__proto__','own');localStorage.setItem('sep','left\\u2028right\\u0085end');localStorage.setItem('preference.workspace.layout.sidebar','x'.repeat(5000));document.getElementById('h').attachShadow({mode:'open'}).innerHTML='<input aria-label=Inner><button>Shadow</button>';document.getElementById('h').shadowRoot.querySelector('button').onclick=()=>{document.getElementById('out').textContent='Shadow clicked'}</script></body></html>",
 			);
 			return;
 		}
 		if (req.url === "/same") {
 			res.end("<html><head><title>Same</title><script>history.pushState({ n: 1 }, '', location.href)</script></head><body><h1>Same</h1></body></html>");
+			return;
+		}
+		if (req.url.startsWith("/sent?")) {
+			res.end("<html><body><h1>Sent " + new URL(req.url, origin).searchParams.get("q") + "</h1></body></html>");
 			return;
 		}
 		if (req.url === "/other") {
