@@ -691,6 +691,8 @@ func (b *buster) eligible(ctx context.Context, own string, p paused) (bool, stri
 		return false, ""
 	case !Web(p.Request.URL) || b.o.Protected(p.Request.URL):
 		return false, ""
+	case !Refuses(p.ResponseHeaders) && embeds(p.ResponseHeaders) && shares(p.ResponseHeaders):
+		return false, ""
 	}
 	if !b.seven(ctx) || !b.framebuster(ctx, p.FrameID) {
 		return false, ""

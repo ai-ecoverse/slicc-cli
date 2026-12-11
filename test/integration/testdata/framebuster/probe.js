@@ -15,7 +15,7 @@ const script = (url) =>
   timed(
     new Promise((resolve) => {
       const el = document.createElement('script');
-      el.onload = () => resolve(globalThis.probeScript === url ? 'ok' : 'loaded-without-running');
+      el.onload = () => resolve(globalThis.probeScript === 'ran' ? 'ok' : 'loaded-without-running');
       el.onerror = () => resolve('error');
       el.src = url;
       document.head.appendChild(el);
@@ -35,12 +35,12 @@ const frame = (url) =>
     new Promise((resolve) => {
       const el = document.createElement('iframe');
       addEventListener('message', (event) => {
-        if (event.source === el.contentWindow) resolve(`ok:${event.data}`);
+        if (event.source === el.contentWindow) resolve('ok');
       });
       el.src = url;
       document.body.appendChild(el);
     })
-  );
+  ).then((got) => (got === 'timeout' ? 'blocked' : got));
 
 const storage = () => {
   try {
@@ -62,12 +62,9 @@ const run = async () => {
     imgPrivateSite: image(`${site}/private.gif?need=none_dom`),
     imgPrivateSiteCorp: image(`${site}/private.gif?need=none_dom&corp=cross-origin`),
     scriptCross: script(`${cross}/probe-script.js`),
-    scriptCrossCorp: script(`${cross}/probe-script.js?corp=cross-origin`),
     fetchSame: get(`${same}/whoami`),
     fetchSite: get(`${site}/whoami`, { credentials: 'include' }),
-    fetchCross: get(`${cross}/whoami`),
     frameSame: frame(`${same}/inner`),
-    frameCross: frame(`${cross}/inner`),
     frameCrossCoep: frame(`${cross}/inner?coep=credentialless&corp=cross-origin`),
   };
   const out = {
