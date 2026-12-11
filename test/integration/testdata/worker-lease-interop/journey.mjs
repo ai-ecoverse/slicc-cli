@@ -96,6 +96,10 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 			);
 			return;
 		}
+		if (req.url === "/same") {
+			res.end("<html><head><title>Same</title><script>history.pushState({ n: 1 }, '', location.href)</script></head><body><h1>Same</h1></body></html>");
+			return;
+		}
 		if (req.url === "/other") {
 			res.end("<html><body><h1>Other</h1><button>Delete</button></body></html>");
 			return;

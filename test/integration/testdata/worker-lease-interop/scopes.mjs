@@ -355,6 +355,15 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	assert.equal(listed.sep, "left\u2028right\u0085end");
 	const sep = await act("localstorage-get", "sep");
 	assert.equal(JSON.parse(sep.stdout).sep, "left\u2028right\u0085end", sep.stdout);
+	assert.equal((await act("goto", origin + "/same")).status, 0);
+	const state = async () => (await act("eval", "() => history.state?.n ?? null")).stdout;
+	await until(async () => (await state()) === "1\n", "same-URL history entry never appeared");
+	const back = await act("go-back");
+	assert.equal(back.status, 0, back.stderr);
+	assert.equal(await state(), "null\n");
+	const forward = await act("go-forward");
+	assert.equal(forward.status, 0, forward.stderr);
+	assert.equal(await state(), "1\n");
 	assert.equal((await act("goto", origin + "/other")).status, 0);
 	const other = (await act("snapshot")).stdout;
 	const del = /- button "Delete" \[(e\d+)\]/.exec(other)?.[1];
