@@ -384,6 +384,15 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const forward = await act("go-forward");
 	assert.equal(forward.status, 0, forward.stderr);
 	assert.equal(await state(), "1\n");
+	const pushed = await act("eval", "() => { history.pushState({ n: 2 }, '', location.href); return 1 }");
+	assert.equal(pushed.status, 0, pushed.stderr);
+	assert.equal(pushed.stdout, "1\n");
+	assert.equal(await state(), "2\n");
+	const push = /- button "Push" \[(e\d+)\]/.exec((await act("snapshot")).stdout)?.[1];
+	assert.ok(push);
+	const clickPushed = await act("click", push);
+	assert.equal(clickPushed.status, 0, clickPushed.stderr);
+	assert.equal(await state(), "3\n");
 	assert.equal((await act("goto", origin + "/other")).status, 0);
 	const other = (await act("snapshot")).stdout;
 	const del = /- button "Delete" \[(e\d+)\]/.exec(other)?.[1];
