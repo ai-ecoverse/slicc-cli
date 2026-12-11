@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -67,13 +68,21 @@ type buster struct {
 	o     Options
 	slots chan struct{}
 	wg    sync.WaitGroup
+	gate  sync.Mutex
 
-	mu      sync.Mutex
-	parents map[string]string
-	frames  map[string]*cdp.Session
-	owners  map[string]string
-	seen    map[string]string
-	adopt   map[string]bool
+	mu       sync.Mutex
+	parents  map[string]string
+	urls     map[string]string
+	marked   map[string]bool
+	checking map[string]bool
+	again    map[string]bool
+	frames   map[string]*cdp.Session
+	owners   map[string]string
+	seen     map[string]string
+	adopt    map[string]bool
+	armed    bool
+	away     bool
+	round    int
 }
 
 func Start(ctx context.Context, o Options) (wait func()) {
@@ -87,20 +96,19 @@ func Start(ctx context.Context, o Options) (wait func()) {
 		o.Seven = func(string, string) bool { return false }
 	}
 	b := &buster{
-		o:       o,
-		slots:   make(chan struct{}, maxInFlight),
-		parents: map[string]string{},
-		frames:  map[string]*cdp.Session{},
-		owners:  map[string]string{},
-		seen:    map[string]string{},
-		adopt:   map[string]bool{},
+		o:        o,
+		slots:    make(chan struct{}, maxInFlight),
+		parents:  map[string]string{},
+		urls:     map[string]string{},
+		marked:   map[string]bool{},
+		checking: map[string]bool{},
+		again:    map[string]bool{},
+		frames:   map[string]*cdp.Session{},
+		owners:   map[string]string{},
+		seen:     map[string]string{},
+		adopt:    map[string]bool{},
 	}
 	sub := o.Client.Subscribe()
-	if err := b.call(ctx, o.Session, "Fetch.enable", patterns, nil, lookupTimeout); err != nil {
-		sub.Close()
-		o.Logf("framebuster: Fetch.enable on the seven tab: %v", err)
-		return func() {}
-	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -130,20 +138,12 @@ func (b *buster) call(ctx context.Context, s *cdp.Session, method string, params
 
 func (b *buster) stop() {
 	b.wg.Wait()
-	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
-	defer cancel()
 	b.mu.Lock()
-	frames := make([]*cdp.Session, 0, len(b.frames))
-	for _, s := range b.frames {
-		frames = append(frames, s)
-	}
-	b.frames = map[string]*cdp.Session{}
-	b.owners = map[string]string{}
+	armed := b.armed
 	b.mu.Unlock()
-	for _, s := range frames {
-		_ = s.Detach(ctx)
+	if armed {
+		b.disarm(context.Background())
 	}
-	_ = b.o.Session.Call(ctx, "Fetch.disable", nil, nil)
 }
 
 func (b *buster) seed(ctx context.Context) {
@@ -159,19 +159,33 @@ func (b *buster) seed(ctx context.Context) {
 		TargetInfos []targetInfo `json:"targetInfos"`
 	}
 	cctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-	if err := b.o.Client.Call(cctx, "", "Target.getTargets", nil, &res); err != nil {
-		return
+	err := b.o.Client.Call(cctx, "", "Target.getTargets", nil, &res)
+	cancel()
+	if err == nil {
+		for _, t := range res.TargetInfos {
+			b.target(t)
+		}
 	}
-	for _, t := range res.TargetInfos {
-		b.consider(ctx, t)
+	b.mu.Lock()
+	var children []string
+	for id, parent := range b.parents {
+		if parent == b.o.MainFrame {
+			children = append(children, id)
+		}
+	}
+	b.mu.Unlock()
+	slices.Sort(children)
+	for _, id := range children {
+		b.schedule(ctx, id)
 	}
 }
 
 func (b *buster) walk(raw json.RawMessage, parent string) {
 	var node struct {
 		Frame struct {
-			ID string `json:"id"`
+			ID             string `json:"id"`
+			URL            string `json:"url"`
+			UnreachableURL string `json:"unreachableUrl"`
 		} `json:"frame"`
 		ChildFrames []json.RawMessage `json:"childFrames"`
 	}
@@ -180,10 +194,23 @@ func (b *buster) walk(raw json.RawMessage, parent string) {
 	}
 	if parent != "" {
 		b.parents[node.Frame.ID] = parent
+		if u := pick(node.Frame.URL, node.Frame.UnreachableURL); u != "" {
+			b.urls[node.Frame.ID] = u
+		}
 	}
 	for _, c := range node.ChildFrames {
 		b.walk(c, node.Frame.ID)
 	}
+}
+
+func pick(u, unreachable string) string {
+	switch {
+	case Web(u):
+		return u
+	case Web(unreachable):
+		return unreachable
+	}
+	return ""
 }
 
 func (b *buster) handle(ctx context.Context, ev cdp.Event) {
@@ -193,15 +220,15 @@ func (b *buster) handle(ctx context.Context, ev cdp.Event) {
 			var p struct {
 				TargetInfo targetInfo `json:"targetInfo"`
 			}
-			if json.Unmarshal(ev.Params, &p) == nil {
-				b.consider(ctx, p.TargetInfo)
+			if json.Unmarshal(ev.Params, &p) == nil && b.target(p.TargetInfo) {
+				b.schedule(ctx, p.TargetInfo.TargetID)
 			}
 		case "Target.targetDestroyed":
 			var p struct {
 				TargetID string `json:"targetId"`
 			}
-			if json.Unmarshal(ev.Params, &p) == nil {
-				b.forgetTarget(p.TargetID)
+			if json.Unmarshal(ev.Params, &p) == nil && b.forgetTarget(p.TargetID) {
+				b.schedule(ctx, p.TargetID)
 			}
 		case "Target.detachedFromTarget":
 			var p struct {
@@ -214,30 +241,7 @@ func (b *buster) handle(ctx context.Context, ev cdp.Event) {
 		return
 	}
 	if ev.SessionID == b.o.Session.ID {
-		switch ev.Method {
-		case "Page.frameAttached":
-			var p struct {
-				FrameID       string `json:"frameId"`
-				ParentFrameID string `json:"parentFrameId"`
-			}
-			if json.Unmarshal(ev.Params, &p) == nil && p.FrameID != "" {
-				b.mu.Lock()
-				b.parents[p.FrameID] = p.ParentFrameID
-				b.mu.Unlock()
-			}
-		case "Page.frameDetached":
-			var p struct {
-				FrameID string `json:"frameId"`
-				Reason  string `json:"reason"`
-			}
-			if json.Unmarshal(ev.Params, &p) == nil && p.Reason != "swap" {
-				b.mu.Lock()
-				delete(b.parents, p.FrameID)
-				b.mu.Unlock()
-			}
-		case "Fetch.requestPaused":
-			b.paused(ctx, b.o.Session, "", ev.Params)
-		}
+		b.page(ctx, ev)
 		return
 	}
 	if ev.Method != "Fetch.requestPaused" {
@@ -249,6 +253,322 @@ func (b *buster) handle(ctx context.Context, ev cdp.Event) {
 	if s != nil {
 		b.paused(ctx, s, own, ev.Params)
 	}
+}
+
+func (b *buster) page(ctx context.Context, ev cdp.Event) {
+	switch ev.Method {
+	case "Page.frameAttached":
+		var p struct {
+			FrameID       string `json:"frameId"`
+			ParentFrameID string `json:"parentFrameId"`
+		}
+		if json.Unmarshal(ev.Params, &p) != nil || p.FrameID == "" {
+			return
+		}
+		b.mu.Lock()
+		b.parents[p.FrameID] = p.ParentFrameID
+		b.mu.Unlock()
+		if p.ParentFrameID == b.o.MainFrame {
+			b.schedule(ctx, p.FrameID)
+		}
+	case "Page.frameDetached":
+		var p struct {
+			FrameID string `json:"frameId"`
+			Reason  string `json:"reason"`
+		}
+		if json.Unmarshal(ev.Params, &p) != nil || p.FrameID == "" || p.Reason == "swap" {
+			return
+		}
+		b.mu.Lock()
+		delete(b.parents, p.FrameID)
+		delete(b.urls, p.FrameID)
+		was := b.marked[p.FrameID]
+		delete(b.marked, p.FrameID)
+		b.mu.Unlock()
+		if was {
+			b.schedule(ctx, p.FrameID)
+		}
+	case "Page.frameNavigated":
+		var p struct {
+			Frame struct {
+				ID             string `json:"id"`
+				ParentID       string `json:"parentId"`
+				URL            string `json:"url"`
+				UnreachableURL string `json:"unreachableUrl"`
+			} `json:"frame"`
+		}
+		if json.Unmarshal(ev.Params, &p) != nil || p.Frame.ID == "" {
+			return
+		}
+		if p.Frame.ID == b.o.MainFrame {
+			b.schedule(ctx, p.Frame.ID)
+			return
+		}
+		if p.Frame.ParentID != b.o.MainFrame {
+			return
+		}
+		b.mu.Lock()
+		b.parents[p.Frame.ID] = p.Frame.ParentID
+		b.urls[p.Frame.ID] = pick(p.Frame.URL, p.Frame.UnreachableURL)
+		b.mu.Unlock()
+		b.schedule(ctx, p.Frame.ID)
+	case "Page.frameRequestedNavigation", "Page.frameStartedNavigating":
+		var p struct {
+			FrameID string `json:"frameId"`
+			URL     string `json:"url"`
+		}
+		if json.Unmarshal(ev.Params, &p) != nil || p.FrameID == "" {
+			return
+		}
+		b.mu.Lock()
+		child := b.parents[p.FrameID] == b.o.MainFrame
+		if child && Web(p.URL) {
+			b.urls[p.FrameID] = p.URL
+		}
+		b.mu.Unlock()
+		if child {
+			b.schedule(ctx, p.FrameID)
+		}
+	case "Page.navigatedWithinDocument":
+		var p struct {
+			FrameID string `json:"frameId"`
+		}
+		if json.Unmarshal(ev.Params, &p) == nil && p.FrameID == b.o.MainFrame {
+			b.schedule(ctx, p.FrameID)
+		}
+	case "Fetch.requestPaused":
+		b.paused(ctx, b.o.Session, "", ev.Params)
+	}
+}
+
+func (b *buster) target(t targetInfo) bool {
+	if t.Type != "iframe" || t.TargetID == "" || t.ParentFrameID != b.o.MainFrame {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.parents[t.TargetID] = t.ParentFrameID
+	if Web(t.URL) {
+		b.urls[t.TargetID] = t.URL
+	}
+	if b.seen[t.TargetID] == t.URL {
+		return false
+	}
+	b.seen[t.TargetID] = t.URL
+	return true
+}
+
+func (b *buster) schedule(ctx context.Context, frameID string) {
+	if ctx.Err() != nil {
+		return
+	}
+	b.mu.Lock()
+	if b.checking[frameID] {
+		b.again[frameID] = true
+		b.mu.Unlock()
+		return
+	}
+	b.checking[frameID] = true
+	b.mu.Unlock()
+	b.wg.Add(1)
+	go func() {
+		defer b.wg.Done()
+		for {
+			b.check(ctx, frameID)
+			b.mu.Lock()
+			if !b.again[frameID] || ctx.Err() != nil {
+				delete(b.checking, frameID)
+				delete(b.again, frameID)
+				b.mu.Unlock()
+				return
+			}
+			delete(b.again, frameID)
+			b.mu.Unlock()
+		}
+	}()
+}
+
+func (b *buster) check(ctx context.Context, frameID string) {
+	if frameID == b.o.MainFrame {
+		away := !b.seven(ctx)
+		b.mu.Lock()
+		b.away = away
+		b.mu.Unlock()
+		b.sync(ctx, "")
+		return
+	}
+	b.mu.Lock()
+	parent, live := b.parents[frameID]
+	b.mu.Unlock()
+	ok, src := false, ""
+	if live && parent == b.o.MainFrame {
+		ok, src = b.owner(ctx, frameID)
+	}
+	b.mu.Lock()
+	_, live = b.parents[frameID]
+	if ok && live {
+		b.marked[frameID] = true
+		if b.urls[frameID] == "" && Web(src) {
+			b.urls[frameID] = src
+		}
+	} else {
+		delete(b.marked, frameID)
+	}
+	b.mu.Unlock()
+	b.sync(ctx, frameID)
+	if ok && live {
+		b.cover(ctx, frameID)
+	}
+}
+
+func (b *buster) sync(ctx context.Context, trigger string) {
+	b.gate.Lock()
+	first := b.reconcile(ctx, trigger)
+	b.gate.Unlock()
+	if first != "" {
+		b.reload(ctx, first)
+	}
+}
+
+func (b *buster) reconcile(ctx context.Context, trigger string) string {
+	b.mu.Lock()
+	armed, keep := b.armed, len(b.marked) > 0 && !b.away
+	first := ""
+	if !armed && keep {
+		first = b.candidateLocked(trigger)
+	}
+	b.mu.Unlock()
+	switch {
+	case armed && !keep:
+		b.disarm(ctx)
+		return ""
+	case first == "":
+		return ""
+	}
+	if !b.seven(ctx) {
+		b.mu.Lock()
+		b.away = true
+		b.mu.Unlock()
+		return ""
+	}
+	if !b.arm(ctx) {
+		return ""
+	}
+	b.mu.Lock()
+	frames := make([]string, 0, len(b.marked))
+	for id := range b.marked {
+		frames = append(frames, id)
+	}
+	b.mu.Unlock()
+	for _, id := range frames {
+		b.cover(ctx, id)
+	}
+	return first
+}
+
+func (b *buster) candidateLocked(trigger string) string {
+	if b.marked[trigger] && b.fit(b.urls[trigger]) {
+		return trigger
+	}
+	ids := make([]string, 0, len(b.marked))
+	for id := range b.marked {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		if b.fit(b.urls[id]) {
+			return id
+		}
+	}
+	return ""
+}
+
+func (b *buster) fit(u string) bool {
+	return Web(u) && !b.o.Protected(u)
+}
+
+func (b *buster) arm(ctx context.Context) bool {
+	b.mu.Lock()
+	b.armed = true
+	b.round++
+	b.mu.Unlock()
+	err := b.call(ctx, b.o.Session, "Fetch.enable", patterns, nil, lookupTimeout)
+	if err == nil {
+		b.o.Logf("framebuster: a marked frame is in the seven tab; pausing its document responses")
+		return true
+	}
+	b.o.Logf("framebuster: Fetch.enable on the seven tab: %v", err)
+	b.mu.Lock()
+	b.armed = false
+	b.round++
+	b.mu.Unlock()
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+	_ = b.o.Session.Call(dctx, "Fetch.disable", nil, nil)
+	cancel()
+	return false
+}
+
+func (b *buster) disarm(ctx context.Context) {
+	b.mu.Lock()
+	b.armed = false
+	b.round++
+	frames := make([]*cdp.Session, 0, len(b.frames))
+	for _, s := range b.frames {
+		frames = append(frames, s)
+	}
+	b.frames = map[string]*cdp.Session{}
+	b.owners = map[string]string{}
+	b.mu.Unlock()
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+	defer cancel()
+	for _, s := range frames {
+		_ = s.Call(dctx, "Fetch.disable", nil, nil)
+		_ = s.Detach(dctx)
+	}
+	if err := b.o.Session.Call(dctx, "Fetch.disable", nil, nil); err != nil {
+		b.o.Logf("framebuster: Fetch.disable on the seven tab: %v", err)
+		return
+	}
+	b.o.Logf("framebuster: no marked frame is left in the seven tab; its document responses go through unpaused")
+}
+
+func (b *buster) reload(ctx context.Context, frameID string) {
+	u := ""
+	var res struct {
+		TargetInfo targetInfo `json:"targetInfo"`
+	}
+	cctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	err := b.o.Client.Call(cctx, "", "Target.getTargetInfo", map[string]any{"targetId": frameID}, &res)
+	cancel()
+	if err == nil && res.TargetInfo.Type == "iframe" && Web(res.TargetInfo.URL) {
+		u = res.TargetInfo.URL
+		b.cover(ctx, frameID)
+	} else {
+		b.mu.Lock()
+		u = b.urls[frameID]
+		b.mu.Unlock()
+	}
+	if !b.fit(u) {
+		return
+	}
+	s := b.o.Session
+	b.mu.Lock()
+	for id, own := range b.owners {
+		if own == frameID {
+			s = b.frames[id]
+		}
+	}
+	armed := b.armed
+	b.mu.Unlock()
+	if !armed {
+		return
+	}
+	err = b.call(ctx, s, "Page.navigate", map[string]any{"frameId": frameID, "url": u}, nil, settleTimeout)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
+		b.o.Logf("framebuster: reload a marked frame: %v", err)
+		return
+	}
+	b.o.Logf("framebuster: reloaded %s once in a marked frame, so its document is paused", protect.Redact(u))
 }
 
 func (b *buster) paused(ctx context.Context, s *cdp.Session, own string, raw json.RawMessage) {
@@ -288,7 +608,10 @@ func (b *buster) refuse(ctx context.Context, s *cdp.Session, id string) {
 }
 
 func (b *buster) settle(ctx context.Context, s *cdp.Session, own string, p paused) {
-	if !b.eligible(ctx, own, p) {
+	dctx, cancel := context.WithTimeout(ctx, settleTimeout)
+	ok := b.eligible(dctx, own, p)
+	cancel()
+	if !ok {
 		b.pass(ctx, s, p.RequestID)
 		return
 	}
@@ -318,7 +641,12 @@ func (b *buster) settle(ctx context.Context, s *cdp.Session, own string, p pause
 }
 
 func (b *buster) eligible(ctx context.Context, own string, p paused) bool {
+	b.mu.Lock()
+	armed := b.armed
+	b.mu.Unlock()
 	switch {
+	case !armed:
+		return false
 	case p.ResponseErrorReason != "", p.ResponseStatusCode < 200, p.FrameID == "", p.FrameID == b.o.MainFrame:
 		return false
 	case own != "" && p.FrameID != own:
@@ -360,7 +688,11 @@ func Web(raw string) bool {
 }
 
 func (b *buster) framebuster(ctx context.Context, frameID string) bool {
-	return b.parent(ctx, frameID) == b.o.MainFrame && b.marked(ctx, frameID)
+	if b.parent(ctx, frameID) != b.o.MainFrame {
+		return false
+	}
+	ok, _ := b.owner(ctx, frameID)
+	return ok
 }
 
 func (b *buster) parent(ctx context.Context, frameID string) string {
@@ -381,59 +713,74 @@ func (b *buster) parent(ctx context.Context, frameID string) string {
 	return res.TargetInfo.ParentFrameID
 }
 
-func (b *buster) marked(ctx context.Context, frameID string) bool {
+func (b *buster) owner(ctx context.Context, frameID string) (bool, string) {
 	var owner struct {
 		BackendNodeID int `json:"backendNodeId"`
 	}
 	if err := b.call(ctx, b.o.Session, "DOM.getFrameOwner", map[string]any{"frameId": frameID}, &owner, lookupTimeout); err != nil || owner.BackendNodeID == 0 {
-		return false
+		return false, ""
 	}
 	var node struct {
 		Node struct {
 			NodeName   string   `json:"nodeName"`
 			FrameID    string   `json:"frameId"`
+			BaseURL    string   `json:"baseURL"`
 			Attributes []string `json:"attributes"`
 		} `json:"node"`
 	}
 	if err := b.call(ctx, b.o.Session, "DOM.describeNode", map[string]any{"backendNodeId": owner.BackendNodeID}, &node, lookupTimeout); err != nil {
-		return false
+		return false, ""
 	}
 	if !strings.EqualFold(node.Node.NodeName, "iframe") || node.Node.FrameID != "" && node.Node.FrameID != frameID {
-		return false
+		return false, ""
 	}
+	marked, src := false, ""
 	for i := 0; i+1 < len(node.Node.Attributes); i += 2 {
-		if strings.EqualFold(node.Node.Attributes[i], Attribute) {
-			return true
+		switch {
+		case strings.EqualFold(node.Node.Attributes[i], Attribute):
+			marked = true
+		case strings.EqualFold(node.Node.Attributes[i], "src"):
+			src = resolve(node.Node.BaseURL, node.Node.Attributes[i+1])
 		}
 	}
-	return false
+	return marked, src
 }
 
-func (b *buster) consider(ctx context.Context, t targetInfo) {
-	if t.Type != "iframe" || t.TargetID == "" || t.ParentFrameID != b.o.MainFrame || t.URL == "" || !Web(t.URL) {
-		return
+func resolve(base, ref string) string {
+	r, err := url.Parse(strings.TrimSpace(ref))
+	if err != nil || ref == "" {
+		return ""
 	}
+	if b, err := url.Parse(base); err == nil && base != "" {
+		return b.ResolveReference(r).String()
+	}
+	return r.String()
+}
+
+func (b *buster) cover(ctx context.Context, frameID string) {
 	b.mu.Lock()
-	if b.adopt[t.TargetID] || b.seen[t.TargetID] == t.URL || b.attached(t.TargetID) {
+	if !b.armed || !b.marked[frameID] || b.adopt[frameID] || b.attached(frameID) {
 		b.mu.Unlock()
 		return
 	}
-	b.seen[t.TargetID] = t.URL
-	b.adopt[t.TargetID] = true
+	b.adopt[frameID] = true
+	round := b.round
 	b.mu.Unlock()
-	b.wg.Add(1)
-	go func() {
-		defer b.wg.Done()
-		defer func() {
-			b.mu.Lock()
-			delete(b.adopt, t.TargetID)
-			b.mu.Unlock()
-		}()
-		if ctx.Err() != nil || !b.marked(ctx, t.TargetID) {
-			return
-		}
-		b.attach(ctx, t.TargetID)
+	defer func() {
+		b.mu.Lock()
+		delete(b.adopt, frameID)
+		b.mu.Unlock()
 	}()
+	var res struct {
+		TargetInfo targetInfo `json:"targetInfo"`
+	}
+	cctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	err := b.o.Client.Call(cctx, "", "Target.getTargetInfo", map[string]any{"targetId": frameID}, &res)
+	cancel()
+	if err != nil || res.TargetInfo.Type != "iframe" || res.TargetInfo.ParentFrameID != b.o.MainFrame {
+		return
+	}
+	b.attach(ctx, frameID, round)
 }
 
 func (b *buster) attached(targetID string) bool {
@@ -445,7 +792,7 @@ func (b *buster) attached(targetID string) bool {
 	return false
 }
 
-func (b *buster) attach(ctx context.Context, targetID string) {
+func (b *buster) attach(ctx context.Context, targetID string, round int) {
 	actx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	s, err := b.o.Client.Attach(actx, targetID)
 	cancel()
@@ -457,19 +804,21 @@ func (b *buster) attach(ctx context.Context, targetID string) {
 	b.frames[s.ID] = s
 	b.owners[s.ID] = targetID
 	b.mu.Unlock()
-	if err := b.call(ctx, s, "Fetch.enable", patterns, nil, lookupTimeout); err != nil {
-		b.o.Logf("framebuster: Fetch.enable on a framebuster frame: %v", err)
-		b.forgetSession(s.ID)
-		dctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
-		_ = s.Detach(dctx)
-		cancel()
+	err = b.call(ctx, s, "Fetch.enable", patterns, nil, lookupTimeout)
+	b.mu.Lock()
+	current := b.armed && b.round == round && b.frames[s.ID] != nil
+	b.mu.Unlock()
+	if err == nil && current && ctx.Err() == nil {
 		return
 	}
-	if ctx.Err() != nil {
-		dctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
-		_ = s.Detach(dctx)
-		cancel()
+	if err != nil {
+		b.o.Logf("framebuster: Fetch.enable on a framebuster frame: %v", err)
 	}
+	b.forgetSession(s.ID)
+	dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+	_ = s.Call(dctx, "Fetch.disable", nil, nil)
+	_ = s.Detach(dctx)
+	dcancel()
 }
 
 func (b *buster) forgetSession(id string) {
@@ -479,17 +828,17 @@ func (b *buster) forgetSession(id string) {
 	b.mu.Unlock()
 }
 
-func (b *buster) forgetTarget(targetID string) {
+func (b *buster) forgetTarget(targetID string) bool {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	delete(b.seen, targetID)
-	delete(b.parents, targetID)
 	for id, own := range b.owners {
 		if own == targetID {
 			delete(b.frames, id)
 			delete(b.owners, id)
 		}
 	}
-	b.mu.Unlock()
+	return b.marked[targetID]
 }
 
 func Refuses(headers []Header) bool {

@@ -11,17 +11,294 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/cdp"
 	"github.com/ai-ecoverse/slicc-cli/internal/framebuster"
+	"github.com/coder/websocket"
 )
 
 var framebusterRead = cdp.EvaluateOptions{ReturnByValue: true}
 
-func framebusterFixture(t *testing.T) *httptest.Server {
+type fbWire struct {
+	idx     int
+	command bool
+	method  string
+	target  string
+	frameID string
+	request string
+	url     string
+	keys    []string
+}
+
+type fbTap struct {
+	mu       sync.Mutex
+	conns    int
+	sessions map[string]string
+	pending  map[string]string
+	wire     []fbWire
+	gated    string
+	gate     chan struct{}
+}
+
+func framebusterTap(t *testing.T, endpoint string) (*httptest.Server, *fbTap) {
 	t.Helper()
+	tap := &fbTap{sessions: map[string]string{}, pending: map[string]string{}}
+	mux := http.NewServeMux()
+	upstream := func() (string, error) {
+		resp, err := http.Get(endpoint + "/json/version")
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var version struct {
+			URL string `json:"webSocketDebuggerUrl"`
+		}
+		err = json.NewDecoder(resp.Body).Decode(&version)
+		return version.URL, err
+	}
+	mux.HandleFunc("/json/version", func(w http.ResponseWriter, r *http.Request) {
+		var version map[string]any
+		resp, err := http.Get(endpoint + "/json/version")
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusBadGateway)
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if json.NewDecoder(resp.Body).Decode(&version) != nil {
+			http.Error(w, "invalid version", http.StatusBadGateway)
+			return
+		}
+		version["webSocketDebuggerUrl"] = "ws://" + r.Host + "/browser"
+		_ = json.NewEncoder(w).Encode(version)
+	})
+	mux.HandleFunc("/json/list", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("[]")) })
+	mux.HandleFunc("/browser", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		u, err := upstream()
+		if err != nil {
+			return
+		}
+		up, _, err := websocket.Dial(ctx, u, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = up.CloseNow() }()
+		up.SetReadLimit(-1)
+		down, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = down.CloseNow() }()
+		down.SetReadLimit(-1)
+		tap.mu.Lock()
+		tap.conns++
+		conn := tap.conns
+		tap.mu.Unlock()
+		go func() {
+			defer cancel()
+			for {
+				kind, data, err := down.Read(ctx)
+				if err != nil {
+					return
+				}
+				if gate := tap.record(conn, true, data); gate != nil {
+					select {
+					case <-gate:
+					case <-ctx.Done():
+						return
+					}
+				}
+				if up.Write(ctx, kind, data) != nil {
+					return
+				}
+			}
+		}()
+		for {
+			kind, data, err := up.Read(ctx)
+			if err != nil {
+				return
+			}
+			tap.record(conn, false, data)
+			if down.Write(ctx, kind, data) != nil {
+				return
+			}
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, tap
+}
+
+func (tp *fbTap) record(conn int, command bool, data []byte) chan struct{} {
+	var m struct {
+		ID      int64                      `json:"id"`
+		Method  string                     `json:"method"`
+		Session string                     `json:"sessionId"`
+		Params  map[string]json.RawMessage `json:"params"`
+		Result  struct {
+			SessionID string `json:"sessionId"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(data, &m) != nil {
+		return nil
+	}
+	str := func(key string) string {
+		var v string
+		_ = json.Unmarshal(m.Params[key], &v)
+		return v
+	}
+	var nested struct {
+		TargetID string `json:"targetId"`
+		URL      string `json:"url"`
+	}
+	tp.mu.Lock()
+	defer tp.mu.Unlock()
+	key := fmt.Sprintf("%d/%d", conn, m.ID)
+	switch {
+	case command && m.Method == "Target.attachToTarget":
+		tp.pending[key] = str("targetId")
+		return nil
+	case !command && m.Method == "" && m.ID != 0:
+		if target, ok := tp.pending[key]; ok {
+			delete(tp.pending, key)
+			if m.Result.SessionID != "" {
+				tp.sessions[fmt.Sprintf("%d/%s", conn, m.Result.SessionID)] = target
+			}
+		}
+		return nil
+	case !command && m.Method == "Target.attachedToTarget":
+		_ = json.Unmarshal(m.Params["targetInfo"], &nested)
+		tp.sessions[fmt.Sprintf("%d/%s", conn, str("sessionId"))] = nested.TargetID
+		return nil
+	case command && (strings.HasPrefix(m.Method, "Fetch.") || m.Method == "Page.navigate"):
+	case !command && m.Method == "Fetch.requestPaused":
+		_ = json.Unmarshal(m.Params["request"], &nested)
+	default:
+		return nil
+	}
+	w := fbWire{idx: len(tp.wire), command: command, method: m.Method, target: tp.sessions[fmt.Sprintf("%d/%s", conn, m.Session)], frameID: str("frameId"), request: str("requestId"), url: str("url")}
+	if nested.URL != "" {
+		w.url = nested.URL
+	}
+	for k := range m.Params {
+		w.keys = append(w.keys, k)
+	}
+	slices.Sort(w.keys)
+	tp.wire = append(tp.wire, w)
+	if command && m.Method == "Fetch.enable" && tp.gate != nil && w.target == tp.gated {
+		return tp.gate
+	}
+	return nil
+}
+
+func (tp *fbTap) mark() int {
+	tp.mu.Lock()
+	defer tp.mu.Unlock()
+	return len(tp.wire)
+}
+
+func (tp *fbTap) hold(target string) func() {
+	gate := make(chan struct{})
+	tp.mu.Lock()
+	tp.gated, tp.gate = target, gate
+	tp.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			tp.mu.Lock()
+			tp.gate = nil
+			tp.mu.Unlock()
+			close(gate)
+		})
+	}
+}
+
+func (tp *fbTap) find(from int, pred func(fbWire) bool) []fbWire {
+	tp.mu.Lock()
+	defer tp.mu.Unlock()
+	var out []fbWire
+	for _, w := range tp.wire[min(from, len(tp.wire)):] {
+		if pred(w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func (tp *fbTap) await(t *testing.T, from int, what string, pred func(fbWire) bool) fbWire {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := tp.find(from, pred); len(got) > 0 {
+			return got[0]
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the node never sent %s", what)
+	return fbWire{}
+}
+
+func (tp *fbTap) answers(from int, paused []fbWire) []fbWire {
+	ids := map[string]bool{}
+	for _, p := range paused {
+		ids[p.request] = true
+	}
+	return tp.find(from, func(w fbWire) bool { return w.command && ids[w.request] && strings.HasPrefix(w.method, "Fetch.") })
+}
+
+func (tp *fbTap) dump(from int) string {
+	var b strings.Builder
+	for _, w := range tp.find(from, func(fbWire) bool { return true }) {
+		fmt.Fprintf(&b, "%d %t %s target=%s frame=%s req=%s url=%s keys=%v\n", w.idx, w.command, w.method, w.target, w.frameID, w.request, w.url, w.keys)
+	}
+	return b.String()
+}
+
+type fbSlow struct {
+	mu      sync.Mutex
+	hits    map[string]int
+	arrived chan struct{}
+	release chan struct{}
+	first   sync.Once
+	done    sync.Once
+}
+
+func (s *fbSlow) serve(w http.ResponseWriter, r *http.Request, body string) {
+	tag := r.URL.Query().Get("tag")
+	s.mu.Lock()
+	s.hits[tag]++
+	n := s.hits[tag]
+	s.mu.Unlock()
+	if n == 1 {
+		s.first.Do(func() { close(s.arrived) })
+		select {
+		case <-s.release:
+		case <-r.Context().Done():
+			return
+		case <-time.After(60 * time.Second):
+		}
+	}
+	w.Header().Set("Content-Type", "text/html")
+	w.Header().Set("X-Frame-Options", "DENY")
+	_, _ = fmt.Fprint(w, body)
+}
+
+func (s *fbSlow) count(tag string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hits[tag]
+}
+
+func (s *fbSlow) let() { s.done.Do(func() { close(s.release) }) }
+
+func framebusterFixture(t *testing.T) (*httptest.Server, *fbSlow) {
+	t.Helper()
+	slow := &fbSlow{hits: map[string]int{}, arrived: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(slow.let)
 	files := http.FileServer(http.Dir(filepath.Join("testdata", "link")))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tag := r.URL.Query().Get("tag")
@@ -32,6 +309,11 @@ func framebusterFixture(t *testing.T) *httptest.Server {
 			w.Header().Set("Content-Type", "text/html")
 			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 			_, _ = fmt.Fprint(w, `<!doctype html><body><script type="module" src="/page.js"></script>`)
+		case "/plain":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprint(w, body)
+		case "/slow":
+			slow.serve(w, r, body)
 		case "/ordinary":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = fmt.Fprint(w, `<!doctype html><body>`)
@@ -65,7 +347,7 @@ func framebusterFixture(t *testing.T) *httptest.Server {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, slow
 }
 
 type framebusterBrowser struct {
@@ -74,6 +356,20 @@ type framebusterBrowser struct {
 }
 
 func (fb framebusterBrowser) state(tag string) (string, string) {
+	fb.t.Helper()
+	return fb.settled(tag, func(string) bool { return true })
+}
+
+func (fb framebusterBrowser) eventually(tag, state string) string {
+	fb.t.Helper()
+	got, id := fb.settled(tag, func(got string) bool { return got == state })
+	if got != state {
+		fb.t.Errorf("frame %s: %s, want %s", tag, got, state)
+	}
+	return id
+}
+
+func (fb framebusterBrowser) settled(tag string, done func(string) bool) (string, string) {
 	fb.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -110,11 +406,15 @@ func (fb framebusterBrowser) state(tag string) (string, string) {
 			if err != nil {
 				continue
 			}
+			state := ""
 			switch {
 			case got.Text == tag:
-				return "loaded" + got.Ran, info.TargetID
+				state = "loaded" + got.Ran
 			case strings.HasPrefix(got.Href, "chrome-error:"):
-				return "refused", info.TargetID
+				state = "refused"
+			}
+			if state != "" && done(state) {
+				return state, info.TargetID
 			}
 			last = got.Href
 		}
@@ -136,16 +436,19 @@ func (fb framebusterBrowser) want(tag, state string) string {
 const addFrames = `((frames) => {
 	for (const f of frames) {
 		const el = document.createElement('iframe');
+		el.setAttribute('data-fb-row', '');
 		if (f.mark) el.setAttribute('data-slicc-framebuster', '');
 		let parent = document.body;
 		if (f.shadow) {
 			const host = document.createElement('div');
+			host.setAttribute('data-fb-row', '');
 			document.body.appendChild(host);
 			parent = host.attachShadow({mode: 'closed'});
 		}
 		if (f.sandbox) {
 			const box = document.createElement('iframe');
 			box.setAttribute('sandbox', 'allow-scripts');
+			box.setAttribute('data-fb-row', '');
 			box.srcdoc = '<iframe data-slicc-framebuster src="' + f.src + '"></iframe>';
 			parent.appendChild(box);
 			continue;
@@ -163,16 +466,18 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 		}
 		t.Skip(harnessChromeNotice)
 	}
-	fixture := framebusterFixture(t)
+	fixture, slow := framebusterFixture(t)
 	port := fixture.URL[strings.LastIndexByte(fixture.URL, ':')+1:]
 	seven := "http://seven.protected.test:" + port
 	vault := "http://vault.secret.test:" + port
 	ordinary := "http://page.ordinary.test:" + port
 	framed := "http://frame.other.test:" + port
 	b := launchBrowserOn(t, 0, "--site-per-process", "--disable-features=LocalNetworkAccessChecks", "--unsafely-treat-insecure-origin-as-secure="+seven, "--host-resolver-rules=MAP *.test 127.0.0.1")
+	proxy, tap := framebusterTap(t, b.endpoint)
 	host := b.openPage(t, seven+"/seven")
+	tab := host.target
 	env := &linkEnv{t: t, b: b, origin: seven, p: host}
-	env.a = startAttach(t, "--cdp", b.endpoint, "--origin", seven, "--origin", vault, "--name", "framebuster-node")
+	env.a = startAttach(t, "--cdp", proxy.URL, "--origin", seven, "--origin", vault, "--name", "framebuster-node")
 	env.waitUp("")
 	var hello struct {
 		Caps     []string       `json:"caps"`
@@ -186,8 +491,53 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 		t.Fatalf("browsers %+v", hello.Browsers)
 	}
 	fb := framebusterBrowser{t: t, b: b}
-	frames := []map[string]any{
-		{"src": framed + "/deny?tag=fb-xfo", "mark": true},
+	var ok bool
+	add := func(frames []map[string]any) { host.eval(addFrames+"("+jsArgs(frames)+")", &ok) }
+	history := func() int {
+		var n int
+		host.eval("history.length", &n)
+		return n
+	}
+	method := func(name, target string) func(fbWire) bool {
+		return func(w fbWire) bool { return w.method == name && (target == "" || w.target == target) }
+	}
+	pausedFor := func(tag string) func(fbWire) bool {
+		return func(w fbWire) bool { return w.method == "Fetch.requestPaused" && strings.HasSuffix(w.url, "tag="+tag) }
+	}
+	failNode := func() {
+		if t.Failed() {
+			t.Fatalf("node:\n%s\nwire:\n%s", env.a.stderr.String(), tap.dump(0))
+		}
+	}
+
+	add([]map[string]any{{"src": framed + "/deny?tag=inert-xfo"}, {"src": framed + "/plain?tag=inert-plain"}})
+	fb.want("inert-xfo", "refused")
+	fb.want("inert-plain", "loaded")
+	if got := tap.find(0, func(w fbWire) bool { return w.method == "Fetch.enable" || w.method == "Fetch.requestPaused" }); len(got) > 0 {
+		t.Errorf("an attach without a marked frame enabled Fetch or paused a response: %+v", got)
+	}
+	failNode()
+
+	before := history()
+	armed := tap.mark()
+	add([]map[string]any{{"src": framed + "/deny?tag=fb-xfo", "mark": true}})
+	xfo := fb.eventually("fb-xfo", "loaded")
+	if got := tap.find(armed, method("Fetch.enable", tab)); len(got) != 1 {
+		t.Errorf("the first marked frame sent %d Fetch.enable on the seven tab, want 1", len(got))
+	}
+	reloads := tap.find(armed, method("Page.navigate", ""))
+	if len(reloads) != 1 || reloads[0].frameID != xfo || !strings.HasSuffix(reloads[0].url, "tag=fb-xfo") {
+		t.Errorf("the first marked frame's reloads: %+v, want one Page.navigate of frame %s", reloads, xfo)
+	} else if lifted := tap.answers(reloads[0].idx, tap.find(reloads[0].idx, pausedFor("fb-xfo"))); !slices.ContainsFunc(lifted, func(w fbWire) bool { return w.method == "Fetch.fulfillRequest" }) {
+		t.Errorf("the reload of the first marked frame wasn't fulfilled: %+v", lifted)
+	}
+	if after := history(); after != before {
+		t.Errorf("the reload changed the seven tab's history length from %d to %d", before, after)
+	}
+	failNode()
+
+	later := tap.mark()
+	add([]map[string]any{
 		{"src": framed + "/ancestors?tag=fb-csp", "mark": true},
 		{"src": framed + "/kept?tag=fb-kept", "mark": true},
 		{"src": framed + "/gzip?tag=fb-gzip", "mark": true},
@@ -196,16 +546,14 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 		{"src": framed + "/nest?tag=fb-nest", "mark": true},
 		{"src": framed + "/deny?tag=plain-xfo"},
 		{"src": framed + "/ancestors?tag=plain-csp"},
+		{"src": framed + "/plain?tag=plain-ok"},
 		{"src": framed + "/deny?tag=sprinkle", "sandbox": true},
 		{"src": vault + "/deny?tag=vault", "mark": true},
-	}
-	var ok bool
-	host.eval(addFrames+"("+jsArgs(frames)+")", &ok)
+	})
 	other := b.openTarget(t, ordinary+"/ordinary")
 	other.eval("new Promise((r) => { const go = () => document.body ? r(true) : setTimeout(go, 50); go() })", &ok)
 	other.eval(addFrames+"("+jsArgs([]map[string]any{{"src": framed + "/deny?tag=elsewhere", "mark": true}})+")", &ok)
 
-	xfo := fb.want("fb-xfo", "loaded")
 	fb.want("fb-csp", "loaded")
 	fb.want("fb-kept", "loaded")
 	fb.want("fb-gzip", "loaded")
@@ -215,12 +563,29 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 	fb.want("fb-nest-inner", "refused")
 	fb.want("plain-xfo", "refused")
 	fb.want("plain-csp", "refused")
+	fb.want("plain-ok", "loaded")
 	fb.want("sprinkle", "refused")
 	fb.want("vault", "refused")
 	fb.want("elsewhere", "refused")
-	if t.Failed() {
-		t.Fatalf("node:\n%s", env.a.stderr.String())
+	if got := tap.find(later, method("Page.navigate", "")); len(got) > 0 {
+		t.Errorf("frames marked while armed were reloaded: %+v", got)
 	}
+	for _, tag := range []string{"plain-xfo", "plain-csp", "plain-ok"} {
+		paused := tap.find(later, pausedFor(tag))
+		if len(paused) == 0 {
+			t.Errorf("%s: no paused response while armed", tag)
+			continue
+		}
+		for _, a := range tap.answers(later, paused) {
+			if a.method != "Fetch.continueRequest" || !slices.Equal(a.keys, []string{"requestId"}) {
+				t.Errorf("%s: answered with %s %v, want an unchanged Fetch.continueRequest", tag, a.method, a.keys)
+			}
+		}
+	}
+	if got := tap.find(later, pausedFor("elsewhere")); len(got) > 0 {
+		t.Errorf("a frame in another tab was paused: %+v", got)
+	}
+	failNode()
 
 	t.Run("later-navigation", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -274,16 +639,79 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 		}
 	})
 
+	t.Run("last-marked-frame-removed-disarms", func(t *testing.T) {
+		gone := tap.mark()
+		host.eval(`(() => { document.querySelectorAll('[data-fb-row]').forEach((e) => e.remove()); return true })()`, &ok)
+		off := tap.await(t, gone, "Fetch.disable on the seven tab", method("Fetch.disable", tab))
+		add([]map[string]any{{"src": framed + "/deny?tag=after-xfo"}, {"src": framed + "/plain?tag=after-plain"}})
+		fb := framebusterBrowser{t: t, b: b}
+		fb.want("after-xfo", "refused")
+		fb.want("after-plain", "loaded")
+		if got := tap.find(off.idx, func(w fbWire) bool {
+			return w.method == "Fetch.requestPaused" || w.method == "Fetch.enable"
+		}); len(got) > 0 {
+			t.Errorf("after the last marked frame was removed: %+v", got)
+		}
+		if t.Failed() {
+			t.Fatalf("node:\n%s\nwire:\n%s", env.a.stderr.String(), tap.dump(gone))
+		}
+	})
+
+	t.Run("in-flight-first-frame-is-reloaded", func(t *testing.T) {
+		start := tap.mark()
+		before := history()
+		release := tap.hold(tab)
+		defer release()
+		defer slow.let()
+		add([]map[string]any{{"src": framed + "/slow?tag=race", "mark": true}})
+		select {
+		case <-slow.arrived:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the marked frame's request never reached the server")
+		}
+		release()
+		enable := tap.await(t, start, "Fetch.enable on the seven tab", method("Fetch.enable", tab))
+		reload := tap.await(t, enable.idx, "a reload of the marked frame", method("Page.navigate", ""))
+		slow.let()
+		fb := framebusterBrowser{t: t, b: b}
+		race := fb.eventually("race", "loaded")
+		if reload.frameID != race || !strings.HasSuffix(reload.url, "tag=race") {
+			t.Errorf("reloaded %+v, want frame %s", reload, race)
+		}
+		if got := tap.find(start, method("Page.navigate", "")); len(got) != 1 {
+			t.Errorf("%d reloads, want one: %+v", len(got), got)
+		}
+		if got := tap.find(start, pausedFor("race")); len(got) == 0 || got[0].idx < reload.idx {
+			t.Errorf("paused race responses %+v; want only ones after the reload at %d", got, reload.idx)
+		}
+		if n := slow.count("race"); n < 2 {
+			t.Errorf("the server saw %d requests for the in-flight frame, want the first and the reload", n)
+		}
+		if after := history(); after != before {
+			t.Errorf("the reload changed the seven tab's history length from %d to %d", before, after)
+		}
+		if t.Failed() {
+			t.Fatalf("node:\n%s\nwire:\n%s", env.a.stderr.String(), tap.dump(start))
+		}
+	})
+
 	t.Run("seven-tab-left-seven", func(t *testing.T) {
+		left := tap.mark()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := host.session.Call(ctx, "Page.navigate", map[string]any{"url": ordinary + "/ordinary"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		host.eval("new Promise((r) => { const go = () => document.body && location.href.endsWith('/ordinary') ? r(true) : setTimeout(go, 50); go() })", &ok)
-		host.eval(addFrames+"("+jsArgs([]map[string]any{{"src": framed + "/deny?tag=left", "mark": true}})+")", &ok)
+		off := tap.await(t, left, "Fetch.disable on the seven tab", method("Fetch.disable", tab))
+		add([]map[string]any{{"src": framed + "/deny?tag=left", "mark": true}})
 		fb := framebusterBrowser{t: t, b: b}
 		fb.want("left", "refused")
+		if got := tap.find(off.idx, func(w fbWire) bool {
+			return w.method == "Fetch.requestPaused" || w.method == "Fetch.enable"
+		}); len(got) > 0 {
+			t.Errorf("after the tab left seven: %+v", got)
+		}
 	})
 }
 
