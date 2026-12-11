@@ -152,7 +152,7 @@ func (bs *browserSession) interact(ctx context.Context, t *tab, c claims, o *pro
 		return bs.settle(ctx, t, c, o, st, map[string]any{})
 	case "fill":
 		var p point
-		body := resolveJS(k.Ref) + `const y=(el.type||'').toLowerCase();const field=el.localName==='textarea'||el.localName==='input'&&!['checkbox','radio','file','button','submit','reset','image','hidden','range','color'].includes(y);if(!field&&!el.isContentEditable)return {ok:true,wrong:true};if(el.disabled||el.readOnly)return {ok:true,disabled:true};el.scrollIntoView({block:'center',behavior:'instant'});el.focus();if(document.activeElement!==el&&!el.contains(document.activeElement))return {ok:true,covered:true};if(field)el.select();else{const s=getSelection();s.removeAllRanges();const r=document.createRange();r.selectNodeContents(el);s.addRange(r)}return {ok:true}`
+		body := resolveJS(k.Ref) + `const y=(el.type||'').toLowerCase();const field=el.localName==='textarea'||el.localName==='input'&&!['checkbox','radio','file','button','submit','reset','image','hidden','range','color'].includes(y);if(!field&&!el.isContentEditable)return {ok:true,wrong:true};if(el.disabled||el.readOnly)return {ok:true,disabled:true};el.scrollIntoView({block:'center',behavior:'instant'});el.focus();let a=document.activeElement;while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;if(a!==el&&!el.contains(a))return {ok:true,covered:true};if(field)el.select();else{const s=getSelection();s.removeAllRanges();const r=document.createRange();r.selectNodeContents(el);s.addRange(r)}return {ok:true}`
 		if e := bs.isolated(ctx, t, c, st, body, &p, live); e != nil {
 			return nil, stamp{}, e
 		}

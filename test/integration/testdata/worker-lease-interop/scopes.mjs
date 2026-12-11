@@ -291,6 +291,11 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const checked = await act("check", box);
 	assert.equal(checked.status, 0, checked.stderr);
 	assert.match((await act("snapshot")).stdout, /- checkbox "Notify" \[e\d+\] checked/);
+	const inner = /- textbox "Inner" \[(e\d+)\]/.exec(later)?.[1];
+	assert.ok(inner, later);
+	const deep = await act("fill", inner, "deep");
+	assert.equal(deep.status, 0, deep.stderr);
+	assert.match((await act("snapshot")).stdout, /- textbox "Inner" \[e\d+\] value="deep"/);
 	const pressed = await act("click", shadow);
 	assert.equal(pressed.status, 0, pressed.stderr);
 	assert.match((await act("snapshot")).stdout, /Shadow clicked/);
@@ -341,11 +346,18 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 		"extension did not reach the requester",
 	);
 	await see(/Extended to/);
+	const slow = act("eval", "() => new Promise((r) => setTimeout(() => r(document.title), 3000))");
+	await new Promise((r) => setTimeout(r, 1000));
 	await press("k", " ");
 	await until(
 		async () => !JSON.parse((await cli("status")).stdout).can.includes("eval"),
 		"revoked eval scope did not reach the requester",
 	);
+	const withheld = await slow;
+	assert.notEqual(withheld.status, 0);
+	assert.equal(withheld.stdout, "");
+	assert.match(withheld.stderr, /E_SCOPE/);
+	await see(/eval\s+\(\) => new Promise.*E_SCOPE/);
 	assert.match((await act("eval", "1")).stderr, /E_SCOPE/);
 	await see(/HISTORY\s+\d+ commands/);
 	await see(/storage\s+local preference\.workspace\.layout\.sidebar\s+ok/);

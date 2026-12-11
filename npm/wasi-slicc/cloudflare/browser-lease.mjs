@@ -298,6 +298,11 @@ async function exchange(j, wire) {
 		j.action = void 0;
 	}
 }
+function whole(s) {
+	return encoder.encode(JSON.stringify(s + "\n")).length > 60000
+		? refused("E_TOO_LARGE")
+		: ok(s + "\n");
+}
 function fit(s) {
 	let out = s;
 	while (encoder.encode(JSON.stringify(out)).length > 60000)
@@ -314,9 +319,9 @@ function render(op, v) {
 				? "Already granted.\n"
 				: "Requested; waiting for the owner. Check slicc lease status.\n",
 		);
-	if (op === "eval") return ok(fit(JSON.stringify(v.value ?? null)) + "\n");
-	if (op === "cookies") return ok(fit(JSON.stringify(v.cookies ?? [], null, 1)) + "\n");
-	if (op === "storage") return ok(fit(JSON.stringify(v.items ?? {}, null, 1)) + "\n");
+	if (op === "eval") return whole(JSON.stringify(v.value ?? null));
+	if (op === "cookies") return whole(JSON.stringify(v.cookies ?? [], null, 1));
+	if (op === "storage") return whole(JSON.stringify(v.items ?? {}, null, 1));
 	return ok("OK\n");
 }
 async function action(j, o, signal) {

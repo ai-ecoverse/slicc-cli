@@ -92,7 +92,7 @@ test("workerd WASI requester and native terminal: signed-in scope, denial and re
 		res.setHeader("Content-Type", "text/html");
 		if (req.url === "/form") {
 			res.end(
-				"<html><head><title>Lease form</title></head><body><h1>Form</h1><label>Name <input id=n></label> <button onclick=\"document.getElementById('out').textContent='Hello '+document.getElementById('n').value\">Greet</button><p id=out></p><label><input type=checkbox id=c> Notify</label><div id=h></div><script>localStorage.setItem('k','v1');localStorage.setItem('preference.workspace.layout.sidebar','x'.repeat(5000));document.getElementById('h').attachShadow({mode:'open'}).innerHTML='<button>Shadow</button>';document.getElementById('h').shadowRoot.querySelector('button').onclick=()=>{document.getElementById('out').textContent='Shadow clicked'}</script></body></html>",
+				"<html><head><title>Lease form</title></head><body><h1>Form</h1><label>Name <input id=n></label> <button onclick=\"document.getElementById('out').textContent='Hello '+document.getElementById('n').value\">Greet</button><p id=out></p><label><input type=checkbox id=c> Notify</label><div id=h></div><script>localStorage.setItem('k','v1');localStorage.setItem('preference.workspace.layout.sidebar','x'.repeat(5000));document.getElementById('h').attachShadow({mode:'open'}).innerHTML='<input aria-label=Inner><button>Shadow</button>';document.getElementById('h').shadowRoot.querySelector('button').onclick=()=>{document.getElementById('out').textContent='Shadow clicked'}</script></body></html>",
 			);
 			return;
 		}
