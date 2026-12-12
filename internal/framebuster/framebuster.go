@@ -410,6 +410,8 @@ func (b *buster) check(ctx context.Context, frameID string) {
 	}
 	b.mu.Lock()
 	parent, live := b.parents[frameID]
+	_, oop := b.seen[frameID]
+	late := oop && !b.marked[frameID]
 	b.mu.Unlock()
 	ok, src := false, ""
 	if live && parent == b.o.MainFrame {
@@ -418,6 +420,9 @@ func (b *buster) check(ctx context.Context, frameID string) {
 	b.mu.Lock()
 	_, live = b.parents[frameID]
 	if ok && live {
+		if _, due := b.stale[frameID]; late && !due && b.armed && !b.away && !b.attached(frameID) {
+			b.stale[frameID] = false
+		}
 		b.marked[frameID] = true
 		if b.urls[frameID] == "" && Web(src) {
 			b.urls[frameID] = src
@@ -430,7 +435,9 @@ func (b *buster) check(ctx context.Context, frameID string) {
 	b.sync(ctx, frameID)
 	if ok && live {
 		b.cover(ctx, frameID)
+		return
 	}
+	b.uncover(ctx, frameID)
 }
 
 func (b *buster) sync(ctx context.Context, trigger string) {
@@ -611,6 +618,24 @@ func (b *buster) disarm(ctx context.Context) {
 	if b.release(ctx) {
 		b.o.Logf("framebuster: no marked frame is left in the seven tab; its document responses go through unpaused")
 	}
+	b.drop(ctx, frames)
+}
+
+func (b *buster) uncover(ctx context.Context, frameID string) {
+	b.mu.Lock()
+	var frames []*cdp.Session
+	for id, own := range b.owners {
+		if own == frameID {
+			frames = append(frames, b.frames[id])
+			delete(b.frames, id)
+			delete(b.owners, id)
+		}
+	}
+	b.mu.Unlock()
+	b.drop(ctx, frames)
+}
+
+func (b *buster) drop(ctx context.Context, frames []*cdp.Session) {
 	bg := context.WithoutCancel(ctx)
 	for _, s := range frames {
 		_ = b.call(bg, s, "Fetch.disable", nil, nil, stopTimeout)
@@ -621,20 +646,21 @@ func (b *buster) disarm(ctx context.Context) {
 }
 
 func (b *buster) reload(ctx context.Context, round int, frameID string, first bool) {
-	u := ""
 	var res struct {
 		TargetInfo targetInfo `json:"targetInfo"`
 	}
 	cctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	err := b.o.Client.Call(cctx, "", "Target.getTargetInfo", map[string]any{"targetId": frameID}, &res)
 	cancel()
-	if err == nil && res.TargetInfo.Type == "iframe" && Web(res.TargetInfo.URL) {
-		u = res.TargetInfo.URL
+	oop := err == nil && res.TargetInfo.Type == "iframe"
+	if oop {
 		b.cover(ctx, frameID)
-	} else {
-		b.mu.Lock()
-		u = b.urls[frameID]
-		b.mu.Unlock()
+	}
+	b.mu.Lock()
+	u := b.urls[frameID]
+	b.mu.Unlock()
+	if oop && !b.fit(u) {
+		u = res.TargetInfo.URL
 	}
 	if !b.fit(u) {
 		return
@@ -929,7 +955,7 @@ func (b *buster) attach(ctx context.Context, targetID string, round int) {
 	b.mu.Unlock()
 	err = b.call(ctx, s, "Fetch.enable", patterns, nil, lookupTimeout)
 	b.mu.Lock()
-	current := b.armed && b.round == round && b.frames[s.ID] != nil
+	current := b.armed && b.round == round && b.frames[s.ID] != nil && b.marked[targetID]
 	b.mu.Unlock()
 	if err == nil && current && ctx.Err() == nil {
 		return
