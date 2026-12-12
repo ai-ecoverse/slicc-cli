@@ -216,7 +216,7 @@ func targetURLLagProxy(t *testing.T, endpoint string, lag *targetURLLag, delay t
 func TestCDPSealedRecoveryWaitsForATrailingTargetURL(t *testing.T) {
 	b := launchBrowser(t)
 	lag := &targetURLLag{}
-	proxy := targetURLLagProxy(t, b.endpoint, lag, 1500*time.Millisecond)
+	proxy := targetURLLagProxy(t, b.endpoint, lag, 3*time.Second)
 	srv := pageServer(t)
 	plain := plainServer(t)
 	env := &protectEnv{linkEnv: &linkEnv{t: t, b: b, origin: srv.URL}, plain: plain, allowed: strings.Replace(plain.URL, "127.0.0.1", "localhost", 1), seven: srv.URL}
@@ -286,6 +286,23 @@ func TestCDPSealedRecoveryWaitsForATrailingTargetURL(t *testing.T) {
 	if err := client.Call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": created.TargetID, "flatten": true}, &attached); err != nil {
 		t.Fatal(err)
 	}
+	if err := client.Call(ctx, attached.SessionID, "Page.enable", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	next := func(what string, match func(cdp.Event) bool) {
+		t.Helper()
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case ev := <-events.Events():
+				if ev.SessionID == attached.SessionID && match(ev) {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
 	failed := env.seven + "/trail/" + tag
 	lag.mu.Lock()
 	lag.prefix = failed
@@ -293,42 +310,56 @@ func TestCDPSealedRecoveryWaitsForATrailingTargetURL(t *testing.T) {
 	if err := observer.Call(ctx, own.SessionID, "Page.navigate", map[string]any{"url": failed}, nil); err != nil {
 		t.Fatal(err)
 	}
-	until("the sealed error page", func() bool {
-		u, unreachable := frame()
-		return u == "chrome-error://chromewebdata/" && unreachable == failed
+	next("the client's own commit of the sealed error page", func(ev cdp.Event) bool {
+		var p struct {
+			Frame struct {
+				ParentID string `json:"parentId"`
+				URL      string `json:"url"`
+			} `json:"frame"`
+		}
+		return ev.Method == "Page.frameNavigated" && json.Unmarshal(ev.Params, &p) == nil && p.Frame.ParentID == "" && p.Frame.URL == "chrome-error://chromewebdata/"
 	})
+	until("the node's projection of the sealed error page", func() bool {
+		var tree struct {
+			FrameTree struct {
+				Frame map[string]any `json:"frame"`
+			} `json:"frameTree"`
+		}
+		if client.Call(ctx, attached.SessionID, "Page.getFrameTree", nil, &tree) != nil {
+			return false
+		}
+		f := tree.FrameTree.Frame
+		_, unreachable := f["unreachableUrl"]
+		return len(f) == 5 && unreachable && f["url"] == "chrome-error://chromewebdata/"
+	})
+	if held, released := lag.state(); held == 0 || !released.IsZero() {
+		t.Fatalf("the proxy did not hold the target report back over the commit: held %d, released %v", held, released)
+	}
 	err = client.Call(ctx, attached.SessionID, "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*"}}}, nil)
 	answered := time.Now()
-	held, released := lag.state()
-	t.Logf("target reports held back: %d, first released %v before the answer", held, answered.Sub(released))
 	if err != nil {
 		t.Fatalf("Fetch.enable on the sealed error page while the browser's target URL trails the commit: %v", err)
+	}
+	if _, released := lag.state(); released.IsZero() || answered.Before(released) {
+		t.Fatalf("Fetch.enable was answered before the browser's trailing target report reached the node: released %v, answered %v", released, answered)
 	}
 	dest := env.allowed + "/doc?n=" + tag + "-dest"
 	go func() {
 		_ = client.Call(ctx, attached.SessionID, "Page.navigate", map[string]any{"url": dest}, nil)
 	}()
 	var paused string
-	deadline := time.After(10 * time.Second)
-	for paused == "" {
-		select {
-		case ev := <-events.Events():
-			if ev.SessionID != attached.SessionID || ev.Method != "Fetch.requestPaused" {
-				continue
-			}
-			var p struct {
-				RequestID string `json:"requestId"`
-				Request   struct {
-					URL string `json:"url"`
-				} `json:"request"`
-			}
-			if json.Unmarshal(ev.Params, &p) == nil && p.Request.URL == dest {
-				paused = p.RequestID
-			}
-		case <-deadline:
-			t.Fatal("the recovery navigation did not pause on the client's session")
+	next("the recovery navigation's pause on the client's session", func(ev cdp.Event) bool {
+		var p struct {
+			RequestID string `json:"requestId"`
+			Request   struct {
+				URL string `json:"url"`
+			} `json:"request"`
 		}
-	}
+		if ev.Method == "Fetch.requestPaused" && json.Unmarshal(ev.Params, &p) == nil && p.Request.URL == dest {
+			paused = p.RequestID
+		}
+		return paused != ""
+	})
 	if err := client.Call(ctx, attached.SessionID, "Fetch.continueRequest", map[string]any{"requestId": paused}, nil); err != nil {
 		t.Fatalf("Fetch.continueRequest for the recovery navigation: %v", err)
 	}
