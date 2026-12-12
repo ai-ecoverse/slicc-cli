@@ -31,6 +31,13 @@ type fbWire struct {
 	request string
 	url     string
 	keys    []string
+	refused bool
+}
+
+type fbStep struct {
+	gate   chan struct{}
+	refuse []byte
+	lag    time.Duration
 }
 
 type fbTap struct {
@@ -41,11 +48,16 @@ type fbTap struct {
 	wire     []fbWire
 	gated    string
 	gate     chan struct{}
+	slow     func(fbWire) bool
+	lag      time.Duration
+	late     map[string]bool
+	failing  func(fbWire) bool
+	fails    int
 }
 
 func framebusterTap(t *testing.T, endpoint string) (*httptest.Server, *fbTap) {
 	t.Helper()
-	tap := &fbTap{sessions: map[string]string{}, pending: map[string]string{}}
+	tap := &fbTap{sessions: map[string]string{}, pending: map[string]string{}, late: map[string]bool{}}
 	mux := http.NewServeMux()
 	upstream := func() (string, error) {
 		resp, err := http.Get(endpoint + "/json/version")
@@ -105,12 +117,19 @@ func framebusterTap(t *testing.T, endpoint string) (*httptest.Server, *fbTap) {
 				if err != nil {
 					return
 				}
-				if gate := tap.record(conn, true, data); gate != nil {
+				step := tap.record(conn, true, data)
+				if step.gate != nil {
 					select {
-					case <-gate:
+					case <-step.gate:
 					case <-ctx.Done():
 						return
 					}
+				}
+				if step.refuse != nil {
+					if down.Write(ctx, kind, step.refuse) != nil {
+						return
+					}
+					continue
 				}
 				if up.Write(ctx, kind, data) != nil {
 					return
@@ -122,7 +141,16 @@ func framebusterTap(t *testing.T, endpoint string) (*httptest.Server, *fbTap) {
 			if err != nil {
 				return
 			}
-			tap.record(conn, false, data)
+			if step := tap.record(conn, false, data); step.lag > 0 {
+				go func() {
+					select {
+					case <-time.After(step.lag):
+						_ = down.Write(ctx, kind, data)
+					case <-ctx.Done():
+					}
+				}()
+				continue
+			}
 			if down.Write(ctx, kind, data) != nil {
 				return
 			}
@@ -133,7 +161,7 @@ func framebusterTap(t *testing.T, endpoint string) (*httptest.Server, *fbTap) {
 	return srv, tap
 }
 
-func (tp *fbTap) record(conn int, command bool, data []byte) chan struct{} {
+func (tp *fbTap) record(conn int, command bool, data []byte) fbStep {
 	var m struct {
 		ID      int64                      `json:"id"`
 		Method  string                     `json:"method"`
@@ -144,7 +172,7 @@ func (tp *fbTap) record(conn int, command bool, data []byte) chan struct{} {
 		} `json:"result"`
 	}
 	if json.Unmarshal(data, &m) != nil {
-		return nil
+		return fbStep{}
 	}
 	str := func(key string) string {
 		var v string
@@ -161,7 +189,7 @@ func (tp *fbTap) record(conn int, command bool, data []byte) chan struct{} {
 	switch {
 	case command && m.Method == "Target.attachToTarget":
 		tp.pending[key] = str("targetId")
-		return nil
+		return fbStep{}
 	case !command && m.Method == "" && m.ID != 0:
 		if target, ok := tp.pending[key]; ok {
 			delete(tp.pending, key)
@@ -169,18 +197,26 @@ func (tp *fbTap) record(conn int, command bool, data []byte) chan struct{} {
 				tp.sessions[fmt.Sprintf("%d/%s", conn, m.Result.SessionID)] = target
 			}
 		}
-		return nil
+		if tp.late[key] {
+			delete(tp.late, key)
+			return fbStep{lag: tp.lag}
+		}
+		return fbStep{}
 	case !command && m.Method == "Target.attachedToTarget":
 		_ = json.Unmarshal(m.Params["targetInfo"], &nested)
 		tp.sessions[fmt.Sprintf("%d/%s", conn, str("sessionId"))] = nested.TargetID
-		return nil
-	case command && (strings.HasPrefix(m.Method, "Fetch.") || m.Method == "Page.navigate"):
+		return fbStep{}
+	case command && (strings.HasPrefix(m.Method, "Fetch.") || m.Method == "Page.navigate" || m.Method == "Target.detachFromTarget"):
 	case !command && m.Method == "Fetch.requestPaused":
 		_ = json.Unmarshal(m.Params["request"], &nested)
 	default:
-		return nil
+		return fbStep{}
 	}
-	w := fbWire{idx: len(tp.wire), command: command, method: m.Method, target: tp.sessions[fmt.Sprintf("%d/%s", conn, m.Session)], frameID: str("frameId"), request: str("requestId"), url: str("url")}
+	session := m.Session
+	if m.Method == "Target.detachFromTarget" {
+		session = str("sessionId")
+	}
+	w := fbWire{idx: len(tp.wire), command: command, method: m.Method, target: tp.sessions[fmt.Sprintf("%d/%s", conn, session)], frameID: str("frameId"), request: str("requestId"), url: str("url")}
 	if nested.URL != "" {
 		w.url = nested.URL
 	}
@@ -188,11 +224,40 @@ func (tp *fbTap) record(conn int, command bool, data []byte) chan struct{} {
 		w.keys = append(w.keys, k)
 	}
 	slices.Sort(w.keys)
-	tp.wire = append(tp.wire, w)
-	if command && m.Method == "Fetch.enable" && tp.gate != nil && w.target == tp.gated {
-		return tp.gate
+	step := fbStep{}
+	switch {
+	case command && tp.fails > 0 && tp.failing != nil && tp.failing(w):
+		tp.fails--
+		w.refused = true
+		reply := map[string]any{"id": m.ID, "error": map[string]any{"code": -32000, "message": "refused by the recording proxy"}}
+		if m.Session != "" {
+			reply["sessionId"] = m.Session
+		}
+		step.refuse, _ = json.Marshal(reply)
+	case command && tp.slow != nil && tp.slow(w):
+		tp.late[key] = true
+	case command && m.Method == "Fetch.enable" && tp.gate != nil && w.target == tp.gated:
+		step.gate = tp.gate
 	}
-	return nil
+	tp.wire = append(tp.wire, w)
+	return step
+}
+
+func (tp *fbTap) delay(lag time.Duration, pred func(fbWire) bool) func() {
+	tp.mu.Lock()
+	tp.slow, tp.lag = pred, lag
+	tp.mu.Unlock()
+	return func() {
+		tp.mu.Lock()
+		tp.slow = nil
+		tp.mu.Unlock()
+	}
+}
+
+func (tp *fbTap) fail(n int, pred func(fbWire) bool) {
+	tp.mu.Lock()
+	tp.failing, tp.fails = pred, n
+	tp.mu.Unlock()
 }
 
 func (tp *fbTap) mark() int {
@@ -253,7 +318,7 @@ func (tp *fbTap) answers(from int, paused []fbWire) []fbWire {
 func (tp *fbTap) dump(from int) string {
 	var b strings.Builder
 	for _, w := range tp.find(from, func(fbWire) bool { return true }) {
-		fmt.Fprintf(&b, "%d %t %s target=%s frame=%s req=%s url=%s keys=%v\n", w.idx, w.command, w.method, w.target, w.frameID, w.request, w.url, w.keys)
+		fmt.Fprintf(&b, "%d %t %s target=%s frame=%s req=%s url=%s keys=%v refused=%t\n", w.idx, w.command, w.method, w.target, w.frameID, w.request, w.url, w.keys, w.refused)
 	}
 	return b.String()
 }
@@ -689,6 +754,47 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 		}
 		if after := history(); after != before {
 			t.Errorf("the reload changed the seven tab's history length from %d to %d", before, after)
+		}
+		if t.Failed() {
+			t.Fatalf("node:\n%s\nwire:\n%s", env.a.stderr.String(), tap.dump(start))
+		}
+	})
+
+	t.Run("slow-cleanup-and-a-failed-disable-still-disarm", func(t *testing.T) {
+		fb := framebusterBrowser{t: t, b: b}
+		race := fb.eventually("race", "loaded")
+		tap.await(t, 0, "Fetch.enable on the marked frame's iframe target", method("Fetch.enable", race))
+		start := tap.mark()
+		undo := tap.delay(4*time.Second, func(w fbWire) bool {
+			return w.target != "" && w.target != tab && (w.method == "Fetch.disable" || w.method == "Target.detachFromTarget")
+		})
+		defer undo()
+		tap.fail(1, method("Fetch.disable", tab))
+		host.eval(`(() => { const el = document.querySelector('iframe[src$="tag=race"]'); el.removeAttribute('data-slicc-framebuster'); el.src = el.src.replace('/slow?tag=race', '/plain?tag=race-plain'); return true })()`, &ok)
+		off := tap.await(t, start, "a retried Fetch.disable on the seven tab", func(w fbWire) bool {
+			return w.method == "Fetch.disable" && w.target == tab && !w.refused
+		})
+		if got := tap.find(start, func(w fbWire) bool {
+			return w.method == "Fetch.disable" && w.target == tab && w.refused && w.idx < off.idx
+		}); len(got) != 1 {
+			t.Errorf("refused Fetch.disable on the seven tab before the retry: %+v, want one", got)
+		}
+		tap.await(t, start, "Fetch.disable on the marked frame's iframe target", method("Fetch.disable", race))
+		tap.await(t, start, "a detach from the marked frame's iframe target", method("Target.detachFromTarget", race))
+		fb.want("race-plain", "loaded")
+		add([]map[string]any{{"src": framed + "/deny?tag=retried-xfo"}})
+		fb.eventually("retried-xfo", "refused")
+		if got := tap.find(off.idx, func(w fbWire) bool {
+			return w.method == "Fetch.enable" || w.method == "Fetch.requestPaused" && w.target == tab
+		}); len(got) > 0 {
+			t.Errorf("after the retried Fetch.disable: %+v", got)
+		}
+		undo()
+		rearm := tap.mark()
+		add([]map[string]any{{"src": framed + "/deny?tag=rearmed", "mark": true}})
+		fb.eventually("rearmed", "loaded")
+		if got := tap.find(rearm, method("Fetch.enable", tab)); len(got) != 1 {
+			t.Errorf("the re-arm sent %d Fetch.enable on the seven tab, want 1", len(got))
 		}
 		if t.Failed() {
 			t.Fatalf("node:\n%s\nwire:\n%s", env.a.stderr.String(), tap.dump(start))

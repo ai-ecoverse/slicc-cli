@@ -25,6 +25,8 @@ const (
 	settleTimeout = 5 * time.Second
 	bodyTimeout   = 30 * time.Second
 	stopTimeout   = 2 * time.Second
+	disableTries  = 3
+	disablePause  = 250 * time.Millisecond
 	maxInFlight   = 32
 )
 
@@ -81,6 +83,7 @@ type buster struct {
 	seen     map[string]string
 	adopt    map[string]bool
 	armed    bool
+	owed     bool
 	away     bool
 	round    int
 }
@@ -139,10 +142,13 @@ func (b *buster) call(ctx context.Context, s *cdp.Session, method string, params
 func (b *buster) stop() {
 	b.wg.Wait()
 	b.mu.Lock()
-	armed := b.armed
+	armed, owed := b.armed, b.owed
 	b.mu.Unlock()
-	if armed {
+	switch {
+	case armed:
 		b.disarm(context.Background())
+	case owed:
+		b.release(context.Background())
 	}
 }
 
@@ -432,7 +438,7 @@ func (b *buster) sync(ctx context.Context, trigger string) {
 
 func (b *buster) reconcile(ctx context.Context, trigger string) string {
 	b.mu.Lock()
-	armed, keep := b.armed, len(b.marked) > 0 && !b.away
+	armed, owed, keep := b.armed, b.owed, len(b.marked) > 0 && !b.away
 	first := ""
 	if !armed && keep {
 		first = b.candidateLocked(trigger)
@@ -443,12 +449,18 @@ func (b *buster) reconcile(ctx context.Context, trigger string) string {
 		b.disarm(ctx)
 		return ""
 	case first == "":
+		if owed {
+			b.release(ctx)
+		}
 		return ""
 	}
 	if !b.seven(ctx) {
 		b.mu.Lock()
 		b.away = true
 		b.mu.Unlock()
+		if owed {
+			b.release(ctx)
+		}
 		return ""
 	}
 	if !b.arm(ctx) {
@@ -494,23 +506,48 @@ func (b *buster) arm(ctx context.Context) bool {
 	b.mu.Unlock()
 	err := b.call(ctx, b.o.Session, "Fetch.enable", patterns, nil, lookupTimeout)
 	if err == nil {
+		b.mu.Lock()
+		b.owed = false
+		b.mu.Unlock()
 		b.o.Logf("framebuster: a marked frame is in the seven tab; pausing its document responses")
 		return true
 	}
 	b.o.Logf("framebuster: Fetch.enable on the seven tab: %v", err)
 	b.mu.Lock()
 	b.armed = false
+	b.owed = true
 	b.round++
 	b.mu.Unlock()
-	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
-	_ = b.o.Session.Call(dctx, "Fetch.disable", nil, nil)
-	cancel()
+	b.release(ctx)
 	return false
+}
+
+func (b *buster) release(ctx context.Context) bool {
+	for try := 1; ; try++ {
+		err := b.call(context.WithoutCancel(ctx), b.o.Session, "Fetch.disable", nil, nil, stopTimeout)
+		var ce *cdp.Error
+		gone := err != nil && (b.o.Client.Err() != nil || errors.As(err, &ce) && ce.Code == -32001)
+		if err == nil || gone {
+			b.mu.Lock()
+			b.owed = false
+			b.mu.Unlock()
+			if gone {
+				b.o.Logf("framebuster: the seven tab's session is gone, and its Fetch interception with it")
+			}
+			return err == nil
+		}
+		b.o.Logf("framebuster: Fetch.disable on the seven tab (try %d of %d): %v", try, disableTries, err)
+		if try == disableTries {
+			return false
+		}
+		time.Sleep(disablePause)
+	}
 }
 
 func (b *buster) disarm(ctx context.Context) {
 	b.mu.Lock()
 	b.armed = false
+	b.owed = true
 	b.round++
 	frames := make([]*cdp.Session, 0, len(b.frames))
 	for _, s := range b.frames {
@@ -519,17 +556,16 @@ func (b *buster) disarm(ctx context.Context) {
 	b.frames = map[string]*cdp.Session{}
 	b.owners = map[string]string{}
 	b.mu.Unlock()
-	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
-	defer cancel()
+	if b.release(ctx) {
+		b.o.Logf("framebuster: no marked frame is left in the seven tab; its document responses go through unpaused")
+	}
+	bg := context.WithoutCancel(ctx)
 	for _, s := range frames {
-		_ = s.Call(dctx, "Fetch.disable", nil, nil)
+		_ = b.call(bg, s, "Fetch.disable", nil, nil, stopTimeout)
+		dctx, cancel := context.WithTimeout(bg, stopTimeout)
 		_ = s.Detach(dctx)
+		cancel()
 	}
-	if err := b.o.Session.Call(dctx, "Fetch.disable", nil, nil); err != nil {
-		b.o.Logf("framebuster: Fetch.disable on the seven tab: %v", err)
-		return
-	}
-	b.o.Logf("framebuster: no marked frame is left in the seven tab; its document responses go through unpaused")
 }
 
 func (b *buster) reload(ctx context.Context, frameID string) {
