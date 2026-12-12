@@ -825,6 +825,67 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 	})
 }
 
+func TestFramebusterReloadsEveryFrameMarkedWhenItArms(t *testing.T) {
+	if findChrome() == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI Chrome required")
+		}
+		t.Skip(harnessChromeNotice)
+	}
+	fixture, _ := framebusterFixture(t)
+	port := fixture.URL[strings.LastIndexByte(fixture.URL, ':')+1:]
+	seven := "http://seven.protected.test:" + port
+	framed := "http://frame.other.test:" + port
+	b := launchBrowserOn(t, 0, "--site-per-process", "--disable-features=LocalNetworkAccessChecks", "--unsafely-treat-insecure-origin-as-secure="+seven, "--host-resolver-rules=MAP *.test 127.0.0.1")
+	proxy, tap := framebusterTap(t, b.endpoint)
+	host := b.openPage(t, seven+"/seven")
+	tab := host.target
+	marked := []string{"together-xfo", "together-csp", "together-gzip", "together-kept"}
+	var ok bool
+	host.eval(addFrames+"("+jsArgs([]map[string]any{
+		{"src": framed + "/deny?tag=together-xfo", "mark": true},
+		{"src": framed + "/ancestors?tag=together-csp", "mark": true},
+		{"src": framed + "/gzip?tag=together-gzip", "mark": true},
+		{"src": framed + "/kept?tag=together-kept", "mark": true},
+		{"src": framed + "/deny?tag=together-plain"},
+	})+")", &ok)
+	fb := framebusterBrowser{t: t, b: b}
+	for _, tag := range append(slices.Clone(marked), "together-plain") {
+		fb.eventually(tag, "refused")
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
+
+	env := &linkEnv{t: t, b: b, origin: seven, p: host}
+	env.a = startAttach(t, "--cdp", proxy.URL, "--origin", seven, "--name", "framebuster-together")
+	env.waitUp("")
+	frames := map[string]string{}
+	for _, tag := range marked {
+		frames[fb.eventually(tag, "loaded")] = tag
+	}
+	fb.want("together-plain", "refused")
+	if got := tap.find(0, func(w fbWire) bool { return w.method == "Fetch.enable" && w.target == tab }); len(got) != 1 {
+		t.Errorf("%d Fetch.enable on the seven tab, want 1: %+v", len(got), got)
+	}
+	reloads := map[string]int{}
+	for _, w := range tap.find(0, func(w fbWire) bool { return w.method == "Page.navigate" }) {
+		if frames[w.frameID] == "" {
+			t.Errorf("reloaded a frame that isn't one of the marked ones: %+v", w)
+			continue
+		}
+		reloads[w.frameID]++
+	}
+	for id, tag := range frames {
+		if reloads[id] > 1 {
+			t.Errorf("frame %s was reloaded %d times, want at most once", tag, reloads[id])
+		}
+	}
+	if t.Failed() {
+		t.Fatalf("node:\n%s\nwire:\n%s", env.a.stderr.String(), tap.dump(0))
+	}
+}
+
 func TestFramebusterLiftsOnlyFrameAncestors(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"frame-ancestors 'none'", ""},
