@@ -27,6 +27,7 @@ type historyWindow struct {
 	restores                      map[string]bool
 	restoreFull                   bool
 	displaced                     documentStamp
+	read                          *historyReadWait
 }
 
 func (h *historyWindow) close() {
@@ -34,6 +35,7 @@ func (h *historyWindow) close() {
 	h.context = 0
 	h.displaced = documentStamp{}
 	h.epoch++
+	h.releaseRead(true)
 }
 
 func (h *historyWindow) start(url, loader string, traversal, private bool) {
@@ -189,6 +191,9 @@ func (nt *navTarget) trackHistoryContext(t *target, m *message) {
 			if p.Context.Origin == h.origin && p.Context.UniqueID != "" && nt.loaderID == h.loader {
 				h.unique, h.context = p.Context.UniqueID, p.Context.ID
 			}
+			if nt.loaderID == h.loader {
+				h.releaseRead(false)
+			}
 		}
 	case "Runtime.executionContextsCleared":
 		h.unique, h.context = "", 0
@@ -203,64 +208,68 @@ func (nt *navTarget) trackHistoryContext(t *target, m *message) {
 	}
 }
 
-func (g *guard) bindHistoryCommandLocked(c *command) string {
+func (g *guard) bindHistoryCommandLocked(c *command) (string, <-chan struct{}) {
 	s := g.sessions[c.session]
 	if s == nil {
-		return ""
+		return "", nil
 	}
 	nt := g.navTargets[s.target]
 	if nt == nil || !nt.historyLocked {
-		return ""
+		return "", nil
 	}
 	if (c.method == "Page.reload" || c.method == "Page.navigateToHistoryEntry") && !g.historyLockActive(nt) {
 		nt.window.start("", "", true, false)
-		return ""
+		return "", nil
 	}
 	if !g.ordinaryHistoryDocumentLocked(nt) {
-		return ""
+		return "", nil
 	}
 	return g.bindHistoryReadLocked(c, nt)
 }
 
-func (g *guard) bindHistoryReadLocked(c *command, nt *navTarget) string {
+func (g *guard) bindHistoryReadLocked(c *command, nt *navTarget) (string, <-chan struct{}) {
 	if c.method != "Runtime.evaluate" && c.method != "Runtime.callFunctionOn" || c.str("uniqueContextId") != "" || c.method == "Runtime.callFunctionOn" && c.str("objectId") != "" {
-		return ""
+		return "", nil
 	}
 	key := "contextId"
 	if c.method == "Runtime.callFunctionOn" {
 		key = "executionContextId"
 	}
 	h := &nt.window
-	if n, has := c.params[key]; has {
+	n, explicit := c.params[key]
+	if explicit {
 		num, ok := n.(json.Number)
 		if !ok {
-			return refusedHistory
+			return refusedHistory, nil
 		}
 		i, err := num.Int64()
 		if err != nil {
-			return refusedHistory
+			return refusedHistory, nil
 		}
 		if i != h.context {
 			shown := g.shown[nt.target]
 			if shown == nil {
-				return refusedHistory
+				return refusedHistory, nil
 			}
 			sc := shown.contexts[i]
 			if sc == nil || sc.unique == "" || !sc.seen[c.session] {
-				return refusedHistory
+				return refusedHistory, nil
 			}
 			delete(c.params, key)
 			c.params["uniqueContextId"] = sc.unique
-			return ""
+			return "", nil
 		}
 	}
 	if h.unique == "" {
-		return refusedHistory
+		if wait := g.historyReadHoldLocked(nt, c, explicit); wait != nil {
+			return "", wait
+		}
+		return refusedHistory, nil
 	}
 	if c.params == nil {
 		c.params = map[string]any{}
 	}
 	delete(c.params, key)
 	c.params["uniqueContextId"] = h.unique
-	return ""
+	return "", nil
 }

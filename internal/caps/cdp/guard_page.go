@@ -220,7 +220,9 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 	if reason := g.targetScopeRule(c); reason != "" {
 		return pageVerdict{reply: refusal(c.id, c.session, reason)}
 	}
-	if reason := g.bindHistoryCommandLocked(c); reason != "" {
+	if reason, wait := g.bindHistoryCommandLocked(c); wait != nil {
+		return pageVerdict{wait: wait}
+	} else if reason != "" {
 		return pageVerdict{reply: refusal(c.id, c.session, reason)}
 	}
 	if contextMethods[c.method] {
