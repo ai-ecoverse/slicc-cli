@@ -1085,6 +1085,76 @@ func TestFramebusterLiftsAFrameMarkedAfterItBecameAnOutOfProcessIframe(t *testin
 	failNode(gone)
 }
 
+func TestFramebusterArmsWhileTheSevenTabStallsFetchDisable(t *testing.T) {
+	if findChrome() == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI Chrome required")
+		}
+		t.Skip(harnessChromeNotice)
+	}
+	fixture, _ := framebusterFixture(t)
+	port := fixture.URL[strings.LastIndexByte(fixture.URL, ':')+1:]
+	seven := "http://seven.protected.test:" + port
+	framed := "http://frame.other.test:" + port
+	b := launchBrowserOn(t, 0, "--site-per-process", "--disable-features=LocalNetworkAccessChecks", "--unsafely-treat-insecure-origin-as-secure="+seven, "--host-resolver-rules=MAP *.test 127.0.0.1")
+	proxy, tap := framebusterTap(t, b.endpoint)
+	host := b.openPage(t, seven+"/seven")
+	tab := host.target
+	env := &linkEnv{t: t, b: b, origin: seven, p: host}
+	env.a = startAttach(t, "--cdp", proxy.URL, "--origin", seven, "--name", "framebuster-stall")
+	env.waitUp("")
+	fb := framebusterBrowser{t: t, b: b}
+	var ok bool
+	add := func(names map[string]string) { host.eval(addLate+"("+jsArgs(names)+")", &ok) }
+	method := func(name, target string) func(fbWire) bool {
+		return func(w fbWire) bool { return w.method == name && (target == "" || w.target == target) }
+	}
+	failNode := func() {
+		if t.Failed() {
+			t.Fatalf("node:\n%s\nwire:\n%s", env.a.stderr.String(), tap.dump(0))
+		}
+	}
+
+	add(map[string]string{"armed": framed + "/deny?tag=stall-armed"})
+	fb.eventually("stall-armed", "loaded")
+	tap.await(t, 0, "Fetch.enable on the seven tab", method("Fetch.enable", tab))
+	failNode()
+
+	undo := tap.delay(5*time.Second, method("Fetch.disable", tab))
+	defer undo()
+	gone := tap.mark()
+	host.eval(`(() => { document.querySelector('iframe[data-late="armed"]').remove(); return true })()`, &ok)
+	tap.await(t, gone, "Fetch.disable on the seven tab", method("Fetch.disable", tab))
+	add(map[string]string{
+		"plain-1": framed + "/deny?tag=stall-plain-1",
+		"plain-2": framed + "/deny?tag=stall-plain-2",
+		"plain-3": framed + "/deny?tag=stall-plain-3",
+		"plain-4": framed + "/deny?tag=stall-plain-4",
+	})
+	start := time.Now()
+	armed := tap.mark()
+	host.eval(`(() => { const el = document.createElement('iframe'); el.dataset.late = 'next'; el.setAttribute('data-slicc-framebuster', ''); el.src = `+jsArgs(framed+"/deny?tag=stall-next")+`; document.body.appendChild(el); return true })()`, &ok)
+	enable := tap.await(t, armed, "Fetch.enable on the seven tab while its Fetch.disable stalls", method("Fetch.enable", tab))
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("a marked frame took %s to arm the node while the tab stalled Fetch.disable, want at most 5s", took)
+	}
+	fb.eventually("stall-next", "loaded")
+	time.Sleep(3 * time.Second)
+	if got := tap.find(enable.idx, method("Fetch.disable", tab)); len(got) > 0 {
+		t.Errorf("an owed Fetch.disable reached the seven tab after the node armed again: %+v", got)
+	}
+	for i := 1; i <= 4; i++ {
+		fb.want(fmt.Sprintf("stall-plain-%d", i), "refused")
+	}
+	failNode()
+
+	undo()
+	off := tap.mark()
+	host.eval(`(() => { document.querySelectorAll('iframe[data-late]').forEach((e) => e.remove()); return true })()`, &ok)
+	tap.await(t, off, "Fetch.disable on the seven tab", method("Fetch.disable", tab))
+	failNode()
+}
+
 func TestFramebusterLiftsOnlyFrameAncestors(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"frame-ancestors 'none'", ""},
