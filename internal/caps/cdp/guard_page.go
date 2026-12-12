@@ -15,6 +15,7 @@ type command struct {
 	sessionSet  bool
 	iframeRead  *iframeOriginProbe
 	proof       *targetProof
+	sealedHeld  bool
 	id          int64
 	method      string
 	session     string
@@ -167,6 +168,9 @@ func (g *guard) deferredLookupLocked(c *command) (pageVerdict, bool) {
 }
 
 func (g *guard) refusedCommandLocked(c *command, reason string) pageVerdict {
+	if v, ok := g.sealedURLHoldLocked(c, reason); ok {
+		return v
+	}
 	if reason == refusedTarget {
 		if v, ok := g.readAttachSealLocked(c); ok {
 			return v

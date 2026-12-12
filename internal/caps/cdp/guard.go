@@ -108,6 +108,7 @@ type target struct {
 	eventConfirm       *navTarget
 	eventStamp         documentStamp
 	attachSeal         *attachSealRead
+	sealedURLWait      *sealedURLWait
 	popupVerdict       popupVerdict
 	popupRead          *popupRead
 	ownMarkedContext   *contextMark
@@ -1242,6 +1243,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 	}
 	t.parentFrame = parent
 	t.typ, t.url, t.opener, t.openerFrame, t.ctx = info.Type, info.URL, info.OpenerID, info.OpenerFrameID, info.BrowserContextID
+	g.reportedSealedURLLocked(t)
 	g.recordOwnTargetInfoLocked(t, info)
 	g.bindIframeDocumentLocked(t)
 	g.noteTargetFrameOriginLocked(t)

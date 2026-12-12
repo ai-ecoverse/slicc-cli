@@ -687,6 +687,22 @@ export function protectTest(getLink, describe) {
         }
         return { trials: results };
       }),
+    sealedURLOrder: (browser, away, order) =>
+      run(browser, async (c) => {
+        c.callTimeout = 15000;
+        const { targetId } = await c.send('Target.createTarget', { url: away });
+        const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
+        await c.send('Page.enable', {}, sessionId);
+        await c.send('Fixture.barrier');
+        await c.send('Browser.getVersion');
+        const started = Date.now();
+        const enable = outcome(c.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, sessionId)).then((r) => ({ ...r, ms: Date.now() - started }));
+        if (order === 'frame-then-target') {
+          await sleep(300);
+          await c.send('Fixture.step', { name: 'target' });
+        }
+        return { enable: await enable };
+      }),
     errorTargetRace: (browser, away, protectedURL, held = false, browserSession = false, detach = false) =>
       run(browser, async (c) => {
         c.callTimeout = 10000;
