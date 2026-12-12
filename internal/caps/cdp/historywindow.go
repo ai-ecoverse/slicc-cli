@@ -82,7 +82,7 @@ func (g *guard) historyWindowEventLocked(m *message) {
 	switch m.Method {
 	case "Runtime.executionContextCreated", "Runtime.executionContextsCleared", "Runtime.executionContextDestroyed":
 		if nt := g.navSessions[m.SessionID]; nt != nil && nt == g.navTargets[nt.target] && nt.session == m.SessionID && !nt.failed {
-			nt.trackHistoryContext(g.targets[nt.target], m)
+			nt.trackHistoryContext(g.targets[nt.target], m, g.logf)
 		}
 		return
 	case "Page.navigatedWithinDocument":
@@ -176,9 +176,15 @@ func (g *guard) snapshotHistoryBaselineLocked(nt *navTarget, m message, issued i
 	}
 }
 
-func (nt *navTarget) trackHistoryContext(t *target, m *message) {
+func (nt *navTarget) trackHistoryContext(t *target, m *message, probeLog func(string, ...any)) {
 	h := &nt.window
 	if h.loader == "" {
+		if m.Method == "Runtime.executionContextCreated" && nt.historyLocked {
+			var p struct{ Context execContext }
+			if json.Unmarshal(m.Params, &p) == nil && defaultContextOf(p.Context, t) {
+				probeLog("probe: default context before the history window settled target=%s waiting=%t loader=%s origin=%s", nt.target, h.waiting, nt.loaderID, p.Context.Origin)
+			}
+		}
 		return
 	}
 	switch m.Method {
@@ -255,6 +261,7 @@ func (g *guard) bindHistoryReadLocked(c *command, nt *navTarget) string {
 		}
 	}
 	if h.unique == "" {
+		g.logf("probe: history read refused without a recorded default context target=%s method=%s windowLoader=%s loader=%s defaultUnique=%t defaultLoader=%s commits=%d", nt.target, c.method, h.loader, nt.loaderID, nt.defaultUnique != "", nt.defaultLoader, nt.commits)
 		return refusedHistory
 	}
 	if c.params == nil {
