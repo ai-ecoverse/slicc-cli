@@ -912,16 +912,17 @@ func TestFramebusterLiftsAFrameMarkedAfterItBecameAnOutOfProcessIframe(t *testin
 		}
 		t.Skip(harnessChromeNotice)
 	}
-	fixture, _ := framebusterFixture(t)
+	fixture, slow := framebusterFixture(t)
 	port := fixture.URL[strings.LastIndexByte(fixture.URL, ':')+1:]
 	seven := "http://seven.protected.test:" + port
+	vault := "http://vault.secret.test:" + port
 	framed := "http://frame.other.test:" + port
 	b := launchBrowserOn(t, 0, "--site-per-process", "--disable-features=LocalNetworkAccessChecks", "--unsafely-treat-insecure-origin-as-secure="+seven, "--host-resolver-rules=MAP *.test 127.0.0.1")
 	proxy, tap := framebusterTap(t, b.endpoint)
 	host := b.openPage(t, seven+"/seven")
 	tab := host.target
 	env := &linkEnv{t: t, b: b, origin: seven, p: host}
-	env.a = startAttach(t, "--cdp", proxy.URL, "--origin", seven, "--name", "framebuster-late")
+	env.a = startAttach(t, "--cdp", proxy.URL, "--origin", seven, "--origin", vault, "--name", "framebuster-late")
 	env.waitUp("")
 	fb := framebusterBrowser{t: t, b: b}
 	var ok bool
@@ -948,10 +949,14 @@ func TestFramebusterLiftsAFrameMarkedAfterItBecameAnOutOfProcessIframe(t *testin
 		"first":  framed + "/plain?tag=late-first",
 		"second": framed + "/plain?tag=late-second",
 		"plain":  framed + "/plain?tag=late-plain",
+		"lag":    framed + "/plain?tag=late-lag",
+		"guard":  framed + "/plain?tag=late-guard",
 	})+")", &ok)
 	first := fb.want("late-first", "loaded")
 	second := fb.want("late-second", "loaded")
 	plain := fb.want("late-plain", "loaded")
+	lag := fb.want("late-lag", "loaded")
+	guard := fb.want("late-guard", "loaded")
 	if got := tap.find(0, func(w fbWire) bool { return w.method == "Fetch.enable" || w.method == "Fetch.requestPaused" }); len(got) > 0 {
 		t.Errorf("unmarked out-of-process frames enabled Fetch or paused a response: %+v", got)
 	}
@@ -1012,7 +1017,11 @@ func TestFramebusterLiftsAFrameMarkedAfterItBecameAnOutOfProcessIframe(t *testin
 	}
 	steer("second", framed+"/deny?tag=late-second-after", false)
 	fb.want("late-second-after", "refused")
-	if got := tap.find(let.idx+1, touches(second)); len(got) > 0 {
+	before := map[string]bool{}
+	for _, w := range tap.find(unmark, pausedFor("late-second-unmarked")) {
+		before[w.request] = true
+	}
+	if got := tap.find(let.idx+1, func(w fbWire) bool { return w.target == second && !before[w.request] }); len(got) > 0 {
 		t.Errorf("the node touched the frame after it lost its marker: %+v", got)
 	}
 	if got := tap.find(unmark, pausedFor("late-second-after")); len(got) > 0 {
@@ -1031,6 +1040,31 @@ func TestFramebusterLiftsAFrameMarkedAfterItBecameAnOutOfProcessIframe(t *testin
 	}
 	failNode(again)
 
+	lagged := tap.mark()
+	undo := tap.delay(time.Second, func(w fbWire) bool { return w.method == "Fetch.enable" && w.target == lag })
+	steer("lag", framed+"/deny?tag=late-lag-new", true)
+	tap.await(t, lagged, "Fetch.enable on the frame marked with a slow answer", method("Fetch.enable", lag))
+	fb.eventually("late-lag-new", "loaded")
+	undo()
+	if got := tap.find(lagged, method("Page.navigate", "")); len(got) != 1 || got[0].frameID != lag || !strings.HasSuffix(got[0].url, "tag=late-lag-new") {
+		t.Errorf("reloads while the frame's own Fetch.enable was slow: %+v, want one of frame %s to the src seven set", got, lag)
+	}
+	failNode(lagged)
+
+	guarded := tap.mark()
+	steer("guard", vault+"/slow?tag=late-guard-vault", true)
+	tap.await(t, guarded, "Fetch.enable on the frame marked on its way to the vault", method("Fetch.enable", guard))
+	time.Sleep(time.Second)
+	if got := tap.find(guarded, method("Page.navigate", "")); len(got) > 0 {
+		t.Errorf("a frame marked on its way to a protected page was reloaded: %+v", got)
+	}
+	slow.let()
+	fb.want("late-guard-vault", "refused")
+	if fulfilled(guarded, "late-guard-vault") {
+		t.Error("the vault's document was fulfilled")
+	}
+	failNode(guarded)
+
 	gone := tap.mark()
 	steer("second", "", true)
 	steer("plain", framed+"/gzip?tag=late-plain-marked", true)
@@ -1040,6 +1074,8 @@ func TestFramebusterLiftsAFrameMarkedAfterItBecameAnOutOfProcessIframe(t *testin
 	}
 	steer("first", "", true)
 	steer("plain", "", true)
+	steer("lag", "", true)
+	steer("guard", "", true)
 	off := tap.await(t, gone, "Fetch.disable on the seven tab", method("Fetch.disable", tab))
 	host.eval(addLate+"("+jsArgs(map[string]string{"after": framed + "/deny?tag=late-after"})+")", &ok)
 	fb.want("late-after", "refused")
