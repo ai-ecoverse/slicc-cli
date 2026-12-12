@@ -728,6 +728,7 @@ export function protectTest(getLink, describe) {
           results[name] = await outcome(c.send(method, params, sessionId));
         }
         results.navigate = await outcome(c.send('Page.navigate', { url: away }, sessionId));
+        await c.send('Browser.getVersion');
         results.reset = await outcome(c.send('Page.resetNavigationHistory', {}, sessionId));
         results.afterReset = await outcome(c.send('Runtime.evaluate', { expression: 'location.href' }, sessionId));
         results.pageClose = await outcome(c.send('Page.close', {}, sessionId));
