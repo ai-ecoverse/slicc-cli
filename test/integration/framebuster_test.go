@@ -1106,6 +1106,9 @@ func TestFramebusterArmsWhileTheSevenTabStallsFetchDisable(t *testing.T) {
 	fb := framebusterBrowser{t: t, b: b}
 	var ok bool
 	add := func(names map[string]string) { host.eval(addLate+"("+jsArgs(names)+")", &ok) }
+	marked := func(name, src string) {
+		host.eval(`((name, src) => { const el = document.createElement('iframe'); el.dataset.late = name; el.setAttribute('data-slicc-framebuster', ''); el.src = src; document.body.appendChild(el); return true })(`+jsArgs(name, src)+`)`, &ok)
+	}
 	method := func(name, target string) func(fbWire) bool {
 		return func(w fbWire) bool { return w.method == name && (target == "" || w.target == target) }
 	}
@@ -1115,7 +1118,7 @@ func TestFramebusterArmsWhileTheSevenTabStallsFetchDisable(t *testing.T) {
 		}
 	}
 
-	add(map[string]string{"armed": framed + "/deny?tag=stall-armed"})
+	marked("armed", framed+"/deny?tag=stall-armed")
 	fb.eventually("stall-armed", "loaded")
 	tap.await(t, 0, "Fetch.enable on the seven tab", method("Fetch.enable", tab))
 	failNode()
@@ -1133,7 +1136,7 @@ func TestFramebusterArmsWhileTheSevenTabStallsFetchDisable(t *testing.T) {
 	})
 	start := time.Now()
 	armed := tap.mark()
-	host.eval(`(() => { const el = document.createElement('iframe'); el.dataset.late = 'next'; el.setAttribute('data-slicc-framebuster', ''); el.src = `+jsArgs(framed+"/deny?tag=stall-next")+`; document.body.appendChild(el); return true })()`, &ok)
+	marked("next", framed+"/deny?tag=stall-next")
 	enable := tap.await(t, armed, "Fetch.enable on the seven tab while its Fetch.disable stalls", method("Fetch.enable", tab))
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("a marked frame took %s to arm the node while the tab stalled Fetch.disable, want at most 5s", took)
