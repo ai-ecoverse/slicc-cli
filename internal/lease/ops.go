@@ -126,36 +126,83 @@ func (bs *browserSession) focusGuard(ctx context.Context, t *tab, c claims, live
 	}
 }
 
+var releases = map[string]string{"keyDown": "keyUp", "rawKeyDown": "keyUp", "mousePressed": "mouseReleased"}
+
+func inputType(c [2]any) string {
+	p, _ := c[1].(map[string]any)
+	k, _ := p["type"].(string)
+	return k
+}
+
+type gesture struct {
+	held          map[string]int
+	sent, pressed bool
+	armed         uint64
+}
+
+func (g *gesture) send(kind string, gen uint64) {
+	g.sent = true
+	if r, ok := releases[kind]; ok {
+		if !g.pressed {
+			g.pressed, g.armed = true, gen
+		}
+		g.held[r]++
+	} else if g.held[kind] > 0 {
+		g.held[kind]--
+	}
+}
+
+func (bs *browserSession) recheck(ctx context.Context, t *tab, st, now stamp, g *gesture, live func() bool, guard func(stamp) error) (stamp, bool, error) {
+	bs.mu.Lock()
+	same := t.generation == now.gen
+	bs.mu.Unlock()
+	if !same {
+		next, e := bs.stamp(ctx, t)
+		if e != nil || next.f != st.f {
+			return now, false, nil
+		}
+		now = next
+	}
+	if guard == nil {
+		return now, true, nil
+	}
+	e := guard(now)
+	if e == nil {
+		return now, true, nil
+	}
+	bs.mu.Lock()
+	gone := t.generation != now.gen && !t.lost
+	bs.mu.Unlock()
+	if g.sent && gone && live() {
+		return now, false, nil
+	}
+	return now, false, e
+}
+
 func (bs *browserSession) dispatch(ctx context.Context, t *tab, st stamp, live func() bool, guard func(stamp) error, calls ...[2]any) error {
 	now := st
+	g := &gesture{held: map[string]int{}}
 	for i, c := range calls {
 		bs.mu.Lock()
 		same, lost := t.generation == now.gen, t.lost
+		moved := g.pressed && t.generation != g.armed
 		bs.mu.Unlock()
 		if lost || !live() || !same && i == 0 {
 			return denied
 		}
-		if !same {
-			next, e := bs.stamp(ctx, t)
-			if e != nil || next.f != st.f {
-				return nil
-			}
-			now = next
+		kind := inputType(c)
+		if moved && g.held[kind] == 0 {
+			continue
 		}
-		if guard != nil {
-			if e := guard(now); e != nil {
-				bs.mu.Lock()
-				moved := t.generation != now.gen && !t.lost
-				bs.mu.Unlock()
-				if i > 0 && moved && live() {
-					return nil
-				}
-				return e
-			}
+		var ok bool
+		var e error
+		if now, ok, e = bs.recheck(ctx, t, st, now, g, live, guard); !ok {
+			return e
 		}
 		if t.call(ctx, bs, c[0].(string), c[1], nil) != nil {
 			return unsupported
 		}
+		g.send(kind, now.gen)
 	}
 	return nil
 }

@@ -346,11 +346,17 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 		assert.equal(submitted.status, 0, name + " " + submitted.stderr);
 		assert.match((await act("snapshot")).stdout, new RegExp("# Sent " + q), name);
 	}
-	for (const [op, name, q, ...rest] of [["click", "Down", "down"], ["dblclick", "Down", "down"], ["fill", "Wipe", "wipe", ""]]) {
+	for (const [op, name, q, ...rest] of [["click", "Down", "down"], ["dblclick", "Down", "down"], ["click", "Leave", "hover"], ["fill", "Wipe", "wipe", ""]]) {
 		const r = await sent(op, name, ...rest);
 		assert.equal(r.status, 0, op + " " + r.stderr);
 		assert.match((await act("snapshot")).stdout, new RegExp("# Sent " + q), op);
 	}
+	const twice = await sent("dblclick", "Twice");
+	assert.equal(twice.status, 0, twice.stderr);
+	assert.match((await act("snapshot")).stdout, /- button "Pressed once"/);
+	const hovered = await sent("click", "Hovered");
+	assert.equal(hovered.status, 0, hovered.stderr);
+	assert.match((await act("snapshot")).stdout, /- button "Clicked"/);
 	assert.equal((await act("goto", origin + "/form")).status, 0);
 	const asked = await cli("expand", h, "--scopes", "storage");
 	assert.equal(asked.status, 0, asked.stderr);
