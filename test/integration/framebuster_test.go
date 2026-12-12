@@ -1188,7 +1188,7 @@ func TestFramebusterLoadsAMarkedFrameCredentialedUnderSevensServiceWorkerIsolati
 	ordinary := "https://page.ordinary.test:" + tport
 	b := launchBrowserOn(t, 0, "--site-per-process", "--ignore-certificate-errors", "--disable-features=LocalNetworkAccessChecks", "--unsafely-treat-insecure-origin-as-secure="+seven, "--host-resolver-rules=MAP *.test 127.0.0.1")
 	setup := b.openTarget(t, seven+"/setup")
-	setup.waitFor("document.body", 15*time.Second)
+	setup.waitFor("location.pathname === '/setup' && document.readyState === 'complete'", 15*time.Second)
 	var state string
 	setup.eval(installSeven+"("+jsArgs(isolatedSeven)+")", &state)
 	if state != "activated" {
@@ -1329,7 +1329,7 @@ func TestFramebusterLoadsAMarkedFrameCredentialedUnderSevensServiceWorkerIsolati
 		add(host, map[string]any{"src": vault + "/probe?xfo=1&tag=vault", "mark": true})
 		fb.wantProbe("vault", "refused")
 		other := b.openTarget(t, ordinary+"/blank")
-		other.waitFor("document.body", 15*time.Second)
+		other.waitFor("location.pathname === '/blank' && document.readyState === 'complete'", 15*time.Second)
 		add(other, map[string]any{"src": framed + "/probe?xfo=1&tag=elsewhere", "mark": true})
 		fb.wantProbe("elsewhere", "refused")
 	})
