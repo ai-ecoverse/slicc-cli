@@ -120,6 +120,21 @@ func (l *targetURLLag) state() (int, time.Time) {
 
 func targetURLLagProxy(t *testing.T, endpoint string, lag *targetURLLag, delay time.Duration) *httptest.Server {
 	t.Helper()
+	return delayProxy(t, endpoint, delay, func(data []byte) bool {
+		var m struct {
+			Method string `json:"method"`
+			Params struct {
+				TargetInfo struct {
+					URL string `json:"url"`
+				} `json:"targetInfo"`
+			} `json:"params"`
+		}
+		return json.Unmarshal(data, &m) == nil && m.Method == "Target.targetInfoChanged" && lag.trails(m.Params.TargetInfo.URL)
+	}, lag.release)
+}
+
+func delayProxy(t *testing.T, endpoint string, delay time.Duration, held func([]byte) bool, released func()) *httptest.Server {
+	t.Helper()
 	upstream, err := url.Parse(endpoint)
 	if err != nil {
 		t.Fatal(err)
@@ -183,22 +198,14 @@ func targetURLLagProxy(t *testing.T, endpoint string, lag *targetURLLag, delay t
 			if err != nil {
 				return
 			}
-			var m struct {
-				Method string `json:"method"`
-				Params struct {
-					TargetInfo struct {
-						URL string `json:"url"`
-					} `json:"targetInfo"`
-				} `json:"params"`
-			}
-			if json.Unmarshal(data, &m) == nil && m.Method == "Target.targetInfoChanged" && lag.trails(m.Params.TargetInfo.URL) {
+			if held(data) {
 				go func() {
 					select {
 					case <-time.After(delay):
 					case <-ctx.Done():
 						return
 					}
-					lag.release()
+					released()
 					_ = write(kind, data)
 				}()
 				continue
