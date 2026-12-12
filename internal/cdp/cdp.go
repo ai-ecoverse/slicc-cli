@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -18,6 +19,7 @@ type Event struct {
 	SessionID string
 	Method    string
 	Params    json.RawMessage
+	Seq       uint64
 }
 
 type Error struct {
@@ -54,6 +56,7 @@ type Client struct {
 	subs    map[*subscription]struct{}
 	err     error
 	done    chan struct{}
+	seq     atomic.Uint64
 }
 
 type reply struct {
@@ -207,7 +210,10 @@ func (c *Client) readLoop() {
 	}
 }
 
+func (c *Client) Seq() uint64 { return c.seq.Load() }
+
 func (c *Client) dispatch(ev Event) {
+	ev.Seq = c.seq.Add(1)
 	if c.observe != nil {
 		c.observe(ev)
 	}
