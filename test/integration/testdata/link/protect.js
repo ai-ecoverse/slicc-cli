@@ -727,12 +727,8 @@ export function protectTest(getLink, describe) {
           const method = name === 'scriptedReload' ? 'Page.reload' : name.endsWith('Navigate') ? 'Page.navigate' : name;
           results[name] = await outcome(c.send(method, params, sessionId));
         }
-        const navigatedFrom = c.events.length;
         results.navigate = await outcome(c.send('Page.navigate', { url: away }, sessionId));
-        if (results.navigate.ok) {
-          const committed = (e) => c.events.indexOf(e) >= navigatedFrom && e.method === 'Page.frameNavigated' && e.sessionId === sessionId && !e.params.frame.parentId && e.params.frame.url === away;
-          await c.waitEvent(committed, 5000).catch(() => {});
-        }
+        await c.send('Browser.getVersion');
         results.reset = await outcome(c.send('Page.resetNavigationHistory', {}, sessionId));
         results.afterReset = await outcome(c.send('Runtime.evaluate', { expression: 'location.href' }, sessionId));
         results.pageClose = await outcome(c.send('Page.close', {}, sessionId));
