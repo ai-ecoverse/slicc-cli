@@ -91,6 +91,7 @@ type buster struct {
 	armed    bool
 	owed     bool
 	retrying bool
+	debt     int
 	away     bool
 	round    int
 }
@@ -627,6 +628,7 @@ func (b *buster) arm(ctx context.Context) bool {
 	b.mu.Lock()
 	b.armed = false
 	b.owed = true
+	b.debt++
 	b.round++
 	b.mu.Unlock()
 	b.owe(ctx, nil, false)
@@ -636,6 +638,7 @@ func (b *buster) arm(ctx context.Context) bool {
 func (b *buster) owe(ctx context.Context, frames []*cdp.Session, disarmed bool) {
 	b.mu.Lock()
 	run := b.owed && !b.retrying
+	debt := b.debt
 	if run {
 		b.retrying = true
 	}
@@ -646,21 +649,31 @@ func (b *buster) owe(ctx context.Context, frames []*cdp.Session, disarmed bool) 
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
-		done := !run || b.release(ctx, 1, 1)
+		if !run {
+			b.drop(ctx, frames)
+			return
+		}
+		done := b.release(ctx, 1, 1)
 		b.mu.Lock()
 		quiet := !b.armed
 		b.mu.Unlock()
-		if run && done && disarmed && quiet {
+		if done && disarmed && quiet {
 			b.o.Logf("framebuster: no marked frame is left in the seven tab; its document responses go through unpaused")
 		}
 		b.drop(ctx, frames)
-		if run {
-			if !done {
-				b.release(ctx, 2, disableTries)
-			}
+		if !done {
+			b.release(ctx, 2, disableTries)
+		}
+		for {
 			b.mu.Lock()
-			b.retrying = false
+			if !b.owed || b.debt == debt || ctx.Err() != nil {
+				b.retrying = false
+				b.mu.Unlock()
+				return
+			}
+			debt = b.debt
 			b.mu.Unlock()
+			b.release(ctx, 1, disableTries)
 		}
 	}()
 }
@@ -706,6 +719,7 @@ func (b *buster) disarm(ctx context.Context, wait bool) {
 	b.mu.Lock()
 	b.armed = false
 	b.owed = true
+	b.debt++
 	b.round++
 	b.stale = map[string]bool{}
 	frames := make([]*cdp.Session, 0, len(b.frames))
