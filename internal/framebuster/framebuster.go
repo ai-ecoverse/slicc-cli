@@ -28,6 +28,7 @@ const (
 	disableTries  = 3
 	disablePause  = 250 * time.Millisecond
 	maxInFlight   = 32
+	reloadTimeout = 4*lookupTimeout + settleTimeout
 )
 
 var patterns = map[string]any{"patterns": []map[string]string{{"resourceType": "Document", "requestStage": "Response"}}}
@@ -82,6 +83,7 @@ type buster struct {
 	owners   map[string]string
 	seen     map[string]string
 	adopt    map[string]bool
+	stale    map[string]bool
 	armed    bool
 	owed     bool
 	away     bool
@@ -110,6 +112,7 @@ func Start(ctx context.Context, o Options) (wait func()) {
 		owners:   map[string]string{},
 		seen:     map[string]string{},
 		adopt:    map[string]bool{},
+		stale:    map[string]bool{},
 	}
 	sub := o.Client.Subscribe()
 	done := make(chan struct{})
@@ -288,6 +291,7 @@ func (b *buster) page(ctx context.Context, ev cdp.Event) {
 		b.mu.Lock()
 		delete(b.parents, p.FrameID)
 		delete(b.urls, p.FrameID)
+		delete(b.stale, p.FrameID)
 		was := b.marked[p.FrameID]
 		delete(b.marked, p.FrameID)
 		b.mu.Unlock()
@@ -331,6 +335,7 @@ func (b *buster) page(ctx context.Context, ev cdp.Event) {
 		if child && Web(p.URL) {
 			b.urls[p.FrameID] = p.URL
 		}
+		delete(b.stale, p.FrameID)
 		b.mu.Unlock()
 		if child {
 			b.schedule(ctx, p.FrameID)
@@ -419,6 +424,7 @@ func (b *buster) check(ctx context.Context, frameID string) {
 		}
 	} else {
 		delete(b.marked, frameID)
+		delete(b.stale, frameID)
 	}
 	b.mu.Unlock()
 	b.sync(ctx, frameID)
@@ -431,9 +437,48 @@ func (b *buster) sync(ctx context.Context, trigger string) {
 	b.gate.Lock()
 	first := b.reconcile(ctx, trigger)
 	b.gate.Unlock()
-	if first != "" {
-		b.reload(ctx, first)
+	round, due := b.due(first, trigger)
+	if len(due) == 0 {
+		return
 	}
+	rctx, cancel := context.WithTimeout(ctx, reloadTimeout)
+	defer cancel()
+	slots := make(chan struct{}, maxInFlight)
+	var wg sync.WaitGroup
+	for _, id := range due {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case slots <- struct{}{}:
+			case <-rctx.Done():
+				return
+			}
+			defer func() { <-slots }()
+			b.reload(rctx, round, id, id == first)
+		}()
+	}
+	wg.Wait()
+}
+
+func (b *buster) due(first, trigger string) (int, []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.armed || b.away {
+		return 0, nil
+	}
+	var ids []string
+	if first != "" {
+		b.stale[first] = true
+		ids = append(ids, first)
+	}
+	for id, claimed := range b.stale {
+		if !claimed && b.marked[id] && (first != "" || id == trigger) {
+			b.stale[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return b.round, ids
 }
 
 func (b *buster) reconcile(ctx context.Context, trigger string) string {
@@ -508,6 +553,12 @@ func (b *buster) arm(ctx context.Context) bool {
 	if err == nil {
 		b.mu.Lock()
 		b.owed = false
+		b.stale = map[string]bool{}
+		for id, parent := range b.parents {
+			if parent == b.o.MainFrame && (b.marked[id] || b.checking[id]) {
+				b.stale[id] = false
+			}
+		}
 		b.mu.Unlock()
 		b.o.Logf("framebuster: a marked frame is in the seven tab; pausing its document responses")
 		return true
@@ -549,6 +600,7 @@ func (b *buster) disarm(ctx context.Context) {
 	b.armed = false
 	b.owed = true
 	b.round++
+	b.stale = map[string]bool{}
 	frames := make([]*cdp.Session, 0, len(b.frames))
 	for _, s := range b.frames {
 		frames = append(frames, s)
@@ -568,7 +620,7 @@ func (b *buster) disarm(ctx context.Context) {
 	}
 }
 
-func (b *buster) reload(ctx context.Context, frameID string) {
+func (b *buster) reload(ctx context.Context, round int, frameID string, first bool) {
 	u := ""
 	var res struct {
 		TargetInfo targetInfo `json:"targetInfo"`
@@ -594,9 +646,11 @@ func (b *buster) reload(ctx context.Context, frameID string) {
 			s = b.frames[id]
 		}
 	}
-	armed := b.armed
+	armed := b.armed && b.round == round && !b.away && b.marked[frameID]
+	_, due := b.stale[frameID]
+	delete(b.stale, frameID)
 	b.mu.Unlock()
-	if !armed {
+	if !armed || !first && !due {
 		return
 	}
 	err = b.call(ctx, s, "Page.navigate", map[string]any{"frameId": frameID, "url": u}, nil, settleTimeout)
@@ -611,6 +665,11 @@ func (b *buster) paused(ctx context.Context, s *cdp.Session, own string, raw jso
 	var p paused
 	if json.Unmarshal(raw, &p) != nil || p.RequestID == "" {
 		return
+	}
+	if p.FrameID != "" {
+		b.mu.Lock()
+		delete(b.stale, p.FrameID)
+		b.mu.Unlock()
 	}
 	select {
 	case b.slots <- struct{}{}:
