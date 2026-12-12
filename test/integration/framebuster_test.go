@@ -1758,6 +1758,44 @@ func TestFramebusterIsolatesOnlyWhatSevensEmbedderPolicyNeeds(t *testing.T) {
 			t.Errorf("without an embedder policy %+v changed", c.in)
 		}
 	}
+	for _, v := range []string{"cross-origin; foo=bar", "cross-origin;", "Cross-Origin", "cross-origin, cross-origin", "cross-origin cross-origin"} {
+		in := []framebuster.Header{html, {Name: "Cross-Origin-Embedder-Policy", Value: "require-corp"}, {Name: "Cross-Origin-Resource-Policy", Value: v}}
+		want := []framebuster.Header{html, {Name: "Cross-Origin-Embedder-Policy", Value: "require-corp"}, corp}
+		if !framebuster.Isolates(in, framebuster.RequireCorp) {
+			t.Errorf("Isolates kept Cross-Origin-Resource-Policy %q", v)
+		}
+		if got := framebuster.Isolate(in, framebuster.RequireCorp); !slices.Equal(got, want) {
+			t.Errorf("Isolate with Cross-Origin-Resource-Policy %q = %+v, want %+v", v, got, want)
+		}
+	}
+	for _, v := range []string{"cross-origin", " cross-origin\t"} {
+		in := []framebuster.Header{{Name: "Cross-Origin-Embedder-Policy", Value: "credentialless"}, {Name: "Cross-Origin-Resource-Policy", Value: v}}
+		if framebuster.Isolates(in, framebuster.RequireCorp) || !slices.Equal(framebuster.Isolate(in, framebuster.RequireCorp), in) {
+			t.Errorf("Cross-Origin-Resource-Policy %q wasn't kept", v)
+		}
+	}
+	for _, v := range []string{
+		"credentialless; =x", "require-corp;;", "require-corp ;report-to=\"e\"", "require-corp;report-to=\"e", "require-corp; report-to=\"\\x\"",
+		"require-corp; Report-To=\"e\"", "require-corp; report-to=", "require-corp; a=1.", "require-corp; a=1.2345", "require-corp; a=1234567890123456",
+		"require-corp; a=?2", "require-corp; a=:%%:", "require-corp; a=@1", "require-corp\tx", "\"require-corp\"", "Require-Corp", "unsafe-none", "require-corp, credentialless",
+	} {
+		in := []framebuster.Header{{Name: "Cross-Origin-Embedder-Policy", Value: v}, corp}
+		if !framebuster.Isolates(in, framebuster.RequireCorp) {
+			t.Errorf("Isolates kept Cross-Origin-Embedder-Policy %q", v)
+		}
+		if got := framebuster.Isolate(in, framebuster.RequireCorp); !slices.Equal(got, []framebuster.Header{corp, coep}) {
+			t.Errorf("Isolate with Cross-Origin-Embedder-Policy %q = %+v, want it replaced", v, got)
+		}
+	}
+	for _, v := range []string{
+		"require-corp", "credentialless", " require-corp ", "\trequire-corp\t", "require-corp;report-to=\"e\"", "credentialless; report-to=\"a,b; \\\"c\\\\\"",
+		"require-corp; report-to=e", "require-corp; a; b=?0; c=-12; d=3.141; e=:aGk=:; f=*x/y:z; *g=1", "require-corp; report-to=\"x\"; report-to=\"y\"",
+	} {
+		in := []framebuster.Header{{Name: "Cross-Origin-Embedder-Policy", Value: v}, corp}
+		if framebuster.Isolates(in, framebuster.RequireCorp) || !slices.Equal(framebuster.Isolate(in, framebuster.RequireCorp), in) {
+			t.Errorf("Cross-Origin-Embedder-Policy %q wasn't kept", v)
+		}
+	}
 	done := []framebuster.Header{{Name: "Cross-Origin-Embedder-Policy", Value: "require-corp"}, corp}
 	if framebuster.Isolates(done, framebuster.Credentialless) || !slices.Equal(framebuster.Isolate(done, framebuster.Credentialless), done) {
 		t.Errorf("a document that already meets the embedder policy changed")

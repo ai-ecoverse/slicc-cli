@@ -1186,21 +1186,140 @@ func policy(headers []Header, name string) (string, bool) {
 			n++
 		}
 	}
-	if n != 1 || strings.Contains(value, ",") {
+	if n != 1 {
 		return "", false
 	}
-	token, _, _ := strings.Cut(value, ";")
-	return strings.Trim(token, " \t"), true
+	return strings.Trim(value, " \t"), true
 }
 
 func embeds(headers []Header) bool {
 	v, ok := policy(headers, "cross-origin-embedder-policy")
-	return ok && (v == RequireCorp || v == Credentialless)
+	if !ok {
+		return false
+	}
+	token, ok := Item(v)
+	return ok && (token == RequireCorp || token == Credentialless)
 }
 
 func shares(headers []Header) bool {
 	v, ok := policy(headers, "cross-origin-resource-policy")
 	return ok && v == "cross-origin"
+}
+
+const (
+	digits = "0123456789"
+	lower  = "abcdefghijklmnopqrstuvwxyz"
+	alpha  = lower + "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+)
+
+func Item(value string) (string, bool) {
+	p := strings.TrimLeft(value, " ")
+	if p == "" || !strings.ContainsRune(alpha+"*", rune(p[0])) {
+		return "", false
+	}
+	n := run(p, 1, tchars)
+	token, p := p[:n], p[n:]
+	for strings.HasPrefix(p, ";") {
+		p = strings.TrimLeft(p[1:], " ")
+		if p == "" || !strings.ContainsRune(lower+"*", rune(p[0])) {
+			return "", false
+		}
+		p = p[run(p, 1, lower+digits+"_-.*"):]
+		if strings.HasPrefix(p, "=") {
+			rest, ok := bare(p[1:])
+			if !ok {
+				return "", false
+			}
+			p = rest
+		}
+	}
+	if strings.TrimLeft(p, " ") != "" {
+		return "", false
+	}
+	return token, true
+}
+
+func run(s string, from int, set string) int {
+	i := from
+	for i < len(s) && strings.IndexByte(set, s[i]) >= 0 {
+		i++
+	}
+	return i
+}
+
+const tchars = digits + alpha + "!#$%&'*+-.^_`|~:/"
+
+func bare(p string) (string, bool) {
+	if p == "" {
+		return "", false
+	}
+	switch c := p[0]; {
+	case c == '"':
+		return quoted(p)
+	case c == ':':
+		return binary(p)
+	case c == '?':
+		if len(p) < 2 || p[1] != '0' && p[1] != '1' {
+			return "", false
+		}
+		return p[2:], true
+	case c == '-' || c >= '0' && c <= '9':
+		return number(strings.TrimPrefix(p, "-"))
+	case strings.IndexByte(alpha+"*", c) >= 0:
+		return p[run(p, 1, tchars):], true
+	}
+	return "", false
+}
+
+func quoted(p string) (string, bool) {
+	for i := 1; i < len(p); i++ {
+		switch {
+		case p[i] < 0x20 || p[i] > 0x7e:
+			return "", false
+		case p[i] == '\\':
+			if i+1 == len(p) || p[i+1] != '"' && p[i+1] != '\\' {
+				return "", false
+			}
+			i++
+		case p[i] == '"':
+			return p[i+1:], true
+		}
+	}
+	return "", false
+}
+
+func binary(p string) (string, bool) {
+	end := strings.IndexByte(p[1:], ':')
+	if end < 0 {
+		return "", false
+	}
+	enc := p[1 : 1+end]
+	if run(enc, 0, alpha+digits+"+/=") != len(enc) {
+		return "", false
+	}
+	if _, err := base64.StdEncoding.DecodeString(enc); err != nil {
+		if _, err := base64.RawStdEncoding.DecodeString(enc); err != nil {
+			return "", false
+		}
+	}
+	return p[end+2:], true
+}
+
+func number(q string) (string, bool) {
+	whole := run(q, 0, digits)
+	switch {
+	case whole == 0:
+		return "", false
+	case whole < len(q) && q[whole] == '.':
+		frac := run(q, whole+1, digits) - whole - 1
+		if whole > 12 || frac < 1 || frac > 3 {
+			return "", false
+		}
+		return q[whole+1+frac:], true
+	case whole > 15:
+		return "", false
+	}
+	return q[whole:], true
 }
 
 func Isolates(headers []Header, embedder string) bool {
