@@ -135,12 +135,13 @@ func inputType(c [2]any) string {
 }
 
 type gesture struct {
-	held    map[string]int
-	pressed bool
-	armed   uint64
+	held          map[string]int
+	sent, pressed bool
+	armed         uint64
 }
 
-func (g *gesture) sent(kind string, gen uint64) {
+func (g *gesture) send(kind string, gen uint64) {
+	g.sent = true
 	if r, ok := releases[kind]; ok {
 		if !g.pressed {
 			g.pressed, g.armed = true, gen
@@ -158,9 +159,6 @@ func (bs *browserSession) recheck(ctx context.Context, t *tab, st, now stamp, g 
 	if !same {
 		next, e := bs.stamp(ctx, t)
 		if e != nil || next.f != st.f {
-			if !g.pressed {
-				return now, false, denied
-			}
 			return now, false, nil
 		}
 		now = next
@@ -175,7 +173,7 @@ func (bs *browserSession) recheck(ctx context.Context, t *tab, st, now stamp, g 
 	bs.mu.Lock()
 	gone := t.generation != now.gen && !t.lost
 	bs.mu.Unlock()
-	if g.pressed && gone && live() {
+	if g.sent && gone && live() {
 		return now, false, nil
 	}
 	return now, false, e
@@ -204,7 +202,7 @@ func (bs *browserSession) dispatch(ctx context.Context, t *tab, st stamp, live f
 		if t.call(ctx, bs, c[0].(string), c[1], nil) != nil {
 			return unsupported
 		}
-		g.sent(kind, now.gen)
+		g.send(kind, now.gen)
 	}
 	return nil
 }
