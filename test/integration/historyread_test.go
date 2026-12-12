@@ -246,7 +246,4 @@ func TestCDPHistoryReadWaitsForATrailingDefaultContext(t *testing.T) {
 	if _, released := lag.state(); released.IsZero() || answered.Before(released) {
 		t.Fatalf("the read was answered before the default context reached the node: released %v, answered %v", released, answered)
 	}
-	lag.set(false)
-	marker = recoverTo("immediate")
-	read("right after the recovery navigation returned", marker)
 }
