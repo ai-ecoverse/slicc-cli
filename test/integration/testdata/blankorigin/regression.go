@@ -1197,6 +1197,14 @@ func TestBlankOriginErrorRecovery(t *testing.T) {
 					label = probe.method
 				}
 				id, _, v := c.send(boClient, probe.method, probe.params)
+				if probe.method == "Fetch.enable" {
+					if v.wait == nil {
+						t.Fatalf("Fetch.enable on a sealed error page whose target URL predates the commit was not held for the browser's report: %s", v.reply)
+					}
+					sealed := c.target()
+					c.g.expireSealedURLWait(sealed, sealed.sealedURLWait)
+					id, _, v = c.send(boClient, probe.method, probe.params)
+				}
 				if v.history != nil {
 					result := map[string]any{"entries": []map[string]any{{"id": 1, "url": boOrdinaryPage}}}
 					v = c.g.afterHistory(v.history, message{Result: encode(result)}, true)

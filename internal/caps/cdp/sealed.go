@@ -33,6 +33,7 @@ func (g *guard) observeSealedLocked(t *target, nt *navTarget, f confirmFrame) {
 	if id := (confirmFrame{ID: f.ID, LoaderID: f.LoaderID, URL: f.URL, UnreachableURL: f.UnreachableURL}); id != t.sealIdentity {
 		t.sealIdentity = id
 		t.sealGen++
+		t.sealReports = t.reports
 	}
 	if f.URL != "chrome-error://chromewebdata/" || g.mainFrameLoaded(f.URL, f.SecurityOrigin) || f.SecurityOrigin == "" && (t.executingProtected || t.contextMark != nil) {
 		t.sealedURL = ""

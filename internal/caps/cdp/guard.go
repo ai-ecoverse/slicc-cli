@@ -109,6 +109,8 @@ type target struct {
 	eventStamp         documentStamp
 	attachSeal         *attachSealRead
 	sealedURLWait      *sealedURLWait
+	reports            int
+	sealReports        int
 	popupVerdict       popupVerdict
 	popupRead          *popupRead
 	ownMarkedContext   *contextMark

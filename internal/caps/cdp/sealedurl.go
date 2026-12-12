@@ -19,6 +19,7 @@ func (g *guard) sealedURLHoldLocked(c *command, reason string) (pageVerdict, boo
 		if wait := g.navWaitLocked(c.session); wait != nil {
 			return pageVerdict{wait: wait}, true
 		}
+		return pageVerdict{}, false
 	}
 	if reason != refusedErrorPage || c.method != "Fetch.enable" && !networkSettingMethods[c.method] {
 		return pageVerdict{}, false
@@ -52,16 +53,15 @@ func (g *guard) sealedURLLagLocked(sid string) (*target, sealedURLKey, bool) {
 		return nil, sealedURLKey{}, false
 	}
 	t, nt := g.targets[s.target], g.navTargets[s.target]
-	if !nt.done || t.url == t.sealedURL || nt.navigationURL != "" || nt.unsure || len(nt.loading) != 0 || !g.sealedLocked(t.id) {
+	if !nt.done || t.url == t.sealedURL || t.reports != t.sealReports || nt.navigationURL != "" || nt.unsure || len(nt.loading) != 0 || !g.sealedLocked(t.id) {
 		return nil, sealedURLKey{}, false
 	}
 	return t, sealedURLKey{sealed: t.sealedURL, reported: t.url, loader: nt.loaderID, commits: nt.commits, navGen: nt.navGen}, true
 }
 
 func (g *guard) reportedSealedURLLocked(t *target) {
-	if w := t.sealedURLWait; w != nil && !w.done && w.key.reported != t.url {
-		g.endSealedURLWaitLocked(t)
-	}
+	t.reports++
+	g.endSealedURLWaitLocked(t)
 }
 
 func (g *guard) endSealedURLWaitLocked(t *target) {

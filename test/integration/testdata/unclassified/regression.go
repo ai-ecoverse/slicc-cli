@@ -485,6 +485,12 @@ func (c *ucChrome) requireProtectedRecovery() {
 	for _, method := range []string{"Page.getNavigationHistory", "Page.enable", "Runtime.enable", "Network.enable", "Target.getTargetInfo", "Target.detachFromTarget"} {
 		c.forwarded(ucClient, method, nil)
 	}
+	enable := c.command(ucClient, "Fetch.enable", nil)
+	if v := c.g.fromCommand(enable, enable.id, true); v.wait == nil {
+		c.t.Fatalf("Fetch.enable on a sealed error page whose target URL predates the commit was not held for the browser's report: %s", v.reply)
+	}
+	sealed := c.g.targets[ucPage]
+	c.g.expireSealedURLWait(sealed, sealed.sealedURLWait)
 	c.refused(ucClient, "Fetch.enable", refusedErrorPage)
 	c.forwarded(ucClient, "Target.closeTarget", map[string]any{"targetId": ucPage})
 	for _, method := range []string{"Runtime.evaluate", "Page.captureScreenshot", "DOM.getDocument"} {
