@@ -92,12 +92,12 @@ func Discover(ctx context.Context, endpoint string) (string, error) {
 	default:
 		return "", errBadEndpoint
 	}
+	query := u.RawQuery
 	u.RawPath = EndpointPath(u.EscapedPath()) + "/json/version"
 	u.Path, _ = url.PathUnescape(u.RawPath)
-	u.RawQuery = ""
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return "", err
+		return "", RedactError(err, u.String())
 	}
 	shown := Redact(u.String())
 	resp, err := endpointClient.Do(req)
@@ -117,7 +117,7 @@ func Discover(ctx context.Context, endpoint string) (string, error) {
 	if info.WebSocketDebuggerURL == "" {
 		return "", fmt.Errorf("cdp: discover %s: no webSocketDebuggerUrl", shown)
 	}
-	return info.WebSocketDebuggerURL, nil
+	return WithQuery(info.WebSocketDebuggerURL, query), nil
 }
 
 func Dial(ctx context.Context, endpoint string) (*Client, error) {

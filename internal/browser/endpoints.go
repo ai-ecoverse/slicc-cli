@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,8 @@ var ActivePortFile = catalog.Discovery.ActivePortFile
 type candidate struct {
 	base     string
 	wsPath   string
+	raw      string
+	query    string
 	source   Source
 	browser  string
 	dir      string
@@ -79,9 +82,14 @@ func ReadActivePort(dir string) (int, string, error) {
 }
 
 func NormalizeCDPURL(raw string) (string, string, error) {
+	base, ws, _, err := SplitCDPURL(raw)
+	return base, ws, err
+}
+
+func SplitCDPURL(raw string) (string, string, string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return "", "", errors.New("empty CDP URL")
+		return "", "", "", errors.New("empty CDP URL")
 	}
 	if _, err := strconv.Atoi(s); err == nil {
 		s = "127.0.0.1:" + s
@@ -92,7 +100,7 @@ func NormalizeCDPURL(raw string) (string, string, error) {
 	}
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" {
-		return "", "", fmt.Errorf("invalid CDP URL: %s", cdp.Redact(s))
+		return "", "", "", fmt.Errorf("invalid CDP URL: %s", cdp.Redact(s))
 	}
 	scheme := strings.ToLower(u.Scheme)
 	ws, path := "", ""
@@ -104,19 +112,84 @@ func NormalizeCDPURL(raw string) (string, string, error) {
 	case "wss":
 		scheme, ws = "https", u.Path
 	default:
-		return "", "", fmt.Errorf("invalid CDP URL: %s: scheme %s", cdp.Redact(s), u.Scheme)
+		return "", "", "", fmt.Errorf("invalid CDP URL: %s: scheme %s", cdp.Redact(s), u.Scheme)
 	}
 	host := u.Host
 	if u.Port() == "" {
 		if !explicit {
-			return "", "", fmt.Errorf("invalid CDP URL: %s: no port", cdp.Redact(s))
+			return "", "", "", fmt.Errorf("invalid CDP URL: %s: no port", cdp.Redact(s))
 		}
 		host = net.JoinHostPort(u.Hostname(), cdpDefaultPorts[scheme])
 	}
 	if ws == "/" {
 		ws = ""
 	}
-	return scheme + "://" + host + path, ws, nil
+	return scheme + "://" + host + path, ws, u.RawQuery, nil
+}
+
+func CheckCDPURLs(urls []string) error {
+	return conflictError(flagConflicts(urls))
+}
+
+func conflictError(bad map[string]bool) error {
+	if len(bad) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(bad))
+	for k := range bad {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return fmt.Errorf("%s is named more than once with different queries; name each browser once, with the query it needs", strings.Join(keys, ", "))
+}
+
+func flagConflicts(urls []string) map[string]bool {
+	queries := map[string]string{}
+	bad := map[string]bool{}
+	for _, raw := range urls {
+		base, _, query, err := SplitCDPURL(raw)
+		if err != nil {
+			continue
+		}
+		key := endpointKey(base)
+		if q, ok := queries[key]; ok && q != query {
+			bad[key] = true
+		} else if !ok {
+			queries[key] = query
+		}
+	}
+	return bad
+}
+
+func (e Endpoint) Query() string {
+	if e.secret == nil {
+		return ""
+	}
+	return e.secret.query
+}
+
+func (e Endpoint) Target() string {
+	if e.secret == nil || e.secret.raw == "" {
+		return e.CDP
+	}
+	return e.secret.raw
+}
+
+func (e Endpoint) DialURL() string {
+	if e.secret == nil || e.secret.ws == "" {
+		return e.WebSocketURL
+	}
+	return e.secret.ws
+}
+
+func (e *Endpoint) keep(c candidate, reported string) {
+	e.WebSocketURL = cdp.StripQuery(reported)
+	dial := cdp.WithQuery(reported, c.query)
+	if c.query == "" && dial == e.WebSocketURL {
+		e.secret = nil
+		return
+	}
+	e.secret = &endpointSecret{raw: c.raw, query: c.query, ws: dial}
 }
 
 var cdpDefaultPorts = map[string]string{"http": "80", "ws": "80", "https": "443", "wss": "443"}
@@ -225,13 +298,17 @@ func DiscoverEndpoints(ctx context.Context, o Options) ([]Endpoint, []error) {
 	var cands []candidate
 	cands = append(cands, activePortCandidates(o, p, d)...)
 	var errs []error
+	bad := flagConflicts(o.CDPURLs)
+	if err := conflictError(bad); err != nil {
+		errs = append(errs, err)
+	}
 	for _, raw := range o.CDPURLs {
-		base, ws, err := NormalizeCDPURL(raw)
+		base, ws, query, err := SplitCDPURL(raw)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		cands = append(cands, candidate{base: base, wsPath: ws, source: SourceFlag})
+		cands = append(cands, candidate{base: base, wsPath: ws, raw: strings.TrimSpace(raw), query: query, source: SourceFlag})
 	}
 	six := newSixMatcher(p, d.profiles)
 	cands = append(cands, processCandidates(ctx, o, d, six)...)
@@ -239,6 +316,9 @@ func DiscoverEndpoints(ctx context.Context, o Options) ([]Endpoint, []error) {
 		for _, port := range o.ProbePorts {
 			cands = append(cands, candidate{base: "http://127.0.0.1:" + strconv.Itoa(port), source: SourceProbe})
 		}
+	}
+	if len(bad) > 0 {
+		cands = slices.DeleteFunc(cands, func(c candidate) bool { return bad[endpointKey(c.base)] })
 	}
 	markSix(cands, six)
 	results := make([]*Endpoint, len(cands))
@@ -263,11 +343,11 @@ func DiscoverEndpoints(ctx context.Context, o Options) ([]Endpoint, []error) {
 
 func ProbeEndpoint(ctx context.Context, raw string, o Options) (Endpoint, error) {
 	o = o.withDefaults()
-	base, ws, err := NormalizeCDPURL(raw)
+	base, ws, query, err := SplitCDPURL(raw)
 	if err != nil {
 		return Endpoint{}, err
 	}
-	ep, err := probeCandidate(ctx, o.httpClient(), candidate{base: base, wsPath: ws, source: SourceFlag}, o)
+	ep, err := probeCandidate(ctx, o.httpClient(), candidate{base: base, wsPath: ws, raw: strings.TrimSpace(raw), query: query, source: SourceFlag}, o)
 	if err != nil {
 		return Endpoint{}, err
 	}
@@ -276,7 +356,7 @@ func ProbeEndpoint(ctx context.Context, raw string, o Options) (Endpoint, error)
 
 func probeCandidate(ctx context.Context, client *http.Client, c candidate, o Options) (*Endpoint, error) {
 	var vi versionInfo
-	err := getJSON(ctx, client, c.base+"/json/version", &vi)
+	err := getJSON(ctx, client, cdp.WithQuery(c.base+"/json/version", c.query), &vi)
 	if err == nil && vi.WebSocketURL == "" {
 		err = errors.New("no webSocketDebuggerUrl in /json/version")
 	}
@@ -293,7 +373,7 @@ func probeCandidate(ctx context.Context, client *http.Client, c candidate, o Opt
 	}
 	ep := endpointFromVersion(c, vi)
 	var targets []listTarget
-	if err := getJSON(ctx, client, c.base+"/json/list", &targets); err == nil {
+	if err := getJSON(ctx, client, cdp.WithQuery(c.base+"/json/list", c.query), &targets); err == nil {
 		for _, t := range targets {
 			if t.Type == "page" && IsSevenOrigin(OriginOf(t.URL), o.Origins) {
 				ep.SevenTabs = append(ep.SevenTabs, t.tab())
@@ -314,7 +394,7 @@ func wsOnlyEndpoint(c candidate) *Endpoint {
 		CDP: c.base, Source: c.source, Browser: c.browser, UserDataDir: c.dir, Profile: c.profile,
 		WSOnly: true, Six: c.six, SevenTabs: []Tab{},
 	}
-	ep.WebSocketURL = "ws" + strings.TrimPrefix(c.base, "http") + c.wsPath
+	ep.keep(c, "ws"+strings.TrimPrefix(c.base, "http")+c.wsPath)
 	ep.Name = catalog.Discovery.Names.Fallback
 	if k, ok := knownByID(c.browser); ok {
 		ep.Name = k.name
@@ -328,9 +408,10 @@ var chromeMajorRE = regexp.MustCompile(catalog.Discovery.ChromeMajorPattern)
 
 func endpointFromVersion(c candidate, vi versionInfo) Endpoint {
 	ep := Endpoint{
-		CDP: c.base, WebSocketURL: vi.WebSocketURL, Product: vi.Browser, UserAgent: vi.UserAgent,
+		CDP: c.base, Product: vi.Browser, UserAgent: vi.UserAgent,
 		Source: c.source, Browser: c.browser, UserDataDir: c.dir, Profile: c.profile, Six: c.six, SevenTabs: []Tab{},
 	}
+	ep.keep(c, vi.WebSocketURL)
 	product := vi.Browser
 	if m := productRE.FindStringSubmatch(vi.Browser); m != nil {
 		product, ep.Version = m[1], m[2]
@@ -369,7 +450,7 @@ func (e Endpoint) Headless() bool {
 func getJSON(ctx context.Context, client *http.Client, u string, v any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return err
+		return cdp.RedactError(err, u)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -498,6 +579,12 @@ func mergeEndpoints(cands []candidate, results []*Endpoint) []Endpoint {
 		}
 		headless[key] = headless[key] || cands[i].headless
 	}
+	queried := map[string]candidate{}
+	for _, c := range cands {
+		if c.source == SourceFlag && c.query != "" {
+			queried[endpointKey(c.base)] = c
+		}
+	}
 	claimed := claimsOf(cands, results)
 	out := make([]Endpoint, 0, len(best))
 	for key, ep := range best {
@@ -509,6 +596,9 @@ func mergeEndpoints(cands []candidate, results []*Endpoint) []Endpoint {
 			if e.UserDataDir == "" {
 				e.UserDataDir = c.dir
 			}
+		}
+		if c, ok := queried[key]; ok && e.Query() == "" {
+			e.secret = &endpointSecret{raw: c.raw, query: c.query, ws: cdp.WithQuery(e.DialURL(), c.query)}
 		}
 		e.CDP = normalizedCDP(e.CDP)
 		out = append(out, e)

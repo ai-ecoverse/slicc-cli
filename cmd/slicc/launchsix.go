@@ -99,7 +99,7 @@ func attachSix(ctx context.Context, f launchFlags, out launchOut, sigs <-chan os
 func openTab(ctx context.Context, ep browser.Endpoint, url string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	c, err := cdp.Dial(ctx, ep.WebSocketURL)
+	c, err := cdp.Dial(ctx, ep.DialURL())
 	if err != nil {
 		return fmt.Errorf("attach to SLICC six's Chrome: %w", err)
 	}

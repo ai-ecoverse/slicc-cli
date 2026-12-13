@@ -29,7 +29,7 @@ func OpenLocal(ctx context.Context, base string, origins []string, observe func(
 	if !LocalEndpoint(base) {
 		return nil, errLocal
 	}
-	info, e := fetchVersion(ctx, base)
+	info, e := fetchVersion(ctx, base, "")
 	if e != nil {
 		return nil, errLocal
 	}

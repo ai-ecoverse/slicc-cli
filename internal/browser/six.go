@@ -417,7 +417,7 @@ func ProbeSix(ctx context.Context, o Options, dir string) (*Endpoint, error) {
 	client := o.httpClient()
 	for _, c := range sixCandidates(hits, dir, owner) {
 		ep, err := probeCandidate(ctx, client, c, o)
-		if err != nil || ep.WSOnly || browserPID(ctx, o, ep.WebSocketURL) != owner {
+		if err != nil || ep.WSOnly || browserPID(ctx, o, ep.DialURL()) != owner {
 			continue
 		}
 		ep.CDP = normalizedCDP(ep.CDP)
