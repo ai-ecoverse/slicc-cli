@@ -86,7 +86,8 @@ func NormalizeCDPURL(raw string) (string, string, error) {
 	if _, err := strconv.Atoi(s); err == nil {
 		s = "127.0.0.1:" + s
 	}
-	if !strings.Contains(s, "://") {
+	explicit := strings.Contains(s, "://")
+	if !explicit {
 		s = "http://" + s
 	}
 	u, err := url.Parse(s)
@@ -105,13 +106,34 @@ func NormalizeCDPURL(raw string) (string, string, error) {
 	default:
 		return "", "", fmt.Errorf("invalid CDP URL: %s: scheme %s", cdp.Redact(s), u.Scheme)
 	}
+	host := u.Host
 	if u.Port() == "" {
-		return "", "", fmt.Errorf("invalid CDP URL: %s: no port", cdp.Redact(s))
+		if !explicit {
+			return "", "", fmt.Errorf("invalid CDP URL: %s: no port", cdp.Redact(s))
+		}
+		host = net.JoinHostPort(u.Hostname(), cdpDefaultPorts[scheme])
 	}
 	if ws == "/" {
 		ws = ""
 	}
-	return scheme + "://" + u.Host + path, ws, nil
+	return scheme + "://" + host + path, ws, nil
+}
+
+var cdpDefaultPorts = map[string]string{"http": "80", "ws": "80", "https": "443", "wss": "443"}
+
+func HostPort(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return "", fmt.Errorf("invalid CDP URL: %s", cdp.Redact(raw))
+	}
+	port := u.Port()
+	if port == "" {
+		port = cdpDefaultPorts[strings.ToLower(u.Scheme)]
+	}
+	if port == "" {
+		return "", fmt.Errorf("invalid CDP URL: %s: no port", cdp.Redact(raw))
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port), nil
 }
 
 func (o Options) withDefaults() Options {

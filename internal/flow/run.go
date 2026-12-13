@@ -402,9 +402,11 @@ func (r *run) setupExtra(ctx context.Context, e browser.Entry) error {
 func (r *run) policy(ctx context.Context) (*policy.Policy, error) {
 	var given []uint16
 	for _, b := range r.browsers {
-		if p := portOf(b.CDP); p != 0 {
-			given = append(given, p)
+		p := portOf(b.CDP)
+		if p == 0 {
+			return nil, fmt.Errorf("browser %s: no debugging port to deny", cdp.Redact(b.CDP))
 		}
+		given = append(given, p)
 	}
 	pol := policy.Local(uint16(r.kernel)).With(r.cfg.Allow, r.cfg.Deny)
 	o := r.cfg.Browser
@@ -416,11 +418,12 @@ func (r *run) policy(ctx context.Context) (*policy.Policy, error) {
 }
 
 func portOf(raw string) uint16 {
-	u, err := url.Parse(raw)
+	hp, err := browser.HostPort(raw)
 	if err != nil {
 		return 0
 	}
-	p, _ := strconv.ParseUint(u.Port(), 10, 16)
+	_, port, _ := net.SplitHostPort(hp)
+	p, _ := strconv.ParseUint(port, 10, 16)
 	return uint16(p)
 }
 
