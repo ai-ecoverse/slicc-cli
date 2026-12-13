@@ -258,7 +258,7 @@ func (r *run) setupHost(ctx context.Context, e browser.Entry) error {
 		if err != nil {
 			return err
 		}
-		br.CDP, br.WebSocketURL, br.Launched = b.CDP, b.WebSocketURL, true
+		br.CDP, br.WebSocketURL, br.Launched, br.ep = b.CDP, b.WebSocketURL, true, b.Endpoint()
 	} else {
 		br.CDP, br.WebSocketURL, br.ep = e.Endpoint.CDP, e.Endpoint.WebSocketURL, e.Endpoint
 		br.Launched = r.adopt(e.ID, br, e.Endpoint.WSOnly)
@@ -408,7 +408,7 @@ func (r *run) setupExtra(ctx context.Context, e browser.Entry) error {
 		if err != nil {
 			return err
 		}
-		br.CDP, br.WebSocketURL, br.Launched = b.CDP, b.WebSocketURL, true
+		br.CDP, br.WebSocketURL, br.Launched, br.ep = b.CDP, b.WebSocketURL, true, b.Endpoint()
 	} else {
 		br.CDP, br.WebSocketURL, br.ep = e.Endpoint.CDP, e.Endpoint.WebSocketURL, e.Endpoint
 		br.Launched = r.adopt(e.ID, br, e.Endpoint.WSOnly)

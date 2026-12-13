@@ -64,6 +64,26 @@ type Browser struct {
 	staleAt   os.FileInfo
 	started   time.Time
 	processes func(context.Context) ([]byte, error)
+	endpoint  *Endpoint
+}
+
+func (b *Browser) DialURL() string {
+	if b.endpoint == nil {
+		return b.WebSocketURL
+	}
+	return b.endpoint.DialURL()
+}
+
+func (b *Browser) Endpoint() *Endpoint {
+	if b.endpoint == nil {
+		return nil
+	}
+	ep := *b.endpoint
+	return &ep
+}
+
+func (b *Browser) found(ep *Endpoint) {
+	b.CDP, b.WebSocketURL, b.endpoint = ep.CDP, ep.WebSocketURL, ep
 }
 
 func (b *Browser) Done() <-chan struct{} {
@@ -367,7 +387,7 @@ func (b *Browser) waitActivePort(ctx context.Context, lo LaunchOptions) error {
 		if port, ws, err := b.freshActivePort(); err == nil {
 			c := candidate{base: "http://127.0.0.1:" + strconv.Itoa(port), wsPath: ws, source: SourceActivePort, dir: b.ProfileDir, six: b.six}
 			if ep, err := probeCandidate(ctx, client, c, o); err == nil && !ep.WSOnly {
-				b.CDP, b.WebSocketURL = ep.CDP, ep.WebSocketURL
+				b.found(ep)
 				return nil
 			}
 		}
@@ -422,7 +442,7 @@ func (b *Browser) waitVersion(ctx context.Context, lo LaunchOptions, c candidate
 	defer tick.Stop()
 	for {
 		if ep, err := probeCandidate(ctx, client, c, o); err == nil {
-			b.CDP, b.WebSocketURL = ep.CDP, ep.WebSocketURL
+			b.found(ep)
 			return nil
 		}
 		select {
@@ -548,8 +568,8 @@ func (b *Browser) shutdown(ctx context.Context) error {
 	if b.exited() {
 		return nil
 	}
-	if b.WebSocketURL != "" {
-		if cdpBrowserCall(ctx, b.WebSocketURL, "Browser.close", 2*time.Second) == nil && b.waitExit(ctx, 5*time.Second) {
+	if dial := b.DialURL(); dial != "" {
+		if cdpBrowserCall(ctx, dial, "Browser.close", 2*time.Second) == nil && b.waitExit(ctx, 5*time.Second) {
 			return nil
 		}
 	}

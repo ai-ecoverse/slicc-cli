@@ -23,6 +23,7 @@ func main() {
 		}
 	}
 	stubborn := os.Getenv("FAKE_ELECTRON_MODE") == "stubborn"
+	token := os.Getenv("FAKE_ELECTRON_TOKEN")
 	if stubborn {
 		signal.Ignore(syscall.SIGTERM, os.Interrupt)
 	}
@@ -33,17 +34,28 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/json/version", func(w http.ResponseWriter, r *http.Request) {
+		ws := "ws://" + r.Host + "/devtools/browser/fake"
+		if token != "" {
+			ws += "?token=" + token
+		}
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"Browser":              "Chrome/150.0.0.0",
 			"User-Agent":           "Mozilla/5.0 Fake/1.0 Chrome/150.0.0.0 Electron/38.0.0 Safari/537.36",
-			"webSocketDebuggerUrl": "ws://" + r.Host + "/devtools/browser/fake",
+			"webSocketDebuggerUrl": ws,
 		})
 	})
 	mux.HandleFunc("/json/list", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "[]")
 	})
 	mux.HandleFunc("/devtools/browser/fake", func(w http.ResponseWriter, r *http.Request) {
+		if token != "" && r.URL.Query().Get("token") != token {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		method := acceptOne(w, r)
+		if mark := os.Getenv("FAKE_ELECTRON_CLOSED"); mark != "" && method == "Browser.close" {
+			_ = os.WriteFile(mark, []byte(r.URL.RawQuery), 0o600)
+		}
 		if method == "Browser.close" && !stubborn {
 			os.Exit(0)
 		}
