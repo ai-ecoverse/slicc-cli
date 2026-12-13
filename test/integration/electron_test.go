@@ -74,6 +74,29 @@ func TestElectronLaunchClosesWithBrowserClose(t *testing.T) {
 	}
 }
 
+func TestElectronLaunchClosesThroughTheQueryItsBrowserReports(t *testing.T) {
+	const token = "fake-electron-token-3b9d71"
+	mark := filepath.Join(t.TempDir(), "closed")
+	t.Setenv("FAKE_ELECTRON_MODE", "close")
+	t.Setenv("FAKE_ELECTRON_TOKEN", token)
+	t.Setenv("FAKE_ELECTRON_CLOSED", mark)
+	in := buildFakeElectron(t, "fakequery")
+	b := launchFake(t, in)
+	if strings.Contains(b.WebSocketURL, token) || !strings.Contains(b.DialURL(), "token="+token) {
+		t.Fatalf("webSocketDebuggerUrl %q, dial URL has the query: %v", b.WebSocketURL, strings.Contains(b.DialURL(), token))
+	}
+	if ep := b.Endpoint(); ep == nil || ep.DialURL() != b.DialURL() || ep.CDP != b.CDP {
+		t.Fatalf("the launched browser's endpoint differs from its result: %+v", ep)
+	}
+	if took := closeAndCheck(t, b); took > 3*time.Second {
+		t.Errorf("Browser.close should end it quickly, took %s", took)
+	}
+	got, err := os.ReadFile(mark)
+	if err != nil || string(got) != "token="+token {
+		t.Fatalf("Browser.close did not come over the reported URL with its query: %q, %v", got, err)
+	}
+}
+
 func TestElectronLaunchEscalatesToKill(t *testing.T) {
 	t.Setenv("FAKE_ELECTRON_MODE", "stubborn")
 	in := buildFakeElectron(t, "fakestubborn")
