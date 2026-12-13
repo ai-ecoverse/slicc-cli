@@ -32,12 +32,13 @@ const (
 var ErrUnknown = errors.New("no such browser")
 
 type entry struct {
-	info    link.Browser
-	key     string
-	raw     string
-	ep      browser.Endpoint
-	relays  map[*relay]struct{}
-	fixture *FixtureBinding
+	info      link.Browser
+	key       string
+	raw       string
+	ep        browser.Endpoint
+	hostports []string
+	relays    map[*relay]struct{}
+	fixture   *FixtureBinding
 }
 
 type Registry struct {
@@ -128,19 +129,25 @@ func (r *Registry) OnCheck(fn func(ctx context.Context, id string, hostports []s
 	r.mu.Unlock()
 }
 
-func endpointHostPorts(key string, ep browser.Endpoint) []string {
+func HostPorts(raw string, ep browser.Endpoint) ([]string, error) {
+	key, err := endpointKey(raw)
+	if err != nil {
+		return nil, err
+	}
 	out := []string{key}
-	for _, raw := range []string{ep.CDP, ep.WebSocketURL} {
-		u, err := url.Parse(raw)
-		if err != nil || u.Hostname() == "" || u.Port() == "" {
+	for _, u := range []string{ep.CDP, ep.WebSocketURL} {
+		if u == "" {
 			continue
 		}
-		hp := net.JoinHostPort(strings.ToLower(u.Hostname()), u.Port())
+		hp, err := browser.HostPort(u)
+		if err != nil {
+			return nil, err
+		}
 		if !slices.Contains(out, hp) {
 			out = append(out, hp)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func Register(n *node.Node, r *Registry) {
@@ -192,6 +199,10 @@ func (r *Registry) Add(ctx context.Context, raw string, seven bool) (link.Browse
 	if err != nil {
 		return link.Browser{}, err
 	}
+	hostports, err := HostPorts(raw, ep)
+	if err != nil {
+		return link.Browser{}, err
+	}
 	if err := r.check(ctx, ep); err != nil {
 		return link.Browser{}, err
 	}
@@ -201,7 +212,7 @@ func (r *Registry) Add(ctx context.Context, raw string, seven bool) (link.Browse
 		id = r.newIDLocked(kindOf(ep))
 		r.known[key] = id
 	}
-	e := &entry{key: key, raw: raw, ep: ep, relays: map[*relay]struct{}{}, info: link.Browser{ID: id, Name: ep.Name, Version: ep.Version, Seven: seven}}
+	e := &entry{key: key, raw: raw, ep: ep, hostports: hostports, relays: map[*relay]struct{}{}, info: link.Browser{ID: id, Name: ep.Name, Version: ep.Version, Seven: seven}}
 	if r.fixture != nil && r.fixture.endpoint == key {
 		e.fixture = r.fixture
 	}
@@ -210,7 +221,7 @@ func (r *Registry) Add(ctx context.Context, raw string, seven bool) (link.Browse
 	onAdd := r.onAdd
 	r.mu.Unlock()
 	if onAdd != nil {
-		onAdd(ctx, id, endpointHostPorts(key, ep))
+		onAdd(ctx, id, hostports)
 	}
 	r.logf("cdp: browser %s is %s at %s", id, ep.Name, cdpclient.Redact(ep.CDP))
 	r.changed()
@@ -355,7 +366,7 @@ func (r *Registry) watchOnce(ctx context.Context, misses map[string]int) {
 		if answers(ctx, e.key) {
 			misses[e.info.ID] = 0
 			if onCheck != nil {
-				onCheck(ctx, e.info.ID, endpointHostPorts(e.key, e.ep))
+				onCheck(ctx, e.info.ID, e.hostports)
 			}
 			continue
 		}

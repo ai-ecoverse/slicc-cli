@@ -273,7 +273,7 @@ func newFollowRun(joinURL string, ff followFlags, st *stopper, stderr io.Writer)
 }
 
 type followRuntime struct {
-	guard  func(context.Context, *policy.Policy, browser.Options, []uint16, []uint16, func(string, ...any)) error
+	guard  guardFunc
 	screen func(followFlags, *followRun) error
 }
 
@@ -308,7 +308,7 @@ func newFollowRunUsing(joinURL string, ff followFlags, st *stopper, stderr io.Wr
 	}
 	pol := policy.Remote().With(ff.allow, ff.deny)
 	guardCtx, stopGuard := context.WithCancel(context.Background())
-	if err := runtime.guard(guardCtx, pol, browser.Options{Status: status}, cdpPorts(ff.cdp...), ff.expose, logf); err != nil {
+	if err := guardCDP(guardCtx, runtime.guard, pol, browser.Options{Status: status}, ff.cdp, ff.expose, logf); err != nil {
 		stopGuard()
 		return nil, err
 	}

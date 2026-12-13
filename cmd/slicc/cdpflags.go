@@ -51,17 +51,29 @@ func dialCDP(ctx context.Context, raw string) (*cdp.Client, string, error) {
 	return client, target, err
 }
 
-func cdpPorts(urls ...string) []uint16 {
+type guardFunc func(context.Context, *policy.Policy, browser.Options, []uint16, []uint16, func(string, ...any)) error
+
+func guardCDP(ctx context.Context, guard guardFunc, pol *policy.Policy, o browser.Options, urls []string, expose []uint16, logf func(string, ...any)) error {
+	given, err := cdpPorts(urls...)
+	if err != nil {
+		return err
+	}
+	return guard(ctx, pol, o, given, expose, logf)
+}
+
+func cdpPorts(urls ...string) ([]uint16, error) {
 	var ports []uint16
 	for _, raw := range urls {
 		if raw == "" {
 			continue
 		}
-		if base, _, err := browser.NormalizeCDPURL(raw); err == nil {
-			ports = append(ports, debugPort(base))
+		base, _, err := browser.NormalizeCDPURL(raw)
+		if err != nil {
+			return nil, err
 		}
+		ports = append(ports, debugPort(base))
 	}
-	return ports
+	return ports, nil
 }
 
 func cdpBrowsers(ctx context.Context, seven string, extra, origins []string, pol *policy.Policy, hosts *policy.Hosts, logf, status func(string, ...any), bind *capcdp.FixtureBinding) (*capcdp.Registry, error) {
