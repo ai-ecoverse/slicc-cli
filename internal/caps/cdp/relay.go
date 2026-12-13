@@ -166,14 +166,14 @@ type versionInfo struct {
 }
 
 func dial(ctx context.Context, ep browser.Endpoint, reader *messageReader) (*websocket.Conn, Opened, error) {
-	wsURL := ep.WebSocketURL
+	wsURL := ep.DialURL()
 	var opened Opened
 	if !ep.WSOnly {
-		vi, err := fetchVersion(ctx, ep.CDP)
+		vi, err := fetchVersion(ctx, ep.CDP, ep.Query())
 		if err != nil {
 			return nil, opened, err
 		}
-		wsURL = vi.WebSocketURL
+		wsURL = cdpclient.WithQuery(vi.WebSocketURL, ep.Query())
 		opened = Opened{Product: vi.Browser, ProtocolVersion: vi.ProtocolVersion}
 	}
 	conn, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: httpClient, CompressionMode: websocket.CompressionDisabled})
@@ -193,16 +193,17 @@ func dial(ctx context.Context, ep browser.Endpoint, reader *messageReader) (*web
 	return conn, opened, nil
 }
 
-func fetchVersion(ctx context.Context, base string) (versionInfo, error) {
+func fetchVersion(ctx context.Context, base, query string) (versionInfo, error) {
 	var vi versionInfo
-	shown := cdpclient.Redact(base + "/json/version")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/json/version", nil)
+	u := cdpclient.WithQuery(base+"/json/version", query)
+	shown := cdpclient.Redact(u)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return vi, err
+		return vi, fmt.Errorf("%s: %w", shown, cdpclient.RedactError(err, u))
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return vi, fmt.Errorf("%s: %w", shown, cdpclient.RedactError(err, base))
+		return vi, fmt.Errorf("%s: %w", shown, cdpclient.RedactError(cdpclient.RedactError(err, u), base))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

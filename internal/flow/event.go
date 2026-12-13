@@ -124,6 +124,7 @@ type Event struct {
 	Upstream     *bool           `json:"upstream,omitempty"`
 	Candidates   *int            `json:"candidates,omitempty"`
 	Kept         []string        `json:"-"`
+	Queried      bool            `json:"-"`
 	Time         time.Time       `json:"-"`
 }
 

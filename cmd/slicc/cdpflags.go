@@ -16,7 +16,10 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/policy"
 )
 
-type singleCDP struct{ v *string }
+type singleCDP struct {
+	v     *string
+	twice *bool
+}
 
 func (s singleCDP) String() string {
 	if s.v == nil {
@@ -27,19 +30,22 @@ func (s singleCDP) String() string {
 
 func (s singleCDP) Set(v string) error {
 	if *s.v != "" {
-		return errors.New("--cdp names one browser; use --cdp-extra for more")
+		*s.twice = true
+		return nil
 	}
 	*s.v = v
 	return nil
 }
+
+var errOneCDP = errors.New("--cdp names one browser; use --cdp-extra for more")
 
 func cdpTarget(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if strings.Contains(s, "://") {
 		return s, nil
 	}
-	base, _, err := browser.NormalizeCDPURL(s)
-	return base, err
+	base, _, query, err := browser.SplitCDPURL(s)
+	return cdp.WithQuery(base, query), err
 }
 
 func dialCDP(ctx context.Context, raw string) (*cdp.Client, string, error) {

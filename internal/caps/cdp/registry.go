@@ -3,6 +3,7 @@ package cdp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"regexp"
@@ -181,8 +182,13 @@ func (r *Registry) Add(ctx context.Context, raw string, seven bool) (link.Browse
 	if err != nil {
 		return link.Browser{}, err
 	}
+	query := queryOf(raw)
 	r.mu.Lock()
 	for _, e := range r.entries {
+		if e.key == key && queryOf(e.raw) != query {
+			r.mu.Unlock()
+			return link.Browser{}, fmt.Errorf("%s is named more than once with different queries; name each browser once, with the query it needs", key)
+		}
 		if e.key == key {
 			changed := seven && !e.info.Seven
 			e.info.Seven = e.info.Seven || seven
@@ -226,6 +232,14 @@ func (r *Registry) Add(ctx context.Context, raw string, seven bool) (link.Browse
 	r.logf("cdp: browser %s is %s at %s", id, ep.Name, cdpclient.Redact(ep.CDP))
 	r.changed()
 	return e.info, nil
+}
+
+func queryOf(raw string) string {
+	_, _, q, err := browser.SplitCDPURL(raw)
+	if err != nil {
+		return ""
+	}
+	return q
 }
 
 func (r *Registry) IDOf(raw string) (string, bool) {

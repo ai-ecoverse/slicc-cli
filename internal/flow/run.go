@@ -34,6 +34,29 @@ type Browser struct {
 	WebSocketURL string
 	Seven        bool
 	Launched     bool
+	ep           *browser.Endpoint
+}
+
+func (b Browser) Target() string {
+	if b.ep == nil {
+		return b.CDP
+	}
+	return b.ep.Target()
+}
+
+func (b Browser) Queried() bool {
+	return b.ep != nil && b.ep.Query() != ""
+}
+
+func (b Browser) dial() string {
+	target := b.WebSocketURL
+	if b.ep != nil {
+		target = b.ep.DialURL()
+	}
+	if target == "" {
+		return b.Target()
+	}
+	return target
 }
 
 type Config struct {
@@ -237,22 +260,18 @@ func (r *run) setupHost(ctx context.Context, e browser.Entry) error {
 		}
 		br.CDP, br.WebSocketURL, br.Launched = b.CDP, b.WebSocketURL, true
 	} else {
-		br.CDP, br.WebSocketURL = e.Endpoint.CDP, e.Endpoint.WebSocketURL
+		br.CDP, br.WebSocketURL, br.ep = e.Endpoint.CDP, e.Endpoint.WebSocketURL, e.Endpoint
 		br.Launched = r.adopt(e.ID, br, e.Endpoint.WSOnly)
-	}
-	target := br.WebSocketURL
-	if target == "" {
-		target = br.CDP
 	}
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	client, err := cdp.Dial(dctx, target)
+	client, err := cdp.Dial(dctx, br.dial())
 	if err != nil {
 		return fmt.Errorf("attach to %s: %w", e.Name, err)
 	}
 	r.client = client
 	r.browsers = append(r.browsers, br)
-	r.emit(Event{Event: Attached, Browser: e.ID, Name: e.Name, Version: e.Version, Role: RoleSeven, Launched: br.Launched, CDP: br.CDP, WebSocketURL: br.WebSocketURL})
+	r.emit(Event{Event: Attached, Browser: e.ID, Name: e.Name, Version: e.Version, Role: RoleSeven, Launched: br.Launched, CDP: br.CDP, WebSocketURL: br.WebSocketURL, Queried: br.Queried()})
 	if e.Kind == browser.KindInstalled {
 		return nil
 	}
@@ -306,7 +325,7 @@ func (r *run) adopt(id string, br Browser, wsOnly bool) bool {
 		return false
 	}
 	r.mu.Lock()
-	r.adopted = append(r.adopted, adopted{id: id, target: br.WebSocketURL})
+	r.adopted = append(r.adopted, adopted{id: id, target: br.dial()})
 	r.mu.Unlock()
 	return true
 }
@@ -391,11 +410,11 @@ func (r *run) setupExtra(ctx context.Context, e browser.Entry) error {
 		}
 		br.CDP, br.WebSocketURL, br.Launched = b.CDP, b.WebSocketURL, true
 	} else {
-		br.CDP, br.WebSocketURL = e.Endpoint.CDP, e.Endpoint.WebSocketURL
+		br.CDP, br.WebSocketURL, br.ep = e.Endpoint.CDP, e.Endpoint.WebSocketURL, e.Endpoint
 		br.Launched = r.adopt(e.ID, br, e.Endpoint.WSOnly)
 	}
 	r.browsers = append(r.browsers, br)
-	r.emit(Event{Event: Attached, Browser: e.ID, Name: e.Name, Version: e.Version, Role: RoleExtra, Launched: br.Launched, CDP: br.CDP, WebSocketURL: br.WebSocketURL})
+	r.emit(Event{Event: Attached, Browser: e.ID, Name: e.Name, Version: e.Version, Role: RoleExtra, Launched: br.Launched, CDP: br.CDP, WebSocketURL: br.WebSocketURL, Queried: br.Queried()})
 	return nil
 }
 
@@ -559,10 +578,7 @@ func (r *run) hostProcess() *browser.Browser {
 
 func (r *run) reattach(ctx context.Context) bool {
 	host := r.browsers[0]
-	target := host.WebSocketURL
-	if target == "" {
-		target = host.CDP
-	}
+	target := host.dial()
 	proc := r.hostProcess()
 	r.cfg.Logf("cdp connection to %s ended: %v", host.Name, r.client.Err())
 	r.emit(Event{Event: Status, Message: "lost the debugging connection to " + host.Name + "; reattaching"})

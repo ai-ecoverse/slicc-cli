@@ -78,6 +78,13 @@ type Endpoint struct {
 	headless     bool
 	SevenOpen    bool  `json:"sevenOpen"`
 	SevenTabs    []Tab `json:"sevenTabs"`
+	secret       *endpointSecret
+}
+
+type endpointSecret struct {
+	raw   string
+	query string
+	ws    string
 }
 
 type Kind string

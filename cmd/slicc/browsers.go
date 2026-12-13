@@ -43,6 +43,10 @@ func runBrowsers(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "slicc browsers: unexpected argument %q\n\n%s", fs.Arg(0), browsersUsage)
 		return 2
 	}
+	if err := browser.CheckCDPURLs(cdp); err != nil {
+		fmt.Fprintf(stderr, "slicc browsers: %v\n", err)
+		return 2
+	}
 	r := browser.Discover(context.Background(), browser.Options{CDPURLs: cdp, NoBundleScan: *noScan})
 	for _, err := range r.Errors {
 		fmt.Fprintf(stderr, "slicc browsers: %v\n", err)

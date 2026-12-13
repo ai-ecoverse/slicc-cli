@@ -176,6 +176,10 @@ func parseDefault(args []string, stderr io.Writer) (defaultFlags, int) {
 		fmt.Fprintf(stderr, "slicc: %v\n\n%s", err, defaultUsage)
 		return f, 2
 	}
+	if err := browser.CheckCDPURLs(f.cdp); err != nil {
+		fmt.Fprintf(stderr, "slicc: %v\n", err)
+		return f, 2
+	}
 	if code := f.compute.checkRunner(stderr); code >= 0 {
 		return f, code
 	}
@@ -236,9 +240,9 @@ func registerCaps(lc *liveCaps, origins []string, st *stopper, logf func(string,
 		var extra []string
 		for _, b := range browsers {
 			if b.Seven {
-				seven = b.CDP
+				seven = b.Target()
 			} else {
-				extra = append(extra, b.CDP)
+				extra = append(extra, b.Target())
 			}
 		}
 		reg, err := cdpBrowsers(ctx, seven, extra, origins, pol, nil, logf, logf, nil)
@@ -254,7 +258,7 @@ func registerCaps(lc *liveCaps, origins []string, st *stopper, logf func(string,
 		ids := map[string]string{}
 		unlisted := map[string]bool{}
 		for _, b := range browsers {
-			if id, ok := reg.IDOf(b.CDP); ok {
+			if id, ok := reg.IDOf(b.Target()); ok {
 				ids[id] = b.ID
 			} else {
 				unlisted[b.ID] = true

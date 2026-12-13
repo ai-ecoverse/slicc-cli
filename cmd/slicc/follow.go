@@ -156,6 +156,10 @@ func parseFollow(args []string, stdout, stderr io.Writer) (followFlags, int) {
 		fmt.Fprintf(stderr, "slicc follow: unexpected arguments\n\n%s", followUsage)
 		return f, 2
 	}
+	if err := browser.CheckCDPURLs(f.cdp); err != nil {
+		fmt.Fprintf(stderr, "slicc follow: %v\n", err)
+		return f, 2
+	}
 	if err := validateLeaseFollow(fs, f); err != nil {
 		fmt.Fprintln(stderr, err)
 		return f, 2

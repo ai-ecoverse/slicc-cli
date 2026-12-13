@@ -30,6 +30,7 @@ type Browser struct {
 	Name     string `json:"name,omitempty"`
 	Launched bool   `json:"launched,omitempty"`
 	Instance string `json:"instance,omitempty"`
+	Query    bool   `json:"query,omitempty"`
 }
 
 func (r *State) CDPs() []string {
@@ -38,7 +39,9 @@ func (r *State) CDPs() []string {
 	}
 	out := make([]string, 0, len(r.Browsers))
 	for _, b := range r.Browsers {
-		out = append(out, b.CDP)
+		if !b.Query {
+			out = append(out, b.CDP)
+		}
 	}
 	return out
 }
@@ -99,6 +102,7 @@ type seen struct {
 	ws       string
 	seven    bool
 	launched bool
+	queried  bool
 	gone     bool
 }
 
@@ -114,7 +118,7 @@ func (s *Session) See(e flow.Event) {
 	defer s.mu.Unlock()
 	switch e.Event {
 	case flow.Launched, flow.Attached:
-		b := seen{id: e.Browser, name: e.Name, cdp: e.CDP, ws: e.WebSocketURL, seven: e.Role == flow.RoleSeven, launched: e.Launched || e.Event == flow.Launched}
+		b := seen{id: e.Browser, name: e.Name, cdp: e.CDP, ws: e.WebSocketURL, seven: e.Role == flow.RoleSeven, launched: e.Launched || e.Event == flow.Launched, queried: e.Queried}
 		if i := slices.IndexFunc(s.browsers, func(o seen) bool { return o.id == e.Browser }); i >= 0 {
 			b.launched = b.launched || s.browsers[i].launched
 			s.browsers[i] = b
@@ -142,7 +146,7 @@ func (s *Session) State(settings tui.Settings) State {
 	for _, seven := range []bool{true, false} {
 		for _, b := range s.browsers {
 			if b.seven == seven && !b.gone && b.cdp != "" {
-				r.Browsers = append(r.Browsers, Browser{CDP: b.cdp, Name: b.name, Launched: b.launched, Instance: flow.InstancePath(b.ws)})
+				r.Browsers = append(r.Browsers, Browser{CDP: b.cdp, Name: b.name, Launched: b.launched, Instance: flow.InstancePath(b.ws), Query: b.queried})
 			}
 		}
 	}

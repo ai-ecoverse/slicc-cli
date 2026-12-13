@@ -159,7 +159,7 @@ func seeLineHiding(t *testing.T, lines <-chan string, want string) {
 func TestDiscoverAsksTheSameRouteAsBrowserDiscovery(t *testing.T) {
 	const escaped = "/" + cdpToken + "%2Fmore"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.EscapedPath() != escaped+"/json/version" {
+		if r.URL.EscapedPath() != escaped+"/json/version" || r.URL.RawQuery != "" && r.URL.RawQuery != "x=1" {
 			t.Errorf("asked for %s", r.URL.EscapedPath())
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -170,7 +170,11 @@ func TestDiscoverAsksTheSameRouteAsBrowserDiscovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for _, route := range []string{"", "/", "/json/version", "/json/version/", "/json/list", "/json", "/json/version?x=1"} {
-		if ws, err := cdp.Discover(ctx, srv.URL+escaped+route); err != nil || !strings.HasSuffix(ws, "/devtools/browser/x") {
+		want := "/devtools/browser/x"
+		if _, q, ok := strings.Cut(route, "?"); ok {
+			want += "?" + q
+		}
+		if ws, err := cdp.Discover(ctx, srv.URL+escaped+route); err != nil || !strings.HasSuffix(ws, want) {
 			t.Fatalf("%q: %q, %v", route, ws, err)
 		}
 	}

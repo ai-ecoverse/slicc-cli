@@ -79,6 +79,7 @@ bound, slicc says so and runs on without it.
 
 type attachFlags struct {
 	cdp        string
+	cdpTwice   bool
 	extra      []string
 	origins    []string
 	signal     string
@@ -121,7 +122,7 @@ func parseAttach(args []string, stderr io.Writer) (attachFlags, int) {
 	f.compute = compute
 	fs := flag.NewFlagSet("attach", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.Var(singleCDP{&f.cdp}, "cdp", "")
+	fs.Var(singleCDP{&f.cdp, &f.cdpTwice}, "cdp", "")
 	fs.Var((*multi)(&f.extra), "cdp-extra", "")
 	fs.Var((*multi)(&f.origins), "origin", "")
 	fs.StringVar(&f.signal, "signal", "cdp", "")
@@ -159,6 +160,9 @@ func parseAttach(args []string, stderr io.Writer) (attachFlags, int) {
 		return f, code
 	}
 	switch {
+	case f.cdpTwice:
+		fmt.Fprintf(stderr, "slicc attach: %v\n\n%s", errOneCDP, attachUsage)
+		return f, 2
 	case f.signal != "cdp" && f.signal != "stdio":
 		fmt.Fprintf(stderr, "slicc attach: --signal must be cdp or stdio\n")
 		return f, 2
@@ -170,6 +174,10 @@ func parseAttach(args []string, stderr io.Writer) (attachFlags, int) {
 		return f, 2
 	case f.kernelPort < 1 || f.kernelPort > 65535:
 		fmt.Fprintf(stderr, "slicc attach: --kernel-port must be 1-65535\n")
+		return f, 2
+	}
+	if err := browser.CheckCDPURLs(append([]string{f.cdp}, f.extra...)); err != nil {
+		fmt.Fprintf(stderr, "slicc attach: %v\n", err)
 		return f, 2
 	}
 	if f.bind, err = capcdp.ParseFixtureBinding(fixtureEnv, f.extra); err != nil {
