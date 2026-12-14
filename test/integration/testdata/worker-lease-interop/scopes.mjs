@@ -482,6 +482,14 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	);
 	assert.deepEqual(JSON.parse((await cli("status")).stdout).can, ["read", "interact", "eval", "storage"]);
 	await small.see(/ACTIVE\] The agent can use the browser/);
+	for (let i = 0; i < 12; i++) await cli("exec", "playwright-cli", "--lease", /^Lease: ([\w-]+)/m.exec(wide.stdout)[1], "snapshot");
+	await small.see(/WHAT THE AGENT RAN\s+1\d so far/);
+	await small.press("?");
+	await small.see(/DETAILS/);
+	await small.see(/holder\s+jkt:[\w-]{43}/);
+	await small.see(/lease\s+[\w-]{24}/);
+	await small.press("?");
+	await small.see(/WHAT THE AGENT RAN/);
 	await small.press("q", "q");
 	assert.equal(await small.exit, 0, small.raw.slice(-400));
 	assert.doesNotMatch(small.raw, /slicc lease: /);
