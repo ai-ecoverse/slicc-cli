@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -2023,7 +2024,7 @@ func TestFramebusterSendsFirstPartyCookiesToAMarkedFrame(t *testing.T) {
 	vault := "https://vault.secret.test:" + tport
 	prot := "https://protected.other.test:" + tport
 	ordinary := "https://page.ordinary.test:" + tport
-	b := launchBrowserOn(t, 0, "--site-per-process", "--ignore-certificate-errors", "--disable-features=LocalNetworkAccessChecks", "--unsafely-treat-insecure-origin-as-secure="+seven, "--host-resolver-rules=MAP *.test 127.0.0.1")
+	b := launchBrowserOn(t, 0, "--site-per-process", "--ignore-certificate-errors-spki-list="+spki(t, secure), "--disable-features=LocalNetworkAccessChecks", "--unsafely-treat-insecure-origin-as-secure="+seven, "--host-resolver-rules=MAP *.test 127.0.0.1")
 	for _, u := range []string{framed, cross, vault} {
 		login := b.openTarget(t, u+"/login")
 		login.waitFor("document.body?.dataset.done", 15*time.Second)
@@ -2347,4 +2348,10 @@ func TestFramebusterSendsFirstPartyCookiesToAMarkedFrame(t *testing.T) {
 			t.Errorf("the node's debug output doesn't show the stored cookies:\n%s", env.a.stderr.String())
 		}
 	})
+}
+
+func spki(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+	return base64.StdEncoding.EncodeToString(sum[:])
 }
