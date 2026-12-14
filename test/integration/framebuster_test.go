@@ -46,6 +46,7 @@ type fbStep struct {
 	lag    time.Duration
 	hide   bool
 	flush  bool
+	park   chan struct{}
 }
 
 type fbHeld struct {
@@ -146,6 +147,16 @@ func framebusterTap(t *testing.T, endpoint string) (*httptest.Server, *fbTap) {
 					case <-ctx.Done():
 						return
 					}
+				}
+				if step.park != nil {
+					go func() {
+						select {
+						case <-step.park:
+							_ = up.Write(ctx, kind, data)
+						case <-ctx.Done():
+						}
+					}()
+					continue
 				}
 				if step.refuse != nil {
 					if down.Write(ctx, kind, step.refuse) != nil {
@@ -303,7 +314,7 @@ func (tp *fbTap) record(conn int, command bool, data []byte) fbStep {
 		step.refuse, _ = json.Marshal(reply)
 	case command && tp.stalling != nil && tp.stalling(w):
 		tp.stalling = nil
-		step.gate = tp.stallAt
+		step.park = tp.stallAt
 		tp.hideConn, tp.hideID, tp.hideKey = conn, w.frameID, key
 		tp.stalled <- w
 	case command && tp.slow != nil && tp.slow(w):
