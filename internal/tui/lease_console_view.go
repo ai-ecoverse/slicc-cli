@@ -128,17 +128,17 @@ func (m consoleModel) header() string {
 
 const (
 	turnHere = iota
-	turnInbox
+	turnAgent
 	turnWait
 	turnActive
 )
 
 func (m consoleModel) chip(kind int) string {
-	label := map[int]string{turnHere: "YOUR TURN", turnInbox: "IN THE INBOX", turnWait: "WAITING", turnActive: "ACTIVE"}[kind]
+	label := map[int]string{turnHere: "YOUR TURN", turnAgent: "YOUR AGENT", turnWait: "WAITING", turnActive: "ACTIVE"}[kind]
 	if !m.cfg.Color {
 		return "[" + label + "]"
 	}
-	colors := map[int][2]string{turnHere: {"#1b1b1b", "#e5a50a"}, turnInbox: {"#ffffff", "#3a7bd5"}, turnWait: {"#e6e6e6", "#4b5263"}, turnActive: {"#ffffff", "#2e8b46"}}[kind]
+	colors := map[int][2]string{turnHere: {"#1b1b1b", "#e5a50a"}, turnAgent: {"#ffffff", "#3a7bd5"}, turnWait: {"#e6e6e6", "#4b5263"}, turnActive: {"#ffffff", "#2e8b46"}}[kind]
 	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(colors[0])).Background(lipgloss.Color(colors[1])).Render(" " + label + " ")
 }
 
@@ -238,11 +238,11 @@ func (m consoleModel) browserPart(c *ConsoleCard) part {
 func (m consoleModel) linkPart() part {
 	st := m.st
 	var p part
-	p.add(m.banner(turnInbox, "Link this terminal in the inbox", "")...)
-	p.add(m.hint("Nothing to press here. This screen moves on by itself once the inbox links it."), "")
+	p.add(m.banner(turnAgent, "Link this terminal to your agent", "")...)
+	p.add(m.hint("Nothing to press here. This screen moves on by itself once it is linked."), "")
 	p.add("  In the thread's "+st.title.Render("Browser session")+" dialog, paste this fingerprint", "  and choose "+st.title.Render("Link terminal")+":", "")
 	p.add("    "+st.accent.Render(m.s.Broker), "")
-	wait := st.faint.Render(m.spinner()) + " Waiting for the inbox"
+	wait := st.faint.Render(m.spinner()) + " Waiting for the link"
 	if !m.s.LinkUntil.IsZero() {
 		wait += st.faint.Render(" · " + clock(m.s.LinkUntil.Sub(m.now)) + " left to link")
 	}
@@ -256,7 +256,7 @@ func (m consoleModel) linkPart() part {
 
 func (m consoleModel) connectPart(c *ConsoleCard) part {
 	var p part
-	p.add(m.banner(turnInbox, "Link this terminal in the inbox", "")...)
+	p.add(m.banner(turnAgent, "Link this terminal to your agent", "")...)
 	p.add("", "  Paste this fingerprint in the thread's Browser session dialog, then press c:", "", "    "+m.st.accent.Render(c.Pin))
 	p.keys = [][2]string{{"c", "connect"}, {"d", "cancel"}}
 	return p

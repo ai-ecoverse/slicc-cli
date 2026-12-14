@@ -235,7 +235,7 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 			await c.see(/No running browser was found/);
 			await c.press("m", "http://127.0.0.1:" + cdpPort, "\r");
 		}
-		await c.see(/IN THE INBOX\] Link this terminal in the inbox/);
+		await c.see(/YOUR AGENT\] Link this terminal to your agent/);
 		const [, pin] = await c.see(/^ {4}([a-f0-9]{64})$/m);
 		if (slow) {
 			await c.see(/Not linked yet\./);
