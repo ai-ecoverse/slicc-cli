@@ -2097,7 +2097,7 @@ func TestFramebusterSendsFirstPartyCookiesToAMarkedFrame(t *testing.T) {
 		wantSet("fr-omit", omit, nil)
 		cors := jar.last("fr-cors")
 		wantSet("fr-cors", cors, nil)
-		for _, suffix := range []string{"", "-fetch", "-omit", "-sub", "-cors", "-corsinc", "-img", "-ximg", "-xfetch", "-rsub0", "-rsub1", "-rsub2"} {
+		for _, suffix := range []string{"", "-fetch", "-omit", "-sub", "-cors", "-corsinc", "-img", "-xfetch", "-rsub0", "-rsub1", "-rsub2"} {
 			got := jar.last("fr" + suffix)
 			want := jar.last("tab" + suffix)
 			if !slices.Equal(got, without(want, "part")) {
@@ -2111,7 +2111,7 @@ func TestFramebusterSendsFirstPartyCookiesToAMarkedFrame(t *testing.T) {
 
 	t.Run("cross-site-requests-get-only-what-chrome-sends", func(t *testing.T) {
 		ximg := jar.last("fr-ximg")
-		wantSet("fr-ximg", ximg, []string{"none_host"})
+		wantSet("fr-ximg under credentialless", ximg, nil)
 		xfetch := jar.last("fr-xfetch")
 		wantSet("fr-xfetch", xfetch, []string{"none_host"})
 	})

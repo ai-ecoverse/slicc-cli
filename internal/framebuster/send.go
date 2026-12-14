@@ -249,6 +249,7 @@ func (b *buster) ask(ctx context.Context, s *cdp.Session, own string, p paused) 
 	cctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	line, ok := b.credentials(cctx, s, own, p)
 	cancel()
+	b.o.Logf("framebuster: diag credentials own=%t type=%s added=%t", own != "", p.ResourceType, ok)
 	if !ok {
 		b.pass(ctx, s, p.RequestID)
 		return

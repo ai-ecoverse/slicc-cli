@@ -855,6 +855,7 @@ func (b *buster) paused(ctx context.Context, s *cdp.Session, own string, raw jso
 		delete(b.stale, p.FrameID)
 		b.mu.Unlock()
 	}
+	b.o.Logf("framebuster: diag paused own=%t type=%s status=%d frame=%t url=%s", own != "", p.ResourceType, p.ResponseStatusCode, p.FrameID != "", protect.Redact(p.Request.URL))
 	if !p.responding() || p.ResourceType != "Document" {
 		b.cookie(ctx, s, own, p)
 		return
@@ -895,6 +896,7 @@ func (b *buster) settle(ctx context.Context, s *cdp.Session, own string, p pause
 	dctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	ok, embedder := b.eligible(dctx, own, p)
 	cancel()
+	b.o.Logf("framebuster: diag eligible=%t refuses=%t embedder=%s", ok, Refuses(p.ResponseHeaders), embedder)
 	if !ok {
 		b.pass(ctx, s, p.RequestID)
 		return
