@@ -1814,14 +1814,22 @@ func TestFramebusterIsolatesOnlyWhatSevensEmbedderPolicyNeeds(t *testing.T) {
 }
 
 type cookieJar struct {
-	mu  sync.Mutex
-	got map[string][][]string
+	mu   sync.Mutex
+	got  map[string][][]string
+	refs map[string]string
 }
 
 func (j *cookieJar) record(tag string, r *http.Request) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.got[tag] = append(j.got[tag], probeCookieNames(r))
+	j.refs[tag] = r.Header.Get("Referer")
+}
+
+func (j *cookieJar) referer(tag string) string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.refs[tag]
 }
 
 func (j *cookieJar) last(tag string) []string {
@@ -1876,6 +1884,7 @@ var setCookies = []string{
 	"%sfr_none=%s; Path=/; SameSite=None; Secure",
 	"%sfr_dom=%s; Path=/; Domain=other.test; SameSite=Lax",
 	"%sfr_persist=%s; Path=/; Max-Age=3600; SameSite=Lax",
+	"%sfr_ms=%s; Path=/; Max-Age=31536000000; SameSite=Lax",
 	"__Host-%sfr=%s; Path=/; Secure; SameSite=Lax",
 	"__Host-%sbad=%s; Path=/; Secure; Domain=other.test",
 	"%sfr_psl=%s; Path=/; Domain=test",
@@ -1902,7 +1911,7 @@ const cookieProbe = `<script>(async () => {
 
 func cookieFixture(t *testing.T, token string) (*httptest.Server, *httptest.Server, *cookieJar) {
 	t.Helper()
-	jar := &cookieJar{got: map[string][][]string{}}
+	jar := &cookieJar{got: map[string][][]string{}, refs: map[string]string{}}
 	files := http.FileServer(http.Dir(filepath.Join("testdata", "link")))
 	var tlsURL string
 	origin := func(host string) string { return "https://" + host + tlsURL[strings.LastIndexByte(tlsURL, ':'):] }
@@ -2107,6 +2116,14 @@ func TestFramebusterSendsFirstPartyCookiesToAMarkedFrame(t *testing.T) {
 			want := jar.last("tab" + suffix)
 			if !slices.Equal(got, without(want, "part")) {
 				t.Errorf("marked frame request %s carried %v, a top-level tab %v", suffix, got, want)
+			}
+		}
+		for tag, want := range map[string]string{
+			"fr-fetch": framed + "/echo?probe=1&xfo=1&tag=fr", "tab-fetch": framed + "/echo?probe=1&tag=tab",
+			"fr-corsinc": framed + "/", "tab-corsinc": framed + "/",
+		} {
+			if got := jar.referer(tag); got != want {
+				t.Errorf("%s carried Referer %q, want %q", tag, got, want)
 			}
 		}
 		prot := jar.last("fr-prot")
@@ -2314,6 +2331,7 @@ func TestFramebusterSendsFirstPartyCookiesToAMarkedFrame(t *testing.T) {
 				n + "fr_none":        {Domain: "frame.other.test", Path: "/", SameSite: "None", Secure: true, Session: true},
 				n + "fr_dom":         {Domain: ".other.test", Path: "/", SameSite: "Lax", Session: true},
 				n + "fr_persist":     {Domain: "frame.other.test", Path: "/", SameSite: "Lax"},
+				n + "fr_ms":          {Domain: "frame.other.test", Path: "/", SameSite: "Lax"},
 				"__Host-" + n + "fr": {Domain: "frame.other.test", Path: "/", SameSite: "Lax", Secure: true, Session: true},
 			} {
 				got, ok := jarNow[name]
