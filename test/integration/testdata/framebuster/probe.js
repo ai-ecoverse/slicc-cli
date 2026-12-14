@@ -51,6 +51,7 @@ const storage = () => {
 };
 
 const run = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 500));
   const { same, site, cross } = JSON.parse(document.getElementById('hosts').textContent);
   const rows = {
     imgSame: image(`${same}/pixel.gif`),

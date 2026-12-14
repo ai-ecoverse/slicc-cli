@@ -69,6 +69,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		g.logf("cdp: dropped a browser message that isn't JSON")
 		return browserVerdict{}
 	}
+	data = g.scrubFramedCookies(&m, data)
 	childMethod, childOut, childDrop, childSt, childEvent := g.childDocWalkOutsideMu(data, &m)
 	g.mu.Lock()
 	defer g.mu.Unlock()

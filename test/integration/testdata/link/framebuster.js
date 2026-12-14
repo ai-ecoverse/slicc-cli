@@ -38,3 +38,30 @@ export async function measureFramebuster(getLink, opts) {
     await c.close();
   }
 }
+
+export async function watchFramebusterCookies(getLink, opts) {
+  const c = await CdpClient.open(getLink(), opts.browser);
+  c.callTimeout = 15000;
+  try {
+    const { sessionId } = await c.send('Target.attachToTarget', { targetId: opts.frame, flatten: true });
+    c.on((msg) => {
+      if (msg.sessionId === sessionId && msg.method === 'Fetch.requestPaused') {
+        c.send('Fetch.continueRequest', { requestId: msg.params.requestId }, sessionId).catch(() => {});
+      }
+    });
+    await c.send('Network.enable', {}, sessionId);
+    await outcome(c.send('Audits.enable', {}, sessionId));
+    await c.send('Fetch.enable', { patterns: [{ requestStage: 'Request' }, { requestStage: 'Response' }] }, sessionId);
+    const run = await outcome(c.send('Runtime.evaluate', { expression: opts.expression, awaitPromise: true, returnByValue: true }, sessionId));
+    if (opts.navigate) {
+      await outcome(c.send('Runtime.evaluate', { expression: `location.href = ${JSON.stringify(opts.navigate)}` }, sessionId));
+      await outcome(c.waitEvent((m) => m.sessionId === sessionId && m.method === 'Network.loadingFinished' && c.events.some((e) => e.method === 'Network.responseReceived' && e.params?.type === 'Document' && e.params?.requestId === m.params?.requestId), 20000));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const methods = {};
+    for (const e of c.events) methods[e.method] = (methods[e.method] ?? 0) + 1;
+    return { run: run.ok ? run.result?.result?.value ?? null : `error: ${run.error}`, methods, text: c.messages.join('\n') };
+  } finally {
+    await c.close();
+  }
+}
