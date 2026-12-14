@@ -2190,7 +2190,7 @@ func TestFramebusterSendsFirstPartyCookiesToAMarkedFrame(t *testing.T) {
 		steer("fr", framed+"/nest?xfo=1&tag=nest")
 		add(host, "vault", vault+"/echo?xfo=1&tag=vault", true)
 		other := b.openTarget(t, ordinary+"/echo?tag=ordinary")
-		other.waitFor("document.readyState === 'complete'", 15*time.Second)
+		other.waitFor("location.pathname === '/echo' && document.body && document.readyState === 'complete'", 15*time.Second)
 		add(other, "elsewhere", framed+"/echo?xfo=1&tag=elsewhere", true)
 		wantSet("plain", jar.wait(t, "plain", 1), native)
 		wantSet("nest-inner", jar.wait(t, "nest-inner", 1), []string{"none_dom"})

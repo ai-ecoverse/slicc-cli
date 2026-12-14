@@ -152,7 +152,109 @@ func (b *buster) frameEvent(ev cdp.Event, own string) {
 			b.changedLocked()
 			b.mu.Unlock()
 		}
+	case "Network.responseReceivedExtraInfo":
+		b.extraInfo(ev.Params, false)
 	}
+}
+
+type extra struct {
+	Blocked []struct {
+		Reasons []string `json:"blockedReasons"`
+		Line    string   `json:"cookieLine"`
+	} `json:"blockedCookies"`
+	Headers map[string]any `json:"headers"`
+}
+
+func (b *buster) tabNetwork(ev cdp.Event) {
+	switch ev.Method {
+	case "Network.requestWillBeSent":
+		var p struct {
+			RequestID string `json:"requestId"`
+			FrameID   string `json:"frameId"`
+			Type      string `json:"type"`
+			Request   struct {
+				URL string `json:"url"`
+			} `json:"request"`
+		}
+		if json.Unmarshal(ev.Params, &p) != nil || p.Type != "Document" || p.RequestID == "" || p.FrameID == b.o.MainFrame {
+			return
+		}
+		b.mu.Lock()
+		if b.parents[p.FrameID] == b.o.MainFrame {
+			bounded(b.navs)
+			b.navs[p.FrameID+" "+p.Request.URL] = p.RequestID
+			bounded(b.watched)
+			b.watched[p.RequestID] = true
+		}
+		b.mu.Unlock()
+	case "Network.responseReceivedExtraInfo":
+		b.extraInfo(ev.Params, true)
+	}
+}
+
+func (b *buster) extraInfo(raw json.RawMessage, tab bool) {
+	var p struct {
+		RequestID string `json:"requestId"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.RequestID == "" {
+		return
+	}
+	var e extra
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if tab && !b.watched[p.RequestID] || json.Unmarshal(raw, &e) != nil {
+		return
+	}
+	bounded(b.extras)
+	b.extras[p.RequestID] = append(b.extras[p.RequestID], e)
+	b.changedLocked()
+}
+
+var storable = map[string]bool{
+	"SameSiteLax": true, "SameSiteStrict": true, "SameSiteUnspecifiedTreatedAsLax": true,
+	"SchemefulSameSiteLax": true, "SchemefulSameSiteStrict": true, "SchemefulSameSiteUnspecifiedTreatedAsLax": true,
+	"UserPreferences": true, "ThirdPartyPhaseout": true, "ThirdPartyBlockedInFirstPartySet": true,
+}
+
+func (e extra) refused() []string {
+	var lines []string
+	for _, c := range e.Blocked {
+		ok := len(c.Reasons) > 0 && c.Line != ""
+		for _, r := range c.Reasons {
+			ok = ok && storable[r]
+		}
+		if ok {
+			lines = append(lines, c.Line)
+		}
+	}
+	return lines
+}
+
+func (b *buster) hop(ctx context.Context, p paused, wait bool) (extra, bool) {
+	b.mu.Lock()
+	id := p.NetworkID
+	if id == "" {
+		id = b.navs[p.FrameID+" "+p.Request.URL]
+	}
+	n := b.hops[id]
+	if id != "" {
+		bounded(b.hops)
+		b.hops[id] = n + 1
+	}
+	b.mu.Unlock()
+	if id == "" || !wait {
+		return extra{}, false
+	}
+	var e extra
+	ok := b.await(ctx, func() bool {
+		list := b.extras[id]
+		if len(list) <= n {
+			return false
+		}
+		e = list[n]
+		return true
+	})
+	return e, ok
 }
 
 func (b *buster) watch(ctx context.Context, s *cdp.Session, own string) {
@@ -249,7 +351,6 @@ func (b *buster) ask(ctx context.Context, s *cdp.Session, own string, p paused) 
 	cctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	line, ok := b.credentials(cctx, s, own, p)
 	cancel()
-	b.o.Logf("framebuster: diag credentials own=%t type=%s added=%t", own != "", p.ResourceType, ok)
 	if !ok {
 		b.pass(ctx, s, p.RequestID)
 		return
@@ -435,24 +536,16 @@ func (b *buster) store(ctx context.Context, s *cdp.Session, p paused) {
 		}
 	}
 	b.mu.Unlock()
-	if !ok || p.ResponseErrorReason != "" {
-		return
-	}
 	u, err := url.Parse(p.Request.URL)
-	if err != nil {
+	ok = ok && p.ResponseErrorReason == "" && err == nil && strings.EqualFold(u.Scheme, "https")
+	e, seen := b.hop(ctx, p, ok)
+	if !ok || !seen {
 		return
 	}
-	var lines []string
+	lines := e.refused()
 	var server time.Time
-	for _, h := range p.ResponseHeaders {
-		switch strings.ToLower(h.Name) {
-		case "set-cookie":
-			lines = append(lines, strings.Split(h.Value, "\n")...)
-		case "date":
-			if t, err := http.ParseTime(h.Value); err == nil {
-				server = t
-			}
-		}
+	if t, err := http.ParseTime(header(e.Headers, "date")); err == nil {
+		server = t
 	}
 	if len(lines) == 0 {
 		return

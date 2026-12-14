@@ -106,6 +106,10 @@ type buster struct {
 	issued   map[string]string
 	framed   map[string]bool
 	opened   map[string]string
+	navs     map[string]string
+	watched  map[string]bool
+	extras   map[string][]extra
+	hops     map[string]int
 	refixed  map[string]bool
 	changed  chan struct{}
 	checked  map[string]markCheck
@@ -141,6 +145,10 @@ func Start(ctx context.Context, o Options) (wait func()) {
 		issued:   map[string]string{},
 		framed:   map[string]bool{},
 		opened:   map[string]string{},
+		navs:     map[string]string{},
+		watched:  map[string]bool{},
+		extras:   map[string][]extra{},
+		hops:     map[string]int{},
 		refixed:  map[string]bool{},
 		changed:  make(chan struct{}),
 		checked:  map[string]markCheck{},
@@ -422,6 +430,8 @@ func (b *buster) page(ctx context.Context, ev cdp.Event) {
 		}
 	case "Fetch.requestPaused":
 		b.paused(ctx, b.o.Session, "", ev.Params)
+	case "Network.requestWillBeSent", "Network.responseReceivedExtraInfo":
+		b.tabNetwork(ev)
 	}
 }
 
@@ -646,6 +656,7 @@ func (b *buster) arm(ctx context.Context) bool {
 		}
 		b.mu.Unlock()
 		b.tab.Unlock()
+		_ = b.call(ctx, b.o.Session, "Network.enable", map[string]any{"maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": 0}, nil, lookupTimeout)
 		b.o.Logf("framebuster: a marked frame is in the seven tab; pausing its document responses")
 		return true
 	}
@@ -855,7 +866,6 @@ func (b *buster) paused(ctx context.Context, s *cdp.Session, own string, raw jso
 		delete(b.stale, p.FrameID)
 		b.mu.Unlock()
 	}
-	b.o.Logf("framebuster: diag paused own=%t type=%s status=%d frame=%t url=%s", own != "", p.ResourceType, p.ResponseStatusCode, p.FrameID != "", protect.Redact(p.Request.URL))
 	if !p.responding() || p.ResourceType != "Document" {
 		b.cookie(ctx, s, own, p)
 		return
@@ -896,7 +906,6 @@ func (b *buster) settle(ctx context.Context, s *cdp.Session, own string, p pause
 	dctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	ok, embedder := b.eligible(dctx, own, p)
 	cancel()
-	b.o.Logf("framebuster: diag eligible=%t refuses=%t embedder=%s", ok, Refuses(p.ResponseHeaders), embedder)
 	if !ok {
 		b.pass(ctx, s, p.RequestID)
 		return
