@@ -20,6 +20,7 @@ const (
 	expectFor          = 10 * time.Second
 	markFor            = time.Second
 	documentWait       = 2 * time.Second
+	sentWait           = 50 * time.Millisecond
 )
 
 type expectation struct {
@@ -154,7 +155,26 @@ func (b *buster) frameEvent(ev cdp.Event, own string) {
 		}
 	case "Network.responseReceivedExtraInfo":
 		b.extraInfo(ev.Params, false)
+	case "Network.requestWillBeSentExtraInfo":
+		b.sentInfo(ev.Params, false)
 	}
+}
+
+func (b *buster) sentInfo(raw json.RawMessage, tab bool) {
+	var p struct {
+		RequestID string `json:"requestId"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.RequestID == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if tab && strings.Contains(p.RequestID, ".") {
+		return
+	}
+	bounded(b.sent)
+	b.sent[p.RequestID]++
+	b.changedLocked()
 }
 
 type extra struct {
@@ -183,12 +203,12 @@ func (b *buster) tabNetwork(ev cdp.Event) {
 		if b.parents[p.FrameID] == b.o.MainFrame {
 			bounded(b.navs)
 			b.navs[p.FrameID+" "+p.Request.URL] = p.RequestID
-			bounded(b.watched)
-			b.watched[p.RequestID] = true
 		}
 		b.mu.Unlock()
 	case "Network.responseReceivedExtraInfo":
 		b.extraInfo(ev.Params, true)
+	case "Network.requestWillBeSentExtraInfo":
+		b.sentInfo(ev.Params, true)
 	}
 }
 
@@ -202,7 +222,7 @@ func (b *buster) extraInfo(raw json.RawMessage, tab bool) {
 	var e extra
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if tab && !b.watched[p.RequestID] || json.Unmarshal(raw, &e) != nil {
+	if tab && strings.Contains(p.RequestID, ".") || json.Unmarshal(raw, &e) != nil {
 		return
 	}
 	bounded(b.extras)
@@ -243,6 +263,9 @@ func (b *buster) hop(ctx context.Context, p paused, wait bool) (extra, bool) {
 	}
 	b.mu.Unlock()
 	if id == "" || !wait {
+		return extra{}, false
+	}
+	if !b.awaitFor(ctx, sentWait, func() bool { return b.sent[id] > n }) {
 		return extra{}, false
 	}
 	var e extra
@@ -293,16 +316,24 @@ func (b *buster) watch(ctx context.Context, s *cdp.Session, own string) {
 	if !again {
 		return
 	}
-	err := b.call(ctx, s, "Page.navigate", map[string]any{"frameId": own, "url": u}, nil, settleTimeout)
-	if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
-		b.o.Logf("framebuster: reload a new marked frame on its iframe target: %v", err)
-		return
-	}
-	b.o.Logf("framebuster: reloaded %s once on its new iframe target, so its first requests carry the cookies too", protect.Redact(u))
+	b.wg.Add(1)
+	go func() {
+		defer b.wg.Done()
+		err := b.call(ctx, s, "Page.navigate", map[string]any{"frameId": own, "url": u}, nil, settleTimeout)
+		if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
+			b.o.Logf("framebuster: reload a new marked frame on its iframe target: %v", err)
+			return
+		}
+		b.o.Logf("framebuster: reloaded %s once on its new iframe target, so its first requests carry the cookies too", protect.Redact(u))
+	}()
 }
 
 func (b *buster) await(ctx context.Context, ready func() bool) bool {
-	t := time.NewTimer(documentWait)
+	return b.awaitFor(ctx, documentWait, ready)
+}
+
+func (b *buster) awaitFor(ctx context.Context, d time.Duration, ready func() bool) bool {
+	t := time.NewTimer(d)
 	defer t.Stop()
 	for {
 		b.mu.Lock()

@@ -1966,6 +1966,10 @@ func cookieFixture(t *testing.T, token string) (*httptest.Server, *httptest.Serv
 			page(extra)
 		case "/redir":
 			http.Redirect(w, r, q.Get("to"), http.StatusFound)
+		case "/cached":
+			w.Header().Set("Cache-Control", "public, max-age=600")
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = fmt.Fprint(w, "cached")
 		case "/setc":
 			for _, c := range setCookies {
 				w.Header().Add("Set-Cookie", fmt.Sprintf(c, q.Get("n"), value()))
@@ -2230,6 +2234,43 @@ func TestFramebusterSendsFirstPartyCookiesToAMarkedFrame(t *testing.T) {
 		if slices.Contains(h0, "del_me") {
 			t.Errorf("watch-h0 still carried del_me after the framed page deleted it: %v", h0)
 		}
+	})
+	failNode()
+
+	t.Run("responses-without-extra-info-are-not-held", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s, err := b.client.Attach(ctx, fr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Detach(context.Background()) }()
+		var times struct {
+			First  float64 `json:"first"`
+			Cached float64 `json:"cached"`
+			Plain  float64 `json:"plain"`
+		}
+		expr := `(async () => {
+			const time = async (u) => { const t = performance.now(); await (await fetch(u)).text(); return performance.now() - t; };
+			const first = await time('/cached?tag=timed-cache');
+			const cached = await time('/cached?tag=timed-cache');
+			const plain = await time('/echo?tag=timed-plain');
+			return { first, cached, plain };
+		})()`
+		if err := s.Evaluate(ctx, expr, cdp.EvaluateOptions{AwaitPromise: true, ReturnByValue: true}, &times); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("marked frame fetch times: first %.0f ms, cache hit %.0f ms, plain %.0f ms", times.First, times.Cached, times.Plain)
+		if n := jar.count("timed-cache"); n != 1 {
+			t.Fatalf("the server saw %d requests for the cached resource, want 1 (no cache hit to measure)", n)
+		}
+		if times.Cached > 1000 || times.Plain > 1000 {
+			t.Errorf("a response of the marked frame was held: cache hit %.0f ms, plain %.0f ms", times.Cached, times.Plain)
+		}
+		start := time.Now()
+		steer("fr", framed+"/echo?xfo=1&tag=timed-doc")
+		fb.eventually("timed-doc", "loaded")
+		t.Logf("marked frame navigation loaded in %s", time.Since(start).Round(time.Millisecond))
 	})
 	failNode()
 

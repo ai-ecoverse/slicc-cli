@@ -95,7 +95,7 @@ type buster struct {
 	frames   map[string]*cdp.Session
 	owners   map[string]string
 	seen     map[string]string
-	adopt    map[string]bool
+	adopt    map[string]chan struct{}
 	stale    map[string]bool
 	asked    map[string]bool
 	expect   map[string]expectation
@@ -107,9 +107,9 @@ type buster struct {
 	framed   map[string]bool
 	opened   map[string]string
 	navs     map[string]string
-	watched  map[string]bool
 	extras   map[string][]extra
 	hops     map[string]int
+	sent     map[string]int
 	refixed  map[string]bool
 	changed  chan struct{}
 	checked  map[string]markCheck
@@ -146,9 +146,9 @@ func Start(ctx context.Context, o Options) (wait func()) {
 		framed:   map[string]bool{},
 		opened:   map[string]string{},
 		navs:     map[string]string{},
-		watched:  map[string]bool{},
 		extras:   map[string][]extra{},
 		hops:     map[string]int{},
+		sent:     map[string]int{},
 		refixed:  map[string]bool{},
 		changed:  make(chan struct{}),
 		checked:  map[string]markCheck{},
@@ -160,7 +160,7 @@ func Start(ctx context.Context, o Options) (wait func()) {
 		frames:   map[string]*cdp.Session{},
 		owners:   map[string]string{},
 		seen:     map[string]string{},
-		adopt:    map[string]bool{},
+		adopt:    map[string]chan struct{}{},
 		stale:    map[string]bool{},
 		asked:    map[string]bool{},
 	}
@@ -430,7 +430,7 @@ func (b *buster) page(ctx context.Context, ev cdp.Event) {
 		}
 	case "Fetch.requestPaused":
 		b.paused(ctx, b.o.Session, "", ev.Params)
-	case "Network.requestWillBeSent", "Network.responseReceivedExtraInfo":
+	case "Network.requestWillBeSent", "Network.responseReceivedExtraInfo", "Network.requestWillBeSentExtraInfo":
 		b.tabNetwork(ev)
 	}
 }
@@ -1082,17 +1082,27 @@ func resolve(base, ref string) string {
 
 func (b *buster) cover(ctx context.Context, frameID string) {
 	b.mu.Lock()
-	if !b.armed || !b.marked[frameID] || b.adopt[frameID] || b.attached(frameID) {
+	if busy := b.adopt[frameID]; busy != nil {
+		b.mu.Unlock()
+		select {
+		case <-busy:
+		case <-ctx.Done():
+		}
+		return
+	}
+	if !b.armed || !b.marked[frameID] || b.attached(frameID) {
 		b.mu.Unlock()
 		return
 	}
-	b.adopt[frameID] = true
+	done := make(chan struct{})
+	b.adopt[frameID] = done
 	round := b.round
 	b.mu.Unlock()
 	defer func() {
 		b.mu.Lock()
 		delete(b.adopt, frameID)
 		b.mu.Unlock()
+		close(done)
 	}()
 	var res struct {
 		TargetInfo targetInfo `json:"targetInfo"`
