@@ -1048,7 +1048,7 @@ func TestFramebusterReloadsAMarkedFrameOnItsOwnTargetWhenItLeavesTheTabProcessMi
 		t.Fatalf("the marked frame left the seven tab's process as target %s, want %s", id, frame)
 	}
 	let()
-	fb.eventually("moved", "loaded")
+	t.Run("settles", func(t *testing.T) { framebusterBrowser{t: t, b: b}.eventually("moved", "loaded") })
 	t.Logf("the seven tab's Page.navigate of the frame that had left its process: %s", tap.reply(reload.idx))
 
 	navs := tap.find(0, func(w fbWire) bool { return w.method == "Page.navigate" })

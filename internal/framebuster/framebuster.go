@@ -28,7 +28,7 @@ const (
 	disableTries  = 3
 	disablePause  = 250 * time.Millisecond
 	maxInFlight   = 32
-	reloadTimeout = 4*lookupTimeout + settleTimeout
+	reloadTimeout = 4*lookupTimeout + 2*settleTimeout
 )
 
 var (
@@ -111,6 +111,7 @@ type buster struct {
 	hops     map[string]int
 	sent     map[string]int
 	refixed  map[string]bool
+	held     map[string]bool
 	changed  chan struct{}
 	checked  map[string]markCheck
 	caught   uint64
@@ -150,6 +151,7 @@ func Start(ctx context.Context, o Options) (wait func()) {
 		hops:     map[string]int{},
 		sent:     map[string]int{},
 		refixed:  map[string]bool{},
+		held:     map[string]bool{},
 		changed:  make(chan struct{}),
 		checked:  map[string]markCheck{},
 		parents:  map[string]string{},
@@ -800,14 +802,29 @@ func (b *buster) drop(ctx context.Context, frames []*cdp.Session) {
 	}
 }
 
-func (b *buster) reload(ctx context.Context, round int, frameID string, first bool) {
+func (b *buster) info(ctx context.Context, targetID string) (targetInfo, bool) {
 	var res struct {
 		TargetInfo targetInfo `json:"targetInfo"`
 	}
 	cctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	err := b.o.Client.Call(cctx, "", "Target.getTargetInfo", map[string]any{"targetId": frameID}, &res)
-	cancel()
-	oop := err == nil && res.TargetInfo.Type == "iframe"
+	defer cancel()
+	if err := b.o.Client.Call(cctx, "", "Target.getTargetInfo", map[string]any{"targetId": targetID}, &res); err != nil || res.TargetInfo.Type != "iframe" {
+		return targetInfo{}, false
+	}
+	return res.TargetInfo, true
+}
+
+func (b *buster) sessionLocked(frameID string) *cdp.Session {
+	for id, own := range b.owners {
+		if own == frameID {
+			return b.frames[id]
+		}
+	}
+	return nil
+}
+
+func (b *buster) reload(ctx context.Context, round int, frameID string, first bool) {
+	t, oop := b.info(ctx, frameID)
 	if oop {
 		b.cover(ctx, frameID)
 	}
@@ -816,14 +833,13 @@ func (b *buster) reload(ctx context.Context, round int, frameID string, first bo
 	u := b.urls[frameID]
 	b.mu.Unlock()
 	if u == "" && oop {
-		u = res.TargetInfo.URL
+		u = t.URL
 	}
-	s := b.o.Session
 	b.mu.Lock()
-	for id, own := range b.owners {
-		if own == frameID {
-			s = b.frames[id]
-		}
+	s := b.sessionLocked(frameID)
+	tab := s == nil
+	if tab {
+		s = b.o.Session
 	}
 	if !b.armed || b.round != round || b.away || !b.marked[frameID] {
 		b.mu.Unlock()
@@ -837,13 +853,50 @@ func (b *buster) reload(ctx context.Context, round int, frameID string, first bo
 	}
 	b.mu.Lock()
 	b.expectLocked(frameID, u)
+	fixed := b.refixed[frameID]
 	b.mu.Unlock()
-	err = b.call(ctx, s, "Page.navigate", map[string]any{"frameId": frameID, "url": u}, nil, settleTimeout)
+	var nav struct {
+		LoaderID string `json:"loaderId"`
+	}
+	err := b.call(ctx, s, "Page.navigate", map[string]any{"frameId": frameID, "url": u}, &nav, settleTimeout)
 	if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
 		b.o.Logf("framebuster: reload a marked frame: %v", err)
 		return
 	}
 	b.o.Logf("framebuster: reloaded %s once in a marked frame, so its document is paused", protect.Redact(u))
+	if tab && err == nil && nav.LoaderID != "" {
+		b.follow(ctx, round, frameID, u, nav.LoaderID, fixed)
+	}
+}
+
+func (b *buster) follow(ctx context.Context, round int, frameID, u, loader string, fixed bool) {
+	b.drain(ctx)
+	b.mu.Lock()
+	paused := b.held[loader]
+	b.mu.Unlock()
+	if paused || ctx.Err() != nil {
+		return
+	}
+	if t, ok := b.info(ctx, frameID); !ok || t.ParentFrameID != b.o.MainFrame {
+		return
+	}
+	b.cover(ctx, frameID)
+	b.mu.Lock()
+	s := b.sessionLocked(frameID)
+	again := s != nil && b.armed && b.round == round && !b.away && b.marked[frameID] && !b.held[loader] && b.refixed[frameID] == fixed
+	if again {
+		b.expectLocked(frameID, u)
+	}
+	b.mu.Unlock()
+	if !again {
+		return
+	}
+	err := b.call(ctx, s, "Page.navigate", map[string]any{"frameId": frameID, "url": u}, nil, settleTimeout)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
+		b.o.Logf("framebuster: reload a marked frame on its own iframe target: %v", err)
+		return
+	}
+	b.o.Logf("framebuster: reloaded %s once more on its own iframe target, as the frame left the seven tab's process before the reload reached it", protect.Redact(u))
 }
 
 func (b *buster) paused(ctx context.Context, s *cdp.Session, own string, raw json.RawMessage) {
@@ -864,6 +917,10 @@ func (b *buster) paused(ctx context.Context, s *cdp.Session, own string, raw jso
 	if p.FrameID != "" && p.ResourceType == "Document" {
 		b.mu.Lock()
 		delete(b.stale, p.FrameID)
+		if p.NetworkID != "" {
+			bounded(b.held)
+			b.held[p.NetworkID] = true
+		}
 		b.mu.Unlock()
 	}
 	if !p.responding() || p.ResourceType != "Document" {
@@ -1025,15 +1082,11 @@ func (b *buster) parent(ctx context.Context, frameID string) string {
 	if ok {
 		return parent
 	}
-	var res struct {
-		TargetInfo targetInfo `json:"targetInfo"`
-	}
-	cctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-	if err := b.o.Client.Call(cctx, "", "Target.getTargetInfo", map[string]any{"targetId": frameID}, &res); err != nil || res.TargetInfo.Type != "iframe" {
+	t, ok := b.info(ctx, frameID)
+	if !ok {
 		return ""
 	}
-	return res.TargetInfo.ParentFrameID
+	return t.ParentFrameID
 }
 
 func (b *buster) owner(ctx context.Context, frameID string) (bool, string) {
@@ -1104,13 +1157,7 @@ func (b *buster) cover(ctx context.Context, frameID string) {
 		b.mu.Unlock()
 		close(done)
 	}()
-	var res struct {
-		TargetInfo targetInfo `json:"targetInfo"`
-	}
-	cctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	err := b.o.Client.Call(cctx, "", "Target.getTargetInfo", map[string]any{"targetId": frameID}, &res)
-	cancel()
-	if err != nil || res.TargetInfo.Type != "iframe" || res.TargetInfo.ParentFrameID != b.o.MainFrame {
+	if t, ok := b.info(ctx, frameID); !ok || t.ParentFrameID != b.o.MainFrame {
 		return
 	}
 	b.attach(ctx, frameID, round)
