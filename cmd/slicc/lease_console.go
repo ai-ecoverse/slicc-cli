@@ -22,6 +22,10 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/tui"
 )
 
+type quietError struct{ error }
+
+func (q quietError) Unwrap() error { return q.error }
+
 type listenerAsker interface {
 	ask(ctx context.Context, c listenerCard, apply func(string) (string, error)) (string, error)
 }
@@ -54,7 +58,7 @@ type leaseConsole struct {
 }
 
 func newLeaseConsole(r requesterPin) *leaseConsole {
-	return &leaseConsole{base: tui.ConsoleState{Phase: "starting", Origin: r.Origin, Thread: r.Thread, Label: r.Label}, profiles: map[string]string{}}
+	return &leaseConsole{base: tui.ConsoleState{Phase: tui.PhaseStarting, Origin: r.Origin, Thread: r.Thread, Label: r.Label}, profiles: map[string]string{}}
 }
 
 func (c *leaseConsole) Write(p []byte) (int, error) {
@@ -190,7 +194,7 @@ func (c *leaseConsole) pose(ctx context.Context, card listenerCard, apply func(s
 		return "", e
 	}
 	ui := tui.ConsoleCard{Ticket: base64.RawURLEncoding.EncodeToString(token[:]), Kind: card.Kind, Until: deadline, Pin: card.Pin, Requester: card.Requester}
-	phase := map[string]string{"connect": "link this terminal", "trust": "trust the requester", "browser": "choose a browser", "lease": "review request"}[card.Kind]
+	phase := map[string]string{"connect": tui.PhaseLink, "trust": tui.PhaseTrust, "browser": tui.PhaseBrowser, "lease": tui.PhaseReview}[card.Kind]
 	switch card.Kind {
 	case "browser":
 		ui.Sessions = c.sessions(ctx)
@@ -347,7 +351,7 @@ func (c *leaseConsole) leaseAct(b *lease.Broker, l lease.Active, a tui.ConsoleAc
 		if e := b.Revoke(l.Lease); e != nil {
 			return refusedBy(e)
 		}
-		return "Revoked.", false
+		return "Access ended.", false
 	case "ask":
 		if e := b.AnswerAsk(l.Lease, a.ID, a.Approve); e != nil {
 			return refusedBy(e)
@@ -426,7 +430,7 @@ func (c *leaseConsole) canAct(b *lease.Broker, l lease.Active, a tui.ConsoleActi
 	verb := "Granted "
 	if slices.Contains(can, name) {
 		can = slices.DeleteFunc(can, func(s string) bool { return s == name })
-		verb = "Revoked "
+		verb = "Took away "
 	} else {
 		can = lease.CanonicalCan(append(can, name))
 	}
@@ -499,7 +503,7 @@ func (c *leaseConsole) state() tui.ConsoleState {
 			l.Asks = append(l.Asks, tui.ConsoleAsk{ID: k.ID, Text: strings.Join(parts, ", ")})
 		}
 		s.Lease = l
-		s.Phase = "active"
+		s.Phase = tui.PhaseActive
 	}
 	return s
 }
@@ -536,7 +540,7 @@ func (c *leaseConsole) grant(ctx context.Context, ended <-chan struct{}, b *leas
 	})
 	if e != nil {
 		_ = b.Deny(p.Request)
-		c.note(tui.NoteWarn, "Request not approved.")
+		c.note(tui.NoteWarn, "Request denied. The agent got no access.")
 		if errors.Is(e, errStaleReview) {
 			return errNotApproved
 		}
@@ -548,12 +552,9 @@ func (c *leaseConsole) grant(ctx context.Context, ended <-chan struct{}, b *leas
 	if srv, e := ctl.Serve(holder); e == nil {
 		defer srv.Close()
 	}
-	c.mu.Lock()
-	id := c.lease
-	c.mu.Unlock()
-	c.note(tui.NoteGood, fmt.Sprintf("Lease %s approved for %s.", id, time.Duration(p.TTL)*time.Second))
+	c.note(tui.NoteGood, "Approved for "+humanTTL(p.TTL)+".")
 	<-ended
-	c.note(tui.NoteWarn, "Lease ended. No further reads.")
+	c.note(tui.NoteWarn, "Access ended. The agent can't use the browser any more.")
 	return nil
 }
 
@@ -580,9 +581,19 @@ func runConsole(ctx context.Context, l *workerListener) error {
 	}
 	c.mu.Unlock()
 	s := c.state()
-	fmt.Fprintln(l.screen, tui.LeaseReceipt("disconnected", fmt.Sprintf("%d commands this session", len(s.History)), "", cfg.Color, true))
+	reason := ""
+	switch {
+	case errors.Is(e, errNotApproved):
+		reason = "you declined"
+	case e != nil:
+		reason = e.Error()
+	}
+	fmt.Fprintln(l.screen, tui.LeaseFarewell(len(s.History), reason, cfg.Color))
 	if e == nil {
 		e = uiErr
 	}
-	return e
+	if e != nil {
+		return quietError{e}
+	}
+	return nil
 }

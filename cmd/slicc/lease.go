@@ -121,6 +121,10 @@ func runLease(args []string, stdout, stderr io.Writer) int {
 		} else {
 			err = manageRequesterPins(args[1:], stdout)
 		}
+		var quiet quietError
+		if errors.As(err, &quiet) {
+			return 1
+		}
 		if err != nil {
 			fmt.Fprintln(stderr, "slicc lease:", err)
 			return 1

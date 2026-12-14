@@ -188,7 +188,7 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 		return r.json();
 	};
 	const cli = (...args) => call("/cone", args);
-	const open = async (rows, cols, extra = []) => {
+	const open = async (rows, cols, extra = [], slow = false) => {
 		const info = await call("/listen", { thread: "a", rotate: false });
 		const owner = spawn(
 			"python3",
@@ -230,21 +230,33 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 				await new Promise((r) => setTimeout(r, 80));
 			}
 		};
-		const [, pin] = await c.see(/broker\s+([a-f0-9]{64})/);
-		await c.see(/c connect/);
+		if (!extra.includes("--browser")) {
+			await c.see(/YOUR TURN\] Choose the browser the agent will use/);
+			await c.see(/No running browser was found/);
+			await c.press("m", "http://127.0.0.1:" + cdpPort, "\r");
+		}
+		await c.see(/IN THE INBOX\] Link this terminal in the inbox/);
+		const [, pin] = await c.see(/^ {4}([a-f0-9]{64})$/m);
+		if (slow) {
+			await c.see(/Not linked yet\./);
+			assert.equal(owner.exitCode, null, "the console gave up before the inbox linked it");
+			await c.press("c");
+			await new Promise((r) => setTimeout(r, 300));
+			assert.equal(owner.exitCode, null, "a stray key ended the link wait");
+		}
 		assert.equal(await call("/listener-pin", pin), true);
-		await c.press("c");
-		const [, fp] = await c.see(/JKT\s+([\w-]{43})/);
+		await c.see(/YOUR TURN\] Is this the thread you linked\?/);
+		const [, fp] = await c.see(/^ {4}([\w-]{43})$/m);
 		assert.equal(fp, info.fingerprint);
 		await c.press("o");
 		await until(
 			async () => (await call("/listener-state", {})).waiting,
 			"console listener did not become trusted",
 		);
-		await c.see(/trusted once/);
+		await c.see(/WAITING\] . Waiting for the agent to ask for access/);
 		return c;
 	};
-	const first = await open(50, 120);
+	const first = await open(50, 120, [], true);
 	const { see, press, exit } = first;
 	const started = await cli(
 		"start",
@@ -261,11 +273,9 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	assert.equal(started.status, 0, started.stderr);
 	const h = /^Lease: ([\w-]+)/m.exec(started.stdout)[1];
 	const act = (...args) => cli("exec", "playwright-cli", "--lease", h, ...args);
-	await see(/No running browser sessions found/);
-	await press("m", "http://127.0.0.1:" + cdpPort, "\r");
-	await see(/browser\s+http:\/\/127\.0\.0\.1:\d+/);
-	await see(/a allow selected/);
-	await see(/storage\s+read cookies \(HttpOnly included\)/);
+	await see(/YOUR TURN\] The agent asks for browser access/);
+	await see(/For 2 min in http:\/\/127\.0\.0\.1:\d+/);
+	await see(/storage\s+read cookies and site storage/);
 	assert.match((await act("snapshot")).stderr, /E_PENDING/);
 	await press("j", "j", "j", "j", " ", "a");
 	await until(
@@ -275,7 +285,7 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	let status = JSON.parse((await cli("status")).stdout);
 	assert.deepEqual(status.can, ["read", "interact", "eval"]);
 	assert.deepEqual(status.allow, [{ kind: "origin", url: origin }]);
-	await see(/● active/);
+	await see(/ACTIVE\] The agent can use the browser/);
 	assert.equal((await act("goto", origin + "/form")).status, 0);
 	const snap = await act("snapshot");
 	assert.equal(snap.status, 0, snap.stderr);
@@ -361,9 +371,10 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const asked = await cli("expand", h, "--scopes", "storage");
 	assert.equal(asked.status, 0, asked.stderr);
 	assert.match(asked.stdout, /waiting for the owner/);
-	await see(/ASKED FOR/);
-	await see(/◌ storage/);
-	await press("j", "j", "j", "j", "j", "y");
+	await see(/YOUR TURN\] The agent asks for more access/);
+	await see(/▶ storage: read cookies and site storage/);
+	await see(/expand\s+storage\s+asked/);
+	await press("y");
 	await until(
 		async () => JSON.parse((await cli("status")).stdout).can?.includes("storage"),
 		"approved ask did not reach the requester",
@@ -373,6 +384,7 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const one = await act("localstorage-get", long);
 	assert.equal(one.status, 0, one.stderr);
 	assert.equal(JSON.parse(one.stdout)[long].length, 5000);
+	await see(/storage\s+local preference\.workspace\.layout\.sidebar\s+ok/);
 	const all = await act("localstorage-list");
 	assert.equal(all.status, 0, all.stderr);
 	const listed = JSON.parse(all.stdout);
@@ -404,6 +416,7 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	const del = /- button "Delete" \[(e\d+)\]/.exec(other)?.[1];
 	assert.ok(del && ![field, button, box, shadow].includes(del), other);
 	assert.match((await act("click", button)).stderr, /E_STALE/);
+	await see(/click\s+e\d+\s+E_STALE/);
 	assert.equal((await act("goto", origin + "/form")).status, 0);
 	const cookies = JSON.parse((await act("cookie-list")).stdout);
 	assert.ok(cookies.some((c) => c.name === "fixture" && c.value === "private" && c.httpOnly));
@@ -422,7 +435,9 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	await see(/Extended to/);
 	const slow = act("eval", "() => new Promise((r) => setTimeout(() => r(document.title), 3000))");
 	await new Promise((r) => setTimeout(r, 1000));
-	await press("k", " ");
+	await press("s");
+	await see(/YOUR TURN\] Change what the agent may do/);
+	await press("j", "j", "j", " ", "\x1b");
 	await until(
 		async () => !JSON.parse((await cli("status")).stdout).can.includes("eval"),
 		"revoked eval scope did not reach the requester",
@@ -433,30 +448,30 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 	assert.match(withheld.stderr, /E_SCOPE/);
 	await see(/eval\s+\(\) => new Promise.*E_SCOPE/);
 	assert.match((await act("eval", "1")).stderr, /E_SCOPE/);
-	await see(/HISTORY\s+\d+ commands/);
-	await see(/storage\s+local preference\.workspace\.layout\.sidebar\s+ok/);
-	await see(/click\s+e\d+\s+E_STALE/);
-	await see(/expand\s+storage\s+queued/);
+	await see(/WHAT THE AGENT RAN\s+\d+ so far/);
+	await see(/ACTIVE\] The agent can use the browser/);
 	await press("r", "r");
 	await until(
 		async () => !JSON.parse((await cli("status")).stdout).active,
 		"console revoke did not end the lease",
 	);
 	assert.match((await act("snapshot")).stderr, /E_REVOKED/);
-	await see(/WAITING/);
+	await see(/Waiting for the agent to ask for access/);
+	await see(/EARLIER THIS SESSION/);
 	await press("q", "q");
 	assert.equal(await exit, 0);
-	assert.match(first.raw, /disconnected/);
+	assert.match(first.raw, /browser lease ended/);
+	assert.match(first.raw, /You quit\. The agent has no browser access\./);
 	const small = await open(24, 80, ["--browser", "http://127.0.0.1:" + cdpPort]);
 	const sites = ["--allow", origin];
 	for (let i = 1; i < 8; i++) sites.push("--allow", origin + "/r/" + i);
 	const wide = await cli("start", ...sites, "--scope", "interact,eval,storage", "--for", "2m");
 	assert.equal(wide.status, 0, wide.stderr);
 	await small.see(/more lines below/);
-	await small.see(/a allow selected/);
+	await small.see(/a approve/);
 	assert.doesNotMatch(small.text(), /storage\s+read cookies/);
 	await small.press("a");
-	await small.see(/Not every requested scope has been on screen/);
+	await small.see(/Some of the request is still below/);
 	assert.equal(JSON.parse((await cli("status")).stdout).active, false);
 	await small.press(..."jjjjjjjjjjj");
 	await small.see(/storage\s+read cookies/);
@@ -466,7 +481,7 @@ export async function scopesJourney({ t, dev, native, env, origin, cdpPort, unti
 		"scrolled review did not approve",
 	);
 	assert.deepEqual(JSON.parse((await cli("status")).stdout).can, ["read", "interact", "eval", "storage"]);
-	await small.see(/more lines (above|below)/);
+	await small.see(/ACTIVE\] The agent can use the browser/);
 	await small.press("q", "q");
 	assert.equal(await small.exit, 0, small.raw.slice(-400));
 	assert.doesNotMatch(small.raw, /slicc lease: /);
