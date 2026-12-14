@@ -417,7 +417,7 @@ func (m consoleModel) lastNote() string {
 func (m consoleModel) detailLines() []string {
 	st := m.st
 	s := m.s
-	b := []string{"", st.sectionLine("DETAILS", "? to hide")}
+	b := []string{"", st.sectionLine("DETAILS", "? to hide and show the history again")}
 	b = append(b, st.field("thread", s.Thread))
 	b = append(b, st.field("label", s.Label))
 	if s.Requester != "" {
@@ -476,13 +476,13 @@ func (m consoleModel) render() screen {
 	p := m.part()
 	main := p.body
 	var extra []string
-	if m.s.Lease != nil && !m.edit {
+	switch {
+	case m.details:
+		extra = m.detailLines()
+	case m.s.Lease != nil && !m.edit:
 		extra = m.history(max(3, m.height-len(top)-len(main)-7), "WHAT THE AGENT RAN")
-	} else if m.s.Phase == PhaseWaiting && len(m.s.History) > 0 {
+	case m.s.Phase == PhaseWaiting && len(m.s.History) > 0:
 		extra = m.history(5, "EARLIER THIS SESSION")
-	}
-	if m.details {
-		extra = append(extra, m.detailLines()...)
 	}
 	var bottom []string
 	if m.entry != "" {
