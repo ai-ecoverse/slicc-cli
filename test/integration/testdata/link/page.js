@@ -585,6 +585,7 @@ globalThis.linkTest = {
   pendingAncestorIframes: (opts) => import('./ordinaryoopif.js').then((m) => m.measurePendingAncestorIframes(() => state.link, opts)),
   protectedOOPIF: (opts) => import('./ordinaryoopif.js').then((m) => m.measureProtectedOOPIF(() => state.link, opts)),
   framebuster: (opts) => import('./framebuster.js').then((m) => m.measureFramebuster(() => state.link, opts)),
+  framebusterCookies: (opts) => import('./framebuster.js').then((m) => m.watchFramebusterCookies(() => state.link, opts)),
   historyRestoreLockedOrdinaryExplicitOpen: (opts) => import('./ordinaryoopif.js').then((m) => m.measureHistoryRestoreLockedOrdinaryExplicitOpen(() => state.link, opts)),
   historyRestoreLockedOrdinaryExplicitLockProbe: (opts) => import('./ordinaryoopif.js').then((m) => m.measureHistoryRestoreLockedOrdinaryExplicitLockProbe(opts)),
   historyRestoreLockedOrdinaryExplicitAttach: (opts) => import('./ordinaryoopif.js').then((m) => m.measureHistoryRestoreLockedOrdinaryExplicitAttach(opts)),

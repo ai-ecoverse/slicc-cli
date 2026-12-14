@@ -31,7 +31,10 @@ const (
 	reloadTimeout = 4*lookupTimeout + settleTimeout
 )
 
-var patterns = map[string]any{"patterns": []map[string]string{{"resourceType": "Document", "requestStage": "Response"}}}
+var (
+	tabPatterns   = map[string]any{"patterns": []map[string]string{{"resourceType": "Document", "requestStage": "Response"}, {"resourceType": "Document", "requestStage": "Request"}}}
+	framePatterns = map[string]any{"patterns": []map[string]string{{"requestStage": "Response"}, {"requestStage": "Request"}}}
+)
 
 type Options struct {
 	Client    *cdp.Client
@@ -49,6 +52,8 @@ type Header struct {
 
 type paused struct {
 	RequestID           string   `json:"requestId"`
+	NetworkID           string   `json:"networkId"`
+	RedirectedRequestID string   `json:"redirectedRequestId"`
 	FrameID             string   `json:"frameId"`
 	ResourceType        string   `json:"resourceType"`
 	ResponseErrorReason string   `json:"responseErrorReason"`
@@ -56,8 +61,14 @@ type paused struct {
 	ResponseStatusText  string   `json:"responseStatusText"`
 	ResponseHeaders     []Header `json:"responseHeaders"`
 	Request             struct {
-		URL string `json:"url"`
+		URL     string         `json:"url"`
+		Method  string         `json:"method"`
+		Headers map[string]any `json:"headers"`
 	} `json:"request"`
+}
+
+func (p paused) responding() bool {
+	return p.ResponseStatusCode != 0 || p.ResponseErrorReason != ""
 }
 
 type targetInfo struct {
@@ -68,11 +79,12 @@ type targetInfo struct {
 }
 
 type buster struct {
-	o     Options
-	slots chan struct{}
-	wg    sync.WaitGroup
-	gate  sync.Mutex
-	tab   sync.Mutex
+	o       Options
+	slots   chan struct{}
+	cookies chan struct{}
+	wg      sync.WaitGroup
+	gate    sync.Mutex
+	tab     sync.Mutex
 
 	mu       sync.Mutex
 	parents  map[string]string
@@ -86,6 +98,17 @@ type buster struct {
 	adopt    map[string]bool
 	stale    map[string]bool
 	asked    map[string]bool
+	expect   map[string]expectation
+	chains   map[string]*chain
+	decided  map[string]decision
+	current  map[string]string
+	loaders  map[string]string
+	issued   map[string]string
+	framed   map[string]bool
+	opened   map[string]string
+	refixed  map[string]bool
+	changed  chan struct{}
+	checked  map[string]markCheck
 	caught   uint64
 	woke     chan struct{}
 	armed    bool
@@ -109,6 +132,18 @@ func Start(ctx context.Context, o Options) (wait func()) {
 	b := &buster{
 		o:        o,
 		slots:    make(chan struct{}, maxInFlight),
+		cookies:  make(chan struct{}, maxCookiesInFlight),
+		expect:   map[string]expectation{},
+		chains:   map[string]*chain{},
+		decided:  map[string]decision{},
+		current:  map[string]string{},
+		loaders:  map[string]string{},
+		issued:   map[string]string{},
+		framed:   map[string]bool{},
+		opened:   map[string]string{},
+		refixed:  map[string]bool{},
+		changed:  make(chan struct{}),
+		checked:  map[string]markCheck{},
 		parents:  map[string]string{},
 		urls:     map[string]string{},
 		marked:   map[string]bool{},
@@ -189,6 +224,11 @@ func (b *buster) drain(ctx context.Context) {
 
 func (b *buster) stop() {
 	b.wg.Wait()
+	b.mu.Lock()
+	for id := range b.framed {
+		b.frameLocked(id, false)
+	}
+	b.mu.Unlock()
 	b.mu.Lock()
 	armed, owed := b.armed, b.owed
 	b.mu.Unlock()
@@ -275,6 +315,7 @@ func (b *buster) handle(ctx context.Context, ev cdp.Event) {
 				TargetInfo targetInfo `json:"targetInfo"`
 			}
 			if json.Unmarshal(ev.Params, &p) == nil && b.target(p.TargetInfo) {
+				b.hurry(ctx, p.TargetInfo.TargetID)
 				b.schedule(ctx, p.TargetInfo.TargetID)
 			}
 		case "Target.targetDestroyed":
@@ -298,14 +339,15 @@ func (b *buster) handle(ctx context.Context, ev cdp.Event) {
 		b.page(ctx, ev)
 		return
 	}
-	if ev.Method != "Fetch.requestPaused" {
-		return
-	}
 	b.mu.Lock()
 	s, own := b.frames[ev.SessionID], b.owners[ev.SessionID]
 	b.mu.Unlock()
-	if s != nil {
+	switch {
+	case s == nil:
+	case ev.Method == "Fetch.requestPaused":
 		b.paused(ctx, s, own, ev.Params)
+	default:
+		b.frameEvent(ev, own)
 	}
 }
 
@@ -338,6 +380,9 @@ func (b *buster) page(ctx context.Context, ev cdp.Event) {
 		delete(b.urls, p.FrameID)
 		delete(b.stale, p.FrameID)
 		delete(b.asked, p.FrameID)
+		delete(b.current, p.FrameID)
+		delete(b.expect, p.FrameID)
+		b.frameLocked(p.FrameID, false)
 		was := b.marked[p.FrameID]
 		delete(b.marked, p.FrameID)
 		b.mu.Unlock()
@@ -345,30 +390,7 @@ func (b *buster) page(ctx context.Context, ev cdp.Event) {
 			b.schedule(ctx, p.FrameID)
 		}
 	case "Page.frameNavigated":
-		var p struct {
-			Frame struct {
-				ID             string `json:"id"`
-				ParentID       string `json:"parentId"`
-				URL            string `json:"url"`
-				UnreachableURL string `json:"unreachableUrl"`
-			} `json:"frame"`
-		}
-		if json.Unmarshal(ev.Params, &p) != nil || p.Frame.ID == "" {
-			return
-		}
-		if p.Frame.ID == b.o.MainFrame {
-			b.schedule(ctx, p.Frame.ID)
-			return
-		}
-		if p.Frame.ParentID != b.o.MainFrame {
-			return
-		}
-		b.mu.Lock()
-		b.parents[p.Frame.ID] = p.Frame.ParentID
-		b.urls[p.Frame.ID] = pick(p.Frame.URL, p.Frame.UnreachableURL)
-		delete(b.asked, p.Frame.ID)
-		b.mu.Unlock()
-		b.schedule(ctx, p.Frame.ID)
+		b.navigated(ctx, ev)
 	case "Page.frameRequestedNavigation", "Page.frameStartedNavigating":
 		var p struct {
 			FrameID string `json:"frameId"`
@@ -382,6 +404,9 @@ func (b *buster) page(ctx context.Context, ev cdp.Event) {
 		if child && p.URL != "" {
 			b.urls[p.FrameID] = p.URL
 			b.asked[p.FrameID] = true
+			if ev.Method == "Page.frameRequestedNavigation" {
+				b.expectLocked(p.FrameID, p.URL)
+			}
 		}
 		delete(b.stale, p.FrameID)
 		b.mu.Unlock()
@@ -470,6 +495,7 @@ func (b *buster) check(ctx context.Context, frameID string) {
 	}
 	b.mu.Lock()
 	_, live = b.parents[frameID]
+	b.frameLocked(frameID, ok && live)
 	if ok && live {
 		if _, due := b.stale[frameID]; late && !due && b.armed && !b.away && !b.attached(frameID) {
 			b.stale[frameID] = false
@@ -608,7 +634,7 @@ func (b *buster) arm(ctx context.Context) bool {
 	b.round++
 	b.mu.Unlock()
 	b.tab.Lock()
-	err := b.call(ctx, b.o.Session, "Fetch.enable", patterns, nil, lookupTimeout)
+	err := b.call(ctx, b.o.Session, "Fetch.enable", tabPatterns, nil, lookupTimeout)
 	if err == nil {
 		b.mu.Lock()
 		b.owed = false
@@ -798,6 +824,9 @@ func (b *buster) reload(ctx context.Context, round int, frameID string, first bo
 	if !b.fit(u) || !first && !due {
 		return
 	}
+	b.mu.Lock()
+	b.expectLocked(frameID, u)
+	b.mu.Unlock()
 	err = b.call(ctx, s, "Page.navigate", map[string]any{"frameId": frameID, "url": u}, nil, settleTimeout)
 	if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
 		b.o.Logf("framebuster: reload a marked frame: %v", err)
@@ -809,12 +838,26 @@ func (b *buster) reload(ctx context.Context, round int, frameID string, first bo
 func (b *buster) paused(ctx context.Context, s *cdp.Session, own string, raw json.RawMessage) {
 	var p paused
 	if json.Unmarshal(raw, &p) != nil || p.RequestID == "" {
+		var id struct {
+			RequestID string `json:"requestId"`
+		}
+		if json.Unmarshal(raw, &id) == nil && id.RequestID != "" {
+			b.wg.Add(1)
+			go func() {
+				defer b.wg.Done()
+				b.pass(ctx, s, id.RequestID)
+			}()
+		}
 		return
 	}
-	if p.FrameID != "" {
+	if p.FrameID != "" && p.ResourceType == "Document" {
 		b.mu.Lock()
 		delete(b.stale, p.FrameID)
 		b.mu.Unlock()
+	}
+	if !p.responding() || p.ResourceType != "Document" {
+		b.cookie(ctx, s, own, p)
+		return
 	}
 	select {
 	case b.slots <- struct{}{}:
@@ -831,6 +874,7 @@ func (b *buster) paused(ctx context.Context, s *cdp.Session, own string, raw jso
 	go func() {
 		defer b.wg.Done()
 		defer func() { <-b.slots }()
+		b.store(ctx, s, p)
 		b.settle(ctx, s, own, p)
 	}()
 }
@@ -887,7 +931,7 @@ func (b *buster) eligible(ctx context.Context, own string, p paused) (bool, stri
 	switch {
 	case !armed:
 		return false, ""
-	case p.ResponseErrorReason != "", p.ResponseStatusCode < 200, p.FrameID == "", p.FrameID == b.o.MainFrame:
+	case p.ResourceType != "Document", p.ResponseErrorReason != "", p.ResponseStatusCode < 200, p.FrameID == "", p.FrameID == b.o.MainFrame:
 		return false, ""
 	case own != "" && p.FrameID != own:
 		return false, ""
@@ -1072,11 +1116,12 @@ func (b *buster) attach(ctx context.Context, targetID string, round int) {
 	b.frames[s.ID] = s
 	b.owners[s.ID] = targetID
 	b.mu.Unlock()
-	err = b.call(ctx, s, "Fetch.enable", patterns, nil, lookupTimeout)
+	err = b.call(ctx, s, "Fetch.enable", framePatterns, nil, lookupTimeout)
 	b.mu.Lock()
 	current := b.armed && b.round == round && b.frames[s.ID] != nil && b.marked[targetID]
 	b.mu.Unlock()
 	if err == nil && current && ctx.Err() == nil {
+		b.watch(ctx, s, targetID)
 		return
 	}
 	if err != nil {
@@ -1352,4 +1397,60 @@ func Isolate(headers []Header, embedder string) []Header {
 		out = append(out, Header{Name: "Cross-Origin-Resource-Policy", Value: "cross-origin"})
 	}
 	return out
+}
+
+func (b *buster) frameLocked(id string, on bool) {
+	if b.framed[id] == on {
+		return
+	}
+	if on {
+		b.framed[id] = true
+	} else {
+		delete(b.framed, id)
+	}
+	frame(id, on)
+}
+
+func (b *buster) navigated(ctx context.Context, ev cdp.Event) {
+	var p struct {
+		Frame struct {
+			ID             string `json:"id"`
+			ParentID       string `json:"parentId"`
+			LoaderID       string `json:"loaderId"`
+			URL            string `json:"url"`
+			UnreachableURL string `json:"unreachableUrl"`
+			SecurityOrigin string `json:"securityOrigin"`
+		} `json:"frame"`
+	}
+	if json.Unmarshal(ev.Params, &p) != nil || p.Frame.ID == "" {
+		return
+	}
+	if p.Frame.ID == b.o.MainFrame {
+		b.schedule(ctx, p.Frame.ID)
+		return
+	}
+	if p.Frame.ParentID != b.o.MainFrame {
+		return
+	}
+	b.mu.Lock()
+	b.documentLocked(p.Frame.ID, p.Frame.LoaderID, p.Frame.SecurityOrigin)
+	b.parents[p.Frame.ID] = p.Frame.ParentID
+	b.urls[p.Frame.ID] = pick(p.Frame.URL, p.Frame.UnreachableURL)
+	delete(b.asked, p.Frame.ID)
+	b.mu.Unlock()
+	b.schedule(ctx, p.Frame.ID)
+}
+
+func (b *buster) hurry(ctx context.Context, frameID string) {
+	b.mu.Lock()
+	known := b.armed && b.marked[frameID] && !b.attached(frameID)
+	b.mu.Unlock()
+	if !known {
+		return
+	}
+	b.wg.Add(1)
+	go func() {
+		defer b.wg.Done()
+		b.cover(ctx, frameID)
+	}()
 }

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -163,6 +164,10 @@ func framebusterTap(t *testing.T, endpoint string) (*httptest.Server, *fbTap) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, tap
+}
+
+func refixed(w fbWire, frame string) bool {
+	return w.method == "Page.navigate" && w.frameID == frame && w.target == frame
 }
 
 func (tp *fbTap) record(conn int, command bool, data []byte) fbStep {
@@ -595,8 +600,8 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 		t.Errorf("the first marked frame sent %d Fetch.enable on the seven tab, want 1", len(got))
 	}
 	reloads := tap.find(armed, method("Page.navigate", ""))
-	if len(reloads) != 1 || reloads[0].frameID != xfo || !strings.HasSuffix(reloads[0].url, "tag=fb-xfo") {
-		t.Errorf("the first marked frame's reloads: %+v, want one Page.navigate of frame %s", reloads, xfo)
+	if len(reloads) == 2 && !refixed(reloads[1], xfo) || len(reloads) == 0 || len(reloads) > 2 || reloads[0].frameID != xfo || !strings.HasSuffix(reloads[0].url, "tag=fb-xfo") {
+		t.Errorf("the first marked frame's reloads: %+v, want one Page.navigate of frame %s (and at most one more on its own new iframe target)", reloads, xfo)
 	} else if lifted := tap.answers(reloads[0].idx, tap.find(reloads[0].idx, pausedFor("fb-xfo"))); !slices.ContainsFunc(lifted, func(w fbWire) bool { return w.method == "Fetch.fulfillRequest" }) {
 		t.Errorf("the reload of the first marked frame wasn't fulfilled: %+v", lifted)
 	}
@@ -623,12 +628,10 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 	other.eval("new Promise((r) => { const go = () => document.body ? r(true) : setTimeout(go, 50); go() })", &ok)
 	other.eval(addFrames+"("+jsArgs([]map[string]any{{"src": framed + "/deny?tag=elsewhere", "mark": true}})+")", &ok)
 
-	fb.want("fb-csp", "loaded")
-	fb.want("fb-kept", "loaded")
-	fb.want("fb-gzip", "loaded")
-	fb.want("fb-redirect", "loaded")
-	fb.want("fb-shadow", "loaded")
-	fb.want("fb-nest", "loaded")
+	fresh := map[string]bool{}
+	for _, tag := range []string{"fb-csp", "fb-kept", "fb-gzip", "fb-redirect", "fb-shadow", "fb-nest"} {
+		fresh[fb.want(tag, "loaded")] = true
+	}
 	fb.want("fb-nest-inner", "refused")
 	fb.want("plain-xfo", "refused")
 	fb.want("plain-csp", "refused")
@@ -636,8 +639,14 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 	fb.want("sprinkle", "refused")
 	fb.want("vault", "refused")
 	fb.want("elsewhere", "refused")
-	if got := tap.find(later, method("Page.navigate", "")); len(got) > 0 {
-		t.Errorf("frames marked while armed were reloaded: %+v", got)
+	again := map[string]int{}
+	for _, w := range tap.find(later, method("Page.navigate", "")) {
+		if !fresh[w.frameID] || !refixed(w, w.frameID) {
+			t.Errorf("a frame marked while armed was reloaded other than once on its own new iframe target: %+v", w)
+		}
+		if again[w.frameID]++; again[w.frameID] > 1 {
+			t.Errorf("frame %s was reloaded more than once on its new iframe target", w.frameID)
+		}
 	}
 	for _, tag := range []string{"plain-xfo", "plain-csp", "plain-ok"} {
 		paused := tap.find(later, pausedFor(tag))
@@ -747,8 +756,8 @@ func TestFramebusterLiftsFramingOnlyForMarkedFramesInTheSevenTab(t *testing.T) {
 		if reload.frameID != race || !strings.HasSuffix(reload.url, "tag=race") {
 			t.Errorf("reloaded %+v, want frame %s", reload, race)
 		}
-		if got := tap.find(start, method("Page.navigate", "")); len(got) != 1 {
-			t.Errorf("%d reloads, want one: %+v", len(got), got)
+		if got := tap.find(start, method("Page.navigate", "")); len(got) == 0 || len(got) > 2 || len(got) == 2 && !refixed(got[1], race) {
+			t.Errorf("%d reloads, want one and at most one more on the frame's new iframe target: %+v", len(got), got)
 		}
 		if got := tap.find(start, pausedFor("race")); len(got) == 0 || got[0].idx < reload.idx {
 			t.Errorf("paused race responses %+v; want only ones after the reload at %d", got, reload.idx)
@@ -874,11 +883,11 @@ func TestFramebusterReloadsEveryFrameMarkedWhenItArms(t *testing.T) {
 			t.Errorf("reloaded a frame that isn't one of the marked ones: %+v", w)
 			continue
 		}
-		reloads[w.frameID]++
+		reloads[w.frameID+"/"+w.target]++
 	}
-	for id, tag := range frames {
-		if reloads[id] > 1 {
-			t.Errorf("frame %s was reloaded %d times, want at most once", tag, reloads[id])
+	for key, n := range reloads {
+		if n > 1 {
+			t.Errorf("frame/session %s was reloaded %d times, want at most once each on the seven tab and on the frame's own target", key, n)
 		}
 	}
 	if t.Failed() {
@@ -1366,8 +1375,9 @@ var probeCookies = []string{
 }
 
 var (
-	signedIn  = []string{"__Host-none", "js_none", "none_dom", "none_host", "none_persist"}
-	signedOut = []string{"def_host", "lax_dom", "lax_host", "part", "strict_host"}
+	signedIn  = []string{"__Host-none", "def_host", "js_none", "lax_dom", "lax_host", "none_dom", "none_host", "none_persist", "strict_host"}
+	signedOut = []string{"part"}
+	docCookie = []string{"__Host-none", "js_none", "none_dom", "none_host", "none_persist"}
 )
 
 const gif = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
@@ -1645,7 +1655,7 @@ func TestFramebusterLoadsAMarkedFrameCredentialedUnderSevensServiceWorkerIsolati
 		}
 	}
 
-	t.Run("marked-frame-loads-signed-in-with-samesite-none-cookies-but-not-lax-default-strict-or-partitioned", func(t *testing.T) {
+	t.Run("marked-frame-loads-signed-in-with-lax-default-strict-and-none-cookies-but-not-partitioned", func(t *testing.T) {
 		fb := framebusterBrowser{t: t, b: b}
 		add(host, map[string]any{"src": framed + "/probe?xfo=1&tag=signed-in", "mark": true})
 		row := fb.wantProbe("signed-in", "loaded")
@@ -1660,18 +1670,18 @@ func TestFramebusterLoadsAMarkedFrameCredentialedUnderSevensServiceWorkerIsolati
 				t.Errorf("the framed document's request carried %s: %v", name, got)
 			}
 		}
-		wantFields(t, row, map[string]string{"doc": strings.Join(signedIn, ","), "ls": "", "coi": "false"})
+		wantFields(t, row, map[string]string{"doc": strings.Join(docCookie, ","), "ls": "", "coi": "false"})
 	})
 	failNode()
 
-	t.Run("marked-frame-subresources-same-origin-and-no-cors-cross-origin-load-credentialed-cross-origin-no-cors-and-plain-nested-frames-do-not", func(t *testing.T) {
+	t.Run("marked-frame-subresources-same-site-load-first-party-credentialed-and-plain-nested-frames-do-not", func(t *testing.T) {
 		fb := framebusterBrowser{t: t, b: b}
 		add(host, map[string]any{"src": framed + "/probe?xfo=1&tag=subresources", "mark": true})
 		row := fb.wantProbe("subresources", "loaded")
 		wantFields(t, row, map[string]string{
 			"imgSame": "ok", "imgSite": "ok", "imgCross": "ok", "scriptCross": "ok",
-			"imgPrivateSame": "ok", "imgPrivateSameLax": "error", "imgPrivateSite": "error", "imgPrivateSiteCorp": "error",
-			"fetchSame": "200:" + strings.Join(signedIn, ","), "fetchSite": "200:none_dom",
+			"imgPrivateSame": "ok", "imgPrivateSameLax": "ok", "imgPrivateSite": "ok", "imgPrivateSiteCorp": "ok",
+			"fetchSame": "200:" + strings.Join(signedIn, ","), "fetchSite": "200:lax_dom,none_dom",
 			"frameSame": "blocked", "frameCrossCoep": "ok",
 		})
 	})
@@ -1700,12 +1710,12 @@ func TestFramebusterLoadsAMarkedFrameCredentialedUnderSevensServiceWorkerIsolati
 	})
 	failNode()
 
-	t.Run("marked-frame-stores-a-samesite-none-cookie-it-sets-but-not-a-lax-one", func(t *testing.T) {
+	t.Run("marked-frame-stores-the-samesite-none-and-lax-cookies-it-sets", func(t *testing.T) {
 		fb := framebusterBrowser{t: t, b: b}
 		add(host, map[string]any{"src": framed + "/probe?xfo=1&setc=1&tag=sets-cookies", "mark": true})
 		fb.wantProbe("sets-cookies", "loaded")
 		names := jar()
-		if !slices.Contains(names, "fr_none") || slices.Contains(names, "fr_lax") {
+		if !slices.Contains(names, "fr_none") || !slices.Contains(names, "fr_lax") {
 			t.Errorf("cookies after the framed page set fr_none and fr_lax: %v", names)
 		}
 	})
@@ -1800,4 +1810,500 @@ func TestFramebusterIsolatesOnlyWhatSevensEmbedderPolicyNeeds(t *testing.T) {
 	if framebuster.Isolates(done, framebuster.Credentialless) || !slices.Equal(framebuster.Isolate(done, framebuster.Credentialless), done) {
 		t.Errorf("a document that already meets the embedder policy changed")
 	}
+}
+
+type cookieJar struct {
+	mu  sync.Mutex
+	got map[string][][]string
+}
+
+func (j *cookieJar) record(tag string, r *http.Request) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.got[tag] = append(j.got[tag], probeCookieNames(r))
+}
+
+func (j *cookieJar) last(tag string) []string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	all := j.got[tag]
+	if len(all) == 0 {
+		return nil
+	}
+	return all[len(all)-1]
+}
+
+func (j *cookieJar) count(tag string) int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return len(j.got[tag])
+}
+
+func (j *cookieJar) wait(t *testing.T, tag string, n int) []string {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if j.count(tag) >= n {
+			return j.last(tag)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the server never saw request %s (#%d)", tag, n)
+	return nil
+}
+
+var signInCookies = []string{
+	"lax_host=%s; Path=/; SameSite=Lax",
+	"def_host=%s; Path=/",
+	"strict_host=%s; Path=/; SameSite=Strict",
+	"none_host=%s; Path=/; SameSite=None; Secure",
+	"lax_dom=%s; Path=/; Domain=other.test; SameSite=Lax",
+	"strict_dom=%s; Path=/; Domain=other.test; SameSite=Strict",
+	"none_dom=%s; Path=/; Domain=other.test; SameSite=None; Secure",
+	"http_lax=%s; Path=/; HttpOnly; SameSite=Lax",
+	"sec_lax=%s; Path=/; Secure; SameSite=Lax",
+	"sub_lax=%s; Path=/sub; SameSite=Lax",
+	"__Host-strict=%s; Path=/; Secure; SameSite=Strict",
+	"del_me=%s; Path=/; SameSite=Lax",
+	"part=%s; Path=/; Secure; SameSite=None; Partitioned",
+}
+
+var setCookies = []string{
+	"%sfr_lax=%s; Path=/; SameSite=Lax",
+	"%sfr_def=%s; Path=/",
+	"%sfr_strict=%s; Path=/; SameSite=Strict; HttpOnly",
+	"%sfr_none=%s; Path=/; SameSite=None; Secure",
+	"%sfr_dom=%s; Path=/; Domain=other.test; SameSite=Lax",
+	"%sfr_persist=%s; Path=/; Max-Age=3600; SameSite=Lax",
+	"__Host-%sfr=%s; Path=/; Secure; SameSite=Lax",
+	"__Host-%sbad=%s; Path=/; Secure; Domain=other.test",
+	"%sfr_psl=%s; Path=/; Domain=test",
+	"%sfr_insecure_none=%s; Path=/; SameSite=None",
+}
+
+const cookieProbe = `<script>(async () => {
+	const t = %q, h = %s;
+	const f = (u, o) => fetch(u, o).then((r) => r.status, () => 'error');
+	const img = (u) => new Promise((r) => { const i = new Image(); i.onload = () => r('ok'); i.onerror = () => r('error'); i.src = u; });
+	await new Promise((r) => setTimeout(r, 500));
+	await f(h.same + '/echo?tag=' + t + '-fetch');
+	await f(h.same + '/echo?tag=' + t + '-omit', { credentials: 'omit' });
+	await f(h.same + '/sub/echo?tag=' + t + '-sub');
+	await f(h.site + '/echo?tag=' + t + '-cors');
+	await f(h.site + '/echo?tag=' + t + '-corsinc', { credentials: 'include' });
+	await img(h.site + '/echo?tag=' + t + '-img');
+	await img(h.cross + '/echo?tag=' + t + '-ximg');
+	await f(h.cross + '/echo?tag=' + t + '-xfetch', { credentials: 'include' });
+	await f(h.prot + '/echo?tag=' + t + '-prot', { credentials: 'include' });
+	await f(h.same + '/redir?tag=' + t + '-rsub0&to=' + encodeURIComponent(h.site + '/redir?tag=' + t + '-rsub1&to=' + encodeURIComponent(h.same + '/echo?tag=' + t + '-rsub2')), { credentials: 'include' });
+	document.body.dataset.probe = 'done';
+})()</script>`
+
+func cookieFixture(t *testing.T, token string) (*httptest.Server, *httptest.Server, *cookieJar) {
+	t.Helper()
+	jar := &cookieJar{got: map[string][][]string{}}
+	files := http.FileServer(http.Dir(filepath.Join("testdata", "link")))
+	var tlsURL string
+	origin := func(host string) string { return "https://" + host + tlsURL[strings.LastIndexByte(tlsURL, ':'):] }
+	n := 0
+	var nmu sync.Mutex
+	value := func() string {
+		nmu.Lock()
+		defer nmu.Unlock()
+		n++
+		return fmt.Sprintf("%s%03d", token, n)
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := strings.Cut(r.Host, ":")
+		q := r.URL.Query()
+		tag := q.Get("tag")
+		if strings.HasPrefix(host, "seven.") {
+			if r.URL.Path == "/seven" {
+				w.Header().Set("Content-Type", "text/html")
+				w.Header().Set("Cross-Origin-Embedder-Policy", "require-corp")
+				w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+				_, _ = fmt.Fprint(w, `<!doctype html><body><script type="module" src="/page.js"></script>`)
+				return
+			}
+			files.ServeHTTP(w, r)
+			return
+		}
+		if tag != "" {
+			jar.record(tag, r)
+		}
+		if o := r.Header.Get("Origin"); o != "" {
+			w.Header().Set("Access-Control-Allow-Origin", o)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
+		w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
+		if q.Get("coep") != "" {
+			w.Header().Set("Cross-Origin-Embedder-Policy", "credentialless")
+		}
+		if q.Get("xfo") != "" {
+			w.Header().Set("X-Frame-Options", "DENY")
+		}
+		page := func(extra string) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprintf(w, `<!doctype html><body><p id="t">%s</p>%s`, tag, extra)
+		}
+		switch r.URL.Path {
+		case "/login":
+			for _, c := range signInCookies {
+				w.Header().Add("Set-Cookie", fmt.Sprintf(c, value()))
+			}
+			page(`<script>document.body.dataset.done = '1'</script>`)
+		case "/echo", "/sub/echo":
+			extra := ""
+			if q.Get("probe") != "" {
+				hosts, _ := json.Marshal(map[string]string{"same": origin(host), "site": origin("cdn.other.test"), "cross": origin("cdn.third.test"), "prot": origin("protected.other.test")})
+				extra = fmt.Sprintf(cookieProbe, tag, hosts)
+			}
+			if strings.HasSuffix(tag, "-img") || strings.HasSuffix(tag, "-ximg") {
+				w.Header().Set("Content-Type", "image/gif")
+				_, _ = fmt.Fprint(w, gif)
+				return
+			}
+			page(extra)
+		case "/redir":
+			http.Redirect(w, r, q.Get("to"), http.StatusFound)
+		case "/setc":
+			for _, c := range setCookies {
+				w.Header().Add("Set-Cookie", fmt.Sprintf(c, q.Get("n"), value()))
+			}
+			w.Header().Add("Set-Cookie", "del_me=; Path=/; Max-Age=0")
+			page("")
+		case "/nest":
+			page(fmt.Sprintf(`<iframe data-slicc-framebuster src="%s/echo?coep=1&tag=%s-inner"></iframe>`, origin("cdn.other.test"), tag))
+		case "/xsnav":
+			to := q.Get("to")
+			if q.Get("mode") == "post" {
+				page(fmt.Sprintf(`<form method="POST" action="%s"></form><script>document.forms[0].submit()</script>`, to))
+				return
+			}
+			page(fmt.Sprintf(`<script>location.href = %q</script>`, to))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	plain := httptest.NewServer(handler)
+	t.Cleanup(plain.Close)
+	secure := httptest.NewTLSServer(handler)
+	t.Cleanup(secure.Close)
+	tlsURL = secure.URL
+	return plain, secure, jar
+}
+
+const addCookieFrame = `((f) => {
+	const el = document.createElement('iframe');
+	el.id = f.id;
+	if (f.mark) el.setAttribute('data-slicc-framebuster', '');
+	el.src = f.src;
+	document.body.appendChild(el);
+	return true;
+})`
+
+func TestFramebusterSendsFirstPartyCookiesToAMarkedFrame(t *testing.T) {
+	if findChrome() == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI Chrome required")
+		}
+		t.Skip(harnessChromeNotice)
+	}
+	token := fmt.Sprintf("tok%x", time.Now().UnixNano())
+	plain, secure, jar := cookieFixture(t, token)
+	port := plain.URL[strings.LastIndexByte(plain.URL, ':')+1:]
+	tport := secure.URL[strings.LastIndexByte(secure.URL, ':')+1:]
+	seven := "http://seven.protected.test:" + port
+	framed := "https://frame.other.test:" + tport
+	cross := "https://cdn.third.test:" + tport
+	vault := "https://vault.secret.test:" + tport
+	prot := "https://protected.other.test:" + tport
+	ordinary := "https://page.ordinary.test:" + tport
+	b := launchBrowserOn(t, 0, "--site-per-process", "--ignore-certificate-errors", "--disable-features=LocalNetworkAccessChecks", "--unsafely-treat-insecure-origin-as-secure="+seven, "--host-resolver-rules=MAP *.test 127.0.0.1")
+	for _, u := range []string{framed, cross, vault} {
+		login := b.openTarget(t, u+"/login")
+		login.waitFor("document.body?.dataset.done", 15*time.Second)
+		b.closeTarget(login.target)
+	}
+	host := b.openPage(t, seven+"/seven")
+	env := &linkEnv{t: t, b: b, origin: seven, p: host}
+	env.a = startAttach(t, "--cdp", b.endpoint, "--origin", seven, "--origin", vault, "--origin", prot, "--json", "--name", "framebuster-cookies")
+	env.waitUp("")
+	var hello struct {
+		Browsers []helloBrowser `json:"browsers"`
+	}
+	env.p.eval("linkTest.ready()", &hello)
+	if len(hello.Browsers) != 1 {
+		t.Fatalf("browsers %+v", hello.Browsers)
+	}
+	fb := framebusterBrowser{t: t, b: b}
+	var ok bool
+	add := func(p *page, id, src string, mark bool) {
+		p.eval(addCookieFrame+"("+jsArgs(map[string]any{"id": id, "src": src, "mark": mark})+")", &ok)
+	}
+	steer := func(id, src string) {
+		host.eval(fmt.Sprintf(`(() => { document.getElementById(%q).src = %q; return true })()`, id, src), &ok)
+	}
+	inFrame := func(target, expr string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		s, err := b.client.Attach(ctx, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Detach(context.Background()) }()
+		_ = s.Evaluate(ctx, expr, framebusterRead, nil)
+	}
+	wantSet := func(tag string, got, want []string) {
+		t.Helper()
+		w := append([]string{}, want...)
+		slices.Sort(w)
+		if !slices.Equal(got, w) {
+			t.Errorf("%s carried %v, want %v", tag, got, w)
+		}
+	}
+	without := func(list []string, drop ...string) []string {
+		return slices.DeleteFunc(append([]string{}, list...), func(s string) bool { return slices.Contains(drop, s) })
+	}
+	firstParty := []string{"__Host-strict", "def_host", "del_me", "http_lax", "lax_dom", "lax_host", "none_dom", "none_host", "sec_lax", "strict_dom", "strict_host"}
+	laxOnly := []string{"def_host", "del_me", "http_lax", "lax_dom", "lax_host", "none_dom", "none_host", "sec_lax"}
+	native := []string{"none_dom", "none_host"}
+	domain := []string{"lax_dom", "none_dom", "strict_dom"}
+	failNode := func() {
+		if t.Failed() {
+			t.Fatalf("node:\n%s", env.a.stderr.String())
+		}
+	}
+
+	tab := b.openTarget(t, framed+"/echo?probe=1&tag=tab")
+	tab.waitFor("document.body?.dataset.probe === 'done'", 30*time.Second)
+	add(host, "fr", framed+"/echo?probe=1&xfo=1&tag=fr", true)
+	fr := fb.eventually("fr", "loaded")
+	jar.wait(t, "fr-rsub2", 1)
+	failNode()
+
+	t.Run("document-and-same-site-requests-match-a-top-level-tab", func(t *testing.T) {
+		doc := jar.last("fr")
+		wantSet("fr", doc, firstParty)
+		sub := jar.last("fr-sub")
+		wantSet("fr-sub", sub, append([]string{"sub_lax"}, firstParty...))
+		fetched := jar.last("fr-fetch")
+		wantSet("fr-fetch", fetched, firstParty)
+		corsinc := jar.last("fr-corsinc")
+		wantSet("fr-corsinc", corsinc, domain)
+		img := jar.last("fr-img")
+		wantSet("fr-img under credentialless", img, domain)
+		omit := jar.last("fr-omit")
+		wantSet("fr-omit", omit, nil)
+		cors := jar.last("fr-cors")
+		wantSet("fr-cors", cors, nil)
+		for _, suffix := range []string{"", "-fetch", "-omit", "-sub", "-cors", "-corsinc", "-img", "-ximg", "-xfetch", "-rsub0", "-rsub1", "-rsub2"} {
+			got := jar.last("fr" + suffix)
+			want := jar.last("tab" + suffix)
+			if !slices.Equal(got, without(want, "part")) {
+				t.Errorf("marked frame request %s carried %v, a top-level tab %v", suffix, got, want)
+			}
+		}
+		prot := jar.last("fr-prot")
+		wantSet("fr-prot (protected, same-site)", prot, []string{"none_dom"})
+	})
+	failNode()
+
+	t.Run("cross-site-requests-get-only-what-chrome-sends", func(t *testing.T) {
+		ximg := jar.last("fr-ximg")
+		wantSet("fr-ximg", ximg, []string{"none_host"})
+		xfetch := jar.last("fr-xfetch")
+		wantSet("fr-xfetch", xfetch, []string{"none_host"})
+	})
+
+	t.Run("redirect-hops-match-a-top-level-tab", func(t *testing.T) {
+		chain := func(tag string) string {
+			return framed + "/redir?tag=" + tag + "-h0&to=" + url.QueryEscape(cross+"/redir?tag="+tag+"-h1&to="+url.QueryEscape(framed+"/echo?xfo=1&tag="+tag+"-h2"))
+		}
+		steer("fr", chain("fr"))
+		fb.eventually("fr-h2", "loaded")
+		b.openTarget(t, chain("tab"))
+		jar.wait(t, "tab-h2", 1)
+		for _, hop := range []string{"-h0", "-h1", "-h2"} {
+			got := jar.last("fr" + hop)
+			want := jar.last("tab" + hop)
+			if !slices.Equal(got, without(want, "part")) {
+				t.Errorf("seven's navigation hop %s carried %v, a browser-initiated tab %v", hop, got, want)
+			}
+		}
+		h2 := jar.last("fr-h2")
+		wantSet("fr-h2", h2, firstParty)
+		self := func(tag string) string {
+			return framed + "/redir?tag=" + tag + "-s0&to=" + url.QueryEscape(cross+"/redir?tag="+tag+"-s1&to="+url.QueryEscape(framed+"/echo?xfo=1&tag="+tag+"-s2"))
+		}
+		inFrame(fr, "location.href = "+jsArgs(self("fr")))
+		fb.eventually("fr-s2", "loaded")
+		tab.eval("(location.href = "+jsArgs(self("tab"))+", true)", &ok)
+		jar.wait(t, "tab-s2", 1)
+		for _, hop := range []string{"-s0", "-s1", "-s2"} {
+			got := jar.last("fr" + hop)
+			want := jar.last("tab" + hop)
+			if !slices.Equal(got, without(want, "part")) {
+				t.Errorf("the framed page's own navigation hop %s carried %v, a tab %v", hop, got, want)
+			}
+		}
+	})
+	failNode()
+
+	t.Run("cross-site-initiated-navigations-get-lax-on-get-and-none-on-post", func(t *testing.T) {
+		xs := func(mode, tag string) string {
+			return cross + "/xsnav?mode=" + mode + "&to=" + url.QueryEscape(framed+"/echo?xfo=1&tag="+tag)
+		}
+		steer("fr", xs("get", "fr-xsget"))
+		fb.eventually("fr-xsget", "loaded")
+		b.openTarget(t, xs("get", "tab-xsget"))
+		jar.wait(t, "tab-xsget", 1)
+		got := jar.last("fr-xsget")
+		want := jar.last("tab-xsget")
+		wantSet("fr-xsget", got, laxOnly)
+		if !slices.Equal(got, without(want, "part")) {
+			t.Errorf("cross-site GET navigation carried %v, a tab %v", got, want)
+		}
+		steer("fr", xs("post", "fr-xspost"))
+		fb.eventually("fr-xspost", "loaded")
+		b.openTarget(t, xs("post", "tab-xspost"))
+		jar.wait(t, "tab-xspost", 1)
+		got = jar.last("fr-xspost")
+		want = jar.last("tab-xspost")
+		wantSet("fr-xspost", got, native)
+		if extra := without(without(want, "part"), got...); len(extra) > 0 && !slices.Equal(extra, []string{"def_host"}) {
+			t.Errorf("cross-site POST navigation: a tab sent %v beyond the frame's %v", want, got)
+		}
+		steer("fr", framed+"/echo?xfo=1&tag=fr-again")
+		fb.eventually("fr-again", "loaded")
+		first := jar.last("fr-again")
+		wantSet("fr-again from seven", first, firstParty)
+		inFrame(fr, "location.href = "+jsArgs(xs("get", "fr-again")))
+		jar.wait(t, "fr-again", 2)
+		again := jar.last("fr-again")
+		wantSet("fr-again from a cross-site page", again, laxOnly)
+	})
+	failNode()
+
+	t.Run("nested-unmarked-other-tab-and-protected-frames-get-only-what-chrome-sends", func(t *testing.T) {
+		add(host, "plain", framed+"/echo?xfo=1&tag=plain", false)
+		steer("fr", framed+"/nest?xfo=1&tag=nest")
+		add(host, "vault", vault+"/echo?xfo=1&tag=vault", true)
+		other := b.openTarget(t, ordinary+"/echo?tag=ordinary")
+		other.waitFor("document.readyState === 'complete'", 15*time.Second)
+		add(other, "elsewhere", framed+"/echo?xfo=1&tag=elsewhere", true)
+		wantSet("plain", jar.wait(t, "plain", 1), native)
+		wantSet("nest-inner", jar.wait(t, "nest-inner", 1), []string{"none_dom"})
+		wantSet("vault", jar.wait(t, "vault", 1), []string{"none_host"})
+		wantSet("elsewhere", jar.wait(t, "elsewhere", 1), native)
+		fb.want("vault", "refused")
+	})
+	failNode()
+
+	t.Run("the-agent-sees-no-cookie-value", func(t *testing.T) {
+		steer("fr", framed+"/echo?xfo=1&tag=watched")
+		fb.eventually("watched", "loaded")
+		expr := `(async () => [await fetch('/echo?tag=watch-fetch').then((r) => r.status), await fetch('/sub/echo?tag=watch-sub').then((r) => r.status), await fetch('/setc?n=w&tag=watch-setc').then((r) => r.status)])()`
+		var row struct {
+			Run     any            `json:"run"`
+			Methods map[string]int `json:"methods"`
+			Text    string         `json:"text"`
+		}
+		env.p.evalWithin("linkTest.framebusterCookies("+jsArgs(map[string]any{"browser": hello.Browsers[0].ID, "frame": fr, "expression": expr, "navigate": framed + "/redir?tag=watch-h0&to=" + url.QueryEscape(framed+"/setc?n=wn&xfo=1&tag=watch-h1")})+")", &row, 90*time.Second)
+		t.Logf("the agent saw %v", row.Methods)
+		for _, m := range []string{"Network.requestWillBeSent", "Network.requestWillBeSentExtraInfo", "Network.responseReceivedExtraInfo", "Fetch.requestPaused"} {
+			if row.Methods[m] == 0 {
+				t.Errorf("the agent saw no %s: %v (run %v)", m, row.Methods, row.Run)
+			}
+		}
+		if strings.Contains(row.Text, token) {
+			i := strings.Index(row.Text, token)
+			t.Errorf("a cookie value reached the agent: …%s…", row.Text[max(0, i-300):min(len(row.Text), i+40)])
+		}
+		wantSet("watch-fetch", jar.wait(t, "watch-fetch", 1), firstParty)
+		h0 := jar.wait(t, "watch-h0", 1)
+		for _, name := range append(without(firstParty, "del_me"), "wfr_lax", "wfr_strict", "__Host-wfr") {
+			if !slices.Contains(h0, name) {
+				t.Errorf("watch-h0 lacked %s: %v", name, h0)
+			}
+		}
+		if slices.Contains(h0, "del_me") {
+			t.Errorf("watch-h0 still carried del_me after the framed page deleted it: %v", h0)
+		}
+	})
+	failNode()
+
+	t.Run("set-cookie-lands-in-the-store-as-first-party", func(t *testing.T) {
+		steer("fr", framed+"/setc?n=nav&xfo=1&tag=setc")
+		fb.eventually("setc", "loaded")
+		inFrame(fr, `fetch('/setc?n=xhr&tag=setc-xhr').then(() => fetch(`+jsArgs(cross+"/setc?n=xs&tag=setc-xs")+`, { credentials: 'include' }))`)
+		jar.wait(t, "setc-xs", 1)
+		time.Sleep(time.Second)
+		type stored struct {
+			Name     string `json:"name"`
+			Domain   string `json:"domain"`
+			Path     string `json:"path"`
+			SameSite string `json:"sameSite"`
+			HTTPOnly bool   `json:"httpOnly"`
+			Secure   bool   `json:"secure"`
+			Session  bool   `json:"session"`
+		}
+		read := func(u string) map[string]stored {
+			var res struct {
+				Cookies []stored `json:"cookies"`
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := host.session.Call(ctx, "Network.getCookies", map[string]any{"urls": []string{u}}, &res); err != nil {
+				t.Fatal(err)
+			}
+			out := map[string]stored{}
+			for _, c := range res.Cookies {
+				out[c.Name] = c
+			}
+			return out
+		}
+		jarNow := read(framed + "/")
+		for _, n := range []string{"nav", "xhr"} {
+			for name, want := range map[string]stored{
+				n + "fr_lax":         {Domain: "frame.other.test", Path: "/", SameSite: "Lax", Session: true},
+				n + "fr_def":         {Domain: "frame.other.test", Path: "/", Session: true},
+				n + "fr_strict":      {Domain: "frame.other.test", Path: "/", SameSite: "Strict", HTTPOnly: true, Session: true},
+				n + "fr_none":        {Domain: "frame.other.test", Path: "/", SameSite: "None", Secure: true, Session: true},
+				n + "fr_dom":         {Domain: ".other.test", Path: "/", SameSite: "Lax", Session: true},
+				n + "fr_persist":     {Domain: "frame.other.test", Path: "/", SameSite: "Lax"},
+				"__Host-" + n + "fr": {Domain: "frame.other.test", Path: "/", SameSite: "Lax", Secure: true, Session: true},
+			} {
+				got, ok := jarNow[name]
+				want.Name = name
+				if !ok || got != want {
+					t.Errorf("cookie %s after the marked frame set it: %+v (stored %t), want %+v", name, got, ok, want)
+				}
+			}
+			for _, name := range []string{"__Host-" + n + "bad", n + "fr_psl", n + "fr_insecure_none"} {
+				if _, ok := jarNow[name]; ok {
+					t.Errorf("cookie %s was stored, but a first-party visit rejects it", name)
+				}
+			}
+		}
+		if _, ok := jarNow["del_me"]; ok {
+			t.Error("del_me survived a Max-Age=0 Set-Cookie from the marked frame")
+		}
+		xs := read(cross + "/")
+		if _, ok := xs["xsfr_lax"]; ok {
+			t.Error("a cross-site request of the marked frame stored a SameSite=Lax cookie")
+		}
+	})
+	failNode()
+
+	t.Run("no-cookie-value-in-the-nodes-output", func(t *testing.T) {
+		for name, out := range map[string]string{"stderr": env.a.stderr.String(), "stdout": env.a.out.String()} {
+			if strings.Contains(out, token) {
+				t.Errorf("a cookie value reached the node's %s", name)
+			}
+		}
+		if !strings.Contains(env.a.stderr.String(), "framebuster: stored ") {
+			t.Errorf("the node's debug output doesn't show the stored cookies:\n%s", env.a.stderr.String())
+		}
+	})
 }
