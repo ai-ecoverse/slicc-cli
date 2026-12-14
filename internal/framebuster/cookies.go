@@ -326,7 +326,7 @@ func (c *SetCookie) expiry(a attributes, now, server time.Time) bool {
 		if a.age <= 0 {
 			c.Expired = true
 		} else {
-			c.Expires = float64(now.Add(min(time.Duration(a.age)*time.Second, maxCookieAge)).Unix())
+			c.Expires = float64(now.Add(time.Duration(min(a.age, int64(maxCookieAge/time.Second))) * time.Second).Unix())
 		}
 	case a.hasExpires:
 		t, ok := cookieDate(a.expires)
