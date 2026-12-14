@@ -44,6 +44,13 @@ type fbStep struct {
 	gate   chan struct{}
 	refuse []byte
 	lag    time.Duration
+	hide   bool
+	flush  bool
+}
+
+type fbHeld struct {
+	kind websocket.MessageType
+	data []byte
 }
 
 type fbTap struct {
@@ -59,11 +66,20 @@ type fbTap struct {
 	late     map[string]bool
 	failing  func(fbWire) bool
 	fails    int
+	stalling func(fbWire) bool
+	stallAt  chan struct{}
+	stalled  chan fbWire
+	hideConn int
+	hideID   string
+	hideKey  string
+	hidden   []fbHeld
+	navs     map[string]int
+	replies  map[int]string
 }
 
 func framebusterTap(t *testing.T, endpoint string) (*httptest.Server, *fbTap) {
 	t.Helper()
-	tap := &fbTap{sessions: map[string]string{}, pending: map[string]string{}, late: map[string]bool{}}
+	tap := &fbTap{sessions: map[string]string{}, pending: map[string]string{}, late: map[string]bool{}, navs: map[string]int{}, replies: map[int]string{}}
 	mux := http.NewServeMux()
 	upstream := func() (string, error) {
 		resp, err := http.Get(endpoint + "/json/version")
@@ -147,7 +163,8 @@ func framebusterTap(t *testing.T, endpoint string) (*httptest.Server, *fbTap) {
 			if err != nil {
 				return
 			}
-			if step := tap.record(conn, false, data); step.lag > 0 {
+			step := tap.record(conn, false, data)
+			if step.lag > 0 {
 				go func() {
 					select {
 					case <-time.After(step.lag):
@@ -157,8 +174,25 @@ func framebusterTap(t *testing.T, endpoint string) (*httptest.Server, *fbTap) {
 				}()
 				continue
 			}
+			if step.hide {
+				tap.mu.Lock()
+				tap.hidden = append(tap.hidden, fbHeld{kind, data})
+				tap.mu.Unlock()
+				continue
+			}
 			if down.Write(ctx, kind, data) != nil {
 				return
+			}
+			if step.flush {
+				tap.mu.Lock()
+				held := tap.hidden
+				tap.hidden = nil
+				tap.mu.Unlock()
+				for _, h := range held {
+					if down.Write(ctx, h.kind, h.data) != nil {
+						return
+					}
+				}
 			}
 		}
 	})
@@ -179,7 +213,11 @@ func (tp *fbTap) record(conn int, command bool, data []byte) fbStep {
 		Params  map[string]json.RawMessage `json:"params"`
 		Result  struct {
 			SessionID string `json:"sessionId"`
+			ErrorText string `json:"errorText"`
 		} `json:"result"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
 	if json.Unmarshal(data, &m) != nil {
 		return fbStep{}
@@ -207,11 +245,30 @@ func (tp *fbTap) record(conn int, command bool, data []byte) fbStep {
 				tp.sessions[fmt.Sprintf("%d/%s", conn, m.Result.SessionID)] = target
 			}
 		}
+		step := fbStep{}
+		if idx, ok := tp.navs[key]; ok {
+			delete(tp.navs, key)
+			switch {
+			case m.Error != nil:
+				tp.replies[idx] = "error " + m.Error.Message
+			case m.Result.ErrorText != "":
+				tp.replies[idx] = "errorText " + m.Result.ErrorText
+			default:
+				tp.replies[idx] = "ok"
+			}
+		}
+		if key == tp.hideKey {
+			tp.hideID, tp.hideKey = "", ""
+			step.flush = true
+		}
 		if tp.late[key] {
 			delete(tp.late, key)
-			return fbStep{lag: tp.lag}
+			step.lag = tp.lag
 		}
-		return fbStep{}
+		return step
+	case !command && conn == tp.hideConn && tp.hideID != "" && m.Session == "" && strings.HasPrefix(m.Method, "Target.target"):
+		_ = json.Unmarshal(m.Params["targetInfo"], &nested)
+		return fbStep{hide: nested.TargetID == tp.hideID || str("targetId") == tp.hideID}
 	case !command && m.Method == "Target.attachedToTarget":
 		_ = json.Unmarshal(m.Params["targetInfo"], &nested)
 		tp.sessions[fmt.Sprintf("%d/%s", conn, str("sessionId"))] = nested.TargetID
@@ -244,13 +301,44 @@ func (tp *fbTap) record(conn int, command bool, data []byte) fbStep {
 			reply["sessionId"] = m.Session
 		}
 		step.refuse, _ = json.Marshal(reply)
+	case command && tp.stalling != nil && tp.stalling(w):
+		tp.stalling = nil
+		step.gate = tp.stallAt
+		tp.hideConn, tp.hideID, tp.hideKey = conn, w.frameID, key
+		tp.stalled <- w
 	case command && tp.slow != nil && tp.slow(w):
 		tp.late[key] = true
 	case command && m.Method == "Fetch.enable" && tp.gate != nil && w.target == tp.gated:
 		step.gate = tp.gate
 	}
+	if command && m.Method == "Page.navigate" {
+		tp.navs[key] = w.idx
+	}
 	tp.wire = append(tp.wire, w)
 	return step
+}
+
+func (tp *fbTap) stall(pred func(fbWire) bool) (<-chan fbWire, func()) {
+	gate := make(chan struct{})
+	held := make(chan fbWire, 1)
+	tp.mu.Lock()
+	tp.stalling, tp.stallAt, tp.stalled = pred, gate, held
+	tp.mu.Unlock()
+	var once sync.Once
+	return held, func() {
+		once.Do(func() {
+			tp.mu.Lock()
+			tp.stalling = nil
+			tp.mu.Unlock()
+			close(gate)
+		})
+	}
+}
+
+func (tp *fbTap) reply(idx int) string {
+	tp.mu.Lock()
+	defer tp.mu.Unlock()
+	return tp.replies[idx]
 }
 
 func (tp *fbTap) delay(lag time.Duration, pred func(fbWire) bool) func() {
@@ -328,7 +416,7 @@ func (tp *fbTap) answers(from int, paused []fbWire) []fbWire {
 func (tp *fbTap) dump(from int) string {
 	var b strings.Builder
 	for _, w := range tp.find(from, func(fbWire) bool { return true }) {
-		fmt.Fprintf(&b, "%d %t %s target=%s frame=%s req=%s url=%s keys=%v refused=%t\n", w.idx, w.command, w.method, w.target, w.frameID, w.request, w.url, w.keys, w.refused)
+		fmt.Fprintf(&b, "%d %t %s target=%s frame=%s req=%s url=%s keys=%v refused=%t reply=%s\n", w.idx, w.command, w.method, w.target, w.frameID, w.request, w.url, w.keys, w.refused, tp.reply(w.idx))
 	}
 	return b.String()
 }
@@ -894,6 +982,84 @@ func TestFramebusterReloadsEveryFrameMarkedWhenItArms(t *testing.T) {
 	if t.Failed() {
 		t.Fatalf("node:\n%s\nwire:\n%s", env.a.stderr.String(), tap.dump(0))
 	}
+}
+
+func TestFramebusterReloadsAMarkedFrameOnItsOwnTargetWhenItLeavesTheTabProcessMidReload(t *testing.T) {
+	if findChrome() == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI Chrome required")
+		}
+		t.Skip(harnessChromeNotice)
+	}
+	fixture, slow := framebusterFixture(t)
+	port := fixture.URL[strings.LastIndexByte(fixture.URL, ':')+1:]
+	seven := "http://seven.protected.test:" + port
+	framed := "http://frame.other.test:" + port
+	b := launchBrowserOn(t, 0, "--site-per-process", "--disable-features=LocalNetworkAccessChecks", "--unsafely-treat-insecure-origin-as-secure="+seven, "--host-resolver-rules=MAP *.test 127.0.0.1")
+	proxy, tap := framebusterTap(t, b.endpoint)
+	host := b.openPage(t, seven+"/seven")
+	tab := host.target
+	env := &linkEnv{t: t, b: b, origin: seven, p: host}
+	env.a = startAttach(t, "--cdp", proxy.URL, "--origin", seven, "--name", "framebuster-moved")
+	env.waitUp("")
+	fb := framebusterBrowser{t: t, b: b}
+	var ok bool
+	failNode := func() {
+		if t.Failed() {
+			t.Fatalf("node:\n%s\nwire:\n%s", env.a.stderr.String(), tap.dump(0))
+		}
+	}
+
+	release := tap.hold(tab)
+	defer release()
+	defer slow.let()
+	held, let := tap.stall(func(w fbWire) bool { return w.method == "Page.navigate" && w.target == tab })
+	defer let()
+	host.eval(addFrames+"("+jsArgs([]map[string]any{{"src": framed + "/slow?tag=moved", "mark": true}})+")", &ok)
+	select {
+	case <-slow.arrived:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the marked frame's request never reached the server")
+	}
+	release()
+	var reload fbWire
+	select {
+	case reload = <-held:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the node never reloaded the marked frame on the seven tab\nnode:\n%s\nwire:\n%s", env.a.stderr.String(), tap.dump(0))
+	}
+	frame := reload.frameID
+	if !strings.HasSuffix(reload.url, "tag=moved") {
+		t.Fatalf("the seven tab's reload %+v isn't the marked frame's", reload)
+	}
+	host.eval(`((src) => { document.querySelector('iframe[data-slicc-framebuster]').src = src; return true })(`+jsArgs(framed+"/plain?tag=moved-away")+`)`, &ok)
+	if id := fb.eventually("moved-away", "loaded"); id != frame {
+		t.Fatalf("the marked frame left the seven tab's process as target %s, want %s", id, frame)
+	}
+	let()
+	fb.eventually("moved", "loaded")
+	t.Logf("the seven tab's Page.navigate of the frame that had left its process: %s", tap.reply(reload.idx))
+
+	navs := tap.find(0, func(w fbWire) bool { return w.method == "Page.navigate" })
+	if len(navs) != 2 || navs[0].idx != reload.idx || !refixed(navs[1], frame) || !strings.HasSuffix(navs[1].url, "tag=moved") {
+		t.Errorf("reloads %+v, want the one on the seven tab and one more of frame %s on its own iframe target", navs, frame)
+	} else {
+		if got := tap.find(reload.idx, func(w fbWire) bool {
+			return w.method == "Fetch.requestPaused" && strings.HasSuffix(w.url, "tag=moved") && w.idx < navs[1].idx
+		}); len(got) > 0 {
+			t.Errorf("the seven tab's reload was paused after all: %+v", got)
+		}
+		paused := tap.find(navs[1].idx, func(w fbWire) bool {
+			return w.method == "Fetch.requestPaused" && w.target == frame && strings.HasSuffix(w.url, "tag=moved")
+		})
+		if !slices.ContainsFunc(tap.answers(navs[1].idx, paused), func(w fbWire) bool { return w.method == "Fetch.fulfillRequest" }) {
+			t.Errorf("the reload on the frame's own iframe target wasn't fulfilled: %+v", paused)
+		}
+	}
+	if got := tap.find(0, func(w fbWire) bool { return w.method == "Fetch.enable" && w.target != tab && w.target != frame }); len(got) > 0 {
+		t.Errorf("Fetch.enable on another target: %+v", got)
+	}
+	failNode()
 }
 
 const addLate = `((names) => {
