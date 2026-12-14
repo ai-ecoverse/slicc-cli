@@ -57,6 +57,13 @@ export async function waitingJourney({
 		const exit = new Promise((resolve) => owner.once("exit", resolve));
 		const see = watch(owner),
 			[, pin] = await see(/Broker fingerprint: ([a-f0-9]{64})/);
+		if (choice === "REMEMBER") {
+			await see(/Type CONNECT/);
+			owner.stdin.write("CONNECT\n");
+			await see(/The inbox hasn't linked this terminal yet/);
+			assert.equal(owner.exitCode, null, "an early CONNECT ended the listener");
+			await see(/linked this terminal yet[\s\S]*Type CONNECT/);
+		}
 		assert.equal(await call(thread, "/listener-pin", pin), true);
 		await see(/Type CONNECT/);
 		owner.stdin.write("CONNECT\n");
