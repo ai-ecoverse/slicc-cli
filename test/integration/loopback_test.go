@@ -700,9 +700,9 @@ func TestLoopbackSeveralSevensAndUnpair(t *testing.T) {
 	if !ul.Sent || ul.Reason != "closed" {
 		t.Fatalf("unlink in-band: %+v", ul)
 	}
-	o.waitStderr(t, "unlinked by seven on "+one.URL+" ("+fp1[:4])
+	o.waitStderr(t, "unlinked by SLICC on "+one.URL+" ("+fp1[:4])
 	o.waitStderr(t, "loopback: released "+fp1[:4])
-	if out, _ := run(); out != "no paired sevens\n" {
+	if out, _ := run(); out != "no paired SLICC instances\n" {
 		t.Fatalf("unpair after the in-band unlink: %q", out)
 	}
 	res = loopSignal(t, p1)
@@ -712,14 +712,14 @@ func TestLoopbackSeveralSevensAndUnpair(t *testing.T) {
 	if r := confirm(t, p1, jsArgs(pendingFrom(t, o.newURL(t)))); !r.Linked {
 		t.Fatalf("pairing again after the unlink: %+v", r)
 	}
-	if out, code := run("--all"); code != 0 || out != "forgot 1 paired sevens\n" {
+	if out, code := run("--all"); code != 0 || out != "paired SLICC instances forgotten: 1\n" {
 		t.Fatalf("unpair --all: %d %q", code, out)
 	}
 	res = loopSignal(t, p1)
 	if res.Linked || res.Status != 403 {
 		t.Fatalf("signal after unpair --all: %+v", res)
 	}
-	if out, _ := run(); out != "no paired sevens\n" {
+	if out, _ := run(); out != "no paired SLICC instances\n" {
 		t.Fatalf("unpair after --all: %q", out)
 	}
 }
@@ -930,7 +930,7 @@ func TestLoopbackPinsAreLockedAcrossProcesses(t *testing.T) {
 		t.Fatalf("unpair while another process holds the lock: %d %q", code, errOut)
 	}
 	release()
-	if out, errOut, code := unpair(); code != 0 || out != "forgot 0 paired sevens\n" {
+	if out, errOut, code := unpair(); code != 0 || out != "paired SLICC instances forgotten: 0\n" {
 		t.Fatalf("unpair once the lock is free, with its file left behind: %d %q %q", code, out, errOut)
 	}
 }
@@ -950,7 +950,7 @@ func TestLoopbackNewIdentityForgetsThePins(t *testing.T) {
 	o.waitStderr(t, "new loopback identity for this computer")
 	cmd := exec.Command(binary, "unpair")
 	cmd.Env = e.env
-	if out, _ := cmd.Output(); string(out) != "no paired sevens\n" {
+	if out, _ := cmd.Output(); string(out) != "no paired SLICC instances\n" {
 		t.Fatalf("pins after a new identity: %q", out)
 	}
 }
@@ -972,7 +972,7 @@ func TestLoopbackReplacedIdentityCantPin(t *testing.T) {
 	old.waitStderr(t, "could not save the pairing: this slicc's loopback identity was replaced by another slicc; restart it")
 	cmd := exec.Command(binary, "unpair")
 	cmd.Env = e.env
-	if out, _ := cmd.Output(); string(out) != "no paired sevens\n" {
+	if out, _ := cmd.Output(); string(out) != "no paired SLICC instances\n" {
 		t.Fatalf("pins after the stale pairing: %q", out)
 	}
 }
@@ -1001,7 +1001,7 @@ func TestLoopbackLeavesUnreadableStateAlone(t *testing.T) {
 		t.Fatalf("pair with an unreadable identity: %d %q", code, out)
 	}
 	for _, args := range [][]string{{"unpair"}, {"unpair", "--all"}, {"unpair", "abcd"}} {
-		if out, code := run(args...); code != 1 || !strings.Contains(out, "is not a list of paired sevens slicc can read") {
+		if out, code := run(args...); code != 1 || !strings.Contains(out, "is not a list of paired SLICC instances slicc can read") {
 			t.Fatalf("%v with unreadable pins: %d %q", args, code, out)
 		}
 	}

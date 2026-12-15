@@ -343,7 +343,7 @@ type documentResult struct {
 }
 
 func TestTheGuardFallsBackToDocumentsOnlyWhenTheBrowserSaysSo(t *testing.T) {
-	const locked = "slicc can't keep seven's origin out of this target"
+	const locked = "slicc can't keep SLICC's origin out of this target"
 	const notAllowed = "allows only the commands measured not to reach one"
 	const noSelector = "can't name a frame or an execution context"
 	const needsPage = "needs a page's session"

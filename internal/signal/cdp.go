@@ -29,13 +29,13 @@ const (
 	CrashWindow   = 5 * time.Minute
 	QuietEnv      = "SLICC_SEVEN_QUIET"
 	QuietTimeout  = 15 * time.Second
-	NoSevenTab    = "still no seven tab. Open seven in this browser. If it's open and slicc can't see it, the browser hides it from debugging clients, so link it through seven's Link a device with slicc <join-url> follow"
-	KeepsCrashing = "the seven tab keeps crashing. Reload it and slicc links it again"
+	NoSevenTab    = "still no SLICC tab. Open SLICC in this browser. If it's open and slicc can't see it, the browser hides it from debugging clients, so link it through SLICC's Link a device with slicc <join-url> follow"
+	KeepsCrashing = "the SLICC tab keeps crashing. Reload it and slicc links it again"
 	ReadyEnv      = "SLICC_SEVEN_READY"
 	ReadyTimeout  = 5 * time.Second
 	WaitNoTab     = "no-seven-tab"
 	WaitNotReady  = "no-ready-seven"
-	MovedTab      = "moved to another seven tab"
+	MovedTab      = "moved to another SLICC tab"
 )
 
 type Waiting struct {
@@ -46,9 +46,9 @@ type Waiting struct {
 
 func NotReady(n int) string {
 	if n <= 1 {
-		return "the seven tab isn't ready to link yet; waiting for it. Reload it if this lasts"
+		return "the SLICC tab isn't ready to link yet; waiting for it. Reload it if this lasts"
 	}
-	return fmt.Sprintf("%d seven tabs are open and none is ready to link yet; waiting for one. seven runs in one tab per profile, so close the extra tabs or reload the one you use if this lasts", n)
+	return fmt.Sprintf("%d SLICC tabs are open and none is ready to link yet; waiting for one. SLICC runs in one tab per profile, so close the extra tabs or reload the one you use if this lasts", n)
 }
 
 const probeTimeout = 2 * time.Second
@@ -201,7 +201,7 @@ func (c *CDP) detach(s *cdp.Session) {
 	ctx, cancel := context.WithTimeout(context.Background(), detachTimeout)
 	defer cancel()
 	if err := s.Detach(ctx); err != nil {
-		c.opts.Logf("signal: detach from the seven tab: %v", err)
+		c.opts.Logf("signal: detach from the SLICC tab: %v", err)
 	}
 }
 
@@ -251,7 +251,7 @@ func (c *CDP) Failed(nonce string, err error) {
 	})
 	c.retryAt = t
 	c.mu.Unlock()
-	c.opts.Status("link failed (%v); asking seven to set it up again in %s", err, wait)
+	c.opts.Status("link failed (%v); asking SLICC to set it up again in %s", err, wait)
 }
 
 func (c *CDP) unschedule() {
@@ -292,7 +292,7 @@ func (c *CDP) run(ctx context.Context) {
 		if err == nil {
 			continue
 		}
-		c.opts.Status("couldn't link the seven tab (%v), trying again in %s", err, wait)
+		c.opts.Status("couldn't link the SLICC tab (%v), trying again in %s", err, wait)
 		c.sleep(ctx, wait)
 		wait = min(wait*2, c.opts.RetryMax)
 	}
@@ -328,7 +328,7 @@ func (c *CDP) round(ctx context.Context) (bool, error) {
 	linked, err := c.serveTarget(ctx, sub, target)
 	if errors.Is(err, errTargetCrashed) {
 		if !linked {
-			c.opts.Status("seven tab crashed")
+			c.opts.Status("SLICC tab crashed")
 		}
 		err = c.recover(ctx, sub, target)
 	}
@@ -336,7 +336,7 @@ func (c *CDP) round(ctx context.Context) (bool, error) {
 	case err == nil, errors.Is(err, errTargetGone), errors.Is(err, errTargetMoved):
 		return linked, nil
 	case ctx.Err() == nil && c.gone(ctx, target.TargetID):
-		c.opts.Logf("signal: the seven tab went away during setup: %v", err)
+		c.opts.Logf("signal: the SLICC tab went away during setup: %v", err)
 		return linked, nil
 	}
 	return linked, err
@@ -370,7 +370,7 @@ func (c *CDP) findTarget(ctx context.Context, sub *cdp.Subscription) (cdp.Target
 	if found := c.candidates(targets); len(found) > 0 {
 		return c.choose(ctx, found), nil
 	}
-	c.opts.Status("waiting for a seven tab")
+	c.opts.Status("waiting for a SLICC tab")
 	quiet := time.After(quietFor())
 	for {
 		select {
@@ -431,7 +431,7 @@ func (c *CDP) choose(ctx context.Context, found []cdp.TargetInfo) cdp.TargetInfo
 			best, score = i, s
 		}
 	}
-	c.opts.Logf("signal: %d seven tabs; chose #%d (ready %t, visible %t)", len(found), best+1, score&2 != 0, score&1 != 0)
+	c.opts.Logf("signal: %d SLICC tabs; chose #%d (ready %t, visible %t)", len(found), best+1, score&2 != 0, score&1 != 0)
 	return found[best]
 }
 
@@ -629,7 +629,7 @@ func (c *CDP) prepare(ctx context.Context, t cdp.TargetInfo, attached func(strin
 		c.detach(s)
 		return nil, err
 	}
-	c.opts.Status("found seven at %s", protect.Redact(t.URL))
+	c.opts.Status("found SLICC at %s", protect.Redact(t.URL))
 	return s, nil
 }
 
@@ -651,7 +651,7 @@ func (c *CDP) recover(ctx context.Context, sub *cdp.Subscription, t cdp.TargetIn
 	}
 	var limit <-chan time.Time
 	if c.mayReload(time.Now()) {
-		c.opts.Status("reloading the seven tab")
+		c.opts.Status("reloading the SLICC tab")
 		go c.reload(ctx, s)
 		timer := time.NewTimer(c.opts.ReloadTimeout)
 		defer timer.Stop()
@@ -664,7 +664,7 @@ func (c *CDP) recover(ctx context.Context, sub *cdp.Subscription, t cdp.TargetIn
 
 func (c *CDP) reload(ctx context.Context, s *cdp.Session) {
 	if err := c.bounded(ctx, func(cctx context.Context) error { return s.Call(cctx, "Page.reload", nil, nil) }); err != nil && ctx.Err() == nil {
-		c.opts.Logf("signal: reload the seven tab: %v", err)
+		c.opts.Logf("signal: reload the SLICC tab: %v", err)
 	}
 }
 
@@ -699,7 +699,7 @@ func (c *CDP) stillCrashed(ctx context.Context, sub *cdp.Subscription, targetID,
 				return false, err
 			}
 		case <-grace.C:
-			c.opts.Logf("signal: the seven tab is running again")
+			c.opts.Logf("signal: the SLICC tab is running again")
 			return false, nil
 		case <-ctx.Done():
 			return false, ctx.Err()
@@ -715,7 +715,7 @@ func (c *CDP) revived(ctx context.Context, sub *cdp.Subscription, targetID, sess
 				return c.opts.Client.Err()
 			}
 			if ev.SessionID == sessionID && ev.Method == "Inspector.targetReloadedAfterCrash" {
-				c.opts.Logf("signal: the seven tab is back")
+				c.opts.Logf("signal: the SLICC tab is back")
 				return nil
 			}
 			if err := targetEvent(ev, targetID, sessionID); errors.Is(err, errTargetGone) {
@@ -726,7 +726,7 @@ func (c *CDP) revived(ctx context.Context, sub *cdp.Subscription, targetID, sess
 				return nil
 			}
 		case <-limit:
-			c.opts.Logf("signal: the reloaded seven tab didn't come back within %s", c.opts.ReloadTimeout)
+			c.opts.Logf("signal: the reloaded SLICC tab didn't come back within %s", c.opts.ReloadTimeout)
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
@@ -763,9 +763,9 @@ type watch struct {
 }
 
 var (
-	errTargetGone    = errors.New("signal: seven tab is gone")
-	errTargetCrashed = errors.New("signal: seven tab crashed")
-	errTargetMoved   = errors.New("signal: moved to another seven tab")
+	errTargetGone    = errors.New("signal: SLICC tab is gone")
+	errTargetCrashed = errors.New("signal: SLICC tab crashed")
+	errTargetMoved   = errors.New("signal: moved to another SLICC tab")
 )
 
 func targetEvent(ev cdp.Event, targetID, sessionID string) error {
@@ -799,21 +799,21 @@ func targetEvent(ev cdp.Event, targetID, sessionID string) error {
 }
 
 func (w *watch) loop(ctx context.Context, sub *cdp.Subscription, early []cdp.Event) error {
-	reason := "seven tab closed"
+	reason := "SLICC tab closed"
 	w.readyAt = time.NewTimer(w.c.opts.ReadyTimeout)
 	defer w.readyAt.Stop()
 	defer func() { w.drop(ctx, reason) }()
 	end := func(err error) error {
 		switch {
 		case errors.Is(err, errTargetGone):
-			w.c.opts.Status("seven tab closed")
+			w.c.opts.Status("SLICC tab closed")
 			return nil
 		case errors.Is(err, errTargetMoved):
 			reason = MovedTab
 			return err
 		case errors.Is(err, errTargetCrashed):
-			reason = "seven tab crashed"
-			w.c.opts.Status("seven tab crashed")
+			reason = "SLICC tab crashed"
+			w.c.opts.Status("SLICC tab crashed")
 		}
 		return err
 	}
@@ -875,13 +875,13 @@ func (w *watch) checkReady(ctx context.Context) error {
 	for _, t := range others {
 		if t.TargetID != w.c.avoid && Probe(ctx, w.c.opts.Client, t.TargetID).Ready {
 			w.c.prefer = t.TargetID
-			w.c.opts.Status("the seven tab isn't ready to link; moving to another seven tab that is")
+			w.c.opts.Status("the SLICC tab isn't ready to link; moving to another SLICC tab that is")
 			return errTargetMoved
 		}
 	}
 	if !here && len(others) > 0 {
 		w.c.prefer = others[0].TargetID
-		w.c.opts.Status("the seven tab left seven; moving to another seven tab")
+		w.c.opts.Status("the tab navigated away from SLICC; moving to another SLICC tab")
 		return errTargetMoved
 	}
 	if !here {
@@ -923,7 +923,7 @@ func (w *watch) handle(ctx context.Context, ev cdp.Event) error {
 		if json.Unmarshal(ev.Params, &p) == nil && p.FrameID == w.mainFrame && w.mainContext.ID != 0 {
 			if !w.c.opts.Tab(p.URL) {
 				w.drop(ctx, "page navigated")
-				w.c.opts.Status("the seven tab left seven")
+				w.c.opts.Status("the tab navigated away from SLICC")
 			} else {
 				w.c.mu.Lock()
 				active := w.c.ctxID != 0
@@ -960,7 +960,7 @@ func (w *watch) contextCreated(ctx context.Context, ec cdp.ExecutionContext) {
 		return
 	}
 	if !w.c.opts.Origins.Allowed(ec.Origin) {
-		w.c.opts.Status("the seven tab left seven")
+		w.c.opts.Status("the tab navigated away from SLICC")
 		return
 	}
 	var pageURL string
@@ -971,7 +971,7 @@ func (w *watch) contextCreated(ctx context.Context, ec cdp.ExecutionContext) {
 		return
 	}
 	if !w.c.opts.Tab(pageURL) {
-		w.c.opts.Status("the seven tab left seven")
+		w.c.opts.Status("the tab navigated away from SLICC")
 		return
 	}
 	w.drop(ctx, "page navigated")

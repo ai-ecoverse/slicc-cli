@@ -505,11 +505,11 @@ func (m Model) applyCaps() (tea.Model, tea.Cmd) {
 	}
 	switch {
 	case len(texts) > 0 && relink:
-		m.dash.log(m.cfg.Now(), "relinking seven: "+strings.Join(texts, ", "))
+		m.dash.log(m.cfg.Now(), "relinking SLICC: "+strings.Join(texts, ", "))
 	case len(texts) > 0:
 		m.dash.log(m.cfg.Now(), "live: "+strings.Join(texts, ", "))
 	case relink:
-		m.dash.log(m.cfg.Now(), "relinking seven")
+		m.dash.log(m.cfg.Now(), "relinking SLICC")
 	}
 	return m, nil
 }
@@ -593,11 +593,11 @@ func (m Model) capsView() string {
 		right = st.warn.Render(fmt.Sprintf("%d %s pending", len(cs), pluralize(len(cs), "change", "changes")))
 	}
 	b := []string{m.spread(st.title.Render("slicc")+st.faint.Render(" · capabilities"), right), ""}
-	b = append(b, m.sectionLine("THIS MACHINE", "what seven may use here"))
+	b = append(b, m.sectionLine("THIS MACHINE", "what SLICC may use here"))
 	d := m.caps.draft
 	for i, r := range m.caps.rows() {
 		if r.kind == rowFolder && r.folder == 0 || r.kind == rowAdd && len(d.Folders) == 0 {
-			b = append(b, "", m.sectionLine("FOLDERS", "shared with seven's kernel"))
+			b = append(b, "", m.sectionLine("FOLDERS", "shared with SLICC's kernel"))
 		}
 		b = append(b, m.capLine(i, r))
 	}
@@ -625,9 +625,9 @@ func (m Model) capsView() string {
 		for i, c := range cs {
 			texts[i] = c.text
 		}
-		how := "applies live: seven gets the new folder list, nothing relinks"
+		how := "applies live: SLICC gets the new folder list, nothing relinks"
 		if relinks(cs) {
-			how = "applying relinks seven: open streams close, the browsers stay up"
+			how = "applying relinks SLICC: open streams close, the browsers stay up"
 		}
 		b = append(b, "", "  "+st.warn.Render("PENDING")+"  "+strings.Join(texts, st.faint.Render(" · ")), "           "+st.faint.Render(how))
 	}
@@ -722,23 +722,23 @@ func (m Model) capLine(i int, r capRow) string {
 		case m.cfg.JerkVersion == "":
 			return cell(false, "jerk", "not installed", "slicc install jerk")
 		case d.Jerk:
-			return cell(true, "jerk", m.cfg.JerkVersion, "sign-ins and tokens for seven's vault")
+			return cell(true, "jerk", m.cfg.JerkVersion, "sign-ins and tokens for SLICC's vault")
 		}
-		return cell(false, "jerk", "off", "seven can't ask slicc-jerk for tokens")
+		return cell(false, "jerk", "off", "SLICC can't ask slicc-jerk for tokens")
 	case rowShell:
 		if len(d.Shell) > 0 {
-			return cell(true, "shell", quoteArgv(d.Shell), "seven can ssh into this machine")
+			return cell(true, "shell", quoteArgv(d.Shell), "SLICC can ssh into this machine")
 		}
-		return cell(false, "shell", "off", "seven can't run commands here")
+		return cell(false, "shell", "off", "SLICC can't run commands here")
 	case rowKernel:
 		if d.Kernel > 0 {
-			desc := "<port>.kernel.localhost reaches seven's servers"
+			desc := "<port>.kernel.localhost reaches SLICC's servers"
 			if d.Kernel == m.settings.Kernel && m.dash.kernOff != "" {
 				return m.rowOf(cur, tail([]span{{st.bad, "● "}, {st.title, fmt.Sprintf("%-8s", "kernel")}, {plain, fmt.Sprintf("%-14s", fmt.Sprintf(":%d", d.Kernel))}, {st.bad, "off: " + m.dash.kernOff}})...)
 			}
 			return cell(true, "kernel", fmt.Sprintf(":%d", d.Kernel), desc)
 		}
-		return cell(false, "kernel", "off", "seven's servers aren't reachable from here")
+		return cell(false, "kernel", "off", "SLICC's servers aren't reachable from here")
 	case rowFolder:
 		f := d.Folders[r.folder]
 		how := span{st.faint, fmt.Sprintf("%-14s", "read-write")}
@@ -765,17 +765,17 @@ func (m Model) capDetail() (string, string) {
 		if m.cfg.JerkVersion == "" {
 			return "slicc-jerk isn't installed", "run slicc install jerk, then restart slicc"
 		}
-		return "turn slicc-jerk " + onOffWord(!d.Jerk) + " for seven", "jerk signs in on this machine and seals tokens into seven's vault"
+		return "turn slicc-jerk " + onOffWord(!d.Jerk) + " for SLICC", "jerk signs in on this machine and seals tokens into SLICC's vault"
 	case rowShell:
 		runner := firstOf(quoteArgv(d.Shell), quoteArgv(m.caps.runner), "bash -c")
-		return "change the runner: each command seven runs becomes " + st.title.Render(runner) + " <command>", "space turns the shell on or off; seven reaches it over ssh"
+		return "change the runner: each command SLICC runs becomes " + st.title.Render(runner) + " <command>", "space turns the shell on or off; SLICC reaches it over ssh"
 	case rowKernel:
 		return "change the port for <port>.kernel.localhost", "space turns kernel services on or off; ports below 1024 need root on macOS and Linux"
 	case rowFolder:
 		f := d.Folders[r.folder]
 		return "edit " + st.title.Render(f.Name) + " as path[:name][:ro]", tilde(f.Path) + " · space shares or unshares · r read-only · x removes"
 	}
-	return "share a folder with seven's kernel", "the same path[:name][:ro] as --mount; tab completes"
+	return "share a folder with SLICC's kernel", "the same path[:name][:ro] as --mount; tab completes"
 }
 
 func onOffWord(on bool) string {
@@ -788,7 +788,7 @@ func onOffWord(on bool) string {
 func (m Model) inputLabel() string {
 	switch m.caps.editing {
 	case inputShell:
-		return "runner: each command seven runs becomes <runner> <command>"
+		return "runner: each command SLICC runs becomes <runner> <command>"
 	case inputKernel:
 		return "port for <port>.kernel.localhost"
 	}

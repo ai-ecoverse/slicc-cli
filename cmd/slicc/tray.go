@@ -25,8 +25,8 @@ const trayNotRunning = "not running"
 
 const trayUsage = `usage: slicc tray [--json] [-q] [-a]
 
-The slicc processes on this machine that hold a link to seven: follow
-(remote, through the tray hub), cdp (a CDP endpoint for seven's browser),
+The slicc processes on this machine that hold a link to SLICC: follow
+(remote, through the tray hub), cdp (a CDP endpoint for SLICC's browser),
 and attach, open, pair and the default flow (local). Each one serves a control socket in a directory only you can use;
 slicc tray asks each one for its state, and removes the sockets of
 processes that are gone. The join URL is never printed.
@@ -35,7 +35,7 @@ processes that are gone. The join URL is never printed.
   -q       print only their PIDs, for slicc tray -q | xargs kill
   -a       also list the trays this machine follows but isn't running now
 
-Inside seven, slicc tray shows that seven's own tray instead.
+Inside SLICC, slicc tray shows the local tray instead.
 `
 
 func runTray(args []string, stdout, stderr io.Writer) int {
@@ -103,7 +103,7 @@ func runTray(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PID\tMODE\tSEVEN\tDEVICE\tSTATE\tOFFERS")
+	fmt.Fprintln(tw, "PID\tMODE\tSLICC\tDEVICE\tSTATE\tOFFERS")
 	now := time.Now()
 	for _, r := range rows {
 		pid := "-"

@@ -46,8 +46,8 @@ const followUsage = `usage: slicc <join-url> follow [flags]
        slicc - follow [flags]
        slicc @<file> follow [flags]
 
-Follow a seven's tray from this machine. slicc attaches to the tray hub with
-the join URL, answers seven's offer with a WebRTC link, and serves the link
+Follow a SLICC tray from this machine. slicc attaches to the tray hub with
+the join URL, answers SLICC's offer with a WebRTC link, and serves the link
 until interrupted, reconnecting when it drops. Status lines go to stderr.
 The join URL is never printed. With - slicc reads it from the first line of
 stdin, and with @<file> from the first line of that file, so it stays out of
@@ -57,23 +57,23 @@ flags:
   --lease-browser <loopback-http-origin>  exclusive signed lease broker; requires --name
   --native-screen      native app view provider through inherited private bootstrap (off by default)
   --native-screen-proof  content-free verifier diagnostics (requires --native-screen --json)
-  --exit               offer this machine's network to seven (tcp, resolve,
+  --exit               offer this machine's network to SLICC (tcp, resolve,
                        http, ws and udp streams) under the remote policy:
                        public addresses only
   --allow <rule>       allow CIDR or CIDR:port (repeatable, comma-separated)
   --deny <rule>        deny CIDR or CIDR:port (repeatable, comma-separated)
-` + exposeUsage + `  --name <name>        the name and host this link shows in seven
+` + exposeUsage + `  --name <name>        the name and host this link shows in SLICC
   --json               NDJSON events on stdout (see README.md)
-  --cdp <url>          let seven drive this browser over the link (cdp,
-                       repeatable); seven gets full control of it, except
+  --cdp <url>          let SLICC drive this browser over the link (cdp,
+                       repeatable); SLICC gets full control of it, except
                        tabs, cookies and storage on sliccy.ai and the
                        browser's privileged pages (chrome://, extension
                        pages, file:// and the like), and its endpoint and
                        port are denied to tcp, http, ws, udp and ssh
 ` + jerkFollowUsage + mountUsage + computeUsage + `
-With --runner the link also offers ssh: seven's kernel reaches this machine's
+With --runner the link also offers ssh: SLICC's kernel reaches this machine's
 SSH server, which never listens on a port, and its forwarding goes through
-the remote policy. With --mount it also offers fs: the seven on the other
+the remote policy. With --mount it also offers fs: SLICC on the other
 machine can read, and unless :ro, change the folders listed.
 ` + debugPortsHelp
 
@@ -419,7 +419,7 @@ func (r *followRun) nodeStatus(format string, a ...any) {
 		return
 	}
 	msg := r.f.Redact(fmt.Sprintf(format, a...))
-	if msg == "link closed by seven: restart" {
+	if msg == "link closed by SLICC: restart" {
 		msg = "the tray hub restarted the setup"
 	}
 	if msg == "link down: "+link.ErrICEFailed.Error() {
@@ -487,7 +487,7 @@ func leaderName(h link.Hello) string {
 	if h.Name != "" {
 		return h.Name
 	}
-	return "seven"
+	return "SLICC"
 }
 
 func (r *followRun) handleJoin(s *link.Stream) {
@@ -499,7 +499,7 @@ func (r *followRun) handleJoin(s *link.Stream) {
 		_ = s.Reset("EACCES: not a join URL on the hub this device follows")
 		return
 	}
-	r.status("seven sent a new join URL, used from the next reconnect")
+	r.status("SLICC sent a new join URL, used from the next reconnect")
 	if s.Accept(nil) == nil {
 		_ = s.CloseWrite()
 	}
@@ -522,7 +522,7 @@ func (r *followRun) unlink(name string) int {
 		name = r.certs.Leader(r.hub)
 	}
 	if name == "" {
-		name = "seven"
+		name = "SLICC"
 	}
 	if r.state != nil {
 		_ = r.state.ForgetHub(r.joinURL)
@@ -697,13 +697,13 @@ func (r *followRun) after(up bool) followOutcome {
 }
 
 var fatalFollowCodes = map[string]string{
-	tray.CodeInvalidJoin:             "the join URL is not valid; get a new one from seven",
-	tray.CodeTrayExpired:             "seven's tray has expired; get a new join URL from seven",
-	tray.CodeSupersededMissingJoin:   "seven's tray moved without saying where; get a new join URL from seven",
+	tray.CodeInvalidJoin:             "the join URL is not valid; get a new one from SLICC",
+	tray.CodeTrayExpired:             "SLICC's tray has expired; get a new join URL from SLICC",
+	tray.CodeSupersededMissingJoin:   "SLICC's tray moved without saying where; get a new join URL from SLICC",
 	tray.CodeSupersededForeignOrigin: "the tray hub moved this link to another origin; it was not followed",
-	"UNSUPPORTED_RUNTIME":            "seven does not support this slicc version; update slicc or seven",
-	"UNTRUSTED":                      "seven does not trust this device; link it again from seven",
-	"NO_FINGERPRINT":                 "internal error: seven found no SHA-256 fingerprint in this device's answer; please report this",
+	"UNSUPPORTED_RUNTIME":            "SLICC does not support this slicc version; update slicc or SLICC",
+	"UNTRUSTED":                      "SLICC does not trust this device; link it again from SLICC",
+	"NO_FINGERPRINT":                 "internal error: SLICC found no SHA-256 fingerprint in this device's answer; please report this",
 }
 
 func (r *followRun) failed(ctx context.Context, err error, up bool) (int, followOutcome) {

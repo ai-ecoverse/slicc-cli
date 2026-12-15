@@ -18,16 +18,16 @@ const agentsUsage = `usage: slicc <join-url> agents [--watch] [--json]
        slicc agents --cdp <url> [--origin <origin>]... [--watch|--cones] [--json]
        slicc agents --signal stdio [--watch|--cones] [--json]
 
-List seven's agents: the cone its tab shows and that cone's live scoops, with
+List SLICC's agents: the cone its tab shows and that cone's live scoops, with
 their status, queue and model. It's read-only, and nothing in it carries a
 prompt, transcript text, a name, a path or a credential.
 
-With --cones, list every cone seven can be reached at instead, once, with
+With --cones, list every cone SLICC can be reached at instead, once, with
 its id and name; give either to prompt, watch, wait or abort with --cone.
-It sends nothing to an agent and changes nothing in seven's tab.
+It sends nothing to an agent and changes nothing in SLICC's tab.
 
 flags:
-  --cones            list seven's cones by id and name, and mark the one its
+  --cones            list SLICC's cones by id and name, and mark the one its
                      tab shows; with --json, one {"schema":1,"event":"cones"}
                      line
   --watch            print a new snapshot each time the agents change, until
@@ -36,9 +36,9 @@ flags:
                      snapshot instead, and a reconnecting line before each
                      new try
 ` + watchFlags + `
-Exit status: 0 after the snapshot (or on Ctrl-C with --watch), 1 when seven
+Exit status: 0 after the snapshot (or on Ctrl-C with --watch), 1 when SLICC
 doesn't report its agents (or, with --cones, its cones) or the link can't be
-set up, 2 for bad usage, 3 when seven doesn't allow remote control from this
+set up, 2 for bad usage, 3 when SLICC doesn't allow remote control from this
 device, 130 on Ctrl-C.
 `
 

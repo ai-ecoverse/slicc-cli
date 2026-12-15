@@ -27,13 +27,13 @@ const cdpUsage = `usage: slicc <join-url> cdp [--port <n>] [--json]
        slicc cdp --cdp <url> [--origin <origin>]... [flags]
        slicc cdp --signal stdio [flags]
 
-Serve seven's browser as a CDP endpoint on this machine, for Playwright,
-Puppeteer and other CDP clients. With a join URL, slicc links to that seven
-through the tray hub as this device, as prompt does; seven must allow
+Serve SLICC's browser as a CDP endpoint on this machine, for Playwright,
+Puppeteer and other CDP clients. With a join URL, slicc links to SLICC
+through the tray hub as this device, as prompt does; SLICC must allow
 Browser for this device (Linked devices). With --cdp, slicc links to the
-seven tab in that CDP browser, as slicc attach does. The link offers nothing
-to seven, and everything goes through seven's guard: seven's own pages and
-the vault stay out of reach.
+SLICC tab in that CDP browser, as slicc attach does. The link offers no
+services to SLICC. Its guard keeps SLICC's own pages and the vault out of
+reach.
 
 The endpoint listens on 127.0.0.1 (and [::1]) only, takes connections from
 this machine only, and refuses requests from web pages (Host and Origin
@@ -44,21 +44,21 @@ flags:
   --port <n>         listen on this port (default 9333; 0 picks a free one)
   --json             print NDJSON lifecycle events on stdout
   --cdp <url>        link over CDP instead of a join URL
-  --origin <origin>  with --cdp, also accept seven on this origin
+  --origin <origin>  with --cdp, also accept SLICC on this origin
   --signal stdio     carry the local setup messages as NDJSON on stdin and
                      stdout instead of CDP (for a test harness)
 
 Exit status: 0 on Ctrl-C, SIGTERM or slicc tray's stop, 1 when the port is
-taken, seven can't share its browser or the link can't be set up for good,
-2 for bad usage, 3 when seven doesn't allow browser control from this
+taken, SLICC can't share its browser or the link can't be set up for good,
+2 for bad usage, 3 when SLICC doesn't allow browser control from this
 device.
 `
 
 const cdpReadyMargin = 500 * time.Millisecond
 
 const (
-	cdpNoCap   = "this seven can't share its browser yet; update it"
-	cdpServing = "serving seven's browser at %s (%s)"
+	cdpNoCap   = "this SLICC instance can't share its browser yet; update it"
+	cdpServing = "serving SLICC's browser at %s (%s)"
 )
 
 type cdpFlags struct {
@@ -183,7 +183,7 @@ func (r *cdpRun) run(ctx context.Context, st *stopper) int {
 	cs, err := ctl.Serve(r.ctl)
 	if err != nil {
 		srv.Close()
-		return r.fail(1, fmt.Sprintf("can't serve the control socket (%v), so this machine's other slicc processes couldn't keep port %d from seven; not serving", err, srv.Port()))
+		return r.fail(1, fmt.Sprintf("can't serve the control socket (%v), so this machine's other slicc processes couldn't keep port %d from SLICC; not serving", err, srv.Port()))
 	}
 	defer cs.Close()
 	visible := time.Now().Add(browser.ServedLag() + cdpReadyMargin)
@@ -213,7 +213,7 @@ func (r *cdpRun) run(ctx context.Context, st *stopper) int {
 	}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			err = fmt.Errorf("no seven answered within %s", agentSetupTimeout)
+			err = fmt.Errorf("SLICC did not answer within %s", agentSetupTimeout)
 		}
 		return r.fail(1, err.Error())
 	}
@@ -299,7 +299,7 @@ func (r *cdpRun) serve(ctx context.Context, links rawLinks, l *link.Link) int {
 		case <-l.Done():
 		}
 		r.set(nil)
-		r.status("lost the link to seven; reconnecting")
+		r.status("lost the link to SLICC; reconnecting")
 		r.out.emit(flow.Event{Event: flow.LinkLost, Mode: r.mode})
 		r.ctl.SetState(ctl.StateReconnecting)
 		for {

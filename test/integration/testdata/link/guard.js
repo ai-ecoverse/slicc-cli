@@ -72,7 +72,7 @@ async function noteForwarded(gateURL, forwarded, msg) {
   }
 }
 
-const attachRefusedText = 'slicc: refused: target is on seven\'s origin';
+const attachRefusedText = 'slicc: refused: target is on SLICC\'s origin';
 
 function bareOrigin(url) {
   try {
@@ -191,7 +191,7 @@ function frameLeakFailure(evidence) {
   if (evidence.listings.length && !evidence.frameScrubbed) {
     return 'guarded listing left a path, query or page title on the framed target';
   }
-  if (!evidence.attachRefused) return 'Target.attachToTarget on the framed targetId was not refused with slicc: refused: target is on seven\'s origin';
+  if (!evidence.attachRefused) return 'Target.attachToTarget on the framed targetId was not refused with slicc: refused: target is on SLICC\'s origin';
   return '';
 }
 

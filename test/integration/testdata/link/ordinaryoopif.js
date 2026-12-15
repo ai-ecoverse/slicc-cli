@@ -359,7 +359,7 @@ export async function measureHistorySetupProbeMarkers(opts) {
   const pathLeak = Boolean(protectedPrefix) && getDocument.ok && !replyClean;
   const markerAbsent = counts.markers === 0 && !replyText.includes(marker);
   const getDocumentError = getDocument.error || '';
-  const targetTextRefusal = !getDocument.ok && /target is on seven's origin/.test(getDocumentError);
+  const targetTextRefusal = !getDocument.ok && /target is on SLICC's origin/.test(getDocumentError);
   steps.push({
     name: 'guarded-getDocument-reply-clean',
     at: at(),

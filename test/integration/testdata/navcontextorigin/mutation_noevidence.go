@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	refusedGuard     = "slicc can't keep seven's origin out of this target"
+	refusedGuard     = "slicc can't keep SLICC's origin out of this target"
 	refusedErrorPage = "the target shows Chrome's error page for a protected URL, which names it; slicc only lets a page navigate, reload or close it"
 	refusedOutlived  = "the target committed Chrome's error page for a protected URL while this command ran, so slicc dropped its answer"
 )

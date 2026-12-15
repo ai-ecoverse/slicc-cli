@@ -121,7 +121,7 @@ func PageOrigins(page string, extra []string) ([]string, error) {
 	}
 	o := browser.OriginOf(page)
 	if (!browser.IsSevenOrigin(o, nil) || !protect.Parses(o)) && protect.MustNew(nil).Loaded(o) {
-		return nil, fmt.Errorf("--page %s is on a protected host and is not a seven page", o)
+		return nil, fmt.Errorf("--page %s is on a protected host and is not a SLICC page", o)
 	}
 	origins := append([]string(nil), extra...)
 	if !browser.IsSevenOrigin(o, extra) {
@@ -376,7 +376,7 @@ func (r *run) ensureTab(ctx context.Context) (bool, error) {
 	if err := r.client.Call(tctx, "", "Target.createTarget", map[string]any{"url": r.cfg.Page}, nil); err != nil {
 		var refused *cdp.Error
 		if errors.As(err, &refused) {
-			return false, fmt.Errorf("open %s: %w. A browser can keep seven's pages from debugging clients: open seven there yourself and link it through seven's Link a device with slicc <join-url> follow", protect.Redact(r.cfg.Page), err)
+			return false, fmt.Errorf("open %s: %w. A browser can keep SLICC's pages from debugging clients: open SLICC there yourself and link it through SLICC's Link a device with slicc <join-url> follow", protect.Redact(r.cfg.Page), err)
 		}
 		return false, fmt.Errorf("open %s: %w", protect.Redact(r.cfg.Page), err)
 	}
@@ -892,7 +892,7 @@ func (r *run) closeDuplicates(linked string) {
 			continue
 		}
 		if err := client.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.TargetID}, nil); err != nil {
-			r.cfg.Logf("close an extra seven tab: %v", err)
+			r.cfg.Logf("close an extra SLICC tab: %v", err)
 			continue
 		}
 		closed++
@@ -900,9 +900,9 @@ func (r *run) closeDuplicates(linked string) {
 	switch closed {
 	case 0:
 	case 1:
-		r.emit(Event{Event: Status, Message: "closed an extra seven tab that wasn't linked; seven runs in one tab per profile"})
+		r.emit(Event{Event: Status, Message: "closed an extra SLICC tab that wasn't linked; SLICC runs in one tab per profile"})
 	default:
-		r.emit(Event{Event: Status, Message: fmt.Sprintf("closed %d extra seven tabs that weren't linked; seven runs in one tab per profile", closed)})
+		r.emit(Event{Event: Status, Message: fmt.Sprintf("closed %d extra SLICC tabs that weren't linked; SLICC runs in one tab per profile", closed)})
 	}
 }
 

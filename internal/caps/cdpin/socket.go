@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	lostLink     = "lost the link to seven"
+	lostLink     = "lost the link to SLICC"
 	attachWithin = 30 * time.Second
 	endWithin    = 5 * time.Second
 	linkGrace    = 3 * time.Second
@@ -97,7 +97,7 @@ func (k *socket) attach() bool {
 		msg, err := readFrame(k.st)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				k.shut(websocket.StatusInternalError, "seven closed the connection")
+				k.shut(websocket.StatusInternalError, "SLICC closed the connection")
 				return false
 			}
 			k.streamEnded(err)

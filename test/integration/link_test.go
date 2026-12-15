@@ -310,7 +310,7 @@ func TestAttachIgnoresOtherOrigins(t *testing.T) {
 	srv := pageServer(t)
 	a := startAttach(t, "--cdp", b.endpoint)
 	p := b.openPage(t, srv.URL+"/index.html")
-	a.waitStderr(t, "waiting for a seven tab", 10*time.Second)
+	a.waitStderr(t, "waiting for a SLICC tab", 10*time.Second)
 	time.Sleep(2 * time.Second)
 	var st struct {
 		Hellos int `json:"hellos"`
@@ -336,7 +336,7 @@ func TestAttachSurvivesSevenTabsThatVanish(t *testing.T) {
 	b := launchBrowser(t)
 	srv := pageServer(t)
 	a := startAttach(t, "--cdp", b.endpoint, "--origin", srv.URL, "--name", "it-node")
-	a.waitStderr(t, "waiting for a seven tab", 10*time.Second)
+	a.waitStderr(t, "waiting for a SLICC tab", 10*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	for i := range 40 {

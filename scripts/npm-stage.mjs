@@ -92,9 +92,9 @@ const selected = values.only?.length
 
 const sliccyReadme = `# sliccy
 
-This package runs \`slicc\`, the command line of SLICC seven, the SLICC on \`*.sliccy.ai\`: it launches and links browsers, and shares a machine's network, compute and browsers with seven over WebRTC. It installs two commands, \`sliccy\` and \`slicc\`, which run the same launcher. It is the same launcher as [@ai-ecoverse/slicc](https://www.npmjs.com/package/@ai-ecoverse/slicc), built from [ai-ecoverse/slicc-cli](https://github.com/ai-ecoverse/slicc-cli).
+This package runs \`slicc\`, the command line of SLICC on \`*.sliccy.ai\`: it launches and links browsers, and shares a machine's network, compute and browsers with SLICC over WebRTC. It installs two commands, \`sliccy\` and \`slicc\`, which run the same launcher. It is the same launcher as [@ai-ecoverse/slicc](https://www.npmjs.com/package/@ai-ecoverse/slicc), built from [ai-ecoverse/slicc-cli](https://github.com/ai-ecoverse/slicc-cli).
 
-**Versions.** sliccy's npm version is not the one \`slicc --version\` prints: it is slicc's major plus 6, with the same minor and patch. This is sliccy@${version}, which runs slicc ${depsVersion}; slicc 2.0.0 would be sliccy@8.0.0. Every release goes to \`latest\` and moves \`next\` to the same version. While the first 7.x release hasn't reached \`latest\`, or after a release whose tag move didn't finish, the tags can differ; \`npx @ai-ecoverse/slicc@latest\` always runs seven, and \`npx sliccy@${version.split('.')[0]}\` runs this major. \`npx sliccy@latest\` asks the registry, where a bare \`npx sliccy\` can run a \`sliccy\` already installed locally.
+**Versions.** sliccy's npm version is not the one \`slicc --version\` prints: it is slicc's major plus 6, with the same minor and patch. This is sliccy@${version}, which runs slicc ${depsVersion}; slicc 2.0.0 would be sliccy@8.0.0. Every release goes to \`latest\` and moves \`next\` to the same version. While the first 7.x release hasn't reached \`latest\`, or after a release whose tag move didn't finish, the tags can differ; \`npx @ai-ecoverse/slicc@latest\` always runs SLICC, and \`npx sliccy@${version.split('.')[0]}\` runs this major. \`npx sliccy@latest\` asks the registry, where a bare \`npx sliccy\` can run a \`sliccy\` already installed locally.
 
 For SLICC six, run \`npx sliccy@6\`.
 `;
@@ -140,7 +140,7 @@ function stageLauncher(platforms, companions) {
   write(dir, 'package.json', {
     name: values.name,
     version,
-    description: "SLICC's command line for seven: links a machine's network, compute and browsers to seven over WebRTC",
+    description: "SLICC's command line: links a machine's network, compute and browsers to SLICC over WebRTC",
     ...common,
     bin: Object.fromEntries(binNames.map((name) => [name, 'bin/slicc.js'])),
     files: ['bin/slicc.js'],
@@ -151,8 +151,8 @@ function stageLauncher(platforms, companions) {
 
 function insideSeven() {
   const readme = readFileSync(join(root, 'README.md'), 'utf8').replaceAll('\r\n', '\n');
-  const match = readme.match(/^## Inside seven\n([\s\S]*?)(?=^## )/m);
-  if (!match) throw new Error('README.md has no "## Inside seven" section');
+  const match = readme.match(/^## Inside SLICC\n([\s\S]*?)(?=^## )/m);
+  if (!match) throw new Error('README.md has no "## Inside SLICC" section');
   return match[1].trim().replaceAll('](#', '](https://github.com/ai-ecoverse/slicc-cli#');
 }
 
@@ -170,11 +170,11 @@ function stageWasi() {
     copyFileSync(join(root, 'npm', 'wasi-slicc', 'cloudflare', name), join(dir, 'cloudflare', name));
   }
   copyFileSync(join(root, 'LICENSE'), join(dir, 'LICENSE'));
-  write(dir, 'README.md', `# ${WASI_NAME}\n\n\`slicc\` for seven's kernel, built from [ai-ecoverse/slicc-cli](https://github.com/ai-ecoverse/slicc-cli) at the same version.\n\n${insideSeven()}\n`);
+  write(dir, 'README.md', `# ${WASI_NAME}\n\n\`slicc\` for SLICC's kernel, built from [ai-ecoverse/slicc-cli](https://github.com/ai-ecoverse/slicc-cli) at the same version.\n\n${insideSeven()}\n`);
   write(dir, 'package.json', {
     name: WASI_NAME,
     version,
-    description: "slicc's prompt, watch and abort for seven's kernel: slicc.wasm (WASI preview1) and its host module",
+    description: "slicc's prompt, watch and abort for SLICC's kernel: slicc.wasm (WASI preview1) and its host module",
     ...common,
     keywords: ['slicc', 'wasm', 'wasi'],
     files: ['README.md', 'LICENSE', 'bin', 'host', 'cloudflare'],

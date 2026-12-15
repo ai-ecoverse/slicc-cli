@@ -43,28 +43,28 @@ const (
 	pairingQuietEnv  = "SLICC_PAIRING_QUIET"
 	answerDelayEnv   = "SLICC_LOOPBACK_ANSWER_DELAY"
 	pairingQuiet     = 30 * time.Second
-	pairingUnheard   = "no browser has reached slicc yet. If seven is open in Safari or another WebKit browser, it can't: those block this computer's loopback from an https page. Use Chrome, Edge or Firefox, or link it through seven's Link a device with slicc <join-url> follow"
+	pairingUnheard   = "no browser has reached slicc yet. If SLICC is open in Safari or another WebKit browser, it can't: those block this computer's loopback from an https page. Use Chrome, Edge or Firefox, or link it through SLICC's Link a device with slicc <join-url> follow"
 )
 
 const openUsage = `usage: slicc open [flags]
        slicc pair [flags]
        slicc --default-browser [flags]
 
-Link a seven that is open in your everyday browser, any browser, without
-CDP or remote debugging. slicc listens on 127.0.0.1 and [::1], port 17117
-or the next free one up to 17126, and prints a pairing URL on stdout:
-seven's page with #slicc-pair=<port>.<token>.<fingerprint>. slicc open
+Link SLICC in your everyday browser without CDP or remote debugging.
+slicc listens on 127.0.0.1 and [::1], port 17117 or the next free one up
+to 17126, and prints a pairing URL on stdout:
+SLICC's page with #slicc-pair=<port>.<token>.<fingerprint>. slicc open
 (and slicc --default-browser) also opens it in the default browser;
-slicc pair only prints it. seven confirms, pairs once, and links again by
+slicc pair only prints it. SLICC confirms, pairs once, and links again by
 itself after a reload or a restart of slicc. The token is good once, for
 10 minutes; press Enter for a new pairing URL. Ctrl-C or SIGTERM stops
-slicc. slicc unpair forgets paired sevens.
+slicc. slicc unpair forgets paired SLICC instances.
 
 flags:
-  --page <url>         the seven page to pair (default ` + flow.DefaultPage + `);
+  --page <url>         the SLICC page to pair (default: the hosted app);
                        its origin is accepted too
-  --origin <origin>    also accept seven on this origin (repeatable)
-  --name <name>        the name and host this link shows in seven
+  --origin <origin>    also accept SLICC on this origin (repeatable)
+  --name <name>        the name and host this link shows in SLICC
   --json               NDJSON events on stdout, the pairing URL among them
                        (see README.md)
   --allow <rule>       allow CIDR or CIDR:port (repeatable, comma-separated)
@@ -579,11 +579,11 @@ func (r *openRun) pair() error {
 		return err
 	}
 	if r.opts.emit == nil {
-		r.status("to link seven, open the pairing URL below; seven asks to link %s (%s). It works once, for 10 minutes; press Enter for a new one", r.host, loopback.ShortFingerprint(r.id.Fingerprint))
+		r.status("to link SLICC, open the pairing URL below; SLICC asks to link %s (%s). It works once, for 10 minutes; press Enter for a new one", r.host, loopback.ShortFingerprint(r.id.Fingerprint))
 		r.printURL(u)
 	} else {
 		r.printURL(u)
-		r.status("seven asks to link %s (%s)", r.host, loopback.ShortFingerprint(r.id.Fingerprint))
+		r.status("SLICC asks to link %s (%s)", r.host, loopback.ShortFingerprint(r.id.Fingerprint))
 	}
 	if r.opts.open {
 		if err := openBrowser(u); err != nil {

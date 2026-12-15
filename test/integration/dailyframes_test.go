@@ -97,13 +97,13 @@ func TestCDPProtectedPageFramesKeepOrdinaryTabsUsable(t *testing.T) {
 			if !row.Screenshot.OK || row.Screenshot.Marked < 1000 || !row.Cast.OK || row.Cast.Marked == 0 || !row.Document.OK || !row.Document.Shown || !row.Input.OK || row.Input.Keys != 1 {
 				t.Errorf("ordinary tab lost rendering, DOM or Input: %s", raw)
 			}
-			if mode == "ordinary-nested" && (row.Info.ParentFrameID == parentID || row.ParentSetup == nil || !row.ParentSetup.OK || row.ParentSetup.Marked < 1000 || row.ParentScreenshot == nil || row.ParentScreenshot.OK || !strings.Contains(row.ParentScreenshot.Error, "slicc: refused: target is on seven's origin")) {
+			if mode == "ordinary-nested" && (row.Info.ParentFrameID == parentID || row.ParentSetup == nil || !row.ParentSetup.OK || row.ParentSetup.Marked < 1000 || row.ParentScreenshot == nil || row.ParentScreenshot.OK || !strings.Contains(row.ParentScreenshot.Error, "slicc: refused: target is on SLICC's origin")) {
 				t.Errorf("ordinary nested parent was not proven and precisely protected: %s", raw)
 			}
 			if row.ProbeLeaks == nil || len(row.ProbeLeaks) != 0 {
 				t.Errorf("internal protected-page probe leaked Target events: %s", raw)
 			}
-			if row.ProtectedAttach.OK || !strings.Contains(row.ProtectedAttach.Error, "slicc: refused: target is on seven's origin") {
+			if row.ProtectedAttach.OK || !strings.Contains(row.ProtectedAttach.Error, "slicc: refused: target is on SLICC's origin") {
 				t.Errorf("protected page attach was not refused: %+v", row.ProtectedAttach)
 			}
 		})

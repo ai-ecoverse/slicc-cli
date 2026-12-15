@@ -44,7 +44,7 @@ func (l *Listener) Unlink(s *link.Stream) {
 		case err != nil:
 			l.cfg.Status("could not forget the pairing: %v", err)
 		case ok:
-			l.cfg.Status("unlinked by seven on %s (%s); it must pair again to link", p.Origin, ShortFingerprint(fp))
+			l.cfg.Status("unlinked by SLICC on %s (%s); it must pair again to link", p.Origin, ShortFingerprint(fp))
 		}
 	}
 	_ = s.Link().Close()
@@ -83,7 +83,7 @@ func (l *Listener) LinkUp(lk *link.Link) {
 	l.live[fp] = lk
 	l.mu.Unlock()
 	if _, pinned := l.cfg.Peers.Origin(fp, l.nodeFingerprint()); !pinned {
-		l.cfg.Status("seven on %s was unpaired while it linked; closed its link", ShortFingerprint(fp))
+		l.cfg.Status("SLICC on %s was unpaired while it linked; closed its link", ShortFingerprint(fp))
 		go func() { _ = lk.Close() }()
 	}
 }

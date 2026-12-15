@@ -241,7 +241,7 @@ func (n *Node) Serve(ctx context.Context, conn signal.Conn) error {
 			}
 		case signal.TypeBye:
 			if cur != nil && cur.nonce == m.Nonce {
-				n.cfg.Status("link closed by seven: %s", m.Reason)
+				n.cfg.Status("link closed by SLICC: %s", m.Reason)
 				closeCur(m.Reason, false)
 			}
 		}
@@ -251,7 +251,7 @@ func (n *Node) Serve(ctx context.Context, conn signal.Conn) error {
 func (n *Node) answer(ctx context.Context, conn signal.Conn, m signal.Message, opts link.Options, relink signal.Relinker) *current {
 	l, err := link.Answer(ctx, n.API(), m, conn.Send, opts)
 	if err != nil {
-		n.cfg.Status("could not answer seven: %v", err)
+		n.cfg.Status("could not answer SLICC: %v", err)
 		n.emit(Event{Kind: EventLinkDown, Err: err})
 		failed(ctx, relink, m.Nonce, err)
 		return nil
@@ -279,7 +279,7 @@ func (n *Node) watch(ctx context.Context, c *current, relink signal.Relinker) {
 		h, _ := l.PeerHello()
 		name := h.Name
 		if name == "" {
-			name = "seven"
+			name = "SLICC"
 		}
 		n.cfg.Status("link up with %q", name)
 		if relink != nil {

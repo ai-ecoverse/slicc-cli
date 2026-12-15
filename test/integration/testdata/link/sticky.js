@@ -3,7 +3,7 @@ import { SocketClient } from './observer.js';
 import { auditSetter, evaluate, outcome, until } from './persistent.js';
 import { blanked } from './protect.js';
 
-export const headersRefusal = 'slicc: refused: settings for a whole session (headers, user agent, locale, time zone, blocked URLs, emulation) could reach seven’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead';
+export const headersRefusal = 'slicc: refused: settings for a whole session (headers, user agent, locale, time zone, blocked URLs, emulation) could reach SLICC’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead';
 export const inheritedRefusal = 'slicc: refused: a browser-side navigation to about: gives the page the origin of whatever drives the browser, so the guard doesn’t send it; open a new tab on about:blank instead';
 
 export async function stickyAdmissionProof(getLink, opts) {

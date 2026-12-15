@@ -27,9 +27,9 @@ var (
 )
 
 var (
-	ErrNoURL  = errors.New(EnvURL + " isn't set, so this seven offers no link facade")
+	ErrNoURL  = errors.New(EnvURL + " isn't set, so SLICC offers no link facade")
 	ErrBadURL = errors.New(EnvURL + " isn't tcp://127.0.0.1:<port>")
-	errLost   = errors.New("seven's link facade closed the connection")
+	errLost   = errors.New("SLICC's link facade closed the connection")
 )
 
 type Conn interface {
@@ -81,7 +81,7 @@ func New(rawURL, join string, dial Dialer) (*Facade, error) {
 
 func (f *Facade) Allowed() bool { return true }
 
-func (f *Facade) Name() string { return "seven" }
+func (f *Facade) Name() string { return "SLICC" }
 
 func (f *Facade) Done() <-chan struct{} { return f.done }
 
@@ -132,7 +132,7 @@ func (f *Facade) open(ctx context.Context, open any, wait time.Duration) (Conn, 
 	c, err := f.dial(hctx, f.addr)
 	if err != nil {
 		f.lost()
-		return nil, nil, fmt.Errorf("can't reach seven's link facade: %w", err)
+		return nil, nil, fmt.Errorf("can't reach SLICC's link facade: %w", err)
 	}
 	stop := context.AfterFunc(hctx, func() { _ = c.Close() })
 	opened, err := f.handshake(c, body)
@@ -147,31 +147,31 @@ func (f *Facade) open(ctx context.Context, open any, wait time.Duration) (Conn, 
 	case ctx.Err() != nil:
 		return nil, nil, ctx.Err()
 	}
-	return nil, nil, fmt.Errorf("seven's link facade didn't answer within %s", wait)
+	return nil, nil, fmt.Errorf("SLICC's link facade didn't answer within %s", wait)
 }
 
 func (f *Facade) handshake(c Conn, body []byte) (json.RawMessage, error) {
 	if err := writeRecord(c, recControl, body); err != nil {
 		f.lost()
-		return nil, fmt.Errorf("can't reach seven's link facade: %w", err)
+		return nil, fmt.Errorf("can't reach SLICC's link facade: %w", err)
 	}
 	rec, err := readRecord(c)
 	if err != nil {
 		if errors.Is(err, errMalformed) {
 			_ = sendReset(c, "EPROTO")
-			return nil, &agentctl.ResetError{Code: "EPROTO", Message: "seven's link facade sent " + err.Error()}
+			return nil, &agentctl.ResetError{Code: "EPROTO", Message: "SLICC's link facade sent " + err.Error()}
 		}
 		f.lost()
 		return nil, errLost
 	}
 	if rec.typ != recControl {
 		_ = sendReset(c, "EPROTO")
-		return nil, &agentctl.ResetError{Code: "EPROTO", Message: "seven's link facade sent data before it answered"}
+		return nil, &agentctl.ResetError{Code: "EPROTO", Message: "SLICC's link facade sent data before it answered"}
 	}
 	var a answer
 	if json.Unmarshal(rec.payload, &a) != nil || (a.Reset == nil && len(a.Opened) == 0) {
 		_ = sendReset(c, "EPROTO")
-		return nil, &agentctl.ResetError{Code: "EPROTO", Message: "seven's link facade sent a malformed answer"}
+		return nil, &agentctl.ResetError{Code: "EPROTO", Message: "SLICC's link facade sent a malformed answer"}
 	}
 	if a.Reset != nil {
 		re := parseReset(*a.Reset)
@@ -251,7 +251,7 @@ func (p *pipe) err() error {
 }
 
 func (p *pipe) protocol(msg string) {
-	p.fail(&agentctl.ResetError{Code: "EPROTO", Message: "seven's link facade sent " + msg})
+	p.fail(&agentctl.ResetError{Code: "EPROTO", Message: "SLICC's link facade sent " + msg})
 	sent := make(chan struct{})
 	go func() {
 		p.wmu.Lock()

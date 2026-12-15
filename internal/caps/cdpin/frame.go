@@ -17,7 +17,7 @@ const MaxMessage = 64 << 20
 var (
 	errMidMessage = errors.New("EPROTO: END inside a message")
 	errTooBig     = errors.New("EMSGSIZE: a message over 64 MiB")
-	ErrNoLink     = errors.New("no link to seven")
+	ErrNoLink     = errors.New("no link to SLICC")
 )
 
 type Refused struct {
@@ -138,7 +138,7 @@ func callOn(st *link.Stream, id int64, session, method string, params any, withi
 		msg, err := readFrame(st)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				return nil, &CDPError{Message: "seven closed the connection"}
+				return nil, &CDPError{Message: "SLICC closed the connection"}
 			}
 			return nil, refusal(err, st.Link())
 		}
@@ -177,7 +177,7 @@ func openedVersion(st *link.Stream) (Version, error) {
 	}
 	var v Version
 	if json.Unmarshal(st.OpenedPayload(), &opened) != nil || len(opened.Version) == 0 || json.Unmarshal(opened.Version, &v) != nil {
-		return v, fmt.Errorf("seven's answer has no browser version")
+		return v, fmt.Errorf("SLICC's answer has no browser version")
 	}
 	v.Raw = opened.Version
 	return v, nil

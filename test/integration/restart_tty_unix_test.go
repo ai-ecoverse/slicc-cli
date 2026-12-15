@@ -31,12 +31,12 @@ func pickInTTY(t *testing.T, p *ttyProc, env []string, id string) {
 		t.Fatalf("slicc browsers lists no %s", id)
 	}
 	row := regexp.MustCompile(regexp.QuoteMeta(name) + `\s+\d`)
-	p.wait(t, 0, "choose where seven runs")
+	p.wait(t, 0, "choose where SLICC runs")
 	p.wait(t, 0, "↵ ")
 	time.Sleep(500 * time.Millisecond)
 	picker := p.text()
 	var items []string
-	for _, l := range strings.Split(picker[strings.LastIndex(picker, "choose where seven runs"):], "\n") {
+	for _, l := range strings.Split(picker[strings.LastIndex(picker, "choose where SLICC runs"):], "\n") {
 		if strings.Contains(l, "○") || strings.Contains(l, "▸ ") {
 			items = append(items, l)
 		}
@@ -192,7 +192,7 @@ func TestDashboardUpdateKeyRestartsWithoutClosingTheBrowser(t *testing.T) {
 	if _, err := getVersion(endpoint); err != nil {
 		t.Fatalf("the restart closed the browser slicc launched: %v", err)
 	}
-	if strings.Contains(p.since(mark), "choose where seven runs") {
+	if strings.Contains(p.since(mark), "choose where SLICC runs") {
 		t.Fatal("the restart showed the picker")
 	}
 	if got := versionOf(t, bin); got != "slicc 1.1.0" {

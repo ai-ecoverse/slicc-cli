@@ -1,7 +1,7 @@
 import { CdpClient } from './cdp.js';
 
 const browserLevel = "slicc: refused: this command needs a page's session; attach to a tab with Target.attachToTarget and send it there";
-const pageLevel = "slicc: refused: Page.captureSnapshot serialises every frame, error pages for seven's URLs included";
+const pageLevel = "slicc: refused: Page.captureSnapshot serialises every frame, error pages for SLICC's URLs included";
 
 const reports = [];
 

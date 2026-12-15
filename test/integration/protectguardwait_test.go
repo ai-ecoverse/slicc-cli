@@ -239,7 +239,7 @@ func TestCDPRefusesAHeldTargetAtTheIdleBoundWhenChromeIsSilent(t *testing.T) {
 	fake.delay("Browser.getVersion", 10*time.Minute)
 	var r guardHoldResult
 	env.evalJSON(t, "linkTest.protect.guardHold('chrome-2')", &r)
-	if !r.Enable.refused() || !strings.Contains(r.Enable.Error.Message, "slicc can't keep seven's origin out of this target: its guard made no progress in 2s") || r.Enable.MS > 15000 {
+	if !r.Enable.refused() || !strings.Contains(r.Enable.Error.Message, "slicc can't keep SLICC's origin out of this target: its guard made no progress in 2s") || r.Enable.MS > 15000 {
 		t.Errorf("Page.enable on the target: %+v, want slicc's refusal at the 2 s idle bound", r.Enable)
 	}
 }
@@ -271,7 +271,7 @@ func TestCDPHoldsATargetsCommandsBeforeChromeAnnouncesTheirSession(t *testing.T)
 	fake.delay("Browser.getVersion", 10*time.Minute)
 	var r guardHoldResult
 	env.evalJSON(t, "linkTest.protect.guardHold('chrome-2')", &r)
-	if !r.Enable.refused() || !strings.Contains(r.Enable.Error.Message, "slicc can't keep seven's origin out of this target: its guard made no progress in 2s") || r.Enable.MS > 15000 {
+	if !r.Enable.refused() || !strings.Contains(r.Enable.Error.Message, "slicc can't keep SLICC's origin out of this target: its guard made no progress in 2s") || r.Enable.MS > 15000 {
 		t.Errorf("Page.enable on a session Chrome answered but never announced: %+v, want it held for the target's guard and refused at the 2 s idle bound", r.Enable)
 	}
 }
@@ -405,7 +405,7 @@ func TestCDPDecidesAHeldSessionsCommandsOnceItRegisters(t *testing.T) {
 			env.evalJSON(t, "linkTest.protect.lateSession('chrome-2', 'LATE', 'T9')", &r)
 			at := pageCommandsOn(fake, "LATE")
 			if tc.protected {
-				if !r.Enable.refused() || !strings.Contains(r.Enable.Error.Message, "target is on seven's origin") || len(at) > 0 {
+				if !r.Enable.refused() || !strings.Contains(r.Enable.Error.Message, "target is on SLICC's origin") || len(at) > 0 {
 					t.Errorf("Page.enable on a session that registers on seven's origin: %+v, %d commands reached the browser; want it refused", r.Enable, len(at))
 				}
 				return
@@ -430,7 +430,7 @@ func TestCDPRefusesAHeldTargetAtTheOuterBoundWhileItsGuardIsLive(t *testing.T) {
 	fake.every(guardSessionEvent)
 	var r guardHoldResult
 	env.evalJSON(t, "linkTest.protect.guardHold('chrome-2')", &r)
-	if !r.Enable.refused() || !strings.Contains(r.Enable.Error.Message, "slicc can't keep seven's origin out of this target: its guard wasn't ready in 8s") || r.Enable.MS < 6000 || r.Enable.MS > 30000 {
+	if !r.Enable.refused() || !strings.Contains(r.Enable.Error.Message, "slicc can't keep SLICC's origin out of this target: its guard wasn't ready in 8s") || r.Enable.MS < 6000 || r.Enable.MS > 30000 {
 		t.Errorf("Page.enable on the target: %+v, want it held past the 2 s idle bound and refused at the 8 s outer bound", r.Enable)
 	}
 }
@@ -490,7 +490,7 @@ func TestCDPRefusesATargetsCommandsAtOnceWhenItsGuardFails(t *testing.T) {
 	env, _ := setupFakeProtect(t, func(string, string) fakeScript { return guardWaitScript("!Network.enable failed") })
 	var r guardWaitResult
 	env.evalJSON(t, "linkTest.protect.guardWait('chrome-2', 'about:blank')", &r)
-	if r.Enable.OK || !strings.Contains(r.Enable.Error.Message, "slicc can't keep seven's origin out of this target") || r.Enable.MS > 5000 {
+	if r.Enable.OK || !strings.Contains(r.Enable.Error.Message, "slicc can't keep SLICC's origin out of this target") || r.Enable.MS > 5000 {
 		t.Errorf("Page.enable on the target: %+v, want slicc's refusal at once", r.Enable)
 	}
 }

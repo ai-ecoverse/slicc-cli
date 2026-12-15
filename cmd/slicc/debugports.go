@@ -1,17 +1,17 @@
 package main
 
 const exposeUsage = `  --expose-debug-port <port>
-                       let seven reach this debugging port after all
+                       let SLICC reach this debugging port after all
                        (repeatable; see below)
 `
 
 const exposeUsageDefault = `  --expose-debug-port <port>
-                      let seven reach this debugging port after all
+                      let SLICC reach this debugging port after all
                       (repeatable; see below)
 `
 
 const debugPortsHelp = `
-Debugging ports: seven never reaches this machine's browser debugging ports
+Debugging ports: SLICC never reaches this machine's browser debugging ports
 on 127.0.0.0/8, [::1] or any other address of this machine, over net, http,
 ws or ssh forwarding. They are ports 9222-9229; the port in each
 DevToolsActivePort file that browser discovery reads; the port of each

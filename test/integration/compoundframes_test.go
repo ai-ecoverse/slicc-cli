@@ -129,7 +129,7 @@ func TestCDPCompoundFramesProtectPageAncestors(t *testing.T) {
 				if row.Leg != leg || row.Info.Type != "iframe" || row.Info.URL != opts["middle"] || row.Info.ParentFrameID != top.target || row.Layout.Origin != want || row.Layout.Child != want || row.Painted < paintThreshold {
 					t.Fatalf("compound renderer/origin/control not established: %s", raw)
 				}
-				refused := "slicc: refused: target is on seven's origin"
+				refused := "slicc: refused: target is on SLICC's origin"
 				if leg == "guarded" {
 					if row.Own.OK || !strings.Contains(row.Own.Error, refused) {
 						t.Fatalf("guard did not know the iframe renderer held a protected child: %+v", row.Own)

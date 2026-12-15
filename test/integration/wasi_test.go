@@ -109,23 +109,23 @@ func TestWasiPrompt(t *testing.T) {
 		{Name: "busy", Argv: []string{"slicc", wasiJoin, "prompt", "--reject", "go"},
 			Scenario: []map[string]any{refused("EBUSY")},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "seven is busy, so the prompt wasn't sent")
+				wantExit(t, r, 1, "", "SLICC is busy, so the prompt wasn't sent")
 				checkOpen(t, onlyConn(t, r), ev("kind", "agent", "op", "prompt", "text", "go", "whenBusy", "reject"))
 			}},
 		{Name: "dropped", Argv: []string{"slicc", wasiJoin, "prompt", "go"},
 			Scenario: []map[string]any{opened(ev("delivered", "run"), "send", []any{ev("t", "text", "id", "a1.0", "delta", "partial")}, "drop", true)},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "partial", "slicc prompt: lost the link to seven; the run goes on there\n")
+				wantExit(t, r, 1, "partial", "slicc prompt: lost the link to SLICC; the run goes on there\n")
 			}},
 		{Name: "reset mid-stream", Argv: []string{"slicc", wasiJoin, "prompt", "go"},
 			Scenario: []map[string]any{opened(ev("delivered", "run"), "send", []any{ev("t", "text", "id", "a1.0", "delta", "partial")}, "reset", "ECONNRESET: the link to that seven went down")},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "partial", "slicc prompt: lost the link to seven; the run goes on there\n")
+				wantExit(t, r, 1, "partial", "slicc prompt: lost the link to SLICC; the run goes on there\n")
 			}},
 		{Name: "a later control that isn't a reset", Argv: []string{"slicc", wasiJoin, "prompt", "go"},
 			Scenario: []map[string]any{opened(ev("delivered", "run"), "send", []any{ev("t", "text", "id", "a1.0", "delta", "partial")}, "control", ev("opened", ev()), "hold", true)},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "partial", "slicc prompt: lost the link to seven; the run goes on there\n")
+				wantExit(t, r, 1, "partial", "slicc prompt: lost the link to SLICC; the run goes on there\n")
 				if c := onlyConn(t, r); len(c.Controls) != 1 || c.Controls[0]["reset"] != "EPROTO" {
 					t.Fatalf("slicc answered %v", c.Controls)
 				}
@@ -146,7 +146,7 @@ func TestWasiWatch(t *testing.T) {
 		{Name: "without since", Argv: []string{"slicc", wasiJoin, "watch"}, InterruptAfter: 1,
 			Scenario: []map[string]any{opened(ev("head", "5"), "send", []any{ev("t", "user", "id", "6", "text", "hi", "delivered", "run"), ev("t", "text", "id", "a7.0", "delta", "Hello")}, "hold", true)},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 130, "> hi\nHello", "slicc: watching seven\n")
+				wantExit(t, r, 130, "> hi\nHello", "slicc: watching SLICC\n")
 				checkOpen(t, onlyConn(t, r), ev("kind", "agent", "op", "watch"))
 			}},
 		{Name: "resumes with since and a gap", Argv: []string{"slicc", wasiJoin, "watch", "--thinking"}, InterruptAfter: 2,
@@ -183,7 +183,7 @@ func TestWasiWatch(t *testing.T) {
 				opened(ev("head", "1"), "send", []any{ev("t", "user", "id", "2", "text", "back", "delivered", "run")}, "hold", true),
 			},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 130, "> back\n", "slicc: lost the link to seven; reconnecting\n")
+				wantExit(t, r, 130, "> back\n", "slicc: lost the link to SLICC; reconnecting\n")
 			}},
 		{Name: "refused", Argv: []string{"slicc", wasiJoin, "watch"},
 			Scenario: []map[string]any{refused("EACCES: that seven doesn't allow remote control from this seven")},
@@ -198,7 +198,7 @@ func TestWasiWaitAndAllSettled(t *testing.T) {
 		{Name: "wait settles", Argv: []string{"slicc", wasiJoin, "wait", "--json"},
 			Scenario: []map[string]any{opened(ev("head", "5", "busy", true), "send", []any{ev("t", "busy", "busy", false)}, "hold", true)},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 0, "", "slicc: seven is idle\n")
+				wantExit(t, r, 0, "", "slicc: SLICC is idle\n")
 				if want := "{\"busy\":false,\"t\":\"busy\"}\n{\"t\":\"settled\"}\n"; r.Stdout != want {
 					t.Fatalf("stdout %q, want %q", r.Stdout, want)
 				}
@@ -207,7 +207,7 @@ func TestWasiWaitAndAllSettled(t *testing.T) {
 		{Name: "wait on an older seven", Argv: []string{"slicc", wasiJoin, "wait"},
 			Scenario: []map[string]any{opened(ev("head", "5"), "hold", true)},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc wait: this seven doesn't report when its agent is idle; update it\n")
+				wantExit(t, r, 1, "", "slicc wait: this SLICC instance doesn't report when its agent is idle; update it\n")
 			}},
 		{Name: "prompt --allsettled", Argv: []string{"slicc", wasiJoin, "prompt", "--allsettled", "0s", "hello there"},
 			Scenario: []map[string]any{
@@ -303,7 +303,7 @@ func TestWasiAbortAndRefusals(t *testing.T) {
 		{Name: "eacces without a message", Argv: []string{"slicc", wasiJoin, "abort"},
 			Scenario: []map[string]any{refused("EACCES")},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 3, "", "slicc abort: this seven doesn't allow remote control from this device")
+				wantExit(t, r, 3, "", "slicc abort: this SLICC instance doesn't allow remote control from this device")
 			}},
 		{Name: "tray unreachable", Argv: []string{"slicc", wasiJoin, "prompt", "hi"},
 			Scenario: []map[string]any{refused("ENOTCONN: the tray can't be reached")},
@@ -313,11 +313,11 @@ func TestWasiAbortAndRefusals(t *testing.T) {
 		{Name: "malformed answer", Argv: []string{"slicc", wasiJoin, "abort"},
 			Scenario: []map[string]any{{"garbage": "\x09\x00\x00\x00\x00"}},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc abort: seven's link facade sent a malformed record: record type 9 (EPROTO)\n")
+				wantExit(t, r, 1, "", "slicc abort: SLICC's link facade sent a malformed record: record type 9 (EPROTO)\n")
 			}},
 		{Name: "no facade url", Argv: []string{"slicc", wasiJoin, "prompt", "hi"}, Env: map[string]string{"SLICC_LINK_URL": ""},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc prompt: SLICC_LINK_URL isn't set, so this seven offers no link facade\n")
+				wantExit(t, r, 1, "", "slicc prompt: SLICC_LINK_URL isn't set, so SLICC offers no link facade\n")
 			}},
 		{Name: "bad facade url", Argv: []string{"slicc", wasiJoin, "prompt", "hi"}, Env: map[string]string{"SLICC_LINK_URL": "ws://127.0.0.1:9/"},
 			check: func(t *testing.T, r wasiResult) {
@@ -325,7 +325,7 @@ func TestWasiAbortAndRefusals(t *testing.T) {
 			}},
 		{Name: "nothing listening", Argv: []string{"slicc", wasiJoin, "abort"}, Env: map[string]string{"SLICC_LINK_URL": "tcp://127.0.0.1:1"},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc abort: can't reach seven's link facade: ")
+				wantExit(t, r, 1, "", "slicc abort: can't reach SLICC's link facade: ")
 			}},
 		{Name: "no host module", Argv: []string{"slicc-bare", wasiJoin, "abort"},
 			check: func(t *testing.T, r wasiResult) {
@@ -339,7 +339,7 @@ func TestWasiFacadeThatNeverAnswers(t *testing.T) {
 		{Name: "prompt", Argv: []string{"slicc", wasiJoin, "prompt", "hi"}, Timeout: 100000,
 			Scenario: []map[string]any{{"silent": 90000}},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc prompt: seven's link facade didn't answer within 1m0s\n")
+				wantExit(t, r, 1, "", "slicc prompt: SLICC's link facade didn't answer within 1m0s\n")
 			}},
 	})
 }
@@ -347,7 +347,7 @@ func TestWasiFacadeThatNeverAnswers(t *testing.T) {
 func TestWasiCommandsOutsideSeven(t *testing.T) {
 	unavailable := func(command string) func(*testing.T, wasiResult) {
 		return func(t *testing.T, r wasiResult) {
-			if r.Status != 2 || r.Stderr != "slicc: "+command+" isn't available inside seven\n" || r.Stdout != "" || len(r.Log) != 0 {
+			if r.Status != 2 || r.Stderr != "slicc: "+command+" isn't available inside SLICC\n" || r.Stdout != "" || len(r.Log) != 0 {
 				t.Fatalf("exit %d, stdout %q, stderr %q, %d facade connections", r.Status, r.Stdout, r.Stderr, len(r.Log))
 			}
 		}
@@ -365,7 +365,7 @@ func TestWasiCommandsOutsideSeven(t *testing.T) {
 					t.Fatalf("help lacks %q:\n%s", want, r.Stdout)
 				}
 			}
-			for _, banned := range []string{"attach", "follow", "--cdp", "launch", "browsers", "update", "install", "pair", "--mount"} {
+			for _, banned := range []string{"attach", "follow", "--cdp", "launch", "browsers", "update", "install", "pair", "--mount", "seven", "Seven"} {
 				if strings.Contains(r.Stdout, banned) {
 					t.Fatalf("help lists %q, which doesn't work inside seven:\n%s", banned, r.Stdout)
 				}
@@ -435,7 +435,7 @@ func TestWasiPackage(t *testing.T) {
 	}
 	t.Logf("slicc.wasm: %d bytes (%.1f MiB)", wasm.Size(), float64(wasm.Size())/(1<<20))
 	readme, err := os.ReadFile(filepath.Join(pkg, "README.md"))
-	if err != nil || !strings.Contains(string(readme), "SLICC_LINK_URL") || strings.Contains(string(readme), "## Inside seven") {
+	if err != nil || !strings.Contains(string(readme), "SLICC_LINK_URL") || strings.Contains(string(readme), "## Inside SLICC") {
 		t.Fatalf("README: %v\n%s", err, readme)
 	}
 	for _, f := range []string{"LICENSE", "host/slicc-host.mjs", "cloudflare/browser-lease.mjs", "cloudflare/lease-channel.mjs", "cloudflare/thread-requester.mjs"} {

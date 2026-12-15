@@ -373,7 +373,7 @@ func (l *Listener) post(w http.ResponseWriter, r *http.Request, origin string) {
 			forbid(w, r, origin)
 			return
 		}
-		l.cfg.Status("paired with seven on %s (%s)", norm, ShortFingerprint(fp))
+		l.cfg.Status("paired with SLICC on %s (%s)", norm, ShortFingerprint(fp))
 	} else if pinned, ok := l.cfg.Peers.Origin(fp, l.nodeFingerprint()); !ok || pinned != norm {
 		l.cfg.Logf("loopback: refused a signal from %s (%s): not paired from there", norm, ShortFingerprint(fp))
 		forbid(w, r, origin)
@@ -398,7 +398,7 @@ func (l *Listener) answer(w http.ResponseWriter, r *http.Request, origin, norm, 
 	}
 	sdp, err := c.offer(r.Context(), norm, offer, l.cfg.AnswerTimeout)
 	if err != nil {
-		l.cfg.Status("could not answer seven on %s (%s): %v", norm, ShortFingerprint(fp), err)
+		l.cfg.Status("could not answer SLICC on %s (%s): %v", norm, ShortFingerprint(fp), err)
 		forbid(w, r, origin)
 		return
 	}

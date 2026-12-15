@@ -54,7 +54,7 @@ type identityFile struct {
 }
 
 func badIdentity(path string) error {
-	return fmt.Errorf("%s is not a loopback identity slicc can read; slicc leaves it alone, move it away to mint a new one (every paired seven then pairs again)", path)
+	return fmt.Errorf("%s is not a loopback identity slicc can read; slicc leaves it alone, move it away to mint a new one (every paired SLICC instance then pairs again)", path)
 }
 
 func readIdentity(path string) (*Identity, error) {

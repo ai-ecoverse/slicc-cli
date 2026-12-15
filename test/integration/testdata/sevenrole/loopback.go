@@ -172,7 +172,7 @@ func TestSevenRolePairingGate(t *testing.T) {
 		if !g.l.Used(tok) {
 			t.Error("the pairing did not burn the token")
 		}
-		if s := g.said(); !strings.Contains(s, sevenRoleSeven) || !strings.Contains(s, "paired with seven on") {
+		if s := g.said(); !strings.Contains(s, sevenRoleSeven) || !strings.Contains(s, "paired with SLICC on") {
 			t.Errorf("status %q, want the pairing", s)
 		}
 	})

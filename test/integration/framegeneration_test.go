@@ -86,7 +86,7 @@ func TestCDPNativeLateAttachedFrozenIframe(t *testing.T) {
 		}
 	}
 	for _, r := range row.Back {
-		if r.OK || !strings.Contains(r.Error.Message, "slicc: refused: target is on seven's origin") {
+		if r.OK || !strings.Contains(r.Error.Message, "slicc: refused: target is on SLICC's origin") {
 			t.Errorf("restored document command escaped: %+v", r)
 		}
 	}
@@ -163,7 +163,7 @@ func TestCDPIframeProtectionFollowsRootDocument(t *testing.T) {
 				MS     int          `json:"ms"`
 			}
 			env.evalJSON(t, "linkTest.protect.frameGenerationSequence('chrome-2', "+jsArgs(mode)+")", &result)
-			refused := "slicc: refused: target is on seven's origin"
+			refused := "slicc: refused: target is on SLICC's origin"
 			check := func(label string, results []cdpOutcome, allowed bool) {
 				t.Helper()
 				if len(results) != 4 {

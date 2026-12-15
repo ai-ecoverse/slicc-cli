@@ -39,7 +39,7 @@ const (
 	pageFlagListen        = "TestPageFlagRefusalHappensBeforeListen/"
 	pageFlagFlow          = "TestPageFlagFlowRefusesBeforeLaunch/"
 	originFlagSource      = "internal/signal/origin.go"
-	originFlagCheck       = "\t\tif protectedExtra(n, p) {\n\t\t\treturn nil, fmt.Errorf(\"--origin %s is on a protected host and is not a seven page\", n)\n\t\t}\n"
+	originFlagCheck       = "\t\tif protectedExtra(n, p) {\n\t\t\treturn nil, fmt.Errorf(\"--origin %s is on a protected host and is not a SLICC page\", n)\n\t\t}\n"
 	originFlagPred        = "func protectedExtra(n string, p *protect.Origins) bool {\n\tu, err := url.Parse(n)\n\tif err != nil || u.Scheme == \"\" {\n\t\treturn true\n\t}\n\tswitch strings.ToLower(u.Scheme) {\n\tcase \"http\", \"https\":\n\t\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n\tdefault:\n\t\th := protect.Host(n)\n\t\tif h == \"\" {\n\t\t\th = authorityHost(u)\n\t\t}\n\t\tif h == \"\" {\n\t\t\treturn true\n\t\t}\n\t\tproj := \"https://\" + h\n\t\treturn p.URL(proj) || !protect.Parses(proj) && protect.ZoneHost(h)\n\t}\n}\n"
 	originFlagAppend      = "\t\to.extra = append(o.extra, n)\n"
 	originFlagCDP         = "cmd/slicc/cdp.go"
@@ -372,7 +372,7 @@ func pageFlagMutants() []pageFlagMutant {
 		), nil},
 		{"Extras", "NewOriginsCheckRemoved", originFlagSource, originFlagCheck, "\t\t_ = p\n", slices.Concat(allOriginRefusals, pageNamesOrigin), nil},
 		{"Extras", "OnlyPageChecked", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\treturn false\n}\n", slices.Concat(allOriginRefusals, pageNamesOrigin), nil},
-		{"Extras", "ExtraEntriesSkipped", originFlagSource, originFlagCheck, "\t\tif len(o.extra) == 0 && protectedExtra(n, p) {\n\t\t\treturn nil, fmt.Errorf(\"--origin %s is on a protected host and is not a seven page\", n)\n\t\t}\n", originRefusals("SecondExtra"), nil},
+		{"Extras", "ExtraEntriesSkipped", originFlagSource, originFlagCheck, "\t\tif len(o.extra) == 0 && protectedExtra(n, p) {\n\t\t\treturn nil, fmt.Errorf(\"--origin %s is on a protected host and is not a SLICC page\", n)\n\t\t}\n", originRefusals("SecondExtra"), nil},
 		{"Schemes", "SchemeLimitRemoved", originFlagSource, originFlagPred, "func protectedExtra(n string, p *protect.Origins) bool {\n\treturn (!browser.IsSevenOrigin(n, nil) || !protect.Parses(n)) && p.Loaded(n)\n}\n", slices.Concat(
 			[]string{originFlagAccept + "ChromeExtension", originFlagAccept + "PlacementMarker", originFlagAccept + "OwnerAdmission", originFlagAccept + "BiosLiveCheck", originFlagAccept + "EvaluateResultUnmarked", originFlagAccept + "FileLocalhost", originFlagAccept + "Devtools", originFlagAccept + "DevtoolsOpaqueHost", "TestOriginFlagAdmitsAccepted"},
 			cmdOK("AttachChromeExtension", "OpenChromeExtension", "AgentFile", "AgentDevtools"),

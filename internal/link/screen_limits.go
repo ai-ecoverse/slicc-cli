@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const ScreenAbuseReason = "seven opened streams faster than slicc allows; closed the link"
+const ScreenAbuseReason = "SLICC opened streams faster than slicc allows; closed the link"
 
 type rateBucket struct {
 	at     time.Time

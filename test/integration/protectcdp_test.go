@@ -13,7 +13,7 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/cdp"
 )
 
-const refusedText = "slicc: refused: target is on seven's origin"
+const refusedText = "slicc: refused: target is on SLICC's origin"
 
 type protectEnv struct {
 	*linkEnv

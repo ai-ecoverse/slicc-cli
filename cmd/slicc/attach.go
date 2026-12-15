@@ -31,22 +31,22 @@ import (
 
 const attachUsage = `usage: slicc attach --cdp <url> [flags]
 
-Link a seven that is open in a running CDP browser. slicc finds the seven
-tab, sets up a WebRTC link with it (seven offers, slicc answers), and serves
-the link until interrupted. Status lines go to stderr.
+Link a SLICC tab in a running CDP browser. The CLI finds the tab, answers
+its WebRTC offer and serves the link until interrupted. Status lines go to
+stderr.
 
 flags:
   --cdp <url>          the browser's CDP endpoint: http://host:port, ws://...,
                        host:port or a bare port (on 127.0.0.1)
-                       seven can drive this browser over the link (cdp)
-  --cdp-extra <url>    also let seven drive this browser (repeatable)
-  --origin <origin>    also accept seven on this origin (repeatable); the
+                       SLICC can drive this browser over the link (cdp)
+  --cdp-extra <url>    also let SLICC drive this browser (repeatable)
+  --origin <origin>    also accept SLICC on this origin (repeatable); the
                        default is https://<label>.sliccy.ai, except service
                        hosts such as vault
   --signal cdp|stdio   carry the setup messages over CDP (default), or as
                        NDJSON on stdin and stdout for a harness that relays
                        them itself; --cdp is then optional
-  --name <name>        the name and host this link shows in seven
+  --name <name>        the name and host this link shows in SLICC
   --json               NDJSON events on stdout (see README.md); not with
                        --signal stdio
   --allow <rule>       allow CIDR or CIDR:port (repeatable, comma-separated)
@@ -59,17 +59,17 @@ The link offers the net capability (tcp and resolve streams) and the http
 capability (fetches without redirects) under the local policy: public
 addresses, this machine and the local network, but not link-local addresses,
 the debugging ports (below), or the browsers' endpoints. With --runner it
-also offers ssh: seven's kernel reaches this machine's SSH server, which
+also offers ssh: SLICC's kernel reaches this machine's SSH server, which
 never listens on a port, and its forwarding goes through the same policy.
-With --cdp or --cdp-extra it also offers cdp: seven gets full control of
-every browser listed, except tabs, cookies and storage on seven's own
+With --cdp or --cdp-extra it also offers cdp: SLICC gets full control of
+every browser listed, except tabs, cookies and storage on SLICC's own
 origins (sliccy.ai and --origin), and the browser's privileged pages:
 chrome://, chrome-untrusted://, devtools://, the other Chromium browsers'
 UI schemes, extension pages (chrome-extension://), file:// and Chrome's own
-UI targets. With --mount it also offers fs: seven's kernel can mount the
+UI targets. With --mount it also offers fs: SLICC's kernel can mount the
 folders listed, read-only with :ro.
 
-When seven offers kernel-in, slicc listens on 127.0.0.1:<kernel port> and
+When SLICC offers kernel-in, slicc listens on 127.0.0.1:<kernel port> and
 carries navigations and WebSockets to http://<port>.kernel.localhost/ into
 the page's kernel. On macOS, where only 0.0.0.0 lets a normal user bind 80,
 it listens there and refuses every peer that isn't loopback. When 80 is out

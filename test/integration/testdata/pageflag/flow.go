@@ -16,7 +16,7 @@ import (
 const pageFlagFullwidthPilot = "\uff4c\uff45\uff41\uff53\uff45-\uff50\uff49\uff4c\uff4f\uff54.sliccy.ai"
 
 func pageFlagRefusal(origin string) string {
-	return "--page " + origin + " is on a protected host and is not a seven page"
+	return "--page " + origin + " is on a protected host and is not a SLICC page"
 }
 
 func TestPageFlagRefusesProtected(t *testing.T) {
@@ -137,7 +137,7 @@ func TestPageFlagFlowRefusesBeforeLaunch(t *testing.T) {
 }
 
 func originFlagRefusal(origin string) string {
-	return "--origin " + origin + " is on a protected host and is not a seven page"
+	return "--origin " + origin + " is on a protected host and is not a SLICC page"
 }
 
 const originFlagExtID = "abcdefghijklmnopqrstuvwxyzabcdef"

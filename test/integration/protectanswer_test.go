@@ -96,7 +96,7 @@ func TestCDPChecksBodyAnswersAgainstTheirRequest(t *testing.T) {
 	if strings.Contains(string(b), "secret") {
 		t.Errorf("an answer carried seven's data: %s", b)
 	}
-	refused := map[int]string{0: "seven's origin", 3: "hasn't seen this request", 4: legacyInterceptionRefusal, 5: legacyInterceptionRefusal, 6: "seven's origin", 8: "didn't hand out this stream", 9: "didn't hand out this stream", 13: "Network.replayXHR follows redirects", 14: "hasn't seen this request", 15: "seven's origin"}
+	refused := map[int]string{0: "SLICC's origin", 3: "hasn't seen this request", 4: legacyInterceptionRefusal, 5: legacyInterceptionRefusal, 6: "SLICC's origin", 8: "didn't hand out this stream", 9: "didn't hand out this stream", 13: "Network.replayXHR follows redirects", 14: "hasn't seen this request", 15: "SLICC's origin"}
 	for i, o := range r.Out {
 		want, refuse := refused[i]
 		switch {

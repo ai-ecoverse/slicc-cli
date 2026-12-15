@@ -23,7 +23,7 @@ func NewOrigins(extra []string) (*Origins, error) {
 			return nil, fmt.Errorf("signal: %q is not an origin (scheme://host[:port])", e)
 		}
 		if protectedExtra(n, p) {
-			return nil, fmt.Errorf("--origin %s is on a protected host and is not a seven page", n)
+			return nil, fmt.Errorf("--origin %s is on a protected host and is not a SLICC page", n)
 		}
 		o.extra = append(o.extra, n)
 	}

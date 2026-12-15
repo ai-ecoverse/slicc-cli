@@ -118,7 +118,7 @@ func TestWasiTray(t *testing.T) {
 			}},
 		{Name: "url while the tray is down", Argv: []string{"slicc", "tray", "url"}, Scenario: []map[string]any{refused("ENOTCONN")},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc tray: this seven's tray isn't connected\n")
+				wantExit(t, r, 1, "", "slicc tray: the local tray isn't connected\n")
 			}},
 		{Name: "rotate", Argv: []string{"slicc", "tray", "rotate"}, Scenario: []map[string]any{opened(ev())},
 			check: func(t *testing.T, r wasiResult) {
@@ -197,23 +197,23 @@ func TestWasiTray(t *testing.T) {
 			}},
 		{Name: "url that isn't a join URL", Argv: []string{"slicc", "tray", "url"}, Scenario: []map[string]any{opened(ev("url", "javascript:alert(1)"))},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc tray: seven's link facade sent something that isn't a join URL\n")
+				wantExit(t, r, 1, "", "slicc tray: SLICC's link facade sent something that isn't a join URL\n")
 				if r.Stdout != "" || strings.Contains(r.Stderr, "alert") {
 					t.Fatalf("stdout %q, stderr %q", r.Stdout, r.Stderr)
 				}
 			}},
 		{Name: "url with a second line", Argv: []string{"slicc", "tray", "url"}, Scenario: []map[string]any{opened(ev("url", trayLeaderJU+"\nrm -rf /"))},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc tray: seven's link facade sent something that isn't a join URL\n")
+				wantExit(t, r, 1, "", "slicc tray: SLICC's link facade sent something that isn't a join URL\n")
 				checkNoLeak(t, r)
 			}},
 		{Name: "a facade without a tray", Argv: []string{"slicc", "tray"}, Scenario: []map[string]any{refused("EOPNOTSUPP")},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc tray: this seven's link facade has no tray\n")
+				wantExit(t, r, 1, "", "slicc tray: the local link facade has no tray\n")
 			}},
 		{Name: "malformed status", Argv: []string{"slicc", "tray"}, Scenario: []map[string]any{opened(ev("devices", "nope"))},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc tray: seven's link facade sent a malformed tray status\n")
+				wantExit(t, r, 1, "", "slicc tray: SLICC's link facade sent a malformed tray status\n")
 			}},
 		{Name: "no facade url", Argv: []string{"slicc", "tray"}, Env: map[string]string{"SLICC_LINK_URL": ""},
 			check: func(t *testing.T, r wasiResult) {

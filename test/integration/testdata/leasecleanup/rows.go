@@ -129,7 +129,7 @@ func (f *cleanupChrome) Write(ctx context.Context, kind websocket.MessageType, d
 			}()
 		}
 		if p.child {
-			f.fail(m.ID, "slicc: refused: target is on seven's origin")
+			f.fail(m.ID, "slicc: refused: target is on SLICC's origin")
 			return nil
 		}
 		f.fakeChrome.mu.Lock()

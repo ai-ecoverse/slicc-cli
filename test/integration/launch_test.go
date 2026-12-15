@@ -362,9 +362,15 @@ func TestChromiumArgsMergeBlinkFeatures(t *testing.T) {
 }
 
 func TestLaunchWithoutSevenFlags(t *testing.T) {
+	for _, flag := range []string{"--no-slicc-flags", "--no-seven-flags"} {
+		t.Run(flag, func(t *testing.T) { launchWithoutFlags(t, flag) })
+	}
+}
+
+func launchWithoutFlags(t *testing.T, flag string) {
 	env, _ := launchEnv(t)
 	env, id := testChrome(t, env)
-	l := startLaunch(t, env, "--browser", id, "--profile", "plain", "--headless", "--no-seven-flags")
+	l := startLaunch(t, env, "--browser", id, "--profile", "plain", "--headless", flag)
 	ev := l.next(t)
 	if ev.Event != "launched" {
 		t.Fatalf("%+v; stderr %s", ev, l.stderr.String())

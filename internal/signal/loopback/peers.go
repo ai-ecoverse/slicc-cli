@@ -32,7 +32,7 @@ type Peers struct {
 }
 
 var (
-	ErrAmbiguous = errors.New("more than one paired seven matches")
+	ErrAmbiguous = errors.New("more than one paired SLICC instance matches")
 	ErrLocked    = errors.New("the loopback state is being changed by another slicc; try again")
 	ErrReplaced  = errors.New("this slicc's loopback identity was replaced by another slicc; restart it")
 )
@@ -134,7 +134,7 @@ func (p *Peers) load() (peersFile, error) {
 	}
 	var got peersFile
 	if json.Unmarshal(data, &got) != nil || got.Version != stateVersion {
-		return f, fmt.Errorf("%s is not a list of paired sevens slicc can read; slicc leaves it alone, move it away to start over", p.path)
+		return f, fmt.Errorf("%s is not a list of paired SLICC instances slicc can read; slicc leaves it alone, move it away to start over", p.path)
 	}
 	if got.Peers == nil {
 		got.Peers = map[string]Peer{}

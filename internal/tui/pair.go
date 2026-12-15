@@ -47,8 +47,8 @@ func (m Model) pairLink(u string) []string {
 func (m Model) pairView(b []string) string {
 	d, st := m.dash, m.st
 	b = append(b, m.sectionLine("BROWSER", ""))
-	b = append(b, fmt.Sprintf("  %s %s  %s  %s", st.good.Render("●"), st.title.Render("Default browser"), st.faint.Render("paired over loopback · no cdp"), st.accent.Render("hosts seven")))
-	b = append(b, "", m.sectionLine("SEVEN", ""))
+	b = append(b, fmt.Sprintf("  %s %s  %s  %s", st.good.Render("●"), st.title.Render("Default browser"), st.faint.Render("paired over loopback · no cdp"), st.accent.Render("hosts SLICC")))
+	b = append(b, "", m.sectionLine("SLICC", ""))
 	if d.pairURL != "" && d.state != StateLinked && d.state != StateClosed {
 		for i, l := range m.pairLink(d.pairURL) {
 			if i == 0 {
@@ -59,7 +59,7 @@ func (m Model) pairView(b []string) string {
 		}
 		b = append(b, m.field("", st.faint.Render("opens in the default browser; works once, for 10 minutes")))
 	} else if d.state != StateClosed {
-		b = append(b, m.field("pairing", st.faint.Render("↵ for a URL to pair another seven")))
+		b = append(b, m.field("pairing", st.faint.Render("↵ for a URL to pair another SLICC instance")))
 	}
 	b = append(b, m.field("link", m.stateLine()))
 	if d.policy != "" {

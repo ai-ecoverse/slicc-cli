@@ -755,7 +755,7 @@ func (cp *coldPair) pair(f ownerFlags, rules []lease.Rule) (string, error) {
 		return "", e
 	}
 	secret, e := cp.secret(func() {
-		fmt.Fprint(cp.out, "Paste the requester's join URL here (hidden; a Seven shows it under Network → Link a device): ")
+		fmt.Fprint(cp.out, "Paste the requester's join URL here (hidden; SLICC shows it under Network → Link a device): ")
 	})
 	fmt.Fprintln(cp.out)
 	if errors.Is(e, errInterrupted) {

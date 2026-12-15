@@ -92,7 +92,7 @@ func TestPromptAllSettledFailedRunExitsAtOnce(t *testing.T) {
 func TestAllSettledNeedsASevenThatReportsBusy(t *testing.T) {
 	s := newLocalSeven(t)
 	s.p.agentDo("configure({reportsBusy: false})")
-	want := "this seven doesn't report when its agent is idle; update it"
+	want := "this SLICC instance doesn't report when its agent is idle; update it"
 	for _, args := range [][]string{{"prompt", "--allsettled", "0s", "hi"}, {"wait"}} {
 		pr := s.run(t, nil, args[0], args[1:]...)
 		if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), want) {
@@ -107,7 +107,7 @@ func TestAllSettledNeedsASevenThatReportsBusy(t *testing.T) {
 func TestWaitReturnsOnceSevenIsIdle(t *testing.T) {
 	s := newLocalSeven(t)
 	pr := s.run(t, nil, "wait")
-	if code := pr.wait(t, 60*time.Second); code != 0 || pr.stdout.String() != "" || !strings.Contains(pr.stderr.String(), "slicc: seven is idle\n") {
+	if code := pr.wait(t, 60*time.Second); code != 0 || pr.stdout.String() != "" || !strings.Contains(pr.stderr.String(), "slicc: SLICC is idle\n") {
 		t.Fatalf("an idle seven: exit %d, stdout %q, stderr %q", code, pr.stdout.String(), pr.stderr.String())
 	}
 	s.p.agentDo("scoop('research', true)")
@@ -136,7 +136,7 @@ func TestWaitTimesOut(t *testing.T) {
 	start := time.Now()
 	pr := s.run(t, nil, "wait", "--timeout", "3s")
 	code := pr.wait(t, 60*time.Second)
-	if code != 124 || !strings.Contains(pr.stderr.String(), "slicc wait: seven didn't settle within 3s\n") {
+	if code != 124 || !strings.Contains(pr.stderr.String(), "slicc wait: SLICC didn't settle within 3s\n") {
 		t.Fatalf("exit %d, stderr %q", code, pr.stderr.String())
 	}
 	if time.Since(start) < 3*time.Second {

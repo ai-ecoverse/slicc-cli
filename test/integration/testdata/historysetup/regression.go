@@ -21,9 +21,9 @@ const (
 	hsChromeErr = "chrome-error://chromewebdata/"
 
 	hsTextHistory   = "the target's history may restore a protected document"
-	hsTextGuard     = "slicc can't keep seven's origin out of this target"
+	hsTextGuard     = "slicc can't keep SLICC's origin out of this target"
 	hsTextErrorPage = "the target shows Chrome's error page for a protected URL, which names it; slicc only lets a page navigate, reload or close it"
-	hsTextTarget    = "target is on seven's origin"
+	hsTextTarget    = "target is on SLICC's origin"
 )
 
 type hsChrome struct {

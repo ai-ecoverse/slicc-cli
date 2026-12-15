@@ -154,7 +154,7 @@ func TestTheHarnessNeverReachesRealBrowsers(t *testing.T) {
 		_ = cmd.Process.Kill()
 		t.Fatalf("bare slicc --plain kept running under the harness: %s", stderr.String())
 	}
-	if code := cmd.ProcessState.ExitCode(); code != 1 || !strings.Contains(stderr.String(), "no browser to control: run `slicc open` to link seven in your everyday browser") {
+	if code := cmd.ProcessState.ExitCode(); code != 1 || !strings.Contains(stderr.String(), "no browser to control: run `slicc open` to link SLICC in your everyday browser") {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
 

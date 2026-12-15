@@ -18,7 +18,7 @@ func TestPairingSaysWhatToDoWhenNoBrowserReachesIt(t *testing.T) {
 		o := startLoop(t, e, "pair", "--page", page)
 		o.url(t)
 		o.waitStderr(t, hint)
-		o.waitStderr(t, "Use Chrome, Edge or Firefox, or link it through seven's Link a device")
+		o.waitStderr(t, "Use Chrome, Edge or Firefox, or link it through SLICC's Link a device")
 	})
 
 	t.Run("any request keeps it quiet", func(t *testing.T) {

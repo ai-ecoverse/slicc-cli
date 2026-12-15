@@ -285,7 +285,7 @@ const ingest = async () => {
       url: scrub(hit.url),
       pipeline,
       childrenOk: name === 'protected' ? null : childrenOk(name, pipeline.tree.frames),
-      refused: !!(pipeline.tree.error && String(pipeline.tree.error).includes("seven's origin")),
+      refused: !!(pipeline.tree.error && String(pipeline.tree.error).includes("SLICC's origin")),
       world,
     };
   }

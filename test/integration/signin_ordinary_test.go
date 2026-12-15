@@ -199,7 +199,7 @@ func TestCDPProtectedCookieWritesStayRefused(t *testing.T) {
 	}
 	out, b := outcomesOf(t, env, calls)
 	for i, o := range out {
-		if i < 5 && (o.OK || o.Error.Message != "slicc: refused: cookies on seven's origin") {
+		if i < 5 && (o.OK || o.Error.Message != "slicc: refused: cookies on SLICC's origin") {
 			t.Errorf("call %d %s: want the protected refusal, got %s", i, o.Method, b)
 		}
 		if i == 5 && !o.OK {

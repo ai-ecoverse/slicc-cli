@@ -223,7 +223,7 @@ func TestCDPCutsProtectedRedirects(t *testing.T) {
 				continue
 			}
 			paused[n]++
-			refused := strings.Contains(c.Text, "slicc: refused: the response came from seven's origin")
+			refused := strings.Contains(c.Text, "slicc: refused: the response came from SLICC's origin")
 			if protected := n != "kept"; refused != protected {
 				t.Errorf("Fetch.getResponseBody on the paused redirect %s: %s", n, c.Text)
 			}
@@ -300,7 +300,7 @@ func TestCDPCutsProtectedRedirects(t *testing.T) {
 		if got := r.result("Page.captureSnapshot"); len(got) != 1 || !strings.Contains(got[0], "Page.captureSnapshot serialises every frame") {
 			t.Errorf("Page.captureSnapshot wasn't refused: %v", got)
 		}
-		if got := r.result("Fetch.continueRequest redirector"); len(got) != 1 || !strings.Contains(got[0], "slicc: refused: that URL redirects to seven's origin") {
+		if got := r.result("Fetch.continueRequest redirector"); len(got) != 1 || !strings.Contains(got[0], "slicc: refused: that URL redirects to SLICC's origin") {
 			t.Errorf("Fetch.continueRequest with a url that redirected into seven wasn't refused: %v", got)
 		}
 		if got := r.result("Fetch.continueRequest"); len(got) != 1 || !strings.Contains(got[0], refusedText) {
@@ -370,7 +370,7 @@ func TestCDPCutsProtectedRedirects(t *testing.T) {
 		}
 		sharedRefused := 0
 		for _, got := range r.result("shared Debugger.getScriptSource") {
-			if strings.Contains(got, "slicc: refused: the response came from seven's origin") || strings.Contains(got, refusedDebuggerText) {
+			if strings.Contains(got, "slicc: refused: the response came from SLICC's origin") || strings.Contains(got, refusedDebuggerText) {
 				sharedRefused++
 			}
 		}

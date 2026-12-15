@@ -21,7 +21,7 @@ const (
 	btOtherTarget    = "BT-OTHER"
 	btOtherSession   = "S-BT-OTHER"
 	btNestedSession  = "S-BT-NESTED"
-	btFetchRefused   = "slicc: refused: Fetch.enable on the browser intercepts seven's requests too"
+	btFetchRefused   = "slicc: refused: Fetch.enable on the browser intercepts SLICC's requests too"
 )
 
 var btChildren = []struct{ name, target, session, typ, url string }{

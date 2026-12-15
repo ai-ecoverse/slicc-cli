@@ -64,7 +64,7 @@ func pageFlagListening(stderr string, first, last int) bool {
 
 func pageFlagRanUntilEnded(t *testing.T, r pageFlagChildResult, args []string) {
 	t.Helper()
-	if strings.Contains(r.stderr, "is on a protected host and is not a seven page") {
+	if strings.Contains(r.stderr, "is on a protected host and is not a SLICC page") {
 		t.Fatalf("slicc %q refused: exit %d, ended %q, stderr %q", args, r.code, r.ended, r.stderr)
 	}
 	if !pageFlagListening(r.stderr, r.first, r.last) {
@@ -313,10 +313,10 @@ func TestPageFlagRefusalHappensBeforeListen(t *testing.T) {
 		name, want string
 		args       []string
 	}{
-		{"Open", "slicc open: --page https://vault-x.sliccy.ai is on a protected host and is not a seven page\n", []string{"open", "--page", "https://vault-x.sliccy.ai/", "--no-kernel", "--no-jerk"}},
-		{"Pair", "slicc pair: --page https://vault.sliccy.ai is on a protected host and is not a seven page\n", []string{"pair", "--page", "https://vault.sliccy.ai/", "--no-kernel", "--no-jerk"}},
-		{"DefaultBrowser", "slicc open: --page https://vault-x.sliccy.ai is on a protected host and is not a seven page\n", []string{"--default-browser", "--page", "https://VAULT-X.sliccy.ai/", "--no-kernel", "--no-jerk"}},
-		{"DefaultMode", "slicc: --page https://vault-main.sliccy.ai is on a protected host and is not a seven page\n", []string{"--plain", "--no-fallback", "--page", "https://vault-main.sliccy.ai/", "--no-kernel", "--no-jerk"}},
+		{"Open", "slicc open: --page https://vault-x.sliccy.ai is on a protected host and is not a SLICC page\n", []string{"open", "--page", "https://vault-x.sliccy.ai/", "--no-kernel", "--no-jerk"}},
+		{"Pair", "slicc pair: --page https://vault.sliccy.ai is on a protected host and is not a SLICC page\n", []string{"pair", "--page", "https://vault.sliccy.ai/", "--no-kernel", "--no-jerk"}},
+		{"DefaultBrowser", "slicc open: --page https://vault-x.sliccy.ai is on a protected host and is not a SLICC page\n", []string{"--default-browser", "--page", "https://VAULT-X.sliccy.ai/", "--no-kernel", "--no-jerk"}},
+		{"DefaultMode", "slicc: --page https://vault-main.sliccy.ai is on a protected host and is not a SLICC page\n", []string{"--plain", "--no-fallback", "--page", "https://vault-main.sliccy.ai/", "--no-kernel", "--no-jerk"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -340,7 +340,7 @@ func TestPageFlagRefusalHappensBeforeListen(t *testing.T) {
 const originFlagExtID = "abcdefghijklmnopqrstuvwxyzabcdef"
 
 func originFlagRefusal(origin string) string {
-	return "--origin " + origin + " is on a protected host and is not a seven page"
+	return "--origin " + origin + " is on a protected host and is not a SLICC page"
 }
 
 func originFlagChildMain(raw string) {
@@ -497,7 +497,7 @@ func TestOriginFlagStillAcceptsCommands(t *testing.T) {
 				return
 			}
 			r := originFlagChild(t, c.args...)
-			if strings.Contains(r.stderr, "is on a protected host and is not a seven page") {
+			if strings.Contains(r.stderr, "is on a protected host and is not a SLICC page") {
 				t.Fatalf("slicc %q refused a control origin: exit %d stderr %q", c.args, r.code, r.stderr)
 			}
 			if r.code != c.code {

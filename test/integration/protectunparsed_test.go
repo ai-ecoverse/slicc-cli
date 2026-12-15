@@ -459,7 +459,7 @@ func (e *unparsedEnv) testOtherDestinations(t *testing.T) {
 		case "getCookies", "pageGetCookies":
 			want = refusedParseText
 		case "setCookie", "deleteCookies", "setCookies", "storageSetCookies":
-			want = "slicc: refused: cookies on seven's origin"
+			want = "slicc: refused: cookies on SLICC's origin"
 		}
 		if err := json.Unmarshal(r[k], &o); err != nil || !o.refused() || o.Error.Message != want {
 			t.Errorf("%s with %q: %s", k, e.hole, r[k])

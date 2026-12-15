@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	refusedFrameSettings  = "network conditions (offline and throttling) are admitted only on a page that holds no seven or vault frame"
+	refusedFrameSettings  = "network conditions (offline and throttling) are admitted only on a page that holds no SLICC or vault frame"
 	refusedNetworkScope   = "network and cache settings are admitted only on a page, frame or worker session"
 	refusedNetworkReply   = "slicc can't check the browser's answer about network settings"
 	recoveryErrorDocument = "chrome-error://chromewebdata/"

@@ -154,7 +154,7 @@ func TestAgentOverTheTrayWithoutTheCap(t *testing.T) {
 	env, h, trays, p, _ := followSetup(t, 1)
 	p.agentDo("configure({allow: false})")
 	pr := startAgentCmd(t, env, nil, h.joinURL(trays[0]), "prompt", "hi")
-	if code := pr.wait(t, 90*time.Second); code != 3 || !strings.Contains(pr.stderr.String(), "turn it on in seven's Linked devices") {
+	if code := pr.wait(t, 90*time.Second); code != 3 || !strings.Contains(pr.stderr.String(), "turn it on in SLICC's Linked devices") {
 		t.Fatalf("exit %d, %s", code, pr.stderr.String())
 	}
 }

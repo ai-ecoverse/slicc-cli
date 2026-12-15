@@ -80,7 +80,7 @@ func TestSliccyIsStagedAgainstTheReleasePackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# sliccy\n", "This package runs `slicc`, the command line of SLICC seven", "`npx sliccy@7` runs this major", "npx sliccy@6", "two commands, `sliccy` and `slicc`", "sliccy's npm version is not the one `slicc --version` prints: it is slicc's major plus 6, with the same minor and patch", "This is sliccy@7.2.3, which runs slicc 1.2.3", "slicc 2.0.0 would be sliccy@8.0.0", "moves `next` to the same version", "the tags can differ; `npx @ai-ecoverse/slicc@latest` always runs seven"} {
+	for _, want := range []string{"# sliccy\n", "This package runs `slicc`, the command line of SLICC", "`npx sliccy@7` runs this major", "npx sliccy@6", "two commands, `sliccy` and `slicc`", "sliccy's npm version is not the one `slicc --version` prints: it is slicc's major plus 6, with the same minor and patch", "This is sliccy@7.2.3, which runs slicc 1.2.3", "slicc 2.0.0 would be sliccy@8.0.0", "moves `next` to the same version", "the tags can differ; `npx @ai-ecoverse/slicc@latest` always runs SLICC"} {
 		if !strings.Contains(string(readme), want) {
 			t.Fatalf("README lacks %q:\n%s", want, readme)
 		}

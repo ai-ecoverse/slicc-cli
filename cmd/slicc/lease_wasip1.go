@@ -257,10 +257,10 @@ func wasiLeaseFail(stderr io.Writer, err error) int {
 	if errors.As(err, &re) && re.Remote {
 		switch re.Code {
 		case "EOPNOTSUPP", "EPROTO":
-			fmt.Fprintln(stderr, "slicc lease: incompatible lease facade; update Seven BIOS, or use its separate lease command")
+			fmt.Fprintln(stderr, "slicc lease: incompatible lease facade; update SLICC BIOS, or use its separate lease command")
 			return 1
 		case "EACCES":
-			fmt.Fprintln(stderr, "slicc lease: access denied by this seven")
+			fmt.Fprintln(stderr, "slicc lease: access denied by this SLICC instance")
 			return 3
 		}
 	}

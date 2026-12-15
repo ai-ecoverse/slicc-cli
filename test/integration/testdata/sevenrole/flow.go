@@ -20,7 +20,7 @@ func TestSevenRolePageFlag(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := PageOrigins(c.page, nil)
 			if c.refused != "" {
-				if want := "--page " + c.refused + " is on a protected host and is not a seven page"; err == nil || err.Error() != want || got != nil {
+				if want := "--page " + c.refused + " is on a protected host and is not a SLICC page"; err == nil || err.Error() != want || got != nil {
 					t.Errorf("PageOrigins(%q) = %q, %v; want the refusal %q", c.page, got, err, want)
 				}
 				return

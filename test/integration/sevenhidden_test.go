@@ -118,14 +118,14 @@ func seeLine(t *testing.T, lines <-chan string, want string) {
 
 func TestAttachSaysWhatToDoWhenNoSevenTabEverShows(t *testing.T) {
 	lines := attachLines(t, isolatedEnv(t, "SLICC_SEVEN_QUIET=100ms"), "--cdp", narrowBrowser(t, true))
-	seeLine(t, lines, "waiting for a seven tab")
-	seeLine(t, lines, "still no seven tab")
+	seeLine(t, lines, "waiting for a SLICC tab")
+	seeLine(t, lines, "still no SLICC tab")
 }
 
 func TestABrowserWithoutABrowserSessionIsNotOffered(t *testing.T) {
 	url := narrowBrowser(t, false)
 	lines := attachLines(t, isolatedEnv(t, "SLICC_DEBUG=1"), "--cdp", url)
-	seeLine(t, lines, "seven can't drive this browser through slicc")
+	seeLine(t, lines, "SLICC can't drive this browser through slicc")
 }
 
 func TestAWebSocketOnlyBrowserGetsNoSocketWhenItIsAdded(t *testing.T) {
@@ -149,7 +149,7 @@ func TestTheDefaultFlowExplainsABrowserThatWontOpenSeven(t *testing.T) {
 	url := narrowBrowser(t, true)
 	id := "cdp:" + strings.TrimPrefix(url, "http://")
 	r := runBin(t, isolatedEnv(t), binary, "--cdp", url, "--browser", id, "--plain", "--yes", "--no-kernel", "--no-jerk")
-	if r.code == 0 || !strings.Contains(r.stderr+r.stdout, "link it through seven's Link a device") {
+	if r.code == 0 || !strings.Contains(r.stderr+r.stdout, "link it through SLICC's Link a device") {
 		t.Fatalf("%+v", r)
 	}
 }

@@ -56,7 +56,7 @@ type dashboard struct {
 
 const (
 	StateStarting     = "starting"
-	StateWaiting      = "waiting for seven"
+	StateWaiting      = "waiting for SLICC"
 	StateConnecting   = "connecting"
 	StateLinked       = "linked"
 	StateReconnecting = "reconnecting"
@@ -102,7 +102,7 @@ func (d *dashboard) apply(e flow.Event, now time.Time) {
 	case flow.LinkLost:
 		if e.Reason == flow.RelinkReason {
 			d.setState(StateRelinking, now)
-			d.log(now, "said bye to seven to relink")
+			d.log(now, "said bye to SLICC to relink")
 			return
 		}
 		if d.everUp {
@@ -246,13 +246,13 @@ func (m Model) stateLine() string {
 	case StateLinked:
 		peer := d.peer
 		if peer == "" {
-			peer = "seven"
+			peer = "SLICC"
 		}
 		return st.good.Render("linked") + fmt.Sprintf(" with %q · up %s", peer, since)
 	case StateReconnecting:
-		return st.warn.Render("reconnecting") + st.faint.Render(" · waiting for seven to offer again · "+since)
+		return st.warn.Render("reconnecting") + st.faint.Render(" · waiting for SLICC to offer again · "+since)
 	case StateRelinking:
-		return st.warn.Render("relinking") + st.faint.Render(" · seven gets the new capabilities · "+since)
+		return st.warn.Render("relinking") + st.faint.Render(" · SLICC gets the new capabilities · "+since)
 	case StateConnecting:
 		return st.warn.Render("connecting") + st.faint.Render(" · "+since)
 	case StateClosed:
@@ -302,7 +302,7 @@ func (m Model) dashView() string {
 		if br.launched {
 			how = "launched"
 		}
-		role := st.accent.Render("hosts seven")
+		role := st.accent.Render("hosts SLICC")
 		if br.role == flow.RoleExtra {
 			role = st.faint.Render("extra cdp")
 		}
@@ -321,7 +321,7 @@ func (m Model) dashView() string {
 		}
 		b = append(b, line)
 	}
-	b = append(b, "", m.sectionLine("SEVEN", ""))
+	b = append(b, "", m.sectionLine("SLICC", ""))
 	b = append(b, m.field("tab", firstOf(d.tab, st.faint.Render("no tab yet"))))
 	b = append(b, m.field("link", m.stateLine()))
 	if d.policy != "" {
@@ -407,7 +407,7 @@ func (m Model) dashCaps() []string {
 			kernel += "  " + st.key.Render("c") + st.faint.Render(" pick a port")
 		}
 	case m.settings.Kernel > 0:
-		kernel = st.faint.Render(fmt.Sprintf(":%d · waiting for seven", m.settings.Kernel))
+		kernel = st.faint.Render(fmt.Sprintf(":%d · waiting for SLICC", m.settings.Kernel))
 	}
 	out = append(out, row(on, "kernel", kernel))
 	folders := m.settings.shared()

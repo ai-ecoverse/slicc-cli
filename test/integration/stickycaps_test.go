@@ -14,8 +14,8 @@ import (
 	"time"
 )
 
-const refusedHeadersText = "slicc: refused: settings for a whole session (headers, user agent, locale, time zone, blocked URLs, emulation) could reach seven’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead"
-const refusedFrameSettingsText = "slicc: refused: network conditions (offline and throttling) are admitted only on a page that holds no seven or vault frame"
+const refusedHeadersText = "slicc: refused: settings for a whole session (headers, user agent, locale, time zone, blocked URLs, emulation) could reach SLICC’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead"
+const refusedFrameSettingsText = "slicc: refused: network conditions (offline and throttling) are admitted only on a page that holds no SLICC or vault frame"
 
 var admittedNetworkSettings = map[string]bool{"Network.setCacheDisabled": true, "Network.emulateNetworkConditions": true, "Network.emulateNetworkConditionsByRule": true, "Network.overrideNetworkState": true}
 

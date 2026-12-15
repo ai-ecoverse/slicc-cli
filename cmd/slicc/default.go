@@ -39,37 +39,37 @@ const defaultUsage = "usage: slicc [flags]\n" + defaultHelp
 
 const defaultHelp = `
 With no command, slicc finds browsers, launches or attaches to the best one,
-opens seven in it and links it. In a terminal it shows a picker and then a
+opens SLICC in it and links it. In a terminal it shows a picker and then a
 dashboard. Without a terminal, or with --yes, --browser, --plain or --json,
 it takes the best match and prints status lines on stderr. q, Ctrl-C or
-SIGTERM says bye to seven, closes the browsers this run launched and exits.
+SIGTERM says bye to SLICC, closes the browsers this run launched and exits.
 In the dashboard, d detaches instead and leaves them running, and u updates
 slicc (as slicc update does) and restarts it without closing them.
 With no SLICC profile and no CDP endpoint (and no --browser, --cdp or
---profile), slicc links seven in your default browser instead, as slicc
+--profile), slicc links SLICC in your default browser instead, as slicc
 pair does; in a terminal (or with --open) it opens the pairing URL there.
 When SLICC six's Chrome profile holds six's data (and no --page is given),
 slicc uses that profile instead, as --profile six does, so six moves into
-seven in place on ` + flow.SixPage + `.
+SLICC 7 in place on ` + flow.SixPage + `.
 
 flags for slicc with no command:
-  --default-browser   link seven in your everyday browser instead, without
+  --default-browser   link SLICC in your everyday browser instead, without
                       CDP: the same as slicc open (see slicc open --help)
   --browser <id>      use this browser from "slicc browsers" (repeatable;
-                      the first one hosts seven)
+                      the first one hosts SLICC)
   --cdp <url>         also consider this CDP endpoint (repeatable)
-  --page <url>        the seven page to open (default ` + flow.DefaultPage + `,
+  --page <url>        the SLICC page to open (default: the hosted app,
                       or ` + flow.SixPage + ` in SLICC six's profile,
                       where six upgrades in place); its origin is accepted
                       too
-  --origin <origin>   also accept seven on this origin (repeatable)
+  --origin <origin>   also accept SLICC on this origin (repeatable)
   --profile <name>    SLICC profile for a launched browser (default: its id)
   --profile six[:<port>]
                       use SLICC six's own Chrome profile in place: attach
                       to six's Chrome when it runs with CDP, else launch
                       Chrome in it (no picker; --browser picks the browser)
   --headless          launch browsers without a window
-  --name <name>       the name and host this link shows in seven
+  --name <name>       the name and host this link shows in SLICC
   --kernel-port <n>   serve http://<port>.kernel.localhost on this local
                       port instead of 80
   --no-kernel         don't serve <port>.kernel.localhost at all
@@ -78,12 +78,12 @@ flags for slicc with no command:
                       in the dashboard: needs --plain, --yes or --json
   --no-fallback       never fall back to the default browser: launch an
                       installed browser in a new SLICC profile as before,
-                      or exit when nothing can host seven
+                      or exit when nothing can host SLICC
   --open              when falling back without a terminal, open the
                       pairing URL in the default browser too
-  --no-jerk           don't offer this machine's slicc-jerk to seven
+  --no-jerk           don't offer this machine's slicc-jerk to SLICC
   --mount <path>[:<name>][:ro]
-                      share this folder with seven's kernel (repeatable)
+                      share this folder with SLICC's kernel (repeatable)
   --allow <rule>      allow CIDR or CIDR:port (repeatable, comma-separated)
   --deny <rule>       deny CIDR or CIDR:port (repeatable, comma-separated)
 ` + exposeUsageDefault + `  --yes               no picker: take the best match
@@ -422,7 +422,7 @@ func plainLine(e flow.Event) string {
 	case flow.Launched:
 		return fmt.Sprintf("launched %s (profile %s)", named(e), e.ProfileDir)
 	case flow.Attached:
-		role := "hosts seven"
+		role := "hosts SLICC"
 		if e.Role == flow.RoleExtra {
 			role = "extra browser"
 		}
@@ -435,7 +435,7 @@ func plainLine(e flow.Event) string {
 		return line
 	case flow.BrowserGone:
 		if e.Reason == flow.NoBrowserSession {
-			return fmt.Sprintf("seven can't drive %s through slicc: %v. It isn't listed for cdp; the rest of the link works", e.Name, capcdp.ErrUnguarded)
+			return fmt.Sprintf("SLICC can't drive %s through slicc: %v. It isn't listed for cdp; the rest of the link works", e.Name, capcdp.ErrUnguarded)
 		}
 		return e.Name + " quit; it is no longer listed for cdp"
 	case flow.BrowserBack:
@@ -443,7 +443,7 @@ func plainLine(e flow.Event) string {
 	case flow.BrowserSlow:
 		return flow.SlowLine(e.Name, e.Elapsed)
 	case flow.Linked:
-		return fmt.Sprintf("linked with %q in %s", firstNonEmpty(e.Peer, "seven"), firstNonEmpty(e.Tab, "the seven tab"))
+		return fmt.Sprintf("linked with %q in %s", firstNonEmpty(e.Peer, "SLICC"), firstNonEmpty(e.Tab, "the SLICC tab"))
 	case flow.LinkLost:
 		return "link lost: " + firstNonEmpty(e.Message, e.Reason, "closed")
 	case flow.Status, flow.Waiting:
@@ -469,9 +469,9 @@ func foreignLine(e flow.Event) string {
 	if e.Profile != "" {
 		who += " (profile " + e.Profile + ")"
 	}
-	what := "found a seven tab"
+	what := "found a SLICC tab"
 	if e.OpenedTab != nil && *e.OpenedTab {
-		what = "opened a new seven tab"
+		what = "opened a new SLICC tab"
 	}
 	return fmt.Sprintf("using %s at %s, which slicc didn't launch; %s. Use --browser or --cdp to choose another.", who, cdp.Redact(e.CDP), what)
 }
@@ -506,7 +506,7 @@ func tuiDir(o browser.Options) func(browser.Entry, string) string {
 
 type pairFunc func(ctx context.Context, emit func(flow.Event), renew <-chan struct{}) int
 
-var errPairFailed = errors.New("pairing seven in the default browser failed")
+var errPairFailed = errors.New("pairing SLICC in the default browser failed")
 
 type tuiRun struct {
 	args   []string
@@ -630,7 +630,7 @@ func afterDetach(sess *session, restarting bool, exe string, args []string, lc *
 		return 0
 	}
 	if kept := sess.KeptIDs(); len(kept) > 0 {
-		fmt.Fprintf(stderr, "slicc: detached; left %s running; run slicc to link seven there again\n", strings.Join(kept, ", "))
+		fmt.Fprintf(stderr, "slicc: detached; left %s running; run slicc to link SLICC there again\n", strings.Join(kept, ", "))
 	} else {
 		fmt.Fprintf(stderr, "slicc: detached\n")
 	}

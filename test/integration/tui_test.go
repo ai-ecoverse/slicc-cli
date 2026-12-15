@@ -146,7 +146,7 @@ func TestTUIShowsTheRankingBestFirst(t *testing.T) {
 	h := newTUI(t, "")
 	rows := h.rows()
 	checks := [][]string{
-		{"›", "Google Chrome ", "141", "best match", "seven is open", ":9222"},
+		{"›", "Google Chrome ", "141", "best match", "SLICC is open", ":9222"},
 		{"Brave", ":9333"},
 		{"Google Chrome ", `profile "chrome"`},
 		{"Google Chrome Canary", `new profile "chrome-canary"`},
@@ -165,8 +165,8 @@ func TestTUIShowsTheRankingBestFirst(t *testing.T) {
 		t.Errorf("rows:\n%s", h.view())
 	}
 	v := h.view()
-	for _, s := range []string{"choose where seven runs", "2 running · 2 to launch", "Running  attach over CDP", "Launch  in a SLICC profile", "for testing SLICC seven", "▸ 2 Electron apps  extras only · 1 blocks debugging",
-		"↵ Links the seven tab in Google Chrome at :9222", "space select", "p profile", "e apps"} {
+	for _, s := range []string{"choose where SLICC runs", "2 running · 2 to launch", "Running  attach over CDP", "Launch  in a SLICC profile", "for testing SLICC", "▸ 2 Electron apps  extras only · 1 blocks debugging",
+		"↵ Links the SLICC tab in Google Chrome at :9222", "space select", "p profile", "e apps"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("view lacks %q:\n%s", s, v)
 		}
@@ -228,7 +228,7 @@ func TestTUIMultiSelectHostsSevenInTheFirstSelected(t *testing.T) {
 	if !strings.Contains(rows[1], "●1") || !strings.Contains(rows[2], "●2") || !strings.Contains(rows[5], "●3") {
 		t.Fatalf("rows:\n%s", h.view())
 	}
-	if !strings.Contains(h.view(), "↵ Opens seven in Brave at :9333 (new tab), with Google Chrome and Slack as extra browsers") {
+	if !strings.Contains(h.view(), "↵ Opens SLICC in Brave at :9333 (new tab), with Google Chrome and Slack as extra browsers") {
 		t.Errorf("detail:\n%s", h.view())
 	}
 	if strings.Contains(rows[0], "best match") {
@@ -258,7 +258,7 @@ func TestTUIMultiSelectHostsSevenInTheFirstSelected(t *testing.T) {
 func TestTUIElectronCannotHostSeven(t *testing.T) {
 	h := newTUI(t, "")
 	h.keys("e", "down", "down", "down", "down", "down", "down", "space", "up", "up", "up", "up", "up", "space", "enter")
-	if len(h.started) != 0 || h.model().Mode() != tui.ModePick || !strings.Contains(h.view(), "Electron app and can't host seven") {
+	if len(h.started) != 0 || h.model().Mode() != tui.ModePick || !strings.Contains(h.view(), "Electron app and can't host SLICC") {
 		t.Fatalf("started %v, mode %s:\n%s", h.started, h.model().Mode(), h.view())
 	}
 }
@@ -283,7 +283,7 @@ func TestTUIProfileChoice(t *testing.T) {
 	if h.model().ProfileFor("chrome") != "work" || h.model().Mode() != tui.ModePick {
 		t.Fatalf("profile %q, mode %s", h.model().ProfileFor("chrome"), h.model().Mode())
 	}
-	if !strings.Contains(h.rows()[2], `profile "work"`) || !strings.Contains(h.view(), `↵ Opens seven in Google Chrome 141 (SLICC profile "work")`) {
+	if !strings.Contains(h.rows()[2], `profile "work"`) || !strings.Contains(h.view(), `↵ Opens SLICC in Google Chrome 141 (SLICC profile "work")`) {
 		t.Fatalf("after choosing work:\n%s", h.view())
 	}
 	h.keys("down", "p", "down", "enter")
@@ -303,7 +303,7 @@ func TestTUIProfileChoice(t *testing.T) {
 		t.Fatalf("new profile %q:\n%s", h.model().ProfileFor("chrome-canary"), h.view())
 	}
 	if !strings.Contains(h.rows()[3], `new profile "canary-test"`) ||
-		!strings.Contains(h.view(), `↵ Opens seven in Google Chrome Canary 143 (create new Google Chrome Canary profile "canary-test" for testing SLICC seven)`) {
+		!strings.Contains(h.view(), `↵ Opens SLICC in Google Chrome Canary 143 (create new Google Chrome Canary profile "canary-test" for testing SLICC)`) {
 		t.Fatalf("after creating canary-test:\n%s", h.view())
 	}
 	h.keys("up", "space", "down", "space", "enter")
@@ -395,11 +395,11 @@ func TestTUIDashboard(t *testing.T) {
 	ev(flow.Event{Event: flow.Attached, Browser: "chrome", Name: "Google Chrome", Version: "141.0.7390.1", Role: flow.RoleSeven, Launched: true, CDP: "http://127.0.0.1:50000"})
 	ev(flow.Event{Event: flow.Attached, Browser: "cdp:127.0.0.1:9333", Name: "Brave", Role: flow.RoleExtra, CDP: "http://127.0.0.1:9333"})
 	ev(flow.Event{Event: flow.Serving, Caps: []string{"net", "http", "cdp", "ssh"}, Policy: "every public address, this machine, and the local network", Compute: "ssh via bash -c"})
-	if !strings.Contains(h.view(), "waiting for seven") {
+	if !strings.Contains(h.view(), "waiting for SLICC") {
 		t.Fatalf("before an offer:\n%s", h.view())
 	}
 	ev(flow.Event{Event: flow.Connecting})
-	ev(flow.Event{Event: flow.Linked, Peer: "seven", Tab: "https://seven.sliccy.ai/", Caps: []string{"net", "http", "cdp"}, Policy: "every public address, this machine, and the local network"})
+	ev(flow.Event{Event: flow.Linked, Tab: "https://seven.sliccy.ai/", Caps: []string{"net", "http", "cdp"}, Policy: "every public address, this machine, and the local network"})
 	h.now = h.now.Add(3*time.Minute + 12*time.Second)
 	for range 3 {
 		ev(flow.Event{Event: flow.StreamOpen, Stream: "tcp"})
@@ -409,9 +409,9 @@ func TestTUIDashboard(t *testing.T) {
 	ev(flow.Event{Event: flow.Kernel, Kernel: "http://<port>.kernel.localhost/"})
 	v := h.view()
 	for _, s := range []string{
-		"Google Chrome   141.0", "launched · CDP :50000  hosts seven",
+		"Google Chrome   141.0", "launched · CDP :50000  hosts SLICC",
 		"Brave", "attached · CDP :9333  extra cdp",
-		"https://seven.sliccy.ai/", `linked with "seven" · up 3m12s`,
+		"https://seven.sliccy.ai/", `linked with "SLICC" · up 3m12s`,
 		"network   net · http · cdp", "policy    every public address",
 		"tcp 2 open, 3 total", "cdp 1 open, 1 total", "● kernel  http://<port>.kernel.localhost/",
 		"slicc 9.9.9 is available", "● shell   ssh via bash -c", "c capabilities",
@@ -527,7 +527,7 @@ func TestTUICapabilities(t *testing.T) {
 	h.capRow("shell")
 	h.keys("space", "a", dir+"/project:proj:ro", "enter")
 	v := h.view()
-	for _, s := range []string{"+ shell sh -c", "+ folder proj", "applying relinks seven", "read-only"} {
+	for _, s := range []string{"+ shell sh -c", "+ folder proj", "applying relinks SLICC", "read-only"} {
 		if !strings.Contains(v, s) {
 			t.Fatalf("pending lacks %q:\n%s", s, v)
 		}
@@ -672,8 +672,8 @@ func TestTUICapabilitiesLogWhatWasApplied(t *testing.T) {
 	}{
 		{"live", tui.Settings{Folders: []tui.Folder{folder("a", false), folder("b", true), folder("c", true)}}, true, []string{"b"}, []string{"b", "c"}, []string{"live: + folder c"}},
 		{"nothing live", tui.Settings{Folders: []tui.Folder{folder("a", false), folder("b", true)}}, true, []string{"b"}, []string{"b"}, nil},
-		{"relinking", tui.Settings{Kernel: 80, Folders: []tui.Folder{folder("b", true)}}, false, []string{"b"}, []string{"kernel", "b"}, []string{"relinking seven: - kernel"}},
-		{"relinking for nothing", tui.Settings{Folders: []tui.Folder{folder("b", true)}}, false, []string{"b"}, []string{"b"}, []string{"relinking seven"}},
+		{"relinking", tui.Settings{Kernel: 80, Folders: []tui.Folder{folder("b", true)}}, false, []string{"b"}, []string{"kernel", "b"}, []string{"relinking SLICC: - kernel"}},
+		{"relinking for nothing", tui.Settings{Folders: []tui.Folder{folder("b", true)}}, false, []string{"b"}, []string{"b"}, []string{"relinking SLICC"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newCapsTUI(t, c.s, c.live, refuse(c.refused...))
@@ -740,7 +740,7 @@ func TestTUIOffersTheDefaultBrowserRow(t *testing.T) {
 			t.Fatalf("rows:\n%s", h.view())
 		}
 		v := h.view()
-		for _, s := range []string{"Pair  seven in your everyday browser, linked over loopback without cdp", "↵ Opens seven in your default browser and pairs it over loopback (no cdp: slicc controls no browser)"} {
+		for _, s := range []string{"Pair  SLICC in your everyday browser, linked over loopback without cdp", "↵ Opens SLICC in your default browser and pairs it over loopback (no cdp: slicc controls no browser)"} {
 			if !strings.Contains(v, s) {
 				t.Errorf("view lacks %q:\n%s", s, v)
 			}
@@ -755,7 +755,7 @@ func TestTUIOffersTheDefaultBrowserRow(t *testing.T) {
 		h.send(tui.EventMsg(flow.Event{Event: flow.Serving, Caps: []string{"net"}, Policy: "local"}))
 		h.send(tui.EventMsg(flow.Event{Event: flow.Pairing, URL: "https://seven.sliccy.ai/#slicc-pair=17117.x.y"}))
 		v = h.view()
-		for _, s := range []string{"Default browser  paired over loopback · no cdp  hosts seven", "pairing   https://seven.sliccy.ai/#slicc-pair=17117.x.y", "waiting for seven", "↵ new pairing URL", "y copy it"} {
+		for _, s := range []string{"Default browser  paired over loopback · no cdp  hosts SLICC", "pairing   https://seven.sliccy.ai/#slicc-pair=17117.x.y", "waiting for SLICC", "↵ new pairing URL", "y copy it"} {
 			if !strings.Contains(v, s) {
 				t.Errorf("dashboard lacks %q:\n%s", s, v)
 			}
@@ -764,7 +764,7 @@ func TestTUIOffersTheDefaultBrowserRow(t *testing.T) {
 			t.Errorf("dashboard offers what pairing can't:\n%s", v)
 		}
 		h.send(tui.EventMsg(flow.Event{Event: flow.Linked, Peer: "seven"}))
-		if v = h.view(); strings.Contains(v, "#slicc-pair=") || !strings.Contains(v, "↵ for a URL to pair another seven") {
+		if v = h.view(); strings.Contains(v, "#slicc-pair=") || !strings.Contains(v, "↵ for a URL to pair another SLICC instance") {
 			t.Errorf("linked dashboard:\n%s", v)
 		}
 	})
@@ -797,11 +797,11 @@ func TestTUIShowsARunningSixProfile(t *testing.T) {
 	idle := browser.SixProfileEntry(browser.Six{Dir: filepath.Join(t.TempDir(), "six-5711"), Label: "six:5711", Port: 5711}, &chrome)
 	h := newEntriesTUI(t, append(browser.Rank(nil, []browser.Installed{chrome}), running, idle))
 	rows := h.rows()
-	if len(rows) != 3 || !strings.Contains(rows[1], "running") || !strings.Contains(rows[1], "seven is open") || !strings.Contains(rows[1], "Google Chrome 155 at :9222") || strings.Contains(rows[2], "running") {
+	if len(rows) != 3 || !strings.Contains(rows[1], "running") || !strings.Contains(rows[1], "SLICC is open") || !strings.Contains(rows[1], "Google Chrome 155 at :9222") || strings.Contains(rows[2], "running") {
 		t.Fatalf("rows:\n%s", h.view())
 	}
 	h.keys("down")
-	if v := h.view(); !strings.Contains(v, "↵ Links the seven tab in SLICC profile six, running in Google Chrome 155 at :9222") {
+	if v := h.view(); !strings.Contains(v, "↵ Links the SLICC tab in SLICC profile six, running in Google Chrome 155 at :9222") {
 		t.Fatalf("detail:\n%s", v)
 	}
 	h.keys("enter")

@@ -45,7 +45,7 @@ func TestSixFlagsPointBackToSix(t *testing.T) {
 	}
 	for _, c := range cases {
 		out, errOut, code := slicc(t, c.args...)
-		want := "slicc: " + c.flag + " is a SLICC six option. This is the new SLICC (seven). For SLICC six, run: npx sliccy@6 " + c.echo + "\n"
+		want := "slicc: " + c.flag + " is a SLICC six option. This is SLICC 7. For SLICC six, run: npx sliccy@6 " + c.echo + "\n"
 		if code != 2 || out != "" || errOut != want {
 			t.Fatalf("%v: code %d, stdout %q, stderr %q, want %q", c.args, code, out, errOut, want)
 		}
@@ -85,7 +85,7 @@ func TestSixMountFormFails(t *testing.T) {
 		if strings.Contains(hint, " ") {
 			hint = "'" + hint + "'"
 		}
-		want := c.prog + ": --mount " + c.spec + " is SLICC six's form, <os-path>:<vfs-path>. This is the new SLICC (seven): use --mount <path>[:<name>][:ro], such as --mount " + hint + ", then mount the folder in seven.\n"
+		want := c.prog + ": --mount " + c.spec + " is SLICC six's form, <os-path>:<vfs-path>. This is SLICC 7: use --mount <path>[:<name>][:ro], such as --mount " + hint + ", then mount the folder in SLICC.\n"
 		if code != 2 || out != "" || errOut != want {
 			t.Fatalf("%v: code %d, stdout %q, stderr %q, want %q", c.args, code, out, errOut, want)
 		}

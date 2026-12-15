@@ -126,7 +126,7 @@ func TestFallbackLinksSevenInTheDefaultBrowserWhenNothingElseIsFound(t *testing.
 	t.Run("--no-fallback exits as before", func(t *testing.T) {
 		e, _ := setup(t)
 		out, errOut, code := runWithEnv(t, e.env, "--plain", "--no-fallback")
-		if code != 1 || out != "" || !strings.Contains(errOut, "no browser to control: run `slicc open` to link seven in your everyday browser") || strings.Contains(errOut, flow.FallbackNotice) {
+		if code != 1 || out != "" || !strings.Contains(errOut, "no browser to control: run `slicc open` to link SLICC in your everyday browser") || strings.Contains(errOut, flow.FallbackNotice) {
 			t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
 		}
 	})

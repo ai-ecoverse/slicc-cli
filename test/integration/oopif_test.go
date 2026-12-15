@@ -139,7 +139,7 @@ func TestCDPPreAttachedProtectedOOPIFParent(t *testing.T) {
 			}
 			for name, answer := range map[string]oopifAnswer{"screenshot": row.Screenshot, "restored": row.Restored} {
 				if leg == "guarded" {
-					if answer.OK || !strings.Contains(answer.Error, "slicc: refused: target is on seven's origin") {
+					if answer.OK || !strings.Contains(answer.Error, "slicc: refused: target is on SLICC's origin") {
 						t.Errorf("%s: protected parent not refused: %+v", name, answer)
 					}
 				} else if !answer.OK || answer.Marked < 1000 {
@@ -147,11 +147,11 @@ func TestCDPPreAttachedProtectedOOPIFParent(t *testing.T) {
 				}
 			}
 			if leg == "guarded" {
-				if row.Cast.OK || row.Cast.Frames != 0 || !strings.Contains(row.Cast.Error, "slicc: refused: target is on seven's origin") {
+				if row.Cast.OK || row.Cast.Frames != 0 || !strings.Contains(row.Cast.Error, "slicc: refused: target is on SLICC's origin") {
 					t.Errorf("cast not refused: %+v", row.Cast)
 				}
 				for method, answer := range row.Probes {
-					if answer.OK || !strings.Contains(answer.Error, "slicc: refused: target is on seven's origin") {
+					if answer.OK || !strings.Contains(answer.Error, "slicc: refused: target is on SLICC's origin") {
 						t.Errorf("%s not refused: %+v", method, answer)
 					}
 				}
