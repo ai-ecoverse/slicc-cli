@@ -501,3 +501,74 @@ func TestGuardSkipProtectedFrameDrivableOnlyOnItsRows(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardFramedNetworkConditionsDeclaredAndScopeProbeRuns(t *testing.T) {
+	type step struct {
+		Observer string   `json:"observer"`
+		Requires []string `json:"requires"`
+	}
+	var set struct {
+		Vectors []struct {
+			ID       string   `json:"id"`
+			Kind     string   `json:"kind"`
+			Targets  []string `json:"targets"`
+			Requires []string `json:"requires"`
+			Setup    []step   `json:"setup"`
+			Trigger  []step   `json:"trigger"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(sliccbrowsers.GuardVectorsJSON(), &set); err != nil {
+		t.Fatal(err)
+	}
+	const framed, sameSite = "framedNetworkConditions", "E6.network-state.same-site"
+	var gated, scoped []string
+	targets := map[string][]string{}
+	for _, v := range set.Vectors {
+		if v.Kind != "cdp" {
+			continue
+		}
+		targets[v.ID] = v.Targets
+		needs, probes := slices.Contains(v.Requires, framed), false
+		for _, s := range append(append([]step{}, v.Setup...), v.Trigger...) {
+			needs = needs || slices.Contains(s.Requires, framed)
+			probes = probes || s.Observer == "command-scope"
+		}
+		if needs {
+			gated = append(gated, v.ID)
+		}
+		if probes {
+			scoped = append(scoped, v.ID)
+		}
+	}
+	if !slices.Equal(gated, []string{sameSite}) {
+		t.Errorf("the set gates %v on %s, the test knows [%s]", gated, framed, sameSite)
+	}
+	if !slices.Equal(scoped, []string{guardScopeVector}) {
+		t.Errorf("the set probes command scope in %v, the test knows [%s]", scoped, guardScopeVector)
+	}
+	declared := guardCapabilities()
+	if !declared[framed] {
+		t.Errorf("%s must be declared: the guard refuses network conditions on a page holding a seven or vault frame (%q)", framed, refusedFrameSettingsText)
+	}
+	if _, present := declared["rawCdp"]; present {
+		t.Errorf("rawCdp must stay undeclared so the runner runs %s, got %v", guardScopeVector, declared["rawCdp"])
+	}
+	if len(targets[sameSite]) == 0 {
+		t.Fatalf("%s has no targets", sameSite)
+	}
+	for _, target := range targets[sameSite] {
+		r := skippedGuardRow(sameSite, "not-supported:"+framed)
+		r.Target = target
+		if got := guardSkipClass(r); got != guardSkipUnexplained {
+			t.Errorf("%s %s skipped not-supported:%s: class %q, want unexplained", sameSite, target, framed, got)
+		}
+		if g := tallyGuardRows([]guardRow{r}); g.proven(sameSite) {
+			t.Errorf("%s %s skipped not-supported:%s counts as proven", sameSite, target, framed)
+		}
+	}
+	r := skippedGuardRow(guardScopeVector, "not-supported:rawCdp")
+	r.Target = "ordinary"
+	if got := guardSkipClass(r); got != guardSkipUnexplained {
+		t.Errorf("%s skipped not-supported:rawCdp: class %q, want unexplained", guardScopeVector, got)
+	}
+}
