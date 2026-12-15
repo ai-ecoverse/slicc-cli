@@ -516,18 +516,6 @@ func plTryConsole(t *testing.T, p *plStream, session, marker string, within time
 	})
 }
 
-func plConsole(t *testing.T, p *plStream, session, marker string) plFrame {
-	t.Helper()
-	for i := 1; i <= 6; i++ {
-		if f, ok := plTryConsole(t, p, session, fmt.Sprintf("%s-%d", marker, i), 4*time.Second); ok {
-			return f
-		}
-		t.Logf("ci-receipt console %s-%d was not offered: the guard withheld it", marker, i)
-	}
-	t.Fatalf("unverified: the guard withheld every console event %s on session %s", marker, session)
-	return plFrame{}
-}
-
 type plRun struct {
 	full []plFrame
 	pre  plFrame
@@ -626,26 +614,48 @@ func plProofAttempts(t *testing.T, row string, p *plStream, order []string, atte
 	return nil
 }
 
-func plOrdinaryFence(t *testing.T, p *plStream, client, private string) plRun {
+func plTryPaused(t *testing.T, p *plStream, client, url string, after uint64) (plPaused, bool) {
+	t.Helper()
+	plStartFetch(t, p, client, url)
+	f, ok := p.tryAwait("Fetch.requestPaused "+url, 5*time.Second, func(f plFrame) bool {
+		return f.method == "Fetch.requestPaused" && f.session == client && f.seq > after && bytes.Contains(f.data, []byte(jsonEscapedPath(url)))
+	})
+	if !ok {
+		return plPaused{}, false
+	}
+	return plPausedOf(t, f), true
+}
+
+func plOrdinaryFence(t *testing.T, e *plEnv, p *plStream, client, private string) plRun {
 	t.Helper()
 	runs := map[int]plRun{}
 	order := []string{"tree", "DOM", "pre", "W0", "E", "W1"}
-	plConsole(t, p, client, "pl-ready")
 	got := plProofAttempts(t, "ordinary-positive", p, order, func(n int) (map[string]plFrame, func(), error) {
 		var r plRun
-		var ok bool
+		var pending []plPaused
+		cleanup := func() {
+			for _, pause := range pending {
+				plAnswerPause(t, p, client, pause)
+			}
+		}
 		r.full = append(r.full, p.call(private, "Page.getFrameTree", map[string]any{}))
 		r.full = append(r.full, p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true}))
-		if r.pre, ok = plTryConsole(t, p, client, fmt.Sprintf("pl-pre-%d", n), 5*time.Second); !ok {
-			return nil, nil, &plDiscard{"withheld", "the pre event was not offered"}
+		pre, ok := plTryPaused(t, p, client, fmt.Sprintf("%s/fetched?fence=%d&pre=1", e.ordinary, n), r.full[1].seq)
+		if !ok {
+			return nil, cleanup, &plDiscard{"withheld", "the pre event was not offered"}
 		}
+		pending = append(pending, pre)
+		r.pre = pre.frame
 		r.w0 = p.call(private, "Page.getFrameTree", map[string]any{})
-		if r.e, ok = plTryConsole(t, p, client, fmt.Sprintf("pl-event-%d", n), 5*time.Second); !ok {
-			return nil, nil, &plDiscard{"withheld", "E was not offered"}
+		ev, ok := plTryPaused(t, p, client, fmt.Sprintf("%s/fetched?fence=%d&e=1", e.ordinary, n), r.w0.seq)
+		if !ok {
+			return nil, cleanup, &plDiscard{"withheld", "E was not offered"}
 		}
+		pending = append(pending, ev)
+		r.e = ev.frame
 		r.w1 = p.call(private, "Page.getFrameTree", map[string]any{})
 		runs[n] = r
-		return map[string]plFrame{"tree": r.full[0], "DOM": r.full[1], "pre": r.pre, "W0": r.w0, "E": r.e, "W1": r.w1}, nil, nil
+		return map[string]plFrame{"tree": r.full[0], "DOM": r.full[1], "pre": r.pre, "W0": r.w0, "E": r.e, "W1": r.w1}, cleanup, nil
 	})
 	for _, r := range runs {
 		if r.w1.seq == got["W1"].seq {
@@ -656,21 +666,6 @@ func plOrdinaryFence(t *testing.T, p *plStream, client, private string) plRun {
 	return plRun{}
 }
 
-func plChildFrames(t *testing.T, f plFrame) int {
-	t.Helper()
-	var r struct {
-		Result struct {
-			FrameTree struct {
-				ChildFrames []json.RawMessage `json:"childFrames"`
-			} `json:"frameTree"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(f.data, &r); err != nil {
-		t.Fatal(err)
-	}
-	return len(r.Result.FrameTree.ChildFrames)
-}
-
 func TestCDPPlacementFence(t *testing.T) {
 	e := newPlEnv(t, "seven")
 	a := e.open(1)
@@ -678,66 +673,80 @@ func TestCDPPlacementFence(t *testing.T) {
 		t.Fatalf("a seven peer's placement OPEN was not honoured: %s", a.s.OpenedPayload())
 	}
 	target, client, private := e.page(a, e.ordinary+"/host")
+	a.result(client, "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*/fetched*", "requestStage": "Request"}}}, nil)
+	time.Sleep(2500 * time.Millisecond)
 	var run plRun
-	t.Run("ordinary-positive", func(t *testing.T) {
+	base := func(t *testing.T) plRun {
+		t.Helper()
 		a.t = t
-		time.Sleep(2500 * time.Millisecond)
-		run = plOrdinaryFence(t, a, client, private)
-		if n := plChildFrames(t, run.w0); n != 2 {
+		if run.w1.seq == 0 {
+			run = plOrdinaryFence(t, e, a, client, private)
+		}
+		return run
+	}
+	t.Run("ordinary-positive", func(t *testing.T) {
+		r := base(t)
+		if n := plChildFrames(t, r.w0); n != 2 {
 			t.Fatalf("W0 lists %d child frames, want 2", n)
+		}
+		if r.e.method != "Fetch.requestPaused" || r.e.session != client || r.pre.method != "Fetch.requestPaused" {
+			t.Fatalf("E %v pre %v", r.e, r.pre)
 		}
 		if err := plStreamValid(a.nonce, a.snapshot()); err != nil {
 			t.Fatal(err)
 		}
 	})
-	if run.w1.seq == 0 {
-		t.FailNow()
-	}
-	frames := a.snapshot()
 	t.Run("ordering/E-below-W0", func(t *testing.T) {
-		if run.pre.seq >= run.w0.seq || run.pre.status != plFresh {
-			t.Fatalf("pre-event %v, W0 %v", run.pre, run.w0)
+		r := base(t)
+		if r.pre.seq >= r.w0.seq || r.pre.status != plFresh {
+			t.Fatalf("pre-event %v, W0 %v", r.pre, r.w0)
 		}
-		if err := plFence(a.nonce, frames, run.w0, run.pre, run.w1); err == nil {
+		if err := plFence(a.nonce, a.snapshot(), r.w0, r.pre, r.w1); err == nil {
 			t.Fatal("an event below W0 validated")
 		}
+		t.Logf("ci-receipt ordering/E-below-W0 pre=%d W0=%d E=%d W1=%d rejected", r.pre.seq, r.w0.seq, r.e.seq, r.w1.seq)
 	})
 	t.Run("ordering/gap", func(t *testing.T) {
+		r := base(t)
 		var cut []plFrame
-		for _, f := range frames {
-			if f.seq != run.e.seq-1 {
+		for _, f := range a.snapshot() {
+			if f.seq != r.e.seq-1 {
 				cut = append(cut, f)
 			}
 		}
-		if err := plFence(a.nonce, cut, run.w0, run.e, run.w1); err == nil {
+		if err := plFence(a.nonce, cut, r.w0, r.e, r.w1); err == nil {
 			t.Fatal("a gap between W0 and W1 validated")
 		}
 		if err := plStreamValid(a.nonce, cut); err == nil {
 			t.Fatal("a gap in the stream went unnoticed")
 		}
+		t.Logf("ci-receipt ordering/gap removed seq=%d rejected", r.e.seq-1)
 	})
 	t.Run("ordering/W1-late", func(t *testing.T) {
+		r := base(t)
 		late := a.call("nope", "Page.getFrameTree", map[string]any{})
-		t.Logf("ci-receipt W1-late %v %s", late, plHeadOf(late.data))
+		t.Logf("ci-receipt ordering/W1-late %v %s", late, plHeadOf(late.data))
 		if late.status == plFresh {
 			t.Fatalf("a reply for no session went out fresh: %v", late)
 		}
-		if err := plFence(a.nonce, a.snapshot(), run.w0, run.e, late); err == nil {
+		if err := plFence(a.nonce, a.snapshot(), r.w0, r.e, late); err == nil {
 			t.Fatal("a late W1 validated")
 		}
 	})
 	t.Run("ordering/W1-other-OPEN", func(t *testing.T) {
+		r := base(t)
 		b := e.open(1)
+		b.t = t
 		if !b.placed || b.nonce == a.nonce {
 			t.Fatalf("second OPEN nonce %x vs %x", b.nonce, a.nonce)
 		}
 		other := plAttach(t, b, target)
 		w1 := b.call(other, "Page.getFrameTree", map[string]any{})
-		t.Logf("ci-receipt other-OPEN W1 %v first-seq=%d", w1, b.snapshot()[0].seq)
+		t.Logf("ci-receipt ordering/W1-other-OPEN W1=%v nonce=%x first-seq=%d", w1, b.nonce, b.snapshot()[0].seq)
 		if b.snapshot()[0].seq != 1 {
 			t.Fatal("the second OPEN's seq doesn't start at 1")
 		}
-		if err := plFence(a.nonce, append(a.snapshot(), w1), run.w0, run.e, w1); err == nil {
+		if err := plFence(a.nonce, append(a.snapshot(), w1), r.w0, r.e, w1); err == nil {
 			t.Fatal("a W1 from another OPEN validated")
 		}
 		if err := plStreamValid(b.nonce, b.snapshot()); err != nil {
@@ -749,11 +758,13 @@ func TestCDPPlacementFence(t *testing.T) {
 		w0 := a.call(private, "Page.getFrameTree", map[string]any{})
 		a.send(client, "Runtime.evaluate", map[string]any{"expression": `(() => { const f = document.createElement('iframe'); f.src = '/child?n=3'; document.body.appendChild(f); return true; })()`})
 		attached := a.await("frameAttached", 20*time.Second, func(f plFrame) bool { return f.method == "Page.frameAttached" && f.session == client && f.seq > w0.seq })
-		a.await("frameNavigated", 20*time.Second, func(f plFrame) bool {
+		nav := a.await("frameNavigated", 20*time.Second, func(f plFrame) bool {
 			return f.method == "Page.frameNavigated" && f.session == client && f.seq > attached.seq
 		})
-		ev := plConsole(t, a, client, "pl-after-change")
+		paused := plAwaitPausedAfterStart(t, a, client, e.ordinary+"/fetched?after-change=1", nav.seq)
+		ev := paused.frame
 		w1 := a.call(private, "Page.getFrameTree", map[string]any{})
+		plAnswerPause(t, a, client, paused)
 		now := a.snapshot()
 		barriers := 0
 		for _, f := range now {
@@ -761,7 +772,7 @@ func TestCDPPlacementFence(t *testing.T) {
 				barriers++
 			}
 		}
-		t.Logf("ci-receipt barrier-between W0=%v attached=%v E=%v W1=%v barriers=%d", w0, attached, ev, w1, barriers)
+		t.Logf("ci-receipt ordering/barrier-between W0=%v attached=%v E=%v W1=%v barriers=%d", w0, attached, ev, w1, barriers)
 		if barriers == 0 || w1.gen <= w0.gen {
 			t.Fatal("a placement change left no barrier between W0 and W1")
 		}
@@ -782,6 +793,47 @@ func TestCDPPlacementFence(t *testing.T) {
 	})
 }
 
+func plAwaitPausedAfterStart(t *testing.T, p *plStream, client, url string, after uint64) plPaused {
+	t.Helper()
+	plStartFetch(t, p, client, url)
+	return plAwaitPaused(t, p, client, url, after)
+}
+
+func TestCDPPlacementConsoleEvidence(t *testing.T) {
+	e := newPlEnv(t, "seven")
+	probe := func(t *testing.T, p *plStream, session, label string) bool {
+		t.Helper()
+		_, ok := plTryConsole(t, p, session, "pl-evidence-"+label, 4*time.Second)
+		return ok
+	}
+	for _, c := range []struct {
+		name, path string
+		placement  any
+	}{
+		{"placement-children", "/host", 1},
+		{"plain-children", "/host", nil},
+		{"placement-no-children", "/child?n=solo", 1},
+		{"plain-no-children", "/child?n=solo", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := e.open(c.placement)
+			p.t = t
+			_, client, _ := e.page(p, e.ordinary+c.path)
+			time.Sleep(2500 * time.Millisecond)
+			early := probe(t, p, client, c.name+"-early")
+			p.result(client, "Runtime.disable", nil, nil)
+			p.result(client, "Runtime.enable", nil, nil)
+			time.Sleep(1000 * time.Millisecond)
+			again := probe(t, p, client, c.name+"-reenabled")
+			t.Logf("ci-evidence console %s early-enable-offered=%t after-reenable-offered=%t", c.name, early, again)
+			if p.placed {
+				if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
 func TestCDPPlacementConcealedChild(t *testing.T) {
 	e := newPlEnv(t, "seven")
 	p := e.open(1)
@@ -947,4 +999,19 @@ func TestCDPPlacementControls(t *testing.T) {
 
 func plHeadOf(data []byte) string {
 	return string(data[:min(len(data), 300)])
+}
+
+func plChildFrames(t *testing.T, f plFrame) int {
+	t.Helper()
+	var r struct {
+		Result struct {
+			FrameTree struct {
+				ChildFrames []json.RawMessage `json:"childFrames"`
+			} `json:"frameTree"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(f.data, &r); err != nil {
+		t.Fatal(err)
+	}
+	return len(r.Result.FrameTree.ChildFrames)
 }
