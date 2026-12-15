@@ -401,6 +401,7 @@ type guard struct {
 	scripts               map[string]bool
 	startup               startupState
 	placement             placementState
+	consoleCheck          string
 }
 
 func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard {

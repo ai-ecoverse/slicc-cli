@@ -10,16 +10,59 @@ type consoleReceipt struct {
 	worker       *navTarget
 }
 
+func (g *guard) consoleWithheldLocked(check string) bool {
+	if g.consoleCheck == "" {
+		g.consoleCheck = check
+	}
+	return false
+}
+
+func (g *guard) logConsoleWithheldLocked(method string) {
+	check := g.consoleCheck
+	if check == "" {
+		check = "unnamed"
+	}
+	g.logf("cdp: a console event was withheld method=%s check=%s", method, check)
+}
+
 func (g *guard) consoleTargetLocked(sid string) *target {
 	t := g.sessionTargetLocked(sid)
-	if sid == "" || t == nil || t.gone || t.executingProtected || t.contextMark != nil || t.frameRemoved || t.originUnreadable || g.lost || g.gone[sid] || g.sessionRefusedLocked(sid) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) || g.targetUnconfirmedLocked(t.id) || g.targetLoadedLocked(t) {
+	if sid == "" || t == nil || t.gone || g.lost || g.gone[sid] {
+		g.consoleWithheldLocked("session")
+		return nil
+	}
+	if t.contextMark != nil || t.executingProtected {
+		g.consoleWithheldLocked("protected-document")
+		return nil
+	}
+	if t.frameRemoved || t.originUnreadable {
+		g.consoleWithheldLocked("frame-origin")
+		return nil
+	}
+	if g.sessionRefusedLocked(sid) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) {
+		g.consoleWithheldLocked("refused-sealed-or-locked")
+		return nil
+	}
+	if g.targetUnconfirmedLocked(t.id) || g.targetLoadedLocked(t) {
+		g.consoleWithheldLocked("unconfirmed-or-protected-target")
 		return nil
 	}
 	nt := g.navTargets[t.id]
 	if nt == nil || !nt.done || nt.failed || nt.session == "" || g.navSessions[nt.session] != nt {
+		g.consoleWithheldLocked("setup")
 		return nil
 	}
 	return t
+}
+
+func consoleReceiptCheck(f *consoleFrame) string {
+	switch {
+	case f == nil:
+		return "frame-unrecorded"
+	case f.navigating:
+		return "frame-navigating"
+	}
+	return "default-origin"
 }
 
 func (g *guard) noteConsoleContextLocked(sid string, c execContext) {
@@ -58,6 +101,7 @@ func (g *guard) noteConsoleContextLocked(sid string, c execContext) {
 	} else {
 		r.frame = g.consoleCandidateLocked(t, c.AuxData.FrameID)
 		if r.frame == nil || r.frame.navigating || c.AuxData.IsDefault && !g.consoleContextOrigin(c.Origin, r.frame, t) {
+			g.logf("cdp: a console context got no receipt root=%t check=%s", c.AuxData.FrameID == t.id, consoleReceiptCheck(r.frame))
 			return
 		}
 	}
@@ -69,50 +113,53 @@ func (g *guard) noteConsoleContextLocked(sid string, c execContext) {
 
 func (g *guard) consoleContextLocked(t *target, sid string, id int64) bool {
 	s := g.shown[t.id]
-	if id <= 0 || s == nil || s.full || g.contextHiddenLocked(t.id, id) {
-		return false
+	if id <= 0 || s == nil || s.full {
+		return g.consoleWithheldLocked("context-untracked")
+	}
+	if g.contextHiddenLocked(t.id, id) {
+		return g.consoleWithheldLocked("context-hidden")
 	}
 	c := t.console.realms[id]
 	if c == nil {
-		return false
+		return g.consoleWithheldLocked("realm-unrecorded")
 	}
 	r, ok := c.console[sid]
 	if !ok || r.session != g.sessions[sid] {
-		return false
+		return g.consoleWithheldLocked("receipt-missing")
 	}
 	if r.frame != nil && r.defaultWorld && !g.consoleContextOrigin(r.origin, r.frame, t) {
-		return false
+		return g.consoleWithheldLocked("default-origin")
 	}
 	if r.worker != nil {
-		return r.worker == g.navTargets[t.id] && g.consoleWorkerLocked(t)
+		return r.worker == g.navTargets[t.id] && g.consoleWorkerLocked(t) || g.consoleWithheldLocked("worker")
 	}
-	return r.frame != nil && g.consoleFrameLocked(t, c.frame, true) == r.frame
+	return r.frame != nil && g.consoleFrameLocked(t, c.frame, true) == r.frame || g.consoleWithheldLocked("receipt-stale")
 }
 
 func (g *guard) consoleAllFramesLocked(t *target) bool {
 	if workerTypes[t.typ] {
-		return g.consoleWorkerLocked(t)
+		return g.consoleWorkerLocked(t) || g.consoleWithheldLocked("worker")
 	}
 	if t.console.full || g.consoleFrameLocked(t, t.id, false) == nil {
-		return false
+		return g.consoleWithheldLocked("frame-table")
 	}
 	for id := range t.console.frames {
 		if g.consoleFrameLocked(t, id, false) == nil {
-			return false
+			return g.consoleWithheldLocked("frame-table")
 		}
 	}
 	for id := range g.frames[t.id] {
 		if t.console.frames[id] == nil {
-			return false
+			return g.consoleWithheldLocked("frame-unrecorded")
 		}
 	}
 	if s := g.shown[t.id]; s != nil {
 		if s.full {
-			return false
+			return g.consoleWithheldLocked("context-untracked")
 		}
 		for _, c := range s.contexts {
 			if t.console.frames[c.frame] == nil {
-				return false
+				return g.consoleWithheldLocked("context-frame-unrecorded")
 			}
 		}
 	}
@@ -128,6 +175,7 @@ func consoleMethod(method string) bool {
 }
 
 func (g *guard) consoleEventAllowedLocked(sid, method string, p map[string]any) bool {
+	g.consoleCheck = ""
 	t := g.consoleTargetLocked(sid)
 	if t == nil {
 		return false
@@ -150,7 +198,7 @@ func (g *guard) consoleEventAllowedLocked(sid, method string, p map[string]any) 
 			id, _ := w.(string)
 			worker := g.targets[id]
 			if worker == nil || worker.ctx != t.ctx || worker.gone || worker.protected || !g.consoleWorkerLocked(worker) {
-				return false
+				return g.consoleWithheldLocked("worker-entry")
 			}
 		}
 	}

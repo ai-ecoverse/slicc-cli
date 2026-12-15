@@ -36,16 +36,42 @@ func (f *consoleFrame) currentRoot(t *target, nt *navTarget, allowPending bool) 
 	return t.url != "" && (nt.loaderID == "" || nt.loaderID == f.frame.LoaderID) && (!nt.unsure || allowPending && f.navigating)
 }
 
+func (g *guard) consoleFrameCheckLocked(t *target, nt *navTarget, current *consoleFrame, allowPending bool) string {
+	d := current.frame
+	switch {
+	case !current.verified:
+		return "unverified"
+	case current.open.max > current.open.guard || current.restore.max > current.restore.guard:
+		return "open-report"
+	case current.guard != nt || t.console.frames[d.ID] != current:
+		return "replaced"
+	case current.navigating && (!allowPending || current.restrictedPending):
+		return "navigating"
+	case g.frameUnderProtectedLocked(d.ID) || g.probingFrameOriginLocked(d.ID):
+		return "protected-or-probing"
+	}
+	return ""
+}
+
 func (g *guard) consoleFrameLocked(t *target, id string, allowPending bool) *consoleFrame {
 	f := t.console.frames[id]
 	nt := g.navTargets[t.id]
+	if f == nil {
+		g.consoleWithheldLocked("frame-unrecorded")
+	}
 	for current, depth := f, 0; current != nil && depth < maxFrameAncestors; depth++ {
 		d := current.frame
-		if !current.verified || current.open.max > current.open.guard || current.restore.max > current.restore.guard || current.guard != nt || current.navigating && (!allowPending || current.restrictedPending) || t.console.frames[d.ID] != current || g.frameUnderProtectedLocked(d.ID) || g.probingFrameOriginLocked(d.ID) {
+		if check := g.consoleFrameCheckLocked(t, nt, current, allowPending); check != "" {
+			level := "child-"
+			if d.ID == t.id {
+				level = "root-"
+			}
+			g.consoleWithheldLocked(level + check)
 			return nil
 		}
 		if d.ID == t.id {
 			if !current.currentRoot(t, nt, allowPending) {
+				g.consoleWithheldLocked("root-document")
 				return nil
 			}
 			if current.ownerTarget == nil {
@@ -53,6 +79,7 @@ func (g *guard) consoleFrameLocked(t *target, id string, allowPending bool) *con
 			}
 			t = current.ownerTarget
 			if !g.consoleOwnerUsableLocked(t) {
+				g.consoleWithheldLocked("owner")
 				return nil
 			}
 			nt = g.navTargets[t.id]
@@ -60,10 +87,12 @@ func (g *guard) consoleFrameLocked(t *target, id string, allowPending bool) *con
 			continue
 		}
 		if (g.frameParentOfLocked(d.ID) != "" && g.frameParentOfLocked(d.ID) != d.ParentID) || current.parent == nil || current.parent.frame.ID != d.ParentID || g.targets[d.ID] != nil && !g.targets[d.ID].gone {
+			g.consoleWithheldLocked("child-parent")
 			return nil
 		}
 		current = current.parent
 	}
+	g.consoleWithheldLocked("frame-depth")
 	return nil
 }
 

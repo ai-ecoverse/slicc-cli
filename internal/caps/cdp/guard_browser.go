@@ -291,6 +291,7 @@ func (g *guard) pageBrowserEventAfterChildDocLocked(m *message, data []byte) bro
 	if consoleMethod(m.Method) {
 		p, _ := decodeObject(m.Params)
 		if !g.consoleEventAllowedLocked(m.SessionID, m.Method, p) {
+			g.logConsoleWithheldLocked(m.Method)
 			g.retainConsoleRecoveryLocked(m, data)
 			return browserVerdict{}
 		}
