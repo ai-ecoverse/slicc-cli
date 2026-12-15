@@ -1,0 +1,331 @@
+package integration
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	capcdp "github.com/ai-ecoverse/slicc-cli/internal/caps/cdp"
+	"github.com/ai-ecoverse/slicc-cli/internal/link"
+	"github.com/ai-ecoverse/slicc-cli/test/integration/testdata/stage1"
+)
+
+type plPaused struct {
+	frame   plFrame
+	request string
+	url     string
+}
+
+func plPausedOf(t *testing.T, f plFrame) plPaused {
+	t.Helper()
+	var m struct {
+		Params struct {
+			RequestID string `json:"requestId"`
+			Request   struct {
+				URL string `json:"url"`
+			} `json:"request"`
+			ResponseStatusCode *int `json:"responseStatusCode"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(f.data, &m); err != nil || m.Params.RequestID == "" {
+		t.Fatalf("Fetch.requestPaused %s: %v", plHeadOf(f.data), err)
+	}
+	if m.Params.ResponseStatusCode != nil {
+		t.Fatalf("a response-stage pause where a request-stage one was asked for: %v", f)
+	}
+	return plPaused{frame: f, request: m.Params.RequestID, url: m.Params.Request.URL}
+}
+
+func plStartFetch(t *testing.T, p *plStream, client, url string) {
+	t.Helper()
+	expr := `(() => { globalThis.plFetch = globalThis.plFetch || {}; const u = ` + jsArgs(url) + `; globalThis.plFetch[u] = 'pending'; fetch(u).then(() => { globalThis.plFetch[u] = 'done'; }, () => { globalThis.plFetch[u] = 'failed'; }); return true; })()`
+	p.send(client, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true})
+}
+
+func plFetchState(t *testing.T, p *plStream, client, url string) string {
+	t.Helper()
+	var out struct {
+		Result struct {
+			Value string `json:"value"`
+		} `json:"result"`
+	}
+	p.result(client, "Runtime.evaluate", map[string]any{"expression": `(globalThis.plFetch || {})[` + jsArgs(url) + `] || 'none'`, "returnByValue": true}, &out)
+	return out.Result.Value
+}
+
+func plAwaitPaused(t *testing.T, p *plStream, client, url string, after uint64) plPaused {
+	t.Helper()
+	f := p.await("Fetch.requestPaused "+url, 20*time.Second, func(f plFrame) bool {
+		return f.method == "Fetch.requestPaused" && f.session == client && f.seq > after && bytes.Contains(f.data, []byte(jsonEscapedPath(url)))
+	})
+	return plPausedOf(t, f)
+}
+
+func jsonEscapedPath(url string) string {
+	b, _ := json.Marshal(url)
+	return strings.Trim(string(b), `"`)
+}
+
+func plAnswerPause(t *testing.T, p *plStream, client string, e plPaused) {
+	t.Helper()
+	if state := plFetchState(t, p, client, e.url); state != "pending" {
+		t.Fatalf("the paused request was settled before its owner answered it: %s", state)
+	}
+	p.result(client, "Fetch.continueRequest", map[string]any{"requestId": e.request}, nil)
+	deadline := time.Now().Add(15 * time.Second)
+	for plFetchState(t, p, client, e.url) != "done" {
+		if time.Now().After(deadline) {
+			t.Fatal("the continued request never finished")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func plFullReads(t *testing.T, p *plStream, private string) []plFrame {
+	t.Helper()
+	full := []plFrame{
+		p.call(private, "Page.getFrameTree", map[string]any{}),
+		p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true}),
+	}
+	for _, f := range full {
+		if f.status != plFresh || f.flags&plUnmodified == 0 || f.err || f.gen != full[0].gen {
+			t.Fatalf("full placement read %v: %s", f, plHeadOf(f.data))
+		}
+	}
+	return full
+}
+
+func plBarriersBetween(frames []plFrame, lo, hi uint64) []plFrame {
+	var out []plFrame
+	for _, f := range frames {
+		if f.kind == plBarrier && f.seq > lo && f.seq < hi {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func TestCDPPlacementRequestStage(t *testing.T) {
+	e := newPlEnv(t, "seven")
+	p := e.open(1)
+	if !p.placed {
+		t.Fatalf("placement not honoured: %s", p.s.OpenedPayload())
+	}
+	_, client, private := e.page(p, e.ordinary+"/host")
+	p.result(client, "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*/fetched*", "requestStage": "Request"}}}, nil)
+	time.Sleep(2500 * time.Millisecond)
+	t.Run("request-stage-positive", func(t *testing.T) {
+		p.t = t
+		late, barriers := 0, 0
+		for attempt := 1; ; attempt++ {
+			full := plFullReads(t, p, private)
+			w0 := p.call(private, "Page.getFrameTree", map[string]any{})
+			url := fmt.Sprintf("%s/fetched?attempt=%d", e.ordinary, attempt)
+			plStartFetch(t, p, client, url)
+			ev := plAwaitPaused(t, p, client, url, w0.seq)
+			w1 := p.call(private, "Page.getFrameTree", map[string]any{})
+			frames := p.snapshot()
+			between := plBarriersBetween(frames, full[0].seq, w1.seq)
+			err := plFence(p.nonce, frames, w0, ev.frame, w1)
+			t.Logf("ci-receipt request-stage-positive attempt=%d full=%v,%v W0=%v E=%v W1=%v barriers=%d fence=%v", attempt, full[0], full[1], w0, ev.frame, w1, len(between), err)
+			if ev.frame.status != plFresh && err == nil {
+				t.Fatalf("a %d-status E validated", ev.frame.status)
+			}
+			if len(between) > 0 && err == nil {
+				t.Fatal("a fence across a barrier validated")
+			}
+			plAnswerPause(t, p, client, ev)
+			if err == nil {
+				if ev.frame.flags&plUnmodified == 0 {
+					t.Logf("ci-receipt request-stage-positive E was rewritten by the guard: %s", plHeadOf(ev.frame.data))
+				}
+				t.Logf("ci-receipt request-stage-positive validated attempt=%d late-E=%d barrier-attempts=%d", attempt, late, barriers)
+				break
+			}
+			switch {
+			case ev.frame.status != plFresh:
+				late++
+			case len(between) > 0:
+				barriers++
+			default:
+				t.Fatalf("attempt %d: %v", attempt, err)
+			}
+			if attempt == 6 {
+				t.Fatalf("no request-stage fence in %d attempts: late-E=%d barrier-attempts=%d", attempt, late, barriers)
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("request-stage-across-change", func(t *testing.T) {
+		p.t = t
+		full := plFullReads(t, p, private)
+		w0 := p.call(private, "Page.getFrameTree", map[string]any{})
+		url := e.ordinary + "/fetched?across=1"
+		plStartFetch(t, p, client, url)
+		ev := plAwaitPaused(t, p, client, url, w0.seq)
+		p.send(client, "Runtime.evaluate", map[string]any{"expression": `(() => { const f = document.createElement('iframe'); f.src = '/child?n=across'; document.body.appendChild(f); return true; })()`})
+		nav := p.await("child frameNavigated", 20*time.Second, func(f plFrame) bool {
+			return f.method == "Page.frameNavigated" && f.session == client && f.seq > ev.frame.seq && bytes.Contains(f.data, []byte("n=across"))
+		})
+		w1 := p.call(private, "Page.getFrameTree", map[string]any{})
+		frames := p.snapshot()
+		between := plBarriersBetween(frames, w0.seq, w1.seq)
+		err := plFence(p.nonce, frames, w0, ev.frame, w1)
+		t.Logf("ci-receipt request-stage-across-change full=%v W0=%v E=%v child=%v W1=%v barriers=%v fence=%v", full[0], w0, ev.frame, nav, w1, between, err)
+		if len(between) == 0 || w1.gen <= ev.frame.gen {
+			t.Fatal("the child iframe left no barrier between W0 and W1")
+		}
+		if err == nil {
+			t.Fatal("W1 validated E across a placement change")
+		}
+		plAnswerPause(t, p, client, ev)
+		if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+type plFake struct {
+	browser *stage1.Browser
+	stream  *plStream
+}
+
+func newPlFake(t *testing.T) *plFake {
+	t.Helper()
+	browser := stage1.NewBrowser(t)
+	registry := capcdp.NewRegistry(t.Logf)
+	const seven = "https://seven.placement.test"
+	if err := registry.Protect([]string{seven}); err != nil {
+		t.Fatal(err)
+	}
+	registry.PeerOrigins(func(*link.Link) string { return seven })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	entry, err := registry.Add(ctx, browser.Server.URL, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plOpen(t, plLink(t, registry.Handler()), map[string]any{"kind": "cdp", "browser": entry.ID, "placement": 1})
+	if !p.placed {
+		t.Fatalf("placement not honoured: %s", p.s.OpenedPayload())
+	}
+	p.result("", "Target.createTarget", map[string]any{"url": "https://ordinary.test/doc"}, nil)
+	if s := plAttach(t, p, "T"); s != "S" {
+		t.Fatalf("fake attached %s", s)
+	}
+	p.result("S", "Page.enable", nil, nil)
+	p.result("S", "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*", "requestStage": "Request"}}}, nil)
+	return &plFake{browser: browser, stream: p}
+}
+
+func plFakePause(t *testing.T, f *plFake, network string) []byte {
+	t.Helper()
+	params := map[string]any{"requestId": "interception-" + network, "networkId": network, "frameId": "T", "resourceType": "Fetch", "request": map[string]any{"url": "https://ordinary.test/fetched?" + network, "method": "GET", "headers": map[string]any{}}}
+	raw, err := json.Marshal(map[string]any{"sessionId": "S", "method": "Fetch.requestPaused", "params": params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.browser.Event(t, "S", "Fetch.requestPaused", params)
+	return raw
+}
+
+func plLastSeq(p *plStream) (uint64, uint64) {
+	frames := p.snapshot()
+	if len(frames) == 0 {
+		return 0, 0
+	}
+	last := frames[len(frames)-1]
+	return last.seq, last.gen
+}
+
+func TestCDPPlacementHeldHandoff(t *testing.T) {
+	t.Run("held-release-control", func(t *testing.T) {
+		f := newPlFake(t)
+		p := f.stream
+		w0 := p.call("S", "Page.getFrameTree", map[string]any{})
+		from, gen := plLastSeq(p)
+		raw := plFakePause(t, f, "net-control")
+		time.Sleep(300 * time.Millisecond)
+		for _, fr := range p.snapshot() {
+			if fr.seq > from && bytes.Contains(fr.data, []byte("net-control")) {
+				t.Fatalf("the pause was not held: %v", fr)
+			}
+		}
+		released := p.await("released pause", 10*time.Second, func(fr plFrame) bool {
+			return fr.seq > from && fr.method == "Fetch.requestPaused" && bytes.Contains(fr.data, []byte("net-control"))
+		})
+		w1 := p.call("S", "Page.getFrameTree", map[string]any{})
+		fence := plFence(p.nonce, p.snapshot(), w0, released, w1)
+		t.Logf("ci-receipt held-release-control W0=%v released=%v W1=%v ingested-gen=%d equal-bytes=%t fence=%v", w0, released, w1, gen, bytes.Equal(released.data, raw), fence)
+		if fence == nil {
+			t.Fatal("a held and released pause validated a fence")
+		}
+		if released.status != plLate || released.session != "S" {
+			t.Fatalf("a released hold %v", released)
+		}
+		if !bytes.Equal(released.data, raw) {
+			t.Fatalf("the released bytes differ from the ingested ones:\n%s\n%s", released.data, raw)
+		}
+		if released.flags&plUnmodified != 0 {
+			t.Fatalf("a late frame carries the unmodified flag: %v", released)
+		}
+		if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("held-S1-handoff", func(t *testing.T) {
+		f := newPlFake(t)
+		p := f.stream
+		from, gen := plLastSeq(p)
+		plFakePause(t, f, "net-handoff")
+		time.Sleep(300 * time.Millisecond)
+		for _, fr := range p.snapshot() {
+			if fr.seq > from && bytes.Contains(fr.data, []byte("net-handoff")) {
+				t.Fatalf("the pause was not held: %v", fr)
+			}
+		}
+		p.result("", "Target.detachFromTarget", map[string]any{"sessionId": "S"}, nil)
+		f.browser.Event(t, "", "Target.detachedFromTarget", map[string]any{"sessionId": "S", "targetId": "T"})
+		f.browser.Reply("Target.attachToTarget", func(pk stage1.Packet) any {
+			if pk.ID >= 1879048192 {
+				return map[string]any{"sessionId": "N"}
+			}
+			return map[string]any{"sessionId": "S2"}
+		})
+		if s := plAttach(t, p, "T"); s != "S2" {
+			t.Fatalf("replacement attached %s", s)
+		}
+		changed, _ := plLastSeq(p)
+		time.Sleep(4 * time.Second)
+		frames := p.snapshot()
+		advanced := false
+		for _, fr := range frames {
+			if fr.seq <= from {
+				continue
+			}
+			if fr.kind == plBarrier && fr.gen > gen && fr.seq <= changed {
+				advanced = true
+			}
+			if bytes.Contains(fr.data, []byte("net-handoff")) {
+				t.Fatalf("the held S1 pause was forwarded after the owner change: %v %s", fr, fr.data)
+			}
+			if fr.kind == plMessage && fr.session == "S" && fr.status == plFresh && fr.seq > from {
+				t.Fatalf("a fresh frame for S1 after its detach: %v", fr)
+			}
+		}
+		t.Logf("ci-receipt held-S1-handoff disposition=dropped advanced=%t gen-before=%d frames-after=%d", advanced, gen, len(frames))
+		if !advanced {
+			t.Fatal("the owner change advanced no generation before the replacement attached")
+		}
+		if err := plStreamValid(p.nonce, frames); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
