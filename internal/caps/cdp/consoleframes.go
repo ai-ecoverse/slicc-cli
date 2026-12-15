@@ -27,7 +27,10 @@ type consoleFrames struct {
 	full          bool
 	revision      uint64
 	childRevision uint64
+	reads         int
 }
+
+const maxConsoleTreeReads = 64
 
 func (f *consoleFrame) currentRoot(t *target, nt *navTarget, allowPending bool) bool {
 	if nt == nil {
@@ -109,6 +112,9 @@ func (book *consoleFrames) place(t *target, nt *navTarget, d confirmFrame, repla
 		book.frames[d.ID] = &consoleFrame{frame: prior.frame, guard: nt, parent: parent}
 		return nil
 	}
+	if prior != nil && prior.parent == nil && parent != nil && !replace && prior.frame == d && prior.guard == nt && !prior.navigating {
+		prior.parent = parent
+	}
 	if prior == nil || replace || prior.frame != d || prior.guard != nt || prior.parent != parent || prior.navigating {
 		if d.ID == t.id {
 			clear(book.realms)
@@ -186,17 +192,25 @@ func (g *guard) consoleFrameStartLocked(m *message) {
 	}
 }
 
-func (g *guard) consoleTreeObserver(nt *navTarget) func(message) {
+func (g *guard) consoleTreeObserver(nt *navTarget) func(message) [][]byte {
 	t := g.targets[nt.target]
 	if t == nil {
-		return func(message) {}
+		return func(message) [][]byte { return nil }
 	}
 	revision := t.console.revision
 	sid := nt.session
-	return func(m message) {
-		if m.Error == nil && m.SessionID == sid && !t.gone && g.targets[t.id] == t && nt == g.navTargets[t.id] && nt == g.navSessions[sid] && !nt.failed && t.console.revision == revision {
+	return func(m message) [][]byte {
+		live := m.Error == nil && m.SessionID == sid && !t.gone && g.targets[t.id] == t && nt == g.navTargets[t.id] && nt == g.navSessions[sid] && !nt.failed
+		if live && t.console.revision == revision {
 			g.consoleTreeLocked(t, m.Result)
+			return nil
 		}
+		if !live || nt.navigationURL != "" || nt.unsure || t.console.reads >= maxConsoleTreeReads {
+			return nil
+		}
+		t.console.reads++
+		g.logf("cdp: a console frame read raced a frame change; reading again target=%s", t.id)
+		return g.sampleConsoleTreeLocked(nt)
 	}
 }
 
@@ -206,10 +220,7 @@ func (g *guard) sampleConsoleTreeLocked(nt *navTarget) [][]byte {
 		return nil
 	}
 	observe := g.consoleTreeObserver(nt)
-	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
-		observe(m)
-		return nil
-	})}
+	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, observe)}
 }
 
 func (g *guard) consoleTreeLocked(t *target, raw json.RawMessage) {

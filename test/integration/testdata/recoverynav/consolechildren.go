@@ -16,16 +16,18 @@ func (c *rnChrome) ccBoth(method string, p map[string]any) {
 	c.feed(rnEvent(rnClient, method, p))
 }
 
-func (c *rnChrome) ccChild(id, url, origin string) {
+func (c *rnChrome) ccChild(id string, context int, url, origin string) {
 	c.ccBoth("Page.frameAttached", map[string]any{"frameId": id, "parentFrameId": rnTarget})
 	c.ccBoth("Page.frameStartedNavigating", map[string]any{"frameId": id, "url": url, "loaderId": "L-" + id, "navigationType": "differentDocument"})
 	c.ccBoth("Page.frameNavigated", map[string]any{"type": "Navigation", "frame": map[string]any{"id": id, "parentId": rnTarget, "loaderId": "L-" + id, "url": url, "securityOrigin": origin}})
+	c.ccContext(rnNav, context, "CTX-"+id, id, origin)
+	c.ccContext(rnClient, context, "CTX-"+id, id, origin)
 	c.ccBoth("Page.frameStoppedLoading", map[string]any{"frameId": id})
 }
 
 func (c *rnChrome) ccChildren() {
-	c.ccChild("CHILD-1", rnAway+"/child?n=1", ccOrigin)
-	c.ccChild("CHILD-2", rnAway+"/child?n=2", ccOrigin)
+	c.ccChild("CHILD-1", 11, rnAway+"/child?n=1", ccOrigin)
+	c.ccChild("CHILD-2", 12, rnAway+"/child?n=2", ccOrigin)
 }
 
 func (c *rnChrome) ccTree(id int64) []byte {
@@ -72,7 +74,7 @@ func (c *rnChrome) ccOutput(want bool) {
 }
 
 func TestConsoleChildFrames(t *testing.T) {
-	for _, row := range []string{"children-before-read", "read-raced", "placeholder-raced", "reenabled", "raced-unanswered", "root-replaced", "protected-child", "pending-root", "read-failed"} {
+	for _, row := range []string{"children-before-read", "read-raced", "placeholder-raced", "reenabled", "raced-unanswered", "root-replaced", "protected-child", "pending-root", "navigation-raced", "read-failed"} {
 		t.Run(row, func(t *testing.T) {
 			c := rnNewChrome(t)
 			c.attach()
@@ -103,14 +105,18 @@ func TestConsoleChildFrames(t *testing.T) {
 				}
 			case "protected-child":
 				read()
-				c.ccChild("CHILD-1", rnAway+"/child?n=1", ccOrigin)
-				c.ccChild("CHILD-2", rnProtected, "https://seven.sliccy.ai")
+				c.ccChild("CHILD-1", 11, rnAway+"/child?n=1", ccOrigin)
+				c.ccChild("CHILD-2", 12, rnProtected, "https://seven.sliccy.ai")
 				client()
 			case "pending-root":
 				c.ccChildren()
 				c.started(rnAway+"/next", "L1")
 				client()
 				read()
+			case "navigation-raced":
+				read()
+				c.ccChildren()
+				c.started(rnProtected, "L1")
 			}
 			switch row {
 			case "raced-unanswered":
@@ -132,14 +138,19 @@ func TestConsoleChildFrames(t *testing.T) {
 				}
 			}
 			switch row {
-			case "reenabled":
+			case "reenabled", "navigation-raced":
 				client()
-			case "root-replaced", "protected-child", "pending-root":
+			}
+			switch row {
+			case "root-replaced", "protected-child", "pending-root", "navigation-raced":
 				want = false
 			}
 			c.ccOutput(want)
 			if want {
 				c.legacyOutput(rnClient, true)
+			}
+			if row != "pending-root" {
+				c.contextOutput(rnClient, 11, want)
 			}
 		})
 	}

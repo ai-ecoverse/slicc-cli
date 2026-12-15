@@ -454,8 +454,8 @@ func (g *guard) initialTargetInfoLocked(nt *navTarget, info message, state histo
 	}
 	observe := g.consoleTreeObserver(nt)
 	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(frame message) [][]byte {
-		observe(frame)
-		return g.initialFrameTreeLocked(nt, frame, state, issued)
+		send := observe(frame)
+		return append(send, g.initialFrameTreeLocked(nt, frame, state, issued)...)
 	})}
 }
 
