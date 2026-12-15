@@ -120,6 +120,7 @@ func (book *consoleFrames) place(t *target, nt *navTarget, d confirmFrame, repla
 			clear(book.realms)
 			clear(book.frames)
 			book.full = false
+			book.reads = 0
 			parent = nil
 		} else if prior == nil && len(book.frames) >= limit {
 			book.full = true
@@ -151,6 +152,9 @@ func (g *guard) recordConsoleFrameLocked(t *target, d confirmFrame, private, rep
 	}
 	if d.ID == t.id {
 		prior.verified = g.consoleRootEvidenceLocked(t, prior)
+		if prior.verified {
+			t.console.reads = 0
+		}
 		return
 	}
 	opaque := d.SecurityOrigin == "://" || d.SecurityOrigin == "null"
