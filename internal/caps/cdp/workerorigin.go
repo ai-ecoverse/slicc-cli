@@ -49,11 +49,13 @@ func (g *guard) dedicatedAttachingOriginLocked(t *target) string {
 	for _, id := range []string{t.openerFrame, t.parentFrame, t.opener} {
 		if creator := g.targets[id]; g.ambiguousWorkerOwnerLocked(creator) {
 			t.workerNeedsWitness = true
+			g.invalidatePlacement()
 			return ""
 		}
 	}
 	if g.ambiguousWorkerOwnerLocked(owner) {
 		t.workerNeedsWitness = true
+		g.invalidatePlacement()
 		return ""
 	}
 	if owner == nil || owner.gone || owner.ctx != t.ctx || owner.typ != "page" && owner.typ != "iframe" && owner.typ != "webview" {
@@ -100,8 +102,10 @@ func (g *guard) retireWorkerWitnessLocked(t *target) [][]byte {
 		return nil
 	}
 	t.workerWitness = nil
+	g.invalidatePlacement()
 	if !t.gone && !t.protected && g.decide(t, false) {
 		t.protected = true
+		g.invalidatePlacement()
 		return g.protectLocked(t)
 	}
 	return nil
@@ -135,6 +139,7 @@ func (g *guard) observeWorkerOriginLocked(m *message) [][]byte {
 	}
 	if contextOriginProtected(g.o, p.Context.Origin) {
 		t.workerWitness = nil
+		g.invalidatePlacement()
 		return g.markLocked(t)
 	}
 	if nt == nil {
@@ -150,8 +155,10 @@ func (g *guard) observeWorkerOriginLocked(m *message) [][]byte {
 		return g.retireWorkerWitnessLocked(t)
 	}
 	t.workerWitness = &workerWitness{nt, nt.session, m.SessionID, g.sessions[m.SessionID], p.Context.ID, p.Context.UniqueID}
+	g.invalidatePlacement()
 	if g.verifiedOwnOrdinaryLocked(t) {
 		t.protected = false
+		g.invalidatePlacement()
 	}
 	return nil
 }

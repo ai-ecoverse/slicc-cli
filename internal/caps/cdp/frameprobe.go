@@ -64,6 +64,7 @@ func (g *guard) probedFrameTreeLocked(t *target, url string, m message) {
 		queue = append(queue, frame.Children...)
 	}
 	g.frames[t.id] = frames
+	g.invalidatePlacement()
 }
 
 func (g *guard) frameProbeFailedLocked(t *target, method string) {

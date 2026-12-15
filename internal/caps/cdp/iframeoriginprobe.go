@@ -41,6 +41,7 @@ func iframeOriginRestricted(t *target) bool {
 
 func (g *guard) sealIframeOriginLocked(t *target) {
 	t.originUnreadable = true
+	g.invalidatePlacement()
 	g.taintIframeCapturesLocked()
 	g.contextSettleSend = append(g.contextSettleSend, g.cutFrameCastsLocked()...)
 	g.contextSettleSend = append(g.contextSettleSend, g.detachTargetSessionsLocked(t, "sealed-child")...)
@@ -56,15 +57,18 @@ func (g *guard) finishIframeOriginLocked(t *target, checked bool) {
 	t.originChecked = checked
 	if !checked {
 		t.originUnreadable = false
+		g.invalidatePlacement()
 	}
 	if w := t.originWitness; w != nil {
 		g.retireIframeReaderLocked(w)
 		g.iframeWitnessCount--
 		t.originWitness = nil
+		g.invalidatePlacement()
 	}
 	p := t.originProbe
 	if p != nil {
 		t.originProbe = nil
+		g.invalidatePlacement()
 		p.timer.Stop()
 		close(p.ready)
 		g.originProbeCount--
@@ -73,6 +77,7 @@ func (g *guard) finishIframeOriginLocked(t *target, checked bool) {
 		if checked && !t.protected && !t.originUnreadable && p.confirming {
 			g.iframeWitnessCount++
 			t.originWitness = p
+			g.invalidatePlacement()
 		} else {
 			g.retireIframeReaderLocked(p)
 		}
@@ -91,6 +96,7 @@ func (g *guard) finishIframeOriginLocked(t *target, checked bool) {
 func (g *guard) retireIframeReaderLocked(p *iframeOriginProbe) {
 	if p.session != "" {
 		delete(g.iframeReaders, p.session)
+		g.invalidatePlacement()
 		g.contextSettleSend = append(g.contextSettleSend, g.closeIframeProbeLocked(p.session))
 	}
 }
@@ -101,6 +107,7 @@ func (g *guard) iframeReaderLostLocked(sid string) {
 		return
 	}
 	delete(g.iframeReaders, sid)
+	g.invalidatePlacement()
 	if p := t.originProbe; p != nil && p.session == sid {
 		p.session = ""
 	}
@@ -127,6 +134,7 @@ func (g *guard) invalidateIframeInfoLocked(t *target, info targetInfo, parent st
 	unreadable := iframeOriginRestricted(t)
 	g.finishIframeOriginLocked(t, false)
 	t.originUnreadable = unreadable
+	g.invalidatePlacement()
 	if t.url != info.URL {
 		t.committedFrameURL = ""
 	}
@@ -213,6 +221,7 @@ func (g *guard) probeInheritedFrameLocked(t *target) [][]byte {
 		p.loader = t.document
 	}
 	t.originProbe = p
+	g.invalidatePlacement()
 	g.taintIframeCapturesLocked()
 	g.queueContextSettleLocked()
 	g.originProbeCount++
@@ -229,6 +238,7 @@ func (g *guard) probeInheritedFrameLocked(t *target) [][]byte {
 			g.iframeReaders = map[string]*target{}
 		}
 		g.iframeReaders[p.session] = t
+		g.invalidatePlacement()
 		return g.iframeCallLocked(t, p, "Page.enable", func(reply message) [][]byte {
 			if !safeSetupReply(kindPlain, &reply) {
 				g.sealIframeOriginLocked(t)
@@ -268,8 +278,10 @@ func (g *guard) sampleIframeLocked(t *target, p *iframeOriginProbe) [][]byte {
 		p.loader = f.loader
 		if p.confirming {
 			t.document = p.loader
+			g.invalidatePlacement()
 			t.committedFrameURL = p.url
 			t.originUnreadable = false
+			g.invalidatePlacement()
 			g.finishIframeOriginLocked(t, true)
 			return nil
 		}

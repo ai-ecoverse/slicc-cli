@@ -757,6 +757,7 @@ func (g *guard) noteFrameParentLocked(id, parent string) [][]byte {
 	g.frameEdit()
 	if t := g.targets[id]; t != nil && t.parentFrame == "" {
 		t.parentFrame = parent
+		g.invalidatePlacement()
 	}
 	return g.redecideAfterFrameParentLocked(id)
 }
@@ -769,6 +770,7 @@ func (g *guard) redecideAfterFrameParentLocked(frame string) [][]byte {
 	if t := g.targets[frame]; t != nil && t.typ == "iframe" {
 		prev := t.protected
 		t.protected = g.decide(t, prev)
+		g.invalidatePlacement()
 		if t.protected && !prev {
 			send = append(send, g.protectLocked(t)...)
 		}
@@ -1045,6 +1047,7 @@ func (g *guard) redecideWorkersLocked(creator string) [][]byte {
 		}
 		prev := t.protected
 		t.protected = g.decide(t, prev)
+		g.invalidatePlacement()
 		if t.protected && !prev {
 			send = append(send, g.protectLocked(t)...)
 			send = append(send, g.redecideWorkersLocked(t.id)...)
@@ -1195,6 +1198,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 	if !ok {
 		t = &target{id: info.TargetID}
 		g.targets[info.TargetID] = t
+		g.invalidatePlacement()
 	}
 	if !t.gone && t.typ != "" && info.Type != "" && (t.typ == "browser") != (info.Type == "browser") {
 		g.logf("cdp: kept the type of a live target the browser reported with another type target=%s", t.id)
@@ -1203,6 +1207,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 	g.invalidateSealedTabLocked(t, info)
 	if nt := g.navTargets[t.id]; nt != nil && (t.url != info.URL || t.typ != info.Type) {
 		nt.revision++
+		g.invalidatePlacement()
 	}
 	if t.url != info.URL {
 		t.console.revision++
@@ -1210,6 +1215,7 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 		send = g.changedAttachSealLocked(t, info)
 		if !chromeErrorDocument(info.URL) {
 			t.sealedURL = ""
+			g.invalidatePlacement()
 		}
 		if t.opaqueDocument.url != info.URL {
 			t.opaqueDocument = documentStamp{}
@@ -1218,11 +1224,13 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 			t.ordinaryDocument = documentStamp{}
 		}
 		t.workerWitness = nil
+		g.invalidatePlacement()
 		t.frameOwner = nil
 		delete(g.frameProbeAttempts, t.id)
 		delete(g.frameProbed, t.id)
 		if !keepFrames {
 			delete(g.frames, t.id)
+			g.invalidatePlacement()
 		}
 	}
 	parent := parentFrameOf(info)
@@ -1248,9 +1256,12 @@ func (g *guard) record(info targetInfo) (*target, [][]byte) {
 	g.invalidateIframeInfoLocked(t, info, parent)
 	if t.parentFrame != parent || t.ctx != info.BrowserContextID {
 		t.framePage, t.frameDocument, t.frameOwner = nil, "", nil
+		g.invalidatePlacement()
 	}
 	t.parentFrame = parent
+	g.invalidatePlacement()
 	t.typ, t.url, t.opener, t.openerFrame, t.ctx = info.Type, info.URL, info.OpenerID, info.OpenerFrameID, info.BrowserContextID
+	g.invalidatePlacement()
 	g.reportedSealedURLLocked(t)
 	g.recordOwnTargetInfoLocked(t, info)
 	g.bindIframeDocumentLocked(t)
@@ -1269,6 +1280,7 @@ func (g *guard) observeLocked(info targetInfo) [][]byte {
 	}
 	t, send := g.record(info)
 	t.gone = false
+	g.invalidatePlacement()
 	prev := t.protected
 	v := g.targetVerdictLocked(t)
 	g.noteSetupProtectedFromTargetLocked(g.navTargets[t.id], t, v)
@@ -1283,6 +1295,7 @@ func (g *guard) observeLocked(info targetInfo) [][]byte {
 		return append(send, g.confirmTargetLocked(nt)...)
 	}
 	t.protected = g.decide(t, prev)
+	g.invalidatePlacement()
 	if t.protected && !prev {
 		send = append(send, g.protectLocked(t)...)
 	}
@@ -1334,6 +1347,7 @@ func (g *guard) observeAll(infos []targetInfo) {
 		}
 		g.bindIframeDocumentLocked(t)
 		t.protected = g.decide(t, t.protected)
+		g.invalidatePlacement()
 	}
 	for id := range fresh {
 		resolve(g.targets[id])
@@ -1353,6 +1367,7 @@ func (g *guard) markLocked(t *target) [][]byte {
 	var send [][]byte
 	if !t.protected {
 		t.protected = true
+		g.invalidatePlacement()
 		send = append(send, g.protectLocked(t)...)
 	}
 	send = append(send, g.redecideWorkersLocked(t.id)...)
@@ -1381,6 +1396,7 @@ func (g *guard) cutClientSessionLocked(session, target string) [][]byte {
 		return nil
 	}
 	s.refused = true
+	g.invalidatePlacement()
 	g.addRefusedLocked(session)
 	var out [][]byte
 	if s.waiting {
@@ -1401,6 +1417,7 @@ func (g *guard) detachTargetSessionsLocked(t *target, reason string) [][]byte {
 			continue
 		}
 		s.refused = true
+		g.invalidatePlacement()
 		g.addRefusedLocked(s.id)
 		g.logf("cdp: detaching a guarded session target=%s session=%s parent=%s waiting=%t reason=%s", t.id, s.id, s.parent, s.waiting, reason)
 		if s.waiting {
@@ -1420,9 +1437,11 @@ func (g *guard) noteAttachCutLocked(id string) {
 		g.attachCut = map[string]bool{}
 	}
 	g.attachCut[id] = true
+	g.invalidatePlacement()
 	g.attachCutOrder = append(g.attachCutOrder, id)
 	if len(g.attachCutOrder) > maxRefused {
 		delete(g.attachCut, g.attachCutOrder[0])
+		g.invalidatePlacement()
 		g.attachCutOrder = g.attachCutOrder[1:]
 	}
 }
@@ -1432,9 +1451,11 @@ func (g *guard) addRefusedLocked(id string) {
 		return
 	}
 	g.refused[id] = true
+	g.invalidatePlacement()
 	g.refusedOrder = append(g.refusedOrder, id)
 	if len(g.refusedOrder) > maxRefused {
 		delete(g.refused, g.refusedOrder[0])
+		g.invalidatePlacement()
 		g.refusedOrder = g.refusedOrder[1:]
 	}
 }
@@ -1461,6 +1482,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 	delete(g.frameProbeAttempts, id)
 	delete(g.frameProbed, id)
 	delete(g.frames, id)
+	g.invalidatePlacement()
 	g.forgetChildFrameLocked(id)
 	g.pruneFrameParentsLocked(id)
 	g.forgetExtensionFrameURLLocked("", id)
@@ -1482,12 +1504,15 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 	g.flushIframeDiscoveryLocked(t)
 	t.childDocDOMBlocked = false
 	t.gone = true
+	g.invalidatePlacement()
 	g.retireFrameOwnerLocked(t)
 	t.workerWitness = nil
+	g.invalidatePlacement()
 	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
 	t.ownMarkedContext = nil
 	t.executingProtected = false
 	t.sealedURL = ""
+	g.invalidatePlacement()
 	forgetContextMark(t)
 	g.tombstones = append(g.tombstones, id)
 	for len(g.tombstones) > maxTombstones {
@@ -1495,6 +1520,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 		g.tombstones = g.tombstones[1:]
 		if o, ok := g.targets[old]; ok && o.gone {
 			delete(g.targets, old)
+			g.invalidatePlacement()
 		}
 	}
 	return page, send
@@ -1533,6 +1559,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	delete(g.sessions, id)
 	g.invalidatePlacement()
 	delete(g.browserSessions, id)
+	g.invalidatePlacement()
 	g.forgetSessionContextsLocked(id)
 	for k := range g.sealedRequests {
 		if k.session == id {
@@ -1581,7 +1608,6 @@ func (g *guard) forgetSessionLocked(id string) {
 	for k := range g.sealedTreeHolds {
 		if k.session == id {
 			delete(g.sealedTreeHolds, k)
-			g.invalidatePlacement()
 		}
 	}
 }
@@ -1664,6 +1690,7 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 }
 
 func (g *guard) releaseAllocations() {
+	defer g.disownNavs()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, w := range g.windowWork {

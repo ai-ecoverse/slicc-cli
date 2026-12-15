@@ -17,6 +17,8 @@ func (g *guard) beginConfirmLocked(nt *navTarget) {
 	if nt.confirm == nil || nt.confirm.done {
 		nt.confirming = false
 		nt.confirm = &navTarget{ready: make(chan struct{}), start: time.Now(), failedLoadGen: g.errorProofGenOfLocked(nt.target)}
+		g.ownNav(nt.confirm)
+		g.invalidatePlacement()
 		nt.confirm.awayAt = g.reads.away(nt.confirm.start)
 	}
 	if nt.failed {
@@ -152,6 +154,7 @@ func (g *guard) confirmFrameDocumentLocked(nt, check *navTarget, t *target, fram
 	g.noteFrameKeptLocked(nt, frame.URL, frame.SecurityOrigin)
 	if frame.LoaderID != "" {
 		nt.loaderID = frame.LoaderID
+		g.invalidatePlacement()
 	}
 	g.recordConfirmedOriginLocked(t, nt, frame, raw)
 	g.observeSealedLocked(t, nt, frame)
@@ -427,6 +430,7 @@ func (g *guard) noteErrorPageSnapshotLocked(nt *navTarget, url, origin, unreacha
 	}
 	if unreachable != "" {
 		nt.errorURL = unreachable
+		g.invalidatePlacement()
 	}
 	nt.errorRecorded = true
 	nt.errorNavGen = nt.navGen
@@ -468,6 +472,7 @@ func (g *guard) applyCloseProofLocked(id string, m message, gen, rev int) bool {
 		}
 		if frame.UnreachableURL != "" {
 			nt.errorURL = frame.UnreachableURL
+			g.invalidatePlacement()
 		}
 		nt.errorRecorded = true
 		nt.errorNavGen = gen

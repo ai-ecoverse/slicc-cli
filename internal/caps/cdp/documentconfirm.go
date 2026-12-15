@@ -257,8 +257,11 @@ func (g *guard) clearDocFailedSessionLocked(session string) {
 		return
 	}
 	delete(g.docFailed, session)
+	g.invalidatePlacement()
 	delete(g.hidden, session)
+	g.invalidatePlacement()
 	delete(g.hiddenOwner, session)
+	g.invalidatePlacement()
 }
 
 func (g *guard) scheduleDocFailedClearLocked(sessions []string) {
@@ -293,6 +296,7 @@ func (g *guard) failDocConfirmLocked(dc *docConfirm) [][]byte {
 	var failed []string
 	for sid, h := range dc.holds {
 		g.docFailed[sid] = true
+		g.invalidatePlacement()
 		failed = append(failed, sid)
 		g.noteHiddenLocked(sid, dc.target)
 		if h.waiting {
@@ -338,6 +342,7 @@ func (g *guard) passDocConfirmLocked(dc *docConfirm) [][]byte {
 			continue
 		}
 		g.docPassed[sid] = true
+		g.invalidatePlacement()
 		typ := h.typ
 		if typ == "" {
 			typ = "page"
@@ -395,6 +400,7 @@ func (g *guard) pruneDocConfirmSessionLocked(session string) {
 		return
 	}
 	delete(g.docPassed, session)
+	g.invalidatePlacement()
 	g.clearDocFailedSessionLocked(session)
 	for _, dc := range g.docInflight {
 		if dc == nil || dc.holds[session] == nil {
@@ -425,6 +431,7 @@ func (g *guard) pruneDocConfirmTargetLocked(target string) {
 	for sid := range g.docPassed {
 		if s := g.sessions[sid]; s != nil && s.target == target {
 			delete(g.docPassed, sid)
+			g.invalidatePlacement()
 		}
 	}
 }

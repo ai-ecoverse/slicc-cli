@@ -116,7 +116,9 @@ func (g *guard) releaseSealedChildLocked(r *sealedTab, v *browserVerdict) {
 	g.pendingRelease = append(g.pendingRelease, h.res)
 	var m message
 	delete(g.hidden, h.sid)
+	g.invalidatePlacement()
 	delete(g.hiddenOwner, h.sid)
+	g.invalidatePlacement()
 	if !r.requested || g.gone[h.sid] || g.sessionRefusedLocked(h.sid) || json.Unmarshal(h.data, &m) != nil {
 		return
 	}

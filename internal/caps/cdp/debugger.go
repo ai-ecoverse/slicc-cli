@@ -862,7 +862,7 @@ func (rl *relay) publishDebuggerFrames(p *debuggerPause, page [][]byte) []byte {
 	rl.g.mu.Lock()
 	p.cancel = cancel
 	rl.g.mu.Unlock()
-	if ok, failed := rl.tryDebuggerFrames(p, page, frames, nil); ok {
+	if ok, failed := rl.tryDebuggerFrames(p, frames, nil); ok {
 		return nil
 	} else if failed {
 		return rl.g.cancelDebuggerPublication(p)
@@ -872,7 +872,7 @@ func (rl *relay) publishDebuggerFrames(p *debuggerPause, page [][]byte) []byte {
 			return rl.g.cancelDebuggerPublication(p)
 		}
 		tree := rl.g.waitDebuggerPlacement(p, func() message { return rl.debuggerRead(p) }, rl.s.Done())
-		if ok, failed := rl.tryDebuggerFrames(p, page, frames, &tree); ok {
+		if ok, failed := rl.tryDebuggerFrames(p, frames, &tree); ok {
 			return nil
 		} else if failed {
 			return rl.g.cancelDebuggerPublication(p)
@@ -880,7 +880,7 @@ func (rl *relay) publishDebuggerFrames(p *debuggerPause, page [][]byte) []byte {
 	}
 }
 
-func (rl *relay) tryDebuggerFrames(p *debuggerPause, page [][]byte, frames []byte, tree *message) (bool, bool) {
+func (rl *relay) tryDebuggerFrames(p *debuggerPause, frames []byte, tree *message) (bool, bool) {
 	if !rl.pageMu.TryLock() {
 		return false, false
 	}
@@ -893,7 +893,7 @@ func (rl *relay) tryDebuggerFrames(p *debuggerPause, page [][]byte, frames []byt
 	if !valid || (tree != nil && !rl.g.debuggerTreeLocked(s, *tree)) {
 		return false, true
 	}
-	ok, err := rl.s.TryWrite(rl.debuggerFramesLocked(page, frames))
+	ok, err := rl.s.TryWrite(rl.debuggerFramesLocked(frames))
 	if ok && err == nil {
 		rl.wroteLocked(rl.pendingDebugger, nil)
 		p.published = true

@@ -644,6 +644,7 @@ func (g *guard) redecideHeldTargetLocked(target string) {
 	prev := t.protected
 	g.targetVerdictLocked(t)
 	t.protected = g.decide(t, prev)
+	g.invalidatePlacement()
 }
 
 func (g *guard) releaseUnresolvedToOrdinaryLocked(h *heldSession) browserVerdict {
@@ -881,6 +882,7 @@ func (g *guard) redecideHistoryChildrenLocked(page string) [][]byte {
 		}
 		prev := t.protected
 		t.protected = true
+		g.invalidatePlacement()
 		if !prev {
 			send = append(send, g.protectLocked(t)...)
 		}

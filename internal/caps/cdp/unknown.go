@@ -26,8 +26,10 @@ func (g *guard) sessionWait(sessionID string) <-chan struct{} {
 	u := g.unknown[sessionID]
 	if u == nil {
 		u = &navTarget{ready: make(chan struct{}), start: time.Now()}
+		g.ownNav(u)
 		u.awayAt = g.reads.away(u.start)
 		g.unknown[sessionID] = u
+		g.invalidatePlacement()
 		g.armUnknownLocked(sessionID, u, u.start)
 		g.logf("cdp: holding commands on a session slicc doesn't know yet")
 	}
@@ -95,6 +97,7 @@ func (g *guard) resolveUnknownLocked() {
 	for id, u := range g.unknown {
 		if g.sessionKnownLocked(id) {
 			delete(g.unknown, id)
+			g.invalidatePlacement()
 			u.settle(false)
 		}
 	}
@@ -105,6 +108,7 @@ func (g *guard) forgetUnknown(sessionID string) {
 	defer g.mu.Unlock()
 	if u := g.unknown[sessionID]; u != nil && u.done {
 		delete(g.unknown, sessionID)
+		g.invalidatePlacement()
 	}
 }
 
@@ -129,9 +133,11 @@ func (g *guard) goneLocked(id string) {
 		return
 	}
 	g.gone[id] = true
+	g.invalidatePlacement()
 	g.goneOrder = append(g.goneOrder, id)
 	if len(g.goneOrder) > maxRefused {
 		delete(g.gone, g.goneOrder[0])
+		g.invalidatePlacement()
 		g.goneOrder = g.goneOrder[1:]
 	}
 }
@@ -219,11 +225,14 @@ func (g *guard) forgetOrphanLocked(id string, shown bool, target string) (page, 
 		send = append(send, g.hideLocked(h)...)
 		if !shown {
 			delete(g.refused, h.id)
+			g.invalidatePlacement()
 		}
 	}
 	if g.hidden[id] {
 		delete(g.hidden, id)
+		g.invalidatePlacement()
 		delete(g.hiddenOwner, id)
+		g.invalidatePlacement()
 	}
 	page = append(page, g.takePendingMissingLocked(id)...)
 	g.navDetachedLocked(id)
@@ -233,6 +242,7 @@ func (g *guard) forgetOrphanLocked(id string, shown bool, target string) (page, 
 		}
 		u.settle(true)
 		delete(g.unknown, id)
+		g.invalidatePlacement()
 	}
 	g.forgetSessionLocked(id)
 	return page, send

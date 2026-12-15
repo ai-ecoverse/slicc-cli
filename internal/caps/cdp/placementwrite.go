@@ -78,8 +78,11 @@ func (rl *relay) appendMessage(buf, data []byte, gen uint64, seq *uint64, status
 	return append(buf, data...)
 }
 
-func stampOf(in *ingressStamp, original, data []byte, gen uint64) (byte, byte) {
+func (rl *relay) stampOf(in *ingressStamp, original, data []byte, gen uint64) (byte, byte) {
 	got, ok := in.claim(original)
+	if !ok {
+		got, ok = rl.g.claimCarried(original)
+	}
 	if !ok {
 		return stampLate, 0
 	}
@@ -107,7 +110,7 @@ func (rl *relay) planLocked(original, data []byte, in *ingressStamp) pageFrames 
 		return pageFrames{size: 4 + len(data)}
 	}
 	f := pageFrames{gen: rl.g.placementGen(false)}
-	f.status, f.flags = stampOf(in, original, data, f.gen)
+	f.status, f.flags = rl.stampOf(in, original, data, f.gen)
 	f.size = rl.barriersSize(f.gen) + 4 + messageHead + len(data)
 	return f
 }
@@ -206,10 +209,24 @@ func debuggerOverhead(placed bool, n int) int {
 	return n*messageHead + 8*barrierFrame
 }
 
-func (rl *relay) debuggerFramesLocked(page [][]byte, plain []byte) []byte {
+func splitFrames(plain []byte) [][]byte {
+	var page [][]byte
+	for len(plain) >= 4 {
+		n := int(binary.BigEndian.Uint32(plain))
+		if 4+n > len(plain) {
+			break
+		}
+		page = append(page, plain[4:4+n])
+		plain = plain[4+n:]
+	}
+	return page
+}
+
+func (rl *relay) debuggerFramesLocked(plain []byte) []byte {
 	if !rl.placed.Load() {
 		return plain
 	}
+	page := splitFrames(plain)
 	gen := rl.g.currentPlacementLocked()
 	seq := rl.seq
 	size := rl.barriersSize(gen)

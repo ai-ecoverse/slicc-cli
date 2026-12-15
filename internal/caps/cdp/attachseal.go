@@ -19,6 +19,7 @@ func (g *guard) changedAttachSealLocked(t *target, info targetInfo) [][]byte {
 		send = g.finishAttachSealLocked(t, t.attachSeal)
 	}
 	t.sealCandidate = t.typ == "page" && !t.protected && g.navTargets[t.id] == nil && g.ordinaryOwnOrigin(t.url) && g.o.Loaded(info.URL)
+	g.invalidatePlacement()
 	return send
 }
 
@@ -78,6 +79,7 @@ func (g *guard) finishAttachSealLocked(t *target, p *attachSealRead) [][]byte {
 	}
 	t.attachSeal = nil
 	t.sealCandidate = false
+	g.invalidatePlacement()
 	p.timer.Stop()
 	if p.session != "" {
 		g.attachSealReads--
@@ -107,6 +109,7 @@ func (g *guard) answerAttachSealLocked(t *target, p *attachSealRead, m message) 
 		return nil
 	}
 	t.sealCandidate = false
+	g.invalidatePlacement()
 	var r struct{ FrameTree struct{ Frame confirmFrame } }
 	if t.gone || !t.protected || t.ownMarked || t.executingProtected || t.contextMark != nil || g.navTargets[t.id] != nil || g.hostTargetLocked(t.id) || m.Error != nil || json.Unmarshal(m.Result, &r) != nil {
 		return g.finishAttachSealLocked(t, p)
@@ -124,8 +127,10 @@ func (g *guard) answerAttachSealLocked(t *target, p *attachSealRead, m message) 
 	g.attachSealReads--
 	close(p.ready)
 	nt := &navTarget{target: t.id, ready: make(chan struct{}), start: time.Now(), sealSetup: true}
+	g.ownNav(nt)
 	nt.awayAt = g.reads.away(nt.start)
 	g.navTargets[t.id] = nt
+	g.invalidatePlacement()
 	g.observeSealedLocked(t, nt, f)
 	t.noteTabWitness(f)
 	return g.navAttachedLocked(nt, message{Result: encode(map[string]any{"sessionId": sid})})

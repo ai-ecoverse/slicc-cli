@@ -58,6 +58,7 @@ func (g *guard) resetFailedLoadProofLocked(id string) {
 		}
 		nt.confirming = false
 		nt.revision++
+		g.invalidatePlacement()
 	}
 }
 
@@ -116,6 +117,7 @@ func (g *guard) blankFailedLoadInfoLocked(obj map[string]any, info targetInfo) b
 	if t != nil && chromeErrorDocument(t.url) {
 		if prev := g.errorTitles[t.id]; prev != "" && title != "" && title != prev {
 			t.sealedURL = ""
+			g.invalidatePlacement()
 			g.resetFailedLoadProofLocked(t.id)
 			g.setErrorProofLocked(t.id, errorProofPending)
 		}

@@ -78,6 +78,7 @@ func (g *guard) observeOwnFrameLocked(owner, id, url, origin, failed string) [][
 	}
 	if t := g.targets[id]; iframeOriginRestricted(t) && t.protected {
 		t.originUnreadable = false
+		g.invalidatePlacement()
 		g.finishIframeOriginLocked(t, true)
 	}
 	return send

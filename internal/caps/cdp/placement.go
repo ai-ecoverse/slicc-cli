@@ -8,6 +8,7 @@ import (
 	"hash/maphash"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -24,6 +25,8 @@ const (
 	flagUnmodified   = 1
 	barrierFrame     = 4 + placementHead
 	maxFrameLoaders  = maxFrameTreeNodes
+	maxCarried       = 64
+	carriedMethod    = "DOM.getDocument"
 )
 
 type frameLoader struct {
@@ -39,8 +42,10 @@ type placementState struct {
 	seeds   [2]maphash.Seed
 	buf     []byte
 	loaders map[string]frameLoader
-	edits   uint64
-	cached  uint64
+	pass    *ingressStamp
+	admits  map[callKey]bool
+	holds   map[callKey]*ingressStamp
+	carried []*ingressStamp
 	frames  [3]uint64
 	warm    bool
 }
@@ -78,31 +83,118 @@ var lifecycleMethods = map[string]bool{
 	"Inspector.detached":                true,
 }
 
+var navDirty sync.Map
+
+func (g *guard) ownNav(nt *navTarget) {
+	if nt != nil {
+		navDirty.Store(nt, &g.placement.dirty)
+	}
+}
+
+func markNav(nt *navTarget) {
+	if v, ok := navDirty.Load(nt); ok {
+		v.(*atomic.Bool).Store(true)
+	}
+}
+
+func (g *guard) disownNavs() {
+	navDirty.Range(func(k, v any) bool {
+		if v == &g.placement.dirty {
+			navDirty.Delete(k)
+		}
+		return true
+	})
+}
+
 func (g *guard) frameEdit() {
-	g.placement.edits++
+	g.placement.warm = false
+	g.invalidatePlacement()
 }
 
 func (g *guard) invalidatePlacement() {
-	g.placement.dirty.Store(true)
+	if !g.placement.on || g.placement.dirty.Load() {
+		return
+	}
+	if p := g.placementPrintLocked(); p != g.placement.print {
+		g.placement.print = p
+		g.placement.dirty.Store(true)
+	}
 }
 
 func (g *guard) afterFunc(d time.Duration, f func()) *time.Timer {
 	return time.AfterFunc(d, func() {
 		f()
 		g.mu.Lock()
-		g.invalidatePlacement()
+		g.placement.dirty.Store(true)
 		g.notePlacementLocked()
 		g.mu.Unlock()
 	})
+}
+
+func (g *guard) beginPassLocked(raw []byte, gen uint64, status byte) {
+	if g.placement.on {
+		g.placement.pass = &ingressStamp{raw: raw, gen: gen, status: status}
+	}
+}
+
+func (g *guard) notePlacementAdmitLocked(k callKey, method string) {
+	if !g.placement.on || method != carriedMethod {
+		return
+	}
+	if g.placement.admits == nil || len(g.placement.admits) >= maxCarried*4 {
+		g.placement.admits = map[callKey]bool{}
+	}
+	g.placement.admits[k] = true
+}
+
+func (g *guard) holdPlacementLocked(k callKey) {
+	if !g.placement.on || !g.placement.admits[k] {
+		return
+	}
+	delete(g.placement.admits, k)
+	if g.placement.pass == nil {
+		return
+	}
+	if g.placement.holds == nil || len(g.placement.holds) >= maxCarried*4 {
+		g.placement.holds = map[callKey]*ingressStamp{}
+	}
+	p := g.placement.pass
+	g.placement.holds[k] = &ingressStamp{raw: p.raw, gen: p.gen, status: p.status}
+}
+
+func (g *guard) carryDocumentStampLocked(k callKey, data []byte) {
+	st := g.placement.holds[k]
+	delete(g.placement.holds, k)
+	if st == nil || g.placement.pass == nil || st.status != stampFresh || len(data) == 0 || !g.sessionOrdinaryLocked(k.session) {
+		return
+	}
+	st.data = data
+	if len(g.placement.carried) >= maxCarried {
+		g.placement.carried = g.placement.carried[1:]
+	}
+	g.placement.carried = append(g.placement.carried, st)
+}
+
+func (g *guard) claimCarried(msg []byte) (*ingressStamp, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i, st := range g.placement.carried {
+		if got, ok := st.claim(msg); ok {
+			g.placement.carried = append(g.placement.carried[:i], g.placement.carried[i+1:]...)
+			return got, true
+		}
+	}
+	return nil, false
 }
 
 func (g *guard) endIngressLocked(m *message) {
 	if !g.placement.on {
 		return
 	}
+	g.placement.pass = nil
 	g.observeLoaderLocked(m)
 	if lifecycleMethods[m.Method] {
-		g.invalidatePlacement()
+		g.placement.dirty.Store(true)
 	}
 	g.notePlacementLocked()
 }
@@ -323,7 +415,7 @@ func (g *guard) placementPrintLocked() [3]uint64 {
 }
 
 func (g *guard) framePrintLocked() [3]uint64 {
-	if g.placement.warm && g.placement.cached == g.placement.edits {
+	if g.placement.warm {
 		return g.placement.frames
 	}
 	p := &placementSum{g: g}
@@ -346,7 +438,7 @@ func (g *guard) framePrintLocked() [3]uint64 {
 		p.entry('l', id, l.loader, l.parent, l.session)
 	}
 	g.placement.frames = [3]uint64{p.sum[0], p.sum[1], p.count}
-	g.placement.cached, g.placement.warm = g.placement.edits, true
+	g.placement.warm = true
 	return g.placement.frames
 }
 

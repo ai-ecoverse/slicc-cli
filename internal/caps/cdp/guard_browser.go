@@ -86,6 +86,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	subject := g.frameEventSubjectLocked(&m)
 	prior := g.frameEventStateLocked(subject)
 	status := g.ingressStatusLocked(&m, subject, prior)
+	g.beginPassLocked(raw, gen, status)
 	defer g.completeIframeDeliveryLocked(&m, subject, prior, &verdict)
 	frameSend := g.frameEventLocked(&m)
 	frameSend = append(frameSend, g.observeWorkerOriginLocked(&m)...)
@@ -610,6 +611,7 @@ func (g *guard) applyResultKindLocked(kind callKind, attached, session string, r
 	case kindBrowserSession:
 		if s, _ := res["sessionId"].(string); s != "" && !g.gone[s] {
 			g.browserSessions[s] = true
+			g.invalidatePlacement()
 			g.noteBrowserParentLocked(s, session)
 		}
 	case kindCreate:
@@ -675,6 +677,7 @@ func (g *guard) attachReplyCutLocked(attached string, m *message, res map[string
 		g.docFailed = map[string]bool{}
 	}
 	g.docFailed[sid] = true
+	g.invalidatePlacement()
 	msg, _ := g.newCallLocked(m.SessionID, "Target.detachFromTarget", map[string]any{"sessionId": sid}, false)
 	return true, [][]byte{msg}
 }
@@ -978,6 +981,7 @@ func (g *guard) attachedHideOrHoldDecisionLocked(m *message, pSession string, wa
 	if workerTypes[info.Type] && g.sessionRefusedLocked(m.SessionID) {
 		if t := g.targets[info.TargetID]; t != nil && !g.verifiedOwnOrdinaryLocked(t) {
 			t.protected = true
+			g.invalidatePlacement()
 		}
 	}
 	if g.attachedShouldHideLocked(info, m.SessionID) {
@@ -1166,7 +1170,9 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 	}
 	if g.hidden[p.SessionID] {
 		delete(g.hidden, p.SessionID)
+		g.invalidatePlacement()
 		delete(g.hiddenOwner, p.SessionID)
+		g.invalidatePlacement()
 		g.forgetSessionLocked(p.SessionID)
 		return browserVerdict{send: send, page: append(page, g.takePendingPageLocked()...)}
 	}

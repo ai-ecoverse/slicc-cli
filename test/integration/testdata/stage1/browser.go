@@ -40,6 +40,7 @@ type Browser struct {
 	childURL      *string
 	commitMethod  string
 	revokeReply   bool
+	before        map[string][]map[string]any
 }
 
 func NewBrowser(t *testing.T) *Browser {
@@ -313,9 +314,22 @@ func (b *Browser) CommitOnReply(method string, revoked bool) {
 	b.commitMethod, b.revokeReply = method, revoked
 }
 
+func (b *Browser) BeforeReply(method string, events ...map[string]any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.before == nil {
+		b.before = map[string][]map[string]any{}
+	}
+	b.before[method] = append(b.before[method], events...)
+}
+
 func (b *Browser) beforeReply(method string) []map[string]any {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if queued := b.before[method]; len(queued) > 0 {
+		delete(b.before, method)
+		return queued
+	}
 	if b.commitMethod != method {
 		return nil
 	}

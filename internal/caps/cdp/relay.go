@@ -281,6 +281,7 @@ type relay struct {
 	seq             uint64
 	barrier         uint64
 	pendingDebugger pageFrames
+	ingress         *ingressStamp
 }
 
 func (rl *relay) kill(reason string) {
@@ -382,8 +383,10 @@ func (rl *relay) deliverBrowser(ctx context.Context, data []byte) bool {
 	if v.forward != nil {
 		v.page = append([][]byte{v.forward}, v.page...)
 	}
+	rl.setIngress(v.ingress)
+	defer rl.setIngress(nil)
 	for _, msg := range v.page {
-		if err := rl.writeIngress(msg, v.ingress); err != nil {
+		if err := rl.writePage(msg); err != nil {
 			_ = rl.conn.CloseNow()
 			return false
 		}
@@ -524,10 +527,6 @@ func pageFrame(data []byte) []byte {
 }
 
 func (rl *relay) writePage(data []byte) error {
-	return rl.writeIngress(data, nil)
-}
-
-func (rl *relay) writeIngress(data []byte, in *ingressStamp) error {
 	rl.pageMu.Lock()
 	defer rl.pageMu.Unlock()
 	original := data
@@ -535,7 +534,13 @@ func (rl *relay) writeIngress(data []byte, in *ingressStamp) error {
 	if data == nil {
 		return nil
 	}
-	return rl.emitLocked(original, data, in, true, io.ErrShortBuffer)
+	return rl.emitLocked(original, data, rl.ingress, true, io.ErrShortBuffer)
+}
+
+func (rl *relay) setIngress(in *ingressStamp) {
+	rl.pageMu.Lock()
+	rl.ingress = in
+	rl.pageMu.Unlock()
 }
 
 func (rl *relay) browserClosed(err error) {

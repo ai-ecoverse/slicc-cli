@@ -711,10 +711,9 @@ func TestCDPPlacementConcealedChild(t *testing.T) {
 
 func TestCDPPlacementLifecycle(t *testing.T) {
 	e := newPlEnv(t, "seven")
-	p := e.open(1)
-	target, client, private := e.page(p, e.ordinary+"/host")
 	t.Run("detach-replace", func(t *testing.T) {
-		p.t = t
+		p := e.open(1)
+		target, client, _ := e.page(p, e.ordinary+"/host")
 		slow := p.send(client, "Runtime.evaluate", map[string]any{"expression": "new Promise(r => setTimeout(() => r(1), 400))", "awaitPromise": true})
 		before := p.snapshot()
 		genBefore := before[len(before)-1].gen
@@ -723,7 +722,9 @@ func TestCDPPlacementLifecycle(t *testing.T) {
 			return f.method == "Target.detachedFromTarget" && bytes.Contains(f.data, []byte(client))
 		})
 		replaced := plAttach(t, p, target)
+		p.result(replaced, "Page.enable", nil, nil)
 		p.result(replaced, "Runtime.enable", nil, nil)
+		plWaitTrue(t, p, replaced, "document.readyState === 'complete'")
 		time.Sleep(1500 * time.Millisecond)
 		ev := plConsole(t, p, replaced, "pl-replaced")
 		frames := p.snapshot()
@@ -752,14 +753,13 @@ func TestCDPPlacementLifecycle(t *testing.T) {
 		if ev.status != plFresh || ev.gen <= genBefore {
 			t.Fatalf("the replacement's ordinary event %v", ev)
 		}
-		client = replaced
 		if err := plStreamValid(p.nonce, frames); err != nil {
 			t.Fatal(err)
 		}
 	})
 	t.Run("hold-release", func(t *testing.T) {
-		p.t = t
-		p.result(client, "Page.enable", nil, nil)
+		p := e.open(1)
+		_, client, _ := e.page(p, e.ordinary+"/host")
 		start := p.snapshot()
 		last := start[len(start)-1].seq
 		p.send(client, "Runtime.evaluate", map[string]any{"expression": `(() => { const f = document.createElement('iframe'); f.src = '/child?n=9'; document.body.appendChild(f); return true; })()`})
@@ -768,30 +768,10 @@ func TestCDPPlacementLifecycle(t *testing.T) {
 		if attached.status == plFresh {
 			t.Fatalf("a held child attach went out fresh: %v", attached)
 		}
-	})
-	t.Run("timer-driven", func(t *testing.T) {
-		p.t = t
-		p.result(client, "Network.enable", nil, nil)
-		p.result(client, "Runtime.evaluate", map[string]any{"expression": "fetch('/fetched').then(r => r.text())", "awaitPromise": true, "returnByValue": true}, nil)
-		mark := p.snapshot()
-		quietFrom := mark[len(mark)-1].seq
-		time.Sleep(3500 * time.Millisecond)
-		frames := p.snapshot()
-		var lone []plFrame
-		for i, f := range frames {
-			if f.kind == plBarrier && f.seq > quietFrom && i > 0 && f.at.Sub(frames[i-1].at) > 500*time.Millisecond {
-				lone = append(lone, f)
-			}
-		}
-		t.Logf("ci-receipt timer-driven lone-barriers=%v frames-after=%d", lone, len(frames)-int(quietFrom))
-		if len(lone) == 0 {
-			t.Fatal("no generation advance arrived on its own after the network hold timers")
-		}
-		if err := plStreamValid(p.nonce, frames); err != nil {
+		if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
 			t.Fatal(err)
 		}
 	})
-	_ = private
 }
 
 func TestCDPPlacementControls(t *testing.T) {

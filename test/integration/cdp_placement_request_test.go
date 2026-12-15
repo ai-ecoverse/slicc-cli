@@ -276,6 +276,16 @@ func TestCDPPlacementHeldHandoff(t *testing.T) {
 		if released.flags&plUnmodified != 0 {
 			t.Fatalf("a late frame carries the unmodified flag: %v", released)
 		}
+		timer := false
+		for _, fr := range p.snapshot() {
+			if fr.kind == plBarrier && fr.seq > released.seq && fr.seq < w1.seq && fr.gen > released.gen {
+				timer = true
+			}
+		}
+		t.Logf("ci-receipt timer-driven barrier-after-release=%t", timer)
+		if !timer {
+			t.Fatal("the hold timer's end advanced no generation")
+		}
 		if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
 			t.Fatal(err)
 		}
@@ -323,6 +333,101 @@ func TestCDPPlacementHeldHandoff(t *testing.T) {
 		t.Logf("ci-receipt held-S1-handoff disposition=dropped advanced=%t gen-before=%d frames-after=%d", advanced, gen, len(frames))
 		if !advanced {
 			t.Fatal("the owner change advanced no generation before the replacement attached")
+		}
+		if err := plStreamValid(p.nonce, frames); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func plFakeReply(t *testing.T, p *plStream, method string, params map[string]any) plFrame {
+	t.Helper()
+	return p.call("S", method, params)
+}
+
+func TestCDPPlacementHeldDocument(t *testing.T) {
+	t.Run("held-DOM-positive", func(t *testing.T) {
+		f := newPlFake(t)
+		p := f.stream
+		tree := plFakeReply(t, p, "Page.getFrameTree", map[string]any{})
+		doc := plFakeReply(t, p, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
+		eval := plFakeReply(t, p, "Runtime.evaluate", map[string]any{"expression": "1"})
+		t.Logf("ci-receipt held-DOM-positive tree=%v doc=%v evaluate=%v", tree, doc, eval)
+		if tree.status != plFresh || tree.flags&plUnmodified == 0 {
+			t.Fatalf("the tree read %v", tree)
+		}
+		if doc.status != plFresh || doc.flags&plUnmodified == 0 || doc.gen != tree.gen {
+			t.Fatalf("the identity-held DOM.getDocument reply %v", doc)
+		}
+		if eval.status == plFresh {
+			t.Fatalf("an identity-held Runtime.evaluate reply went out fresh: %v", eval)
+		}
+		if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("held-DOM-across-change", func(t *testing.T) {
+		f := newPlFake(t)
+		p := f.stream
+		w0 := plFakeReply(t, p, "Page.getFrameTree", map[string]any{})
+		f.browser.BeforeReply("Target.getTargetInfo", map[string]any{"method": "Page.frameAttached", "sessionId": "S", "params": map[string]any{"frameId": "C9", "parentFrameId": "T"}})
+		doc := plFakeReply(t, p, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
+		w1 := plFakeReply(t, p, "Page.getFrameTree", map[string]any{})
+		frames := p.snapshot()
+		between := plBarriersBetween(frames, w0.seq, doc.seq)
+		t.Logf("ci-receipt held-DOM-across-change W0=%v doc=%v W1=%v barriers=%v", w0, doc, w1, between)
+		if doc.status == plFresh {
+			t.Fatalf("a DOM.getDocument reply held across a placement change went out fresh: %v", doc)
+		}
+		if len(between) == 0 || doc.gen <= w0.gen {
+			t.Fatal("the change during the hold advanced no generation before the reply")
+		}
+		if err := plFence(p.nonce, frames, w0, doc, w1); err == nil {
+			t.Fatal("the held reply served as a fence input")
+		}
+		if err := plStreamValid(p.nonce, frames); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("verdict-flip-no-lifecycle", func(t *testing.T) {
+		f := newPlFake(t)
+		p := f.stream
+		w0 := plFakeReply(t, p, "Page.getFrameTree", map[string]any{})
+		from, _ := plLastSeq(p)
+		f.browser.Emit(t, "small-forwardable")
+		e0 := p.await("event before the flip", 5*time.Second, func(fr plFrame) bool { return fr.seq > from && fr.method == "Page.loadEventFired" })
+		traced := len(f.browser.Trace())
+		f.browser.Reply("Target.getTargetInfo", map[string]any{"targetInfo": map[string]any{"targetId": "T", "type": "page", "url": "https://seven.sliccy.ai/doc"}})
+		flip := plFakeReply(t, p, "Runtime.evaluate", map[string]any{"expression": "1"})
+		after, _ := plLastSeq(p)
+		f.browser.Emit(t, "small-forwardable")
+		w1 := plFakeReply(t, p, "Page.getFrameTree", map[string]any{})
+		time.Sleep(300 * time.Millisecond)
+		frames := p.snapshot()
+		for _, pk := range f.browser.Trace()[traced:] {
+			switch pk.Method {
+			case "Page.enable", "Runtime.enable", "Target.createTarget", "Debugger.enable":
+				t.Fatalf("the flip row made the fake emit a lifecycle event: %s", pk.Method)
+			}
+		}
+		between := plBarriersBetween(frames, w0.seq, w1.seq)
+		t.Logf("ci-receipt verdict-flip-no-lifecycle W0=%v E0=%v flip=%v W1=%v barriers=%v", w0, e0, flip, w1, between)
+		if e0.status != plFresh {
+			t.Fatalf("the ordinary event before the flip %v", e0)
+		}
+		if len(between) == 0 {
+			t.Fatal("the verdict flip advanced no generation")
+		}
+		if w1.status == plFresh {
+			t.Fatalf("a tree read after the flip went out fresh: %v", w1)
+		}
+		for _, fr := range frames {
+			if fr.kind == plMessage && fr.seq > after && fr.session == "S" && fr.status == plFresh {
+				t.Fatalf("a frame for the flipped session went out fresh: %v", fr)
+			}
+		}
+		if err := plFence(p.nonce, frames, w0, e0, w1); err == nil {
+			t.Fatal("a fence validated across the verdict flip")
 		}
 		if err := plStreamValid(p.nonce, frames); err != nil {
 			t.Fatal(err)

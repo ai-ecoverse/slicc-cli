@@ -141,9 +141,11 @@ func (g *guard) revokeRootSessionLocked(sid string) {
 		}
 	}
 	delete(g.browserSessions, sid)
+	g.invalidatePlacement()
 	delete(g.root.sessions, sid)
 	if s := g.sessions[sid]; s != nil {
 		s.refused = true
+		g.invalidatePlacement()
 	}
 	if g.root.revoked == nil {
 		g.root.revoked = map[string]bool{}
@@ -315,6 +317,7 @@ func (g *guard) closeTargetProofsLocked() {
 
 func (g *guard) grantRootSessionLocked(sid string) {
 	g.browserSessions[sid] = true
+	g.invalidatePlacement()
 	if g.root.sessions == nil {
 		g.root.sessions = map[string]bool{}
 	}

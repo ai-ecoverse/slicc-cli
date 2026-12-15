@@ -37,22 +37,27 @@ func (g *guard) observeSealedLocked(t *target, nt *navTarget, f confirmFrame) {
 	}
 	if f.URL != "chrome-error://chromewebdata/" || g.mainFrameLoaded(f.URL, f.SecurityOrigin) || f.SecurityOrigin == "" && (t.executingProtected || t.contextMark != nil) {
 		t.sealedURL = ""
+		g.invalidatePlacement()
 		return
 	}
 	if f.UnreachableURL == "" || !g.o.SealedErrorDocument(f.URL, f.UnreachableURL, f.SecurityOrigin) {
 		t.sealedURL = ""
+		g.invalidatePlacement()
 		return
 	}
 	nt.blockedSealed = nt.blockedHistoryURL != "" && nt.blockedHistoryURL == f.UnreachableURL
 	t.sealedURL = f.UnreachableURL
+	g.invalidatePlacement()
 	t.executingProtected = false
 	t.ownMarked = false
 	t.ownMarkedContext = nil
 	forgetContextMark(t)
 	forgetDefaultOrigin(nt)
 	t.protected = false
+	g.invalidatePlacement()
 	nt.documentURL = f.URL
 	nt.errorURL = f.UnreachableURL
+	g.invalidatePlacement()
 	nt.securityOrigin = f.SecurityOrigin
 	nt.errorRecorded = true
 	nt.errorNavGen = nt.navGen
@@ -307,7 +312,6 @@ func (g *guard) sealedTreeReplyLocked(m *message, call sealedTreeCall) browserVe
 		return refuse("browser error")
 	case g.sealedSessionLocked(m.SessionID) != t && g.sealedTreeAwaitingLocked(m.SessionID, doc) && len(g.sealedTrees)+len(g.sealedTreeHolds) < maxSealedTrees:
 		g.sealedTreeHolds[callKey{m.SessionID, *m.ID}] = heldSealedTree{call, *m}
-		g.invalidatePlacement()
 		return browserVerdict{}
 	case g.sealedSessionLocked(m.SessionID) != t:
 		if g.supersededTreeLocked(m.SessionID, doc) {
@@ -351,7 +355,6 @@ func (g *guard) releaseSealedTreeHoldsLocked() browserVerdict {
 			continue
 		}
 		delete(g.sealedTreeHolds, k)
-		g.invalidatePlacement()
 		m := h.m
 		v := g.sealedTreeReplyLocked(&m, h.call)
 		if v.forward != nil {
