@@ -186,6 +186,12 @@ slicc lease start --allow https://example.com --for 2m
 
 seven's page holds the WebRTC link; the program reaches it through the kernel's link facade at `SLICC_LINK_URL` (`tcp://127.0.0.1:<port>`), with slicc-kernel 1.92.0 or later. Only root and `sudo` members (cones) may use it, with kernel users `enforce`. `decide`, `follow`, `attach`, `open`, `agents` and `update` aren't available there.
 
+## Web pages in sprinkles
+
+When `slicc` links seven over CDP (`slicc`, `slicc attach`), a sprinkle can show any web page in a `<slicc-framebuster>` frame, also one that refuses framing: for that frame only, `slicc` lifts `X-Frame-Options` and CSP `frame-ancestors` from the page's responses, and sends the page your first-party cookies as a tab would.
+
+`slicc` also puts [mcpcat](https://github.com/ai-ecoverse/mcpcat)'s annotation editor into that frame, as slicc-extension does: the page gets an **Annotate** button, and each batch you send with **Send to agent** goes to the frame's component in seven, which hands it to the sprinkle. Only the framebuster frame gets the editor, never frames inside the page, other frames in seven's tab, or a document of seven's own origin; the batch goes to seven's origin only and carries annotations, nothing else.
+
 ## Coming from SLICC six or slicc-node
 
 - **SLICC six** stays available as `npx sliccy@6`; six's flags make `slicc` print that command. `slicc --profile six` uses six's Chrome profile in place, writing nothing to it, and plain `slicc` opens seven there on `https://www.sliccy.ai/7/` when that profile holds six's data, so six moves into seven.
@@ -223,6 +229,8 @@ Go 1.27.4 or newer, golangci-lint 2.15.0 or newer and Node 24 or newer. `npm ci`
 | `npm run lint` | the slicc lint tools, `gofmt`, `go mod tidy -diff`, `go vet` for every OS, golangci-lint |
 | `npm test` | the integration tests in [`test/integration/`](test/integration/), which build the binary and drive it |
 | `npm run dist` | cross-build every target into `artifacts/release/`, unsigned |
+
+After Renovate bumps `@ai-ecoverse/mcpcat`, run `node scripts/annotations.mjs` to regenerate `internal/framebuster/annotations.json`, the annotation editor `slicc` embeds; a test fails until you do.
 
 The integration tests specify `slicc`'s behaviour, the link protocol included, and a behaviour change comes with one. CI ([`ci.yml`](.github/workflows/ci.yml), the shared [slicc-shared-web](https://github.com/ai-ecoverse/slicc-shared-web#readme) pipeline) runs lint, the tests on Linux and AI reviews on every pull request; `windows.yml` runs the Windows tests on `main`. semantic-release releases from `main`: `fix:`, `feat:` and `perf:` titles release. [AGENTS.md](AGENTS.md) has the repository's rules.
 

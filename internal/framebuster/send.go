@@ -282,6 +282,7 @@ func (b *buster) hop(ctx context.Context, p paused, wait bool) (extra, bool) {
 
 func (b *buster) watch(ctx context.Context, s *cdp.Session, own string) {
 	_ = b.call(ctx, s, "Page.enable", nil, nil, lookupTimeout)
+	b.annotate(ctx, s)
 	_ = b.call(ctx, s, "Network.enable", map[string]any{"maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": 0}, nil, lookupTimeout)
 	var tree struct {
 		FrameTree struct {

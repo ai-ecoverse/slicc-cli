@@ -512,6 +512,10 @@ func framebusterFixture(t *testing.T) (*httptest.Server, *fbSlow) {
 			_ = gz.Close()
 		case "/redirect":
 			http.Redirect(w, r, "/deny?tag="+tag, http.StatusFound)
+		case "/nestsame":
+			w.Header().Set("Content-Type", "text/html")
+			w.Header().Set("X-Frame-Options", "DENY")
+			_, _ = fmt.Fprintf(w, `%s<iframe src="/plain?tag=%s-inner"></iframe>`, body, tag)
 		case "/nest":
 			w.Header().Set("Content-Type", "text/html")
 			w.Header().Set("X-Frame-Options", "DENY")
