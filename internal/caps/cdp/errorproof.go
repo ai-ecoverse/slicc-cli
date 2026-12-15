@@ -332,6 +332,7 @@ func (g *guard) finishFailedLoadHeldLocked(targetID string, hide bool) [][]byte 
 			continue
 		}
 		delete(g.held, sid)
+		g.invalidatePlacement()
 		send = append(send, g.noteDocConfirmObserveLocked(targetID, "G")...)
 		if hide {
 			part := g.hideHeldPageAndTabsLocked(h, true, "failed-load protected")

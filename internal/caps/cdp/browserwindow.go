@@ -308,7 +308,7 @@ func (g *guard) startWindowLookupLocked(c *command) pageVerdict {
 	w := &windowLookup{command: c, private: callKey{g.relaySession, g.nextID}, deadline: time.Now().Add(HistoryTimeout)}
 	call.window = w
 	g.windowWork[callKey{c.session, c.id}] = w
-	w.timer = time.AfterFunc(time.Until(w.deadline), func() { g.expireWindow(w) })
+	w.timer = g.afterFunc(time.Until(w.deadline), func() { g.expireWindow(w) })
 	return pageVerdict{send: [][]byte{msg}}
 }
 func (g *guard) endWindowLocked(w *windowLookup) bool {

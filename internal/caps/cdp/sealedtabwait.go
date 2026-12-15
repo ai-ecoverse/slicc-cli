@@ -34,7 +34,7 @@ func (g *guard) waitTabLocked(r *sealedTab) <-chan struct{} {
 		g.noteTabOrder(r, "hold")
 		r.gate = make(chan struct{})
 		gate := r.gate
-		r.timer = time.AfterFunc(holdTimeout(), func() { g.expireTabGate(r, gate) })
+		r.timer = g.afterFunc(holdTimeout(), func() { g.expireTabGate(r, gate) })
 	}
 	return r.gate
 }

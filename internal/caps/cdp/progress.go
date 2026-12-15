@@ -129,6 +129,7 @@ func (g *guard) navWatch(now time.Time) {
 				g.logf("cdp: %s failed: %s; refusing its commands", kind, reason)
 				nt.reason = reason
 				nt.settle(true)
+				g.invalidatePlacement()
 			}
 		}
 	}
@@ -152,6 +153,7 @@ func (g *guard) expireUnknownLocked(u *navTarget, now time.Time, away time.Durat
 	g.logf("cdp: a session slicc doesn't know never registered: %s; refusing its commands", reason)
 	u.reason = reason
 	u.settle(true)
+	g.invalidatePlacement()
 	return true
 }
 
@@ -164,7 +166,7 @@ func (g *guard) armUnknownLocked(id string, u *navTarget, now time.Time) {
 		u.wake.Reset(d)
 		return
 	}
-	u.wake = time.AfterFunc(d, func() { g.unknownWake(id, u) })
+	u.wake = g.afterFunc(d, func() { g.unknownWake(id, u) })
 }
 
 func (g *guard) unknownWake(id string, u *navTarget) {

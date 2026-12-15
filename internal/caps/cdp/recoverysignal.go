@@ -149,7 +149,7 @@ func (g *guard) retainRecoverySignalLocked(s *session, t *target, method, unique
 		h.childRevision = t.console.childRevision
 	}
 	g.recoverySignals = append(g.recoverySignals, h)
-	h.timer = time.AfterFunc(holdTimeout(), func() { g.expireRecoverySignal(h) })
+	h.timer = g.afterFunc(holdTimeout(), func() { g.expireRecoverySignal(h) })
 	return h
 }
 

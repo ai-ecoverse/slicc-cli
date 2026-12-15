@@ -307,6 +307,7 @@ func (g *guard) sealedTreeReplyLocked(m *message, call sealedTreeCall) browserVe
 		return refuse("browser error")
 	case g.sealedSessionLocked(m.SessionID) != t && g.sealedTreeAwaitingLocked(m.SessionID, doc) && len(g.sealedTrees)+len(g.sealedTreeHolds) < maxSealedTrees:
 		g.sealedTreeHolds[callKey{m.SessionID, *m.ID}] = heldSealedTree{call, *m}
+		g.invalidatePlacement()
 		return browserVerdict{}
 	case g.sealedSessionLocked(m.SessionID) != t:
 		if g.supersededTreeLocked(m.SessionID, doc) {
@@ -350,6 +351,7 @@ func (g *guard) releaseSealedTreeHoldsLocked() browserVerdict {
 			continue
 		}
 		delete(g.sealedTreeHolds, k)
+		g.invalidatePlacement()
 		m := h.m
 		v := g.sealedTreeReplyLocked(&m, h.call)
 		if v.forward != nil {

@@ -451,7 +451,8 @@ func (g *guard) holdDocIdentityReplyLocked(k callKey, m *message, data []byte) (
 		g.docIdentityHolds = map[callKey]*docIdentityHold{}
 	}
 	g.docIdentityHolds[k] = h
-	h.timer = time.AfterFunc(holdTimeout(), func() {
+	g.invalidatePlacement()
+	h.timer = g.afterFunc(holdTimeout(), func() {
 		g.expireDocIdentityHold(k)
 	})
 	return g.ensureDocIdentityAskLocked(target, now), nil, true
@@ -598,6 +599,7 @@ func (g *guard) releaseDocIdentityHoldLocked(k callKey, h *docIdentityHold, curr
 		h.timer = nil
 	}
 	delete(g.docIdentityHolds, k)
+	g.invalidatePlacement()
 	kPaint := callKey{h.session, h.id}
 	if h.reservation != nil {
 		if h.extensionAfter {
@@ -698,6 +700,7 @@ func (g *guard) failDocIdentityHoldsLocked(target string, cut bool) [][]byte {
 		}
 		g.releaseDocIdentityReservationLocked(h)
 		delete(g.docIdentityHolds, k)
+		g.invalidatePlacement()
 		cur := g.currentDocIdentityLocked(target)
 		ordinary := g.docIdentityOrdinaryLocked(cur) && !g.docIdentityProtectedLocked(cur)
 		if g.docIdentityLiveChromeErrorNavLocked(target) {
@@ -727,7 +730,7 @@ func (g *guard) expireDocIdentityHold(k callKey) {
 		return
 	}
 	if rem := time.Until(h.deadline); rem > 0 {
-		h.timer = time.AfterFunc(rem, func() { g.expireDocIdentityHold(k) })
+		h.timer = g.afterFunc(rem, func() { g.expireDocIdentityHold(k) })
 		g.mu.Unlock()
 		return
 	}
@@ -741,6 +744,7 @@ func (g *guard) expireDocIdentityHold(k callKey) {
 	}
 	g.releaseDocIdentityReservationLocked(h)
 	delete(g.docIdentityHolds, k)
+	g.invalidatePlacement()
 	var send, page [][]byte
 	if liveChromeError || ordinary {
 		page = append(page, retriableContextDestroyed(h.id, h.session))
@@ -780,6 +784,7 @@ func (g *guard) pruneDocIdentitySessionLocked(session string) {
 		}
 		g.releaseDocIdentityReservationLocked(h)
 		delete(g.docIdentityHolds, k)
+		g.invalidatePlacement()
 		g.answerPrunedDocIdentityLocked(h)
 	}
 	for k := range g.docIdentityCalls {
@@ -801,6 +806,7 @@ func (g *guard) dropDocIdentityHoldLocked(k callKey) {
 	target := h.target
 	g.releaseDocIdentityReservationLocked(h)
 	delete(g.docIdentityHolds, k)
+	g.invalidatePlacement()
 	still := false
 	for _, o := range g.docIdentityHolds {
 		if o != nil && o.target == target {
@@ -833,6 +839,7 @@ func (g *guard) pruneDocIdentityTargetLocked(target string) {
 		}
 		g.releaseDocIdentityReservationLocked(h)
 		delete(g.docIdentityHolds, k)
+		g.invalidatePlacement()
 		g.answerPrunedDocIdentityLocked(h)
 	}
 }

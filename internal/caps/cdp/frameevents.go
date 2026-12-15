@@ -36,17 +36,21 @@ func (g *guard) noteEventFrameLocked(owner *target, id, url, origin string) {
 	delete(g.ordinaryRemovals, id)
 	if g.ownFrameOriginProtected(url) || g.ownFrameOriginProtected(origin) || g.stickyFrameLocked(id) {
 		delete(g.eventFrames, id)
+		g.frameEdit()
 		return
 	}
 	if protect.Inheriting(url) && origin == "" {
 		delete(g.eventFrames, id)
+		g.frameEdit()
 		return
 	}
 	if len(g.eventFrames) < maxFrameTreeNodes || g.eventFrames[id] != nil {
 		if g.eventFrames == nil {
 			g.eventFrames = map[string]*target{}
+			g.frameEdit()
 		}
 		g.eventFrames[id] = owner
+		g.frameEdit()
 	}
 }
 
@@ -59,6 +63,7 @@ func (g *guard) forgetFrameEventOwnerLocked(owner *target) {
 	for id, t := range g.eventFrames {
 		if t == owner {
 			delete(g.eventFrames, id)
+			g.frameEdit()
 		}
 	}
 }
@@ -119,6 +124,7 @@ func (g *guard) frameEventSubjectLocked(m *message) string {
 				break
 			}
 			delete(g.eventFrames, p.FrameID)
+			g.frameEdit()
 			fallthrough
 		case "Page.frameDetached", "Page.frameAttached":
 			if t := g.targets[owner]; t != nil {
@@ -153,12 +159,14 @@ func (g *guard) holdFrameAttachLocked(k frameAttachKey, data []byte) {
 		g.frameAttaches = map[frameAttachKey]*heldFrameAttach{}
 	}
 	g.frameAttaches[k] = h
+	g.invalidatePlacement()
 }
 
 func (g *guard) discardFrameAttachLocked(k frameAttachKey) {
 	h := g.frameAttaches[k]
 	h.reservation.Release()
 	delete(g.frameAttaches, k)
+	g.invalidatePlacement()
 }
 
 func (g *guard) publishFrameEventLocked(m *message, id string, before frameEventState, v *browserVerdict) {
@@ -217,6 +225,7 @@ func (g *guard) releaseFrameAttachesLocked(id string, removed bool, v *browserVe
 			ready = append(ready, h)
 			g.pendingRelease = append(g.pendingRelease, h.reservation)
 			delete(g.frameAttaches, k)
+			g.invalidatePlacement()
 		}
 	}
 	if len(ready) == 0 {

@@ -147,7 +147,7 @@ func (g *guard) armDocConfirmTimerLocked(dc *docConfirm) {
 		wait = 0
 	}
 	target := dc.target
-	dc.timer = time.AfterFunc(wait, func() {
+	dc.timer = g.afterFunc(wait, func() {
 		g.expireDocConfirm(target)
 	})
 }
@@ -266,7 +266,7 @@ func (g *guard) scheduleDocFailedClearLocked(sessions []string) {
 		return
 	}
 	copied := append([]string(nil), sessions...)
-	time.AfterFunc(holdTimeout(), func() {
+	g.afterFunc(holdTimeout(), func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		for _, sid := range copied {
@@ -370,6 +370,7 @@ func (g *guard) installConfirmedAttachmentLocked(sid, target, typ string, h *doc
 	}
 	s := &session{id: sid, target: target, parent: h.parent, typ: typ, waiting: h.waiting}
 	g.sessions[sid] = s
+	g.invalidatePlacement()
 	if h.typ == "page" {
 		s.issueAnnouncement(h.event, false)
 		s.issueAnnouncement(h.reply, true)

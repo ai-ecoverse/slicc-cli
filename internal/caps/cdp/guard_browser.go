@@ -31,6 +31,7 @@ type browserVerdict struct {
 	lost              bool
 	debuggerReads     []*debuggerPause
 	debuggerDeadlines []*debuggerPause
+	ingress           *ingressStamp
 }
 
 func (g *guard) childDocWalkOutsideMu(data []byte, m *message) (method string, out []byte, drop bool, st *childDocStripState, event bool) {
@@ -64,6 +65,7 @@ func (g *guard) settleHoldsLocked() browserVerdict {
 }
 
 func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
+	raw := data
 	var m message
 	if err := json.Unmarshal(data, &m); err != nil {
 		g.logf("cdp: dropped a browser message that isn't JSON")
@@ -73,6 +75,8 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	childMethod, childOut, childDrop, childSt, childEvent := g.childDocWalkOutsideMu(data, &m)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	defer g.endIngressLocked(&m)
+	gen := g.notePlacementLocked()
 	g.noteRootEnvelopeLocked(&m, data)
 	g.docIdentitySeq++
 	g.noteCacheNamesEventLocked(&m)
@@ -81,6 +85,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 	defer g.resolveUnknownLocked()
 	subject := g.frameEventSubjectLocked(&m)
 	prior := g.frameEventStateLocked(subject)
+	status := g.ingressStatusLocked(&m, subject, prior)
 	defer g.completeIframeDeliveryLocked(&m, subject, prior, &verdict)
 	frameSend := g.frameEventLocked(&m)
 	frameSend = append(frameSend, g.observeWorkerOriginLocked(&m)...)
@@ -108,6 +113,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		verdict.send = append(verdict.send, g.takeContextSettleSendLocked()...)
 		verdict.send = append(verdict.send, frameSend...)
 	}()
+	defer func() { verdict.ingress = g.ingressStampLocked(raw, verdict.forward, gen, status) }()
 	g.progressLocked(&m)
 	if m.ID != nil {
 		if childMethod != "" {
@@ -1078,6 +1084,7 @@ func (g *guard) attachedEvent(m *message, data []byte) browserVerdict {
 	g.attachParent = ""
 	g.noteWorkerShownLocked(info)
 	g.sessions[p.SessionID] = &session{id: p.SessionID, target: info.TargetID, parent: m.SessionID, typ: info.Type, waiting: p.WaitingForDebugger, emptyAtAnnounce: info.Type == "tab" && info.URL == "", at: time.Now()}
+	g.invalidatePlacement()
 	if info.Type == "tab" {
 		g.adoptHeldFlatPageLocked(p.SessionID, info.OpenerID)
 	}
@@ -1118,6 +1125,7 @@ func (g *guard) attachAnsweredLocked(parent string, res map[string]any, t *targe
 		return
 	}
 	g.sessions[sid] = &session{id: sid, target: t.id, parent: parent, typ: t.typ}
+	g.invalidatePlacement()
 	if t.typ == "browser" && g.browserGrantLocked(t.id, parent) {
 		g.grantRootSessionLocked(sid)
 	}
@@ -1147,6 +1155,7 @@ func (g *guard) detachedEvent(m *message, data []byte) browserVerdict {
 	if h, ok := g.held[p.SessionID]; ok {
 		g.logf("cdp: Chrome detached a held auto-attached session target=%s session=%s parent=%s waiting=%t", h.target, h.id, h.parent, h.waiting)
 		delete(g.held, p.SessionID)
+		g.invalidatePlacement()
 		g.refuseHeldWaitLocked(h.target)
 		if h.historyParent != "" || h.historyUnresolved {
 			g.answerHistoryHeldReplyLocked(h)

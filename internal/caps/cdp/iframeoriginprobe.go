@@ -216,7 +216,7 @@ func (g *guard) probeInheritedFrameLocked(t *target) [][]byte {
 	g.taintIframeCapturesLocked()
 	g.queueContextSettleLocked()
 	g.originProbeCount++
-	p.timer = time.AfterFunc(min(holdTimeout(), time.Second), func() { g.expireIframeOrigin(t, p) })
+	p.timer = g.afterFunc(min(holdTimeout(), time.Second), func() { g.expireIframeOrigin(t, p) })
 	msg := g.callbackLocked(g.relaySession, "Target.attachToTarget", map[string]any{"targetId": t.id, "flatten": true}, func(m message) [][]byte {
 		var r struct{ SessionID string }
 		if m.Error != nil || json.Unmarshal(m.Result, &r) != nil || r.SessionID == "" {

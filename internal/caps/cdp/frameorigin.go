@@ -25,6 +25,7 @@ func (g *guard) rememberFrameOriginLocked(owner, id, url, origin string) {
 		}
 		w.origin = redactURL(raw)
 		g.ownFrames[id] = w
+		g.frameEdit()
 	}
 }
 
@@ -39,6 +40,7 @@ func (g *guard) bindOwnFrameLocked(owner, id string, positive bool) {
 	}
 	if g.ownFrames == nil {
 		g.ownFrames = map[string]frameOrigin{}
+		g.frameEdit()
 	}
 	w := frameOrigin{owner: scope, document: scope.document, context: scope.ctx, origin: g.ownFrames[id].origin}
 	if owner == id {
@@ -49,6 +51,7 @@ func (g *guard) bindOwnFrameLocked(owner, id string, positive bool) {
 		}
 	}
 	g.ownFrames[id] = w
+	g.frameEdit()
 }
 
 func (g *guard) noteTargetFrameOriginLocked(t *target) {
@@ -116,9 +119,11 @@ func (g *guard) retireFrameOwnerLocked(t *target) {
 			if t.typ == "iframe" && (t.framePage == nil || !t.framePage.gone) {
 				w.owner, w.document = t.framePage, t.frameDocument
 				g.ownFrames[id] = w
+				g.frameEdit()
 				continue
 			}
 			delete(g.ownFrames, id)
+			g.frameEdit()
 			g.forgetChildFrameLocked(id)
 		}
 	}

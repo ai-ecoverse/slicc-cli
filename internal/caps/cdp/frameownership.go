@@ -18,6 +18,7 @@ func (g *guard) bindIframeDocumentLocked(t *target) {
 		if w, ok := g.ownFrames[t.id]; ok && w.owner == nil {
 			w.owner, w.document = page, page.document
 			g.ownFrames[t.id] = w
+			g.frameEdit()
 		}
 	}
 }

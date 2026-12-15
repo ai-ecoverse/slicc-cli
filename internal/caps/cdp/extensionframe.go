@@ -706,6 +706,7 @@ func (g *guard) expireExtensionPaintLocked(k callKey, gen uint64) (page [][]byte
 		}
 		g.releaseDocIdentityReservationLocked(ih)
 		delete(g.docIdentityHolds, k)
+		g.invalidatePlacement()
 		still := false
 		for _, o := range g.docIdentityHolds {
 			if o != nil && o.target == ih.target {

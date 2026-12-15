@@ -215,6 +215,7 @@ func (g *guard) forgetOrphanLocked(id string, shown bool, target string) (page, 
 	}
 	if h := g.held[id]; h != nil {
 		delete(g.held, id)
+		g.invalidatePlacement()
 		send = append(send, g.hideLocked(h)...)
 		if !shown {
 			delete(g.refused, h.id)

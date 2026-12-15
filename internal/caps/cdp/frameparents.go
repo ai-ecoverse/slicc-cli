@@ -301,6 +301,7 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 			g.noteFrameRemovalLocked(p.FrameID)
 			g.removeIframeDocumentLocked(g.targets[p.FrameID])
 			delete(g.ownFrames, p.FrameID)
+			g.frameEdit()
 			g.forgetChildFrameLocked(p.FrameID)
 			g.forgetFrameParentLocked(p.FrameID)
 			g.clearBlockedChildrenLocked(p.FrameID)

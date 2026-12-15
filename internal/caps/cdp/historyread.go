@@ -24,7 +24,7 @@ func (g *guard) historyReadHoldLocked(nt *navTarget, c *command, explicit bool) 
 	h.releaseRead(true)
 	w := &historyReadWait{ready: make(chan struct{}), epoch: h.epoch, loader: h.loader}
 	h.read = w
-	w.timer = time.AfterFunc(holdTimeout(), func() { g.expireHistoryRead(h, w) })
+	w.timer = g.afterFunc(holdTimeout(), func() { g.expireHistoryRead(h, w) })
 	g.logf("cdp: holding a read until the browser reports the verified document's default context target=%s session=%s method=%s", nt.target, c.session, c.method)
 	return w.ready
 }

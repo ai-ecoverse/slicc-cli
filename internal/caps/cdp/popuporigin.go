@@ -46,7 +46,7 @@ func (g *guard) popupOriginLocked(t *target) (<-chan struct{}, [][]byte) {
 	t.popupRead = p
 	g.popupReads++
 	g.popupOpening++
-	p.timer = time.AfterFunc(min(time.Second, holdTimeout()), func() { g.expirePopupRead(t, p) })
+	p.timer = g.afterFunc(min(time.Second, holdTimeout()), func() { g.expirePopupRead(t, p) })
 	msg := g.callbackLocked(g.relaySession, "Target.attachToTarget", map[string]any{"targetId": t.id, "flatten": true}, func(m message) [][]byte {
 		g.popupOpening--
 		var res struct {

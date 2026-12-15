@@ -105,8 +105,9 @@ func (g *guard) heldWaitForLocked(id string) *heldWait {
 	}
 	w := &heldWait{target: id, page: g.heldPageLocked(id), ch: make(chan struct{}), calls: map[callKey]bool{}}
 	g.heldWaits[id] = w
+	g.invalidatePlacement()
 	if heldLookupDeadline() {
-		w.timer = time.AfterFunc(time.Until(deadline), func() { g.expireHeldWait(w) })
+		w.timer = g.afterFunc(time.Until(deadline), func() { g.expireHeldWait(w) })
 	}
 	return w
 }
@@ -236,6 +237,7 @@ func (g *guard) resolveHeldWaitsLocked() {
 		if w.expired {
 			if protected || !held {
 				delete(g.heldWaits, id)
+				g.invalidatePlacement()
 			}
 			continue
 		}
@@ -248,6 +250,7 @@ func (g *guard) resolveHeldWaitsLocked() {
 			continue
 		}
 		delete(g.heldWaits, id)
+		g.invalidatePlacement()
 		resolved := w.ordinaryTarget && g.independentIframeForLookupLocked(id)
 		g.settleHeldWaitLocked(w, t != nil && !t.gone && (t.protected || !w.refused && (t.shown || resolved)))
 	}
@@ -259,6 +262,7 @@ func (g *guard) closeHeldWaits() {
 	g.closeTargetProofsLocked()
 	for id, w := range g.heldWaits {
 		delete(g.heldWaits, id)
+		g.invalidatePlacement()
 		if !w.expired {
 			g.settleHeldWaitLocked(w, false)
 		}

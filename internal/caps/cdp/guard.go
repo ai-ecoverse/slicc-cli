@@ -400,6 +400,7 @@ type guard struct {
 	versionReplies        map[callKey]int
 	scripts               map[string]bool
 	startup               startupState
+	placement             placementState
 }
 
 func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard {
@@ -753,6 +754,7 @@ func (g *guard) noteFrameParentLocked(id, parent string) [][]byte {
 		return nil
 	}
 	g.frameParents[id] = parent
+	g.frameEdit()
 	if t := g.targets[id]; t != nil && t.parentFrame == "" {
 		t.parentFrame = parent
 	}
@@ -779,6 +781,7 @@ func (g *guard) forgetFrameParentLocked(id string) {
 		return
 	}
 	delete(g.frameParents, id)
+	g.frameEdit()
 }
 
 func (g *guard) pruneFrameParentsLocked(id string) {
@@ -1010,6 +1013,7 @@ func (g *guard) noteChildFrameLocked(id, raw string) [][]byte {
 	}
 	prev := g.childFrames[id]
 	g.childFrames[id] = raw
+	g.frameEdit()
 	if g.o.Loaded(raw) && !g.o.Loaded(prev) {
 		g.queueContextSettleLocked()
 	}
@@ -1021,7 +1025,9 @@ func (g *guard) forgetChildFrameLocked(id string) {
 		return
 	}
 	delete(g.eventFrames, id)
+	g.frameEdit()
 	delete(g.childFrames, id)
+	g.frameEdit()
 	delete(g.failedFrameURLs, id)
 }
 
@@ -1525,6 +1531,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	g.releaseExtensionPaintsForSessionLocked(id)
 	g.forgetRecoverySessionLocked(id)
 	delete(g.sessions, id)
+	g.invalidatePlacement()
 	delete(g.browserSessions, id)
 	g.forgetSessionContextsLocked(id)
 	for k := range g.sealedRequests {
@@ -1574,6 +1581,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	for k := range g.sealedTreeHolds {
 		if k.session == id {
 			delete(g.sealedTreeHolds, k)
+			g.invalidatePlacement()
 		}
 	}
 }

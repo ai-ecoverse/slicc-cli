@@ -192,7 +192,7 @@ func (g *guard) rereadFramesLocked(nt *navTarget) [][]byte {
 	if nt.framesGate == nil {
 		fresh := make(chan struct{})
 		nt.framesGate = fresh
-		time.AfterFunc(framesWait, func() {
+		g.afterFunc(framesWait, func() {
 			g.deliveryMu.Lock()
 			defer g.deliveryMu.Unlock()
 			g.mu.Lock()

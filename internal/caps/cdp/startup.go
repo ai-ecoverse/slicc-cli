@@ -484,7 +484,7 @@ func (g *guard) tryStartupLocked(r *startupRun) [][]byte {
 	}
 	r.ctx, r.unique, r.place, r.active = sc, sc.unique, place, true
 	r.deadline = time.Now().Add(HistoryTimeout)
-	r.timer = time.AfterFunc(HistoryTimeout, func() { g.expireStartup(r) })
+	r.timer = g.afterFunc(HistoryTimeout, func() { g.expireStartup(r) })
 	g.openStartupGateLocked(r.target)
 	expr := strings.Replace(startupLookup, "%s", string(encode("__sliccStartup"+r.script.hook)), 1)
 	g.privateStartupSourceLocked(expr)

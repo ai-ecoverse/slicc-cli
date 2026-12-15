@@ -40,7 +40,7 @@ func (g *guard) readAttachSealLocked(c *command) (pageVerdict, bool) {
 	p := &attachSealRead{ready: make(chan struct{}), url: t.url}
 	t.attachSeal = p
 	g.attachSealReads++
-	p.timer = time.AfterFunc(holdTimeout(), func() { g.expireAttachSeal(t, p) })
+	p.timer = g.afterFunc(holdTimeout(), func() { g.expireAttachSeal(t, p) })
 	msg := g.callbackLocked(g.relaySession, "Target.attachToTarget", map[string]any{"targetId": id, "flatten": true}, func(m message) [][]byte { return g.attachSealSessionLocked(t, p, m) })
 	return pageVerdict{send: [][]byte{msg}, wait: p.ready}, true
 }

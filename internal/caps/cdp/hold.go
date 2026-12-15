@@ -65,6 +65,7 @@ func (g *guard) holdLocked(parent string, params map[string]any, info targetInfo
 	}
 	if !holdResumeUnheldEnabled() {
 		g.held[sid] = h
+		g.invalidatePlacement()
 	}
 	if workerTypes[info.Type] {
 		if g.awaitingWorkerWitnessLocked(g.targets[info.TargetID]) {
@@ -384,6 +385,7 @@ func (g *guard) releaseLocked(targetID string, info any) browserVerdict {
 			h.params["targetInfo"] = info
 		}
 		delete(g.held, h.id)
+		g.invalidatePlacement()
 		if hide {
 			part := g.hideHeldPageAndTabsLocked(h, true, "protected hide")
 			v.send = append(v.send, part.send...)
@@ -400,6 +402,7 @@ func (g *guard) releaseLocked(targetID string, info any) browserVerdict {
 func (g *guard) deliverHeldLocked(h *heldSession) browserVerdict {
 	var v browserVerdict
 	delete(g.held, h.id)
+	g.invalidatePlacement()
 	if g.targetProtectedLocked(h.target) {
 		return g.hideHeldPageAndTabsLocked(h, true, "protected hide")
 	}
@@ -434,6 +437,7 @@ func (g *guard) deliverHeldLocked(h *heldSession) browserVerdict {
 		t.shown = true
 	}
 	g.sessions[h.id] = &session{id: h.id, target: h.target, parent: h.parent, typ: h.typ, waiting: waiting, at: time.Now()}
+	g.invalidatePlacement()
 	v.send = append(v.send, g.touchLocked(h.target, h.typ)...)
 	if h.params == nil {
 		h.params = map[string]any{}
@@ -580,6 +584,7 @@ func (g *guard) releaseHeldWorkersForSessionLocked(session, why string) [][]byte
 			continue
 		}
 		delete(g.held, sid)
+		g.invalidatePlacement()
 		kind := "worker"
 		switch h.typ {
 		case "iframe":
@@ -652,6 +657,7 @@ func (g *guard) expireHold(sessionID string) (page, send [][]byte) {
 		return append(page, g.takeAnsweredHeldLocked()...), send
 	}
 	delete(g.held, sessionID)
+	g.invalidatePlacement()
 	g.logf("cdp: an auto-attached target never got a URL target=%s session=%s parent=%s waiting=%t", h.target, h.id, h.parent, h.waiting)
 	send = g.noteDocConfirmObserveLocked(h.target, "F")
 	g.fallthroughDocConfirmObserveLocked(h.target)
@@ -693,6 +699,7 @@ func (g *guard) dropHeldLocked(targetID string) (page, send [][]byte) {
 			continue
 		}
 		delete(g.held, sid)
+		g.invalidatePlacement()
 		if h.historyParent != "" || h.historyUnresolved {
 			g.answerHistoryHeldReplyLocked(h)
 		}
@@ -710,6 +717,7 @@ func (g *guard) blockChildLocked(parent, frame string) [][]byte {
 	}
 	if len(g.blockedChildren) < maxMarked {
 		g.blockedChildren[frame] = parent
+		g.frameEdit()
 	}
 	var send [][]byte
 	for sid, h := range g.held {
@@ -717,6 +725,7 @@ func (g *guard) blockChildLocked(parent, frame string) [][]byte {
 			continue
 		}
 		delete(g.held, sid)
+		g.invalidatePlacement()
 		part := g.hideHeldPageAndTabsLocked(h, true, "protected hide")
 		send = append(send, part.send...)
 		g.pendingPage = append(g.pendingPage, part.page...)
@@ -727,9 +736,11 @@ func (g *guard) blockChildLocked(parent, frame string) [][]byte {
 
 func (g *guard) clearBlockedChildrenLocked(targetID string) {
 	delete(g.blockedChildren, targetID)
+	g.frameEdit()
 	for frame, parent := range g.blockedChildren {
 		if parent == targetID {
 			delete(g.blockedChildren, frame)
+			g.frameEdit()
 		}
 	}
 }

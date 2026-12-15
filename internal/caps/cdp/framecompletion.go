@@ -65,7 +65,8 @@ func (g *guard) holdRootCompletionLocked(m *message, v *browserVerdict) bool {
 			g.frameCompletions = map[string]*frameCompletion{}
 		}
 		g.frameCompletions[s] = c
-		c.timer = time.AfterFunc(min(holdTimeout(), parentCompletionBound), func() { g.expireRootCompletion(s, c) })
+		g.invalidatePlacement()
+		c.timer = g.afterFunc(min(holdTimeout(), parentCompletionBound), func() { g.expireRootCompletion(s, c) })
 	}
 	return true
 }
@@ -110,6 +111,7 @@ func (g *guard) finishRootCompletionLocked(s string, deliver bool) (page [][]byt
 		return nil
 	}
 	delete(g.frameCompletions, s)
+	g.invalidatePlacement()
 	c.timer.Stop()
 	for _, h := range c.events {
 		if deliver {

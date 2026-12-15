@@ -259,7 +259,7 @@ func (g *guard) startTargetProofLocked(c *command, id string) (pageVerdict, bool
 		}
 		return g.settleTargetProofLocked(p, r.TargetInfo)
 	}
-	p.timer = time.AfterFunc(HistoryTimeout, func() {
+	p.timer = g.afterFunc(HistoryTimeout, func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.settleTargetProofLocked(p, nil)
@@ -411,6 +411,7 @@ func (g *guard) browserAnnouncementLocked(m *message, sid string, waiting bool, 
 	switch g.bindingLocked(sid, m.SessionID, info.TargetID, "browser") {
 	case bindFresh:
 		g.sessions[sid] = &session{id: sid, target: info.TargetID, parent: m.SessionID, typ: "browser", waiting: waiting, at: time.Now()}
+		g.invalidatePlacement()
 		g.grantRootSessionLocked(sid)
 		send = append(send, g.touchLocked(info.TargetID, info.Type)...)
 	case bindSame:
@@ -450,6 +451,7 @@ func (g *guard) browserReplyLocked(kind callKind, k callKey, attached string, m 
 	switch g.bindingLocked(sid, k.session, "", "browser") {
 	case bindFresh:
 		g.sessions[sid] = &session{id: sid, parent: k.session, typ: "browser", at: time.Now()}
+		g.invalidatePlacement()
 	case bindSame:
 	default:
 		return refuse, true
