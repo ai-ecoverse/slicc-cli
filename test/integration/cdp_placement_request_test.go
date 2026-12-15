@@ -66,8 +66,11 @@ func plAwaitPaused(t *testing.T, p *plStream, client, url string, after uint64) 
 }
 
 func jsonEscapedPath(url string) string {
-	b, _ := json.Marshal(url)
-	return strings.Trim(string(b), `"`)
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(url)
+	return strings.Trim(strings.TrimSpace(b.String()), `"`)
 }
 
 func plAnswerPause(t *testing.T, p *plStream, client string, e plPaused) {

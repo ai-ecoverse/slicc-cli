@@ -640,14 +640,14 @@ func plOrdinaryFence(t *testing.T, e *plEnv, p *plStream, client, private string
 		}
 		r.full = append(r.full, p.call(private, "Page.getFrameTree", map[string]any{}))
 		r.full = append(r.full, p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true}))
-		pre, ok := plTryPaused(t, p, client, fmt.Sprintf("%s/fetched?fence=%d&pre=1", e.ordinary, n), r.full[1].seq)
+		pre, ok := plTryPaused(t, p, client, fmt.Sprintf("%s/fetched?fence=%d-pre", e.ordinary, n), r.full[1].seq)
 		if !ok {
 			return nil, cleanup, &plDiscard{"withheld", "the pre event was not offered"}
 		}
 		pending = append(pending, pre)
 		r.pre = pre.frame
 		r.w0 = p.call(private, "Page.getFrameTree", map[string]any{})
-		ev, ok := plTryPaused(t, p, client, fmt.Sprintf("%s/fetched?fence=%d&e=1", e.ordinary, n), r.w0.seq)
+		ev, ok := plTryPaused(t, p, client, fmt.Sprintf("%s/fetched?fence=%d-e", e.ordinary, n), r.w0.seq)
 		if !ok {
 			return nil, cleanup, &plDiscard{"withheld", "E was not offered"}
 		}
