@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const refusedLaterText = "slicc: refused: scripts and bindings for later documents could run in SLICC’s pages or the vault, so the guard doesn’t allow them; run a script in the page you see with Runtime.evaluate instead"
+const refusedLaterText = "slicc: refused: scripts and bindings for later documents could run in seven’s pages or the vault, so the guard doesn’t allow them; run a script in the page you see with Runtime.evaluate instead"
 
 type persistentMeasurement struct {
 	BoundaryBlocked bool        `json:"boundaryBlocked"`

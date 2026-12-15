@@ -144,7 +144,7 @@ func Test675Stage1OtherExtensionRefusalIsLinkOnly(t *testing.T) {
 	}
 }
 
-const refusedDebuggerText = "slicc: refused: debugger methods other than enable, disable, setInstrumentationBreakpoint, removeBreakpoint and resume could read or run code in SLICC's pages or an extension's world, so the guard doesn't allow them"
+const refusedDebuggerText = "slicc: refused: debugger methods other than enable, disable, setInstrumentationBreakpoint, removeBreakpoint and resume could read or run code in seven's pages or an extension's world, so the guard doesn't allow them"
 
 func TestStage1UnsupportedDebuggerMethodsHaveTheirOwnRefusal(t *testing.T) {
 	client, browser := stage1Link(t)

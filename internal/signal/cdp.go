@@ -35,7 +35,7 @@ const (
 	ReadyTimeout  = 5 * time.Second
 	WaitNoTab     = "no-seven-tab"
 	WaitNotReady  = "no-ready-seven"
-	MovedTab      = "moved to another SLICC tab"
+	MovedTab      = "moved to another seven tab"
 )
 
 type Waiting struct {
@@ -799,7 +799,7 @@ func targetEvent(ev cdp.Event, targetID, sessionID string) error {
 }
 
 func (w *watch) loop(ctx context.Context, sub *cdp.Subscription, early []cdp.Event) error {
-	reason := "SLICC tab closed"
+	reason := "seven tab closed"
 	w.readyAt = time.NewTimer(w.c.opts.ReadyTimeout)
 	defer w.readyAt.Stop()
 	defer func() { w.drop(ctx, reason) }()
@@ -812,7 +812,7 @@ func (w *watch) loop(ctx context.Context, sub *cdp.Subscription, early []cdp.Eve
 			reason = MovedTab
 			return err
 		case errors.Is(err, errTargetCrashed):
-			reason = "SLICC tab crashed"
+			reason = "seven tab crashed"
 			w.c.opts.Status("SLICC tab crashed")
 		}
 		return err

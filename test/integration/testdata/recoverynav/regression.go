@@ -966,7 +966,7 @@ func TestRecoveryNavUnknownLookup(t *testing.T) {
 		{"target-without-nav-guard", "RN-ORPHAN", func(g *guard) {
 			g.targets["RN-NOWHERE"] = &target{id: "RN-NOWHERE", typ: "page", url: rnChromeError}
 			g.sessions["RN-ORPHAN"] = &session{id: "RN-ORPHAN", target: "RN-NOWHERE", typ: "page"}
-		}, `{"error":{"code":-32000,"message":"slicc: refused: slicc can't keep SLICC's origin out of this target"},"id":%d,"sessionId":"RN-ORPHAN"}`},
+		}, `{"error":{"code":-32000,"message":"slicc: refused: slicc can't keep seven's origin out of this target"},"id":%d,"sessionId":"RN-ORPHAN"}`},
 	}
 	for _, row := range rows {
 		for _, cmd := range cmds {

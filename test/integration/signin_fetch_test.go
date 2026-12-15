@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	sfPausedRefusal = "slicc: refused: slicc didn't pass this paused request to the page, so it could be SLICC's"
+	sfPausedRefusal = "slicc: refused: slicc didn't pass this paused request to the page, so it could be seven's"
 	sfPlantRefusal  = "slicc: refused: this origin holds sign-in credentials"
 )
 

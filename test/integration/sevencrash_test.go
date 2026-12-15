@@ -527,7 +527,7 @@ func TestACrashedSevenTabIsReloadedAndLinkedAgain(t *testing.T) {
 	first := cs.link(t, 1)
 	bindings := f.count("Runtime.addBinding")
 	f.crash()
-	if bye := cs.next(t, signal.TypeBye); bye.Nonce != first || bye.Reason != "SLICC tab crashed" {
+	if bye := cs.next(t, signal.TypeBye); bye.Nonce != first || bye.Reason != "seven tab crashed" {
 		t.Fatalf("bye %+v", bye)
 	}
 	cs.status.wait(t, "SLICC tab crashed")
@@ -605,7 +605,7 @@ func TestAClosedSevenTabStillEndsTheLinkAndWaitsForAnother(t *testing.T) {
 	cs := startCrashSignal(t, f, quickRetries())
 	first := cs.link(t, 1)
 	f.destroy("T1")
-	if bye := cs.next(t, signal.TypeBye); bye.Nonce != first || bye.Reason != "SLICC tab closed" {
+	if bye := cs.next(t, signal.TypeBye); bye.Nonce != first || bye.Reason != "seven tab closed" {
 		t.Fatalf("bye %+v", bye)
 	}
 	cs.status.wait(t, "SLICC tab closed")

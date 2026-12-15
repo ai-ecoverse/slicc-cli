@@ -24,7 +24,7 @@ type navContextOriginFresh struct {
 }
 
 func navContextOriginRefused(f navContextOriginFresh) bool {
-	if f.Attached || f.Evaluated || f.AttachError != "slicc: refused: target is on SLICC's origin" {
+	if f.Attached || f.Evaluated || f.AttachError != "slicc: refused: target is on seven's origin" {
 		return false
 	}
 	if f.ListedURL == "" {

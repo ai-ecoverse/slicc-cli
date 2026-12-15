@@ -453,7 +453,7 @@ func (g *guard) sessionRefusedLocked(id string) bool {
 	return false
 }
 
-const refusedLaterDocuments = "scripts and bindings for later documents could run in SLICC’s pages or the vault, so the guard doesn’t allow them; run a script in the page you see with Runtime.evaluate instead"
+const refusedLaterDocuments = "scripts and bindings for later documents could run in seven’s pages or the vault, so the guard doesn’t allow them; run a script in the page you see with Runtime.evaluate instead"
 
 var laterDocumentMethods = map[string]bool{
 	"Page.addScriptToEvaluateOnNewDocument":    true,
@@ -463,7 +463,7 @@ var laterDocumentMethods = map[string]bool{
 	"Page.setBypassCSP":                        true,
 }
 
-const refusedSessionSettings = "settings for a whole session (headers, user agent, locale, time zone, blocked URLs, emulation) could reach SLICC’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead"
+const refusedSessionSettings = "settings for a whole session (headers, user agent, locale, time zone, blocked URLs, emulation) could reach seven’s pages or the vault, so the guard doesn’t allow them; change a request through Fetch instead"
 const refusedInheritedNavigation = "a browser-side navigation to about: gives the page the origin of whatever drives the browser, so the guard doesn’t send it; open a new tab on about:blank instead"
 
 var sessionSettingMethods = map[string]bool{
@@ -761,7 +761,7 @@ var methodRules = map[string]func(g *guard, c *command) string{
 		return "Target.sendMessageToTarget can't be checked; attach with flatten: true"
 	},
 	"Tracing.start": func(*guard, *command) string {
-		return "Tracing.start records every tab, SLICC's too"
+		return "Tracing.start records every tab, seven's too"
 	},
 	"Page.navigate": func(_ *guard, c *command) string {
 		if protect.Scheme(c.str("url")) == "javascript" {
@@ -784,13 +784,13 @@ var methodRules = map[string]func(g *guard, c *command) string{
 		if t := g.sessionTargetLocked(c.session); t != nil && g.extensionFramesPresentLocked(t.id) {
 			return protect.PresentReason()
 		}
-		return "Page.captureSnapshot serialises every frame, error pages for SLICC's URLs included"
+		return "Page.captureSnapshot serialises every frame, error pages for seven's URLs included"
 	},
 	"IO.read":                     (*guard).streamRule,
 	"Network.replayXHR":           (*guard).replayRule,
 	"Network.clearBrowserCookies": (*guard).clearCookiesRule,
 	"Storage.clearCookies":        contextRule(refusedCookies),
-	"Browser.resetPermissions":    contextRule("Browser.resetPermissions resets SLICC's permissions too"),
+	"Browser.resetPermissions":    contextRule("Browser.resetPermissions resets seven's permissions too"),
 	"Browser.setPermission":       (*guard).allOriginsRule,
 	"Browser.grantPermissions":    (*guard).allOriginsRule,
 	"Network.setCookie":           (*guard).cookieRule,
@@ -829,7 +829,7 @@ func (g *guard) browserCallerRule(c *command) string {
 
 func (g *guard) fetchRule(c *command) string {
 	if c.session == "" || g.browserSessions[c.session] {
-		return "Fetch.enable on the browser intercepts SLICC's requests too"
+		return "Fetch.enable on the browser intercepts seven's requests too"
 	}
 	return ""
 }
@@ -864,7 +864,7 @@ func (g *guard) allOriginsRule(c *command) string {
 	if ctx := c.str("browserContextId"); g.liveContextLocked(ctx) {
 		return ""
 	}
-	return c.method + " without an origin reaches SLICC's origin too"
+	return c.method + " without an origin reaches seven's origin too"
 }
 
 func (g *guard) cookieRule(c *command) string {

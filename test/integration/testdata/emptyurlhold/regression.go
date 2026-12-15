@@ -1887,7 +1887,7 @@ func TestEmptyURLHoldProtectedTabCommandStaysRefusedTarget(t *testing.T) {
 	if len(pv.forward) > 0 {
 		t.Fatalf("protected tab command was forwarded: %s", pv.forward)
 	}
-	if !strings.Contains(string(pv.reply), "SLICC's origin") {
+	if !strings.Contains(string(pv.reply), "seven's origin") {
 		t.Fatalf("protected path today answers refusedTarget on the detached tab session, got %s", pv.reply)
 	}
 }

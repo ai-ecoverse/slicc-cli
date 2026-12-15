@@ -54,7 +54,7 @@ func failClosed(rule, refusal string, warn func(string)) string {
 }
 
 func Refusal() string {
-	return strings.Replace(rules.Refusal, "seven's origin", "SLICC's origin", 1)
+	return rules.Refusal
 }
 
 var surfaceReason = catalogReason(sliccbrowsers.Default().Refusals["surface.protected"], "protected")

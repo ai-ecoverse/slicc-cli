@@ -364,7 +364,7 @@ func TestLeaseCleanupRealGuard(t *testing.T) {
 		cleanupGuardBarrier(t, ctx, f.b.bs.c)
 		var treeBefore json.RawMessage
 		err := f.b.bs.c.Call(ctx, "S1", "Page.getFrameTree", nil, &treeBefore)
-		if err == nil || !strings.Contains(err.Error(), "target is on SLICC's origin") || len(treeBefore) != 0 {
+		if err == nil || !strings.Contains(err.Error(), "target is on seven's origin") || len(treeBefore) != 0 {
 			t.Fatalf("blocked child request did not lock holder before the frame tree changed: %v %q", err, treeBefore)
 		}
 		cleanupEvent(t, ctx, ws, "Page.frameDetached", "N1", map[string]any{"frameId": "LOCAL", "reason": "remove"})
@@ -376,7 +376,7 @@ func TestLeaseCleanupRealGuard(t *testing.T) {
 		cleanupRefusal(t, f.action(t, "snapshot", ""), denied)
 		var tree json.RawMessage
 		err = f.b.bs.c.Call(ctx, "S1", "Page.getFrameTree", nil, &tree)
-		if err == nil || !strings.Contains(err.Error(), "target is on SLICC's origin") || len(tree) != 0 {
+		if err == nil || !strings.Contains(err.Error(), "target is on seven's origin") || len(tree) != 0 {
 			t.Fatalf("late child did not lock the lease tree: %q %v", tree, err)
 		}
 		f.b.bs.cleanup.Wait()
@@ -427,7 +427,7 @@ func TestLeaseCleanupRealGuard(t *testing.T) {
 				}
 				reply := tr.response(attempts[0].ID)
 				if row.kept {
-					if reply.Error == nil || reply.Error.Code != -32000 || reply.Error.Message != "slicc: refused: target is on SLICC's origin" {
+					if reply.Error == nil || reply.Error.Code != -32000 || reply.Error.Message != "slicc: refused: target is on seven's origin" {
 						t.Fatalf("kept close result: %+v", reply)
 					}
 					select {

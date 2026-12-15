@@ -139,7 +139,7 @@ func arDetached(session, target string) []byte {
 	return encode(map[string]any{"method": "Target.detachedFromTarget", "params": map[string]any{"sessionId": session, "targetId": target}})
 }
 
-const arRefusal = `{"error":{"code":-32000,"message":"slicc: refused: target is on SLICC's origin"},"id":70}`
+const arRefusal = `{"error":{"code":-32000,"message":"slicc: refused: target is on seven's origin"},"id":70}`
 
 func (w *arWire) answersFor(id int64) []string {
 	var out []string
@@ -182,7 +182,7 @@ func (w *arWire) registered(session string) bool {
 func (w *arWire) mustRefused(id int64, session string) {
 	w.t.Helper()
 	answers := w.answersFor(id)
-	if len(answers) != 1 || !strings.Contains(answers[0], "slicc: refused: target is on SLICC's origin") {
+	if len(answers) != 1 || !strings.Contains(answers[0], "slicc: refused: target is on seven's origin") {
 		w.t.Fatalf("attach %d: want exactly one standard refusal, got %q (client=%q)", id, answers, w.clientStrings())
 	}
 	if got := w.clientMentions(session); len(got) != 0 {

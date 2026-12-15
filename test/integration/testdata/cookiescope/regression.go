@@ -16,7 +16,7 @@ const (
 	csSeven    = "http://seven.guard.test:7002"
 	csEcho     = "http://echo.sliccy.ai:7002"
 	csSocket   = "ws://ordinary.guard.test:7002/s"
-	csNoCookie = "slicc: refused: cookies on SLICC's origin"
+	csNoCookie = "slicc: refused: cookies on seven's origin"
 	csNoPlant  = "slicc: refused: this origin holds sign-in credentials"
 	csBody     = "e30="
 	csAuth     = "Bearer m-auth"

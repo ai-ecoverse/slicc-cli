@@ -149,7 +149,7 @@ func flCommand(id int64, method string, params map[string]any) *command {
 const flExtensionWorldOrigin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
 
 func flRefusal(id int64) string {
-	return `{"error":{"code":-32000,"message":"slicc: refused: target is on SLICC's origin"},"id":` + itoa(id) + `,"sessionId":"S"}`
+	return `{"error":{"code":-32000,"message":"slicc: refused: target is on seven's origin"},"id":` + itoa(id) + `,"sessionId":"S"}`
 }
 
 func flLatch(g *guard, id int64) (string, bool) {

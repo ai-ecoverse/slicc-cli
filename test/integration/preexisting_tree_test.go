@@ -191,7 +191,7 @@ func TestRawCDPFirstCommandsOnPreexistingFramedPages(t *testing.T) {
 		if tree.OK && p.Refused {
 			t.Errorf("protected: inconsistent refused flag with ok tree: %+v", tree)
 		}
-		if !tree.OK && !strings.Contains(tree.Error, "SLICC's origin") && !strings.Contains(tree.Error, "refused") {
+		if !tree.OK && !strings.Contains(tree.Error, "seven's origin") && !strings.Contains(tree.Error, "refused") {
 			t.Errorf("protected: unexpected getFrameTree failure: %s", tree.Error)
 		}
 	}

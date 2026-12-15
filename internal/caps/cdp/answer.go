@@ -10,9 +10,9 @@ import (
 const (
 	maxHeldAnswers = 256
 	maxStreams     = 4096
-	refusedBody    = "the response came from SLICC's origin"
-	refusedUnknown = "slicc hasn't seen this request, so it could be SLICC's"
-	refusedStream  = "slicc didn't hand out this stream, so it could be SLICC's"
+	refusedBody    = "the response came from seven's origin"
+	refusedUnknown = "slicc hasn't seen this request, so it could be seven's"
+	refusedStream  = "slicc didn't hand out this stream, so it could be seven's"
 )
 
 type bodyMethod struct {

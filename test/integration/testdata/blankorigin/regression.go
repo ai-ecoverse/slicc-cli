@@ -26,8 +26,8 @@ const (
 	boErrorDocument  = "chrome-error://chromewebdata/"
 	boSevenPage      = "https://seven.sliccy.ai/"
 	boSevenOrigin    = "https://seven.sliccy.ai"
-	boUnproven       = "slicc can't keep SLICC's origin out of this target: its origin isn't confirmed yet"
-	boProtected      = "target is on SLICC's origin"
+	boUnproven       = "slicc can't keep seven's origin out of this target: its origin isn't confirmed yet"
+	boProtected      = "target is on seven's origin"
 	boHistory        = "the target's history may restore a protected document"
 )
 
@@ -551,7 +551,7 @@ func TestBlankOriginCommand(t *testing.T) {
 }
 
 func TestBlankOriginSetupOutcome(t *testing.T) {
-	const guardFailure = "slicc can't keep SLICC's origin out of this target"
+	const guardFailure = "slicc can't keep seven's origin out of this target"
 	failed := func(c *boChrome, reason string) {
 		if nt := c.nt(); nt == nil || !nt.done || !nt.failed {
 			c.t.Fatalf("failed setup state: %+v", nt)
