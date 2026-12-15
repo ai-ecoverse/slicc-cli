@@ -91,7 +91,7 @@ func (g *guard) ownNav(nt *navTarget) {
 	}
 }
 
-func markNav(nt *navTarget) {
+func placementNavMark(nt *navTarget) {
 	if v, ok := navDirty.Load(nt); ok {
 		v.(*atomic.Bool).Store(true)
 	}

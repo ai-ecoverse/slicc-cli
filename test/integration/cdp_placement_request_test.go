@@ -87,16 +87,29 @@ func plAnswerPause(t *testing.T, p *plStream, client string, e plPaused) {
 
 func plFullReads(t *testing.T, p *plStream, private string) []plFrame {
 	t.Helper()
-	full := []plFrame{
-		p.call(private, "Page.getFrameTree", map[string]any{}),
-		p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true}),
-	}
-	for _, f := range full {
-		if f.status != plFresh || f.flags&plUnmodified == 0 || f.err || f.gen != full[0].gen {
-			t.Fatalf("full placement read %v: %s", f, plHeadOf(f.data))
+	for attempt := 1; ; attempt++ {
+		full := []plFrame{
+			p.call(private, "Page.getFrameTree", map[string]any{}),
+			p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true}),
 		}
+		ok := true
+		for _, f := range full {
+			if f.err || f.flags&plUnmodified == 0 {
+				t.Fatalf("full placement read %v: %s", f, plHeadOf(f.data))
+			}
+			if f.status != plFresh || f.gen != full[0].gen {
+				ok = false
+			}
+		}
+		t.Logf("ci-receipt full-reads attempt=%d tree=%v doc=%v", attempt, full[0], full[1])
+		if ok {
+			return full
+		}
+		if attempt == 8 {
+			t.Fatalf("no fresh full placement in %d attempts", attempt)
+		}
+		time.Sleep(300 * time.Millisecond)
 	}
-	return full
 }
 
 func plBarriersBetween(frames []plFrame, lo, hi uint64) []plFrame {

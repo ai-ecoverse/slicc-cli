@@ -119,7 +119,7 @@ func plClassify(info *types.Info, s ast.Stmt, navRecv bool) (string, string) {
 			return "", ""
 		}
 		if owner == "navTarget" && navRecv {
-			return owner + "." + x.Sel.Name, "markNav"
+			return owner + "." + x.Sel.Name, "placementNavMark"
 		}
 		return owner + "." + x.Sel.Name, "invalidatePlacement"
 	}
@@ -184,7 +184,7 @@ func plSites(fset *token.FileSet, files []*ast.File, info *types.Info) []plSourc
 							if got == want {
 								return true
 							}
-							if got != "invalidatePlacement" && got != "frameEdit" && got != "markNav" && got != "ownNav" {
+							if got != "invalidatePlacement" && got != "frameEdit" && got != "placementNavMark" && got != "ownNav" {
 								return false
 							}
 						}

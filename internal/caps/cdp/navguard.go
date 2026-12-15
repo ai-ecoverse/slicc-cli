@@ -147,7 +147,7 @@ func (nt *navTarget) settle(failed bool) {
 		return
 	}
 	nt.done, nt.failed = true, failed
-	markNav(nt)
+	placementNavMark(nt)
 	close(nt.ready)
 }
 
@@ -548,7 +548,7 @@ func (nt *navTarget) commitStartedNavigatingLocked(p navCommitParams) {
 		return
 	}
 	nt.navGen++
-	markNav(nt)
+	placementNavMark(nt)
 	nt.navigationURL = p.URL
 	if nt.loading == nil {
 		nt.loading = map[string]int{}
@@ -579,11 +579,11 @@ func (nt *navTarget) commitFrameNavigatedLocked(p navCommitParams) {
 	sameError := chromeErrorDocument(nt.documentURL) && chromeErrorDocument(p.Frame.URL) && nt.navigationURL == "" && (nt.loaderID == "" || nt.loaderID == p.Frame.LoaderID)
 	if p.Frame.UnreachableURL != "" || !sameError {
 		nt.errorURL = p.Frame.UnreachableURL
-		markNav(nt)
+		placementNavMark(nt)
 	}
 	nt.documentURL = p.Frame.URL
 	nt.loaderID = p.Frame.LoaderID
-	markNav(nt)
+	placementNavMark(nt)
 	if p.Frame.SecurityOrigin != "" {
 		nt.securityOrigin = p.Frame.SecurityOrigin
 	}

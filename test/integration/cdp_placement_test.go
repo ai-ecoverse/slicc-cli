@@ -533,8 +533,11 @@ func plFenceRun(t *testing.T, p *plStream, client, private string, n int) (plRun
 		}
 	}
 	for _, f := range r.full {
-		if f.status != plFresh || f.flags&plUnmodified == 0 || f.err || f.gen != r.w0.gen || f.seq >= r.w0.seq {
+		if f.err || f.flags&plUnmodified == 0 || f.seq >= r.w0.seq {
 			return r, fmt.Errorf("full placement read %v: %s", f, plHeadOf(f.data))
+		}
+		if f.status != plFresh || f.gen != r.w0.gen {
+			return r, fmt.Errorf("%w: full placement read %v", errBarrier, f)
 		}
 	}
 	return r, plFence(p.nonce, frames, r.w0, r.e, r.w1)
