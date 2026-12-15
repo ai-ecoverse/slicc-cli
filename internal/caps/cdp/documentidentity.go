@@ -374,7 +374,11 @@ func intParam(params map[string]any, key string) (int64, bool) {
 }
 
 func (g *guard) noteDocIdentityAdmitLocked(c *command) {
-	if c == nil || !docIdentityCoveredMethod(c.method) {
+	if c == nil {
+		return
+	}
+	g.dropPlacementAdmitLocked(callKey{c.session, c.id})
+	if !docIdentityCoveredMethod(c.method) {
 		return
 	}
 	if docIdentityPinned(c) && !g.docIdentityPinnedNeedsHoldLocked(c) {
@@ -395,6 +399,7 @@ func (g *guard) noteDocIdentityAdmitLocked(c *command) {
 
 func (g *guard) dropDocIdentityCallLocked(k callKey) {
 	delete(g.docIdentityCalls, k)
+	g.dropPlacementAdmitLocked(k)
 }
 
 func (g *guard) sessionDocIdentityHoldCountLocked(session string) int {
@@ -417,7 +422,9 @@ func retriableContextDestroyed(id int64, session string) []byte {
 
 func (g *guard) holdDocIdentityReplyLocked(k callKey, m *message, data []byte) (send, page [][]byte, held bool) {
 	admit, ok := g.docIdentityCalls[k]
+	document := g.placementAdmittedLocked(k)
 	delete(g.docIdentityCalls, k)
+	g.dropPlacementAdmitLocked(k)
 	if !ok || m == nil || m.ID == nil {
 		return nil, nil, false
 	}
@@ -453,7 +460,7 @@ func (g *guard) holdDocIdentityReplyLocked(k callKey, m *message, data []byte) (
 		g.docIdentityHolds = map[callKey]*docIdentityHold{}
 	}
 	g.docIdentityHolds[k] = h
-	g.holdPlacementLocked(k)
+	g.holdPlacementLocked(k, document)
 	h.timer = g.afterFunc(holdTimeout(), func() {
 		g.expireDocIdentityHold(k)
 	})
@@ -642,7 +649,7 @@ func (g *guard) releaseDocIdentityHoldLocked(k callKey, h *docIdentityHold, curr
 		send = append(send, g.cutDocIdentitySessionLocked(h.session, h.target)...)
 		g.refuseDocIdentityHoldPageLocked(h)
 	default:
-		g.carryDocumentStampLocked(k, h.data)
+		g.carryDocumentStampLocked(k, h.method, h.data)
 		send = append(send, g.deliverDocIdentityDataLocked(h)...)
 	}
 	return send
@@ -789,6 +796,7 @@ func (g *guard) pruneDocIdentitySessionLocked(session string) {
 	for k := range g.docIdentityCalls {
 		if k.session == session {
 			delete(g.docIdentityCalls, k)
+			g.dropPlacementAdmitLocked(k)
 		}
 	}
 }

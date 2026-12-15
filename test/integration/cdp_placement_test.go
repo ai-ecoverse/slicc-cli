@@ -289,7 +289,11 @@ func (p *plStream) tryAwait(what string, within time.Duration, pred func(plFrame
 
 func (p *plStream) send(session, method string, params any) int64 {
 	p.t.Helper()
-	id := p.next.Add(1)
+	return p.sendID(session, method, params, p.next.Add(1))
+}
+
+func (p *plStream) sendID(session, method string, params any, id int64) int64 {
+	p.t.Helper()
 	msg := map[string]any{"id": id, "method": method}
 	if session != "" {
 		msg["sessionId"] = session

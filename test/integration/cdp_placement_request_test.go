@@ -399,3 +399,63 @@ func TestCDPPlacementHeldDocument(t *testing.T) {
 		}
 	})
 }
+
+func plReuseID(t *testing.T, p *plStream, method string, params map[string]any) plFrame {
+	t.Helper()
+	const id = plReusedID
+	from, _ := plLastSeq(p)
+	p.sendID("S", method, params, id)
+	return p.await(fmt.Sprintf("%s reply %d", method, id), 10*time.Second, func(f plFrame) bool {
+		return f.seq > from && f.hasID && f.id == id && f.session == "S"
+	})
+}
+
+const plReusedID = 900
+
+func TestCDPPlacementReusedID(t *testing.T) {
+	t.Run("failed-DOM-then-evaluate", func(t *testing.T) {
+		f := newPlFake(t)
+		p := f.stream
+		failed := false
+		f.browser.Reply("DOM.getDocument", func(stage1.Packet) any {
+			if failed {
+				return map[string]any{"root": map[string]any{"nodeId": 1}}
+			}
+			failed = true
+			return stage1.Failure{Code: -32000, Message: "fake failure"}
+		})
+		tree := plFakeReply(t, p, "Page.getFrameTree", map[string]any{})
+		doc := plReuseID(t, p, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
+		eval := plReuseID(t, p, "Runtime.evaluate", map[string]any{"expression": "1"})
+		t.Logf("ci-receipt reused-id failed-DOM tree=%v doc=%v evaluate=%v", tree, doc, eval)
+		if !doc.err {
+			t.Fatalf("the fake did not fail DOM.getDocument: %v", doc)
+		}
+		if eval.err || tree.status != plFresh || eval.gen != tree.gen {
+			t.Fatalf("the evaluate reply %v at tree %v", eval, tree)
+		}
+		if eval.status == plFresh {
+			t.Fatalf("an identity-held Runtime.evaluate reply reusing a failed DOM.getDocument id went out fresh: %v", eval)
+		}
+		if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("answered-DOM-then-evaluate", func(t *testing.T) {
+		f := newPlFake(t)
+		p := f.stream
+		tree := plFakeReply(t, p, "Page.getFrameTree", map[string]any{})
+		doc := plReuseID(t, p, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
+		eval := plReuseID(t, p, "Runtime.evaluate", map[string]any{"expression": "1"})
+		t.Logf("ci-receipt reused-id answered-DOM tree=%v doc=%v evaluate=%v", tree, doc, eval)
+		if doc.status != plFresh || doc.flags&plUnmodified == 0 {
+			t.Fatalf("the DOM.getDocument reply %v", doc)
+		}
+		if eval.err || eval.status == plFresh {
+			t.Fatalf("an identity-held Runtime.evaluate reply reusing a DOM.getDocument id went out fresh: %v", eval)
+		}
+		if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

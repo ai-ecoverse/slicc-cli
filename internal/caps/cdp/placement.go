@@ -8,7 +8,6 @@ import (
 	"hash/maphash"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -83,27 +82,18 @@ var lifecycleMethods = map[string]bool{
 	"Inspector.detached":                true,
 }
 
-var navDirty sync.Map
+type placementFlag = atomic.Bool
 
 func (g *guard) ownNav(nt *navTarget) {
 	if nt != nil {
-		navDirty.Store(nt, &g.placement.dirty)
+		nt.placementDirty = &g.placement.dirty
 	}
 }
 
 func placementNavMark(nt *navTarget) {
-	if v, ok := navDirty.Load(nt); ok {
-		v.(*atomic.Bool).Store(true)
+	if nt.placementDirty != nil {
+		nt.placementDirty.Store(true)
 	}
-}
-
-func (g *guard) disownNavs() {
-	navDirty.Range(func(k, v any) bool {
-		if v == &g.placement.dirty {
-			navDirty.Delete(k)
-		}
-		return true
-	})
 }
 
 func (g *guard) frameEdit() {
@@ -139,6 +129,7 @@ func (g *guard) beginPassLocked(raw []byte, gen uint64, status byte) {
 
 func (g *guard) notePlacementAdmitLocked(k callKey, method string) {
 	if !g.placement.on || method != carriedMethod {
+		g.dropPlacementAdmitLocked(k)
 		return
 	}
 	if g.placement.admits == nil || len(g.placement.admits) >= maxCarried*4 {
@@ -147,12 +138,35 @@ func (g *guard) notePlacementAdmitLocked(k callKey, method string) {
 	g.placement.admits[k] = true
 }
 
-func (g *guard) holdPlacementLocked(k callKey) {
-	if !g.placement.on || !g.placement.admits[k] {
-		return
-	}
+func (g *guard) placementAdmittedLocked(k callKey) bool {
+	return g.placement.on && g.placement.admits[k]
+}
+
+func (g *guard) dropPlacementAdmitLocked(k callKey) {
 	delete(g.placement.admits, k)
-	if g.placement.pass == nil {
+}
+
+func (g *guard) clearPlacementAdmitsLocked() {
+	clear(g.placement.admits)
+	clear(g.placement.holds)
+	g.placement.carried = nil
+}
+
+func (g *guard) forgetPlacementSessionLocked(session string) {
+	for k := range g.placement.admits {
+		if k.session == session {
+			delete(g.placement.admits, k)
+		}
+	}
+	for k := range g.placement.holds {
+		if k.session == session {
+			delete(g.placement.holds, k)
+		}
+	}
+}
+
+func (g *guard) holdPlacementLocked(k callKey, document bool) {
+	if !g.placement.on || !document || g.placement.pass == nil {
 		return
 	}
 	if g.placement.holds == nil || len(g.placement.holds) >= maxCarried*4 {
@@ -162,10 +176,10 @@ func (g *guard) holdPlacementLocked(k callKey) {
 	g.placement.holds[k] = &ingressStamp{raw: p.raw, gen: p.gen, status: p.status}
 }
 
-func (g *guard) carryDocumentStampLocked(k callKey, data []byte) {
+func (g *guard) carryDocumentStampLocked(k callKey, method string, data []byte) {
 	st := g.placement.holds[k]
 	delete(g.placement.holds, k)
-	if st == nil || g.placement.pass == nil || st.status != stampFresh || len(data) == 0 || !g.sessionOrdinaryLocked(k.session) {
+	if method != carriedMethod || st == nil || g.placement.pass == nil || st.status != stampFresh || len(data) == 0 || !g.sessionOrdinaryLocked(k.session) {
 		return
 	}
 	st.data = data

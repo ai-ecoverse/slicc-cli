@@ -99,13 +99,24 @@ func plGuardMap(info *types.Info, e ast.Expr) string {
 	if ix, ok := e.(*ast.IndexExpr); ok {
 		e = ix.X
 	}
-	if se, ok := e.(*ast.SelectorExpr); ok && plNamed(info, se.X) == "guard" && (plVerdictMaps[se.Sel.Name] || plFrameMaps[se.Sel.Name]) {
+	if se, ok := e.(*ast.SelectorExpr); ok && plNamed(info, se.X) == "guard" && (plVerdictMaps[se.Sel.Name] || plFrameMaps[se.Sel.Name] || plAdmitMaps[se.Sel.Name]) {
 		return se.Sel.Name
 	}
 	return ""
 }
 
-func plWant(m string) string {
+var plAdmitMaps = map[string]bool{"docIdentityCalls": true}
+
+func plWant(m, op string) string {
+	if plAdmitMaps[m] {
+		switch op {
+		case "delete":
+			return "dropPlacementAdmitLocked"
+		case "clear":
+			return "clearPlacementAdmitsLocked"
+		}
+		return "notePlacementAdmitLocked"
+	}
 	if plFrameMaps[m] {
 		return "frameEdit"
 	}
@@ -142,7 +153,7 @@ func plClassify(info *types.Info, s ast.Stmt, navRecv bool) (string, string) {
 				}
 			}
 			if m := plGuardMap(info, l); m != "" {
-				return "g." + m, plWant(m)
+				return "g." + m, plWant(m, "set")
 			}
 		}
 	case *ast.IncDecStmt:
@@ -152,13 +163,13 @@ func plClassify(info *types.Info, s ast.Stmt, navRecv bool) (string, string) {
 			}
 		}
 		if m := plGuardMap(info, st.X); m != "" {
-			return "g." + m + "++", plWant(m)
+			return "g." + m + "++", plWant(m, "set")
 		}
 	case *ast.ExprStmt:
 		if ce, ok := st.X.(*ast.CallExpr); ok {
 			if id, ok := ce.Fun.(*ast.Ident); ok && (id.Name == "delete" || id.Name == "clear") && len(ce.Args) > 0 {
 				if m := plGuardMap(info, ce.Args[0]); m != "" {
-					return id.Name + " g." + m, plWant(m)
+					return id.Name + " g." + m, plWant(m, id.Name)
 				}
 			}
 		}
@@ -184,7 +195,7 @@ func plSites(fset *token.FileSet, files []*ast.File, info *types.Info) []plSourc
 							if got == want {
 								return true
 							}
-							if got != "invalidatePlacement" && got != "frameEdit" && got != "placementNavMark" && got != "ownNav" {
+							if got != "invalidatePlacement" && got != "frameEdit" && got != "placementNavMark" && got != "ownNav" && got != "dropPlacementAdmitLocked" && got != "clearPlacementAdmitsLocked" && got != "notePlacementAdmitLocked" {
 								return false
 							}
 						}
@@ -241,7 +252,7 @@ func TestCDPPlacementSources(t *testing.T) {
 		}
 	}
 	checked := map[string]int{}
-	carryCalls, carryAppends, admitGate := 0, 0, false
+	carryCalls, carryAppends, admitGate := 0, 0, 0
 	for _, file := range files {
 		name := fset.Position(file.Pos()).Filename
 		base := filepath.Base(name)
@@ -280,24 +291,34 @@ func TestCDPPlacementSources(t *testing.T) {
 				t.Errorf("%s: an ingress stamp made outside placement.go", at)
 			}
 			if strings.Contains(line, "method != carriedMethod") {
-				admitGate = true
+				admitGate++
+			}
+			if strings.HasPrefix(base, "placement") && strings.Contains(line, "sync.Map") {
+				t.Errorf("%s: a shared registry in the placement code", at)
 			}
 		}
-		if base == "placement.go" && !strings.Contains(src, `carriedMethod    = "DOM.getDocument"`) {
-			t.Error("the carried method is not DOM.getDocument")
+		if base == "placement.go" {
+			if !strings.Contains(src, `carriedMethod    = "DOM.getDocument"`) {
+				t.Error("the carried method is not DOM.getDocument")
+			}
+			i := strings.Index(src, "func (g *guard) carryDocumentStampLocked(")
+			j := strings.Index(src[i:], "\n}\n")
+			if i < 0 || !strings.Contains(src[i:i+j], "if method != carriedMethod ||") {
+				t.Error("the carried stamp is not gated on the held entry's method")
+			}
 		}
 		if base == "documentidentity.go" {
 			i := strings.Index(src, "func (g *guard) releaseDocIdentityHoldLocked(")
 			j := strings.Index(src[i:], "\n}\n")
 			body := src[i : i+j]
-			if strings.Count(body, "g.carryDocumentStampLocked(k, h.data)") != 1 || !strings.Contains(body, "\tdefault:\n\t\tg.carryDocumentStampLocked(k, h.data)\n\t\tsend = append(send, g.deliverDocIdentityDataLocked(h)...)\n") {
+			if strings.Count(body, "g.carryDocumentStampLocked(k, h.method, h.data)") != 1 || !strings.Contains(body, "\tdefault:\n\t\tg.carryDocumentStampLocked(k, h.method, h.data)\n\t\tsend = append(send, g.deliverDocIdentityDataLocked(h)...)\n") {
 				t.Error("the carried stamp is not limited to the positive identity release")
 			}
 		}
 	}
 	t.Logf("ci-receipt sources sites=%d marks=%v lines=%v carry-calls=%d", len(sites), kinds, checked, carryCalls)
-	if carryCalls != 1 || carryAppends != 1 || !admitGate {
-		t.Fatalf("held stamp paths: calls=%d appends=%d gate=%t", carryCalls, carryAppends, admitGate)
+	if carryCalls != 1 || carryAppends != 1 || admitGate != 2 || kinds["dropPlacementAdmitLocked"] < 3 || kinds["notePlacementAdmitLocked"] != 1 || kinds["clearPlacementAdmitsLocked"] != 1 {
+		t.Fatalf("held stamp paths: calls=%d appends=%d gates=%d marks=%v", carryCalls, carryAppends, admitGate, kinds)
 	}
 	if checked["timer-helper"] != 1 || checked["wrapped-timer"] < 30 || checked["page-write"] != 3 || len(sites) < 150 {
 		t.Fatalf("source shape changed: %v sites=%d", checked, len(sites))

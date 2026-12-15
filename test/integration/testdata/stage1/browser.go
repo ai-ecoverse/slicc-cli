@@ -19,6 +19,11 @@ type Packet struct {
 	Params  map[string]any `json:"params"`
 }
 
+type Failure struct {
+	Code    int
+	Message string
+}
+
 type Browser struct {
 	Server        *httptest.Server
 	Closed        chan struct{}
@@ -74,6 +79,9 @@ func NewBrowser(t *testing.T) *Browser {
 				continue
 			}
 			reply := map[string]any{"id": p.ID, "result": result}
+			if f, ok := result.(Failure); ok {
+				reply = map[string]any{"id": p.ID, "error": map[string]any{"code": f.Code, "message": f.Message}}
+			}
 			if p.Session != "" {
 				reply["sessionId"] = p.Session
 			}

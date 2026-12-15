@@ -1527,6 +1527,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 }
 
 func (g *guard) forgetSessionLocked(id string) {
+	g.forgetPlacementSessionLocked(id)
 	g.forgetRootSessionLocked(id)
 	g.forgetIframeSubscriberLocked(id)
 	g.failTabRepliesLocked(g.sealedTabs[id])
@@ -1690,7 +1691,6 @@ func (g *guard) takeReleasesLocked() []*link.Reservation {
 }
 
 func (g *guard) releaseAllocations() {
-	defer g.disownNavs()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, w := range g.windowWork {
@@ -1755,5 +1755,6 @@ func (g *guard) releaseAllocations() {
 	clear(g.docIdentityHolds)
 	clear(g.docIdentityAsks)
 	clear(g.docIdentityCalls)
+	g.clearPlacementAdmitsLocked()
 	releaseReservations(g.takeReleasesLocked())
 }
