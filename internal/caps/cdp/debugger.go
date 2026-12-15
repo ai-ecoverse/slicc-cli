@@ -843,13 +843,14 @@ func (rl *relay) publishDebuggerFrames(p *debuggerPause, page [][]byte) []byte {
 	if total > link.Window {
 		return rl.g.cancelDebuggerPublication(p)
 	}
+	total += debuggerOverhead(rl.placed.Load(), len(page))
 	reservation := rl.s.ReserveAllocation(total, false)
 	if reservation == nil {
 		rl.kill(errAllocation.Error())
 		return nil
 	}
 	defer reservation.Release()
-	frames := make([]byte, total)
+	frames := make([]byte, total-debuggerOverhead(rl.placed.Load(), len(page)))
 	offset := 0
 	for _, msg := range page {
 		binary.BigEndian.PutUint32(frames[offset:], uint32(len(msg)))
@@ -892,8 +893,9 @@ func (rl *relay) tryDebuggerFrames(p *debuggerPause, frames []byte, tree *messag
 	if !valid || (tree != nil && !rl.g.debuggerTreeLocked(s, *tree)) {
 		return false, true
 	}
-	ok, err := rl.s.TryWrite(frames)
+	ok, err := rl.s.TryWrite(rl.debuggerFramesLocked(frames))
 	if ok && err == nil {
+		rl.wroteLocked(rl.pendingDebugger, nil)
 		p.published = true
 		p.cancel = nil
 		for id, unique := range p.contexts {
@@ -913,7 +915,7 @@ func (g *guard) cancelDebuggerPublication(p *debuggerPause) []byte {
 }
 
 func (rl *relay) expireDebuggerLater(p *debuggerPause) {
-	time.AfterFunc(time.Until(p.deadline), func() {
+	rl.g.afterFunc(time.Until(p.deadline), func() {
 		if msg := rl.g.expireDebugger(p); msg != nil {
 			rl.sendDebugger(msg)
 		}

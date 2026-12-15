@@ -158,6 +158,7 @@ func (g *guard) contextMarkNavLocked(nt *navTarget, m *message) [][]byte {
 		}
 		t.contextMark = nil
 		t.protected = g.decide(t, t.protected)
+		g.invalidatePlacement()
 		g.logf("cdp: a new document cleared a target's default-context mark target=%s protected=%t", t.id, t.protected)
 		return g.redecideWorkersLocked(t.id)
 	}

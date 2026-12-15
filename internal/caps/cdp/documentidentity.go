@@ -119,6 +119,7 @@ func (g *guard) bumpDocIdentityTaintLocked(target string) {
 		g.docIdentityTaint = map[string]uint64{}
 	}
 	g.docIdentityTaint[target]++
+	g.invalidatePlacement()
 }
 
 func (g *guard) noteDocIdentityWatchURLLocked(target, url string) {
@@ -373,7 +374,11 @@ func intParam(params map[string]any, key string) (int64, bool) {
 }
 
 func (g *guard) noteDocIdentityAdmitLocked(c *command) {
-	if c == nil || !docIdentityCoveredMethod(c.method) {
+	if c == nil {
+		return
+	}
+	g.dropPlacementAdmitLocked(callKey{c.session, c.id})
+	if !docIdentityCoveredMethod(c.method) {
 		return
 	}
 	if docIdentityPinned(c) && !g.docIdentityPinnedNeedsHoldLocked(c) {
@@ -389,10 +394,12 @@ func (g *guard) noteDocIdentityAdmitLocked(c *command) {
 		g.docIdentityCalls = map[callKey]docIdentityAdmit{}
 	}
 	g.docIdentityCalls[k] = admit
+	g.notePlacementAdmitLocked(k, c.method)
 }
 
 func (g *guard) dropDocIdentityCallLocked(k callKey) {
 	delete(g.docIdentityCalls, k)
+	g.dropPlacementAdmitLocked(k)
 }
 
 func (g *guard) sessionDocIdentityHoldCountLocked(session string) int {
@@ -415,7 +422,9 @@ func retriableContextDestroyed(id int64, session string) []byte {
 
 func (g *guard) holdDocIdentityReplyLocked(k callKey, m *message, data []byte) (send, page [][]byte, held bool) {
 	admit, ok := g.docIdentityCalls[k]
+	document := g.placementAdmittedLocked(k)
 	delete(g.docIdentityCalls, k)
+	g.dropPlacementAdmitLocked(k)
 	if !ok || m == nil || m.ID == nil {
 		return nil, nil, false
 	}
@@ -451,7 +460,8 @@ func (g *guard) holdDocIdentityReplyLocked(k callKey, m *message, data []byte) (
 		g.docIdentityHolds = map[callKey]*docIdentityHold{}
 	}
 	g.docIdentityHolds[k] = h
-	h.timer = time.AfterFunc(holdTimeout(), func() {
+	g.holdPlacementLocked(k, document)
+	h.timer = g.afterFunc(holdTimeout(), func() {
 		g.expireDocIdentityHold(k)
 	})
 	return g.ensureDocIdentityAskLocked(target, now), nil, true
@@ -639,6 +649,7 @@ func (g *guard) releaseDocIdentityHoldLocked(k callKey, h *docIdentityHold, curr
 		send = append(send, g.cutDocIdentitySessionLocked(h.session, h.target)...)
 		g.refuseDocIdentityHoldPageLocked(h)
 	default:
+		g.carryDocumentStampLocked(k, h.method, h.data)
 		send = append(send, g.deliverDocIdentityDataLocked(h)...)
 	}
 	return send
@@ -727,7 +738,7 @@ func (g *guard) expireDocIdentityHold(k callKey) {
 		return
 	}
 	if rem := time.Until(h.deadline); rem > 0 {
-		h.timer = time.AfterFunc(rem, func() { g.expireDocIdentityHold(k) })
+		h.timer = g.afterFunc(rem, func() { g.expireDocIdentityHold(k) })
 		g.mu.Unlock()
 		return
 	}
@@ -785,6 +796,7 @@ func (g *guard) pruneDocIdentitySessionLocked(session string) {
 	for k := range g.docIdentityCalls {
 		if k.session == session {
 			delete(g.docIdentityCalls, k)
+			g.dropPlacementAdmitLocked(k)
 		}
 	}
 }
@@ -818,6 +830,7 @@ func (g *guard) pruneDocIdentityTargetLocked(target string) {
 		return
 	}
 	delete(g.docIdentityTaint, target)
+	g.invalidatePlacement()
 	delete(g.docChromeErrorSeq, target)
 	delete(g.docChromeErrorPlace, target)
 	delete(g.docChromeErrorFailed, target)

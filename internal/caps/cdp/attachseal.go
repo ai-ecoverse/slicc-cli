@@ -19,6 +19,7 @@ func (g *guard) changedAttachSealLocked(t *target, info targetInfo) [][]byte {
 		send = g.finishAttachSealLocked(t, t.attachSeal)
 	}
 	t.sealCandidate = t.typ == "page" && !t.protected && g.navTargets[t.id] == nil && g.ordinaryOwnOrigin(t.url) && g.o.Loaded(info.URL)
+	g.invalidatePlacement()
 	return send
 }
 
@@ -40,7 +41,7 @@ func (g *guard) readAttachSealLocked(c *command) (pageVerdict, bool) {
 	p := &attachSealRead{ready: make(chan struct{}), url: t.url}
 	t.attachSeal = p
 	g.attachSealReads++
-	p.timer = time.AfterFunc(holdTimeout(), func() { g.expireAttachSeal(t, p) })
+	p.timer = g.afterFunc(holdTimeout(), func() { g.expireAttachSeal(t, p) })
 	msg := g.callbackLocked(g.relaySession, "Target.attachToTarget", map[string]any{"targetId": id, "flatten": true}, func(m message) [][]byte { return g.attachSealSessionLocked(t, p, m) })
 	return pageVerdict{send: [][]byte{msg}, wait: p.ready}, true
 }
@@ -78,6 +79,7 @@ func (g *guard) finishAttachSealLocked(t *target, p *attachSealRead) [][]byte {
 	}
 	t.attachSeal = nil
 	t.sealCandidate = false
+	g.invalidatePlacement()
 	p.timer.Stop()
 	if p.session != "" {
 		g.attachSealReads--
@@ -107,6 +109,7 @@ func (g *guard) answerAttachSealLocked(t *target, p *attachSealRead, m message) 
 		return nil
 	}
 	t.sealCandidate = false
+	g.invalidatePlacement()
 	var r struct{ FrameTree struct{ Frame confirmFrame } }
 	if t.gone || !t.protected || t.ownMarked || t.executingProtected || t.contextMark != nil || g.navTargets[t.id] != nil || g.hostTargetLocked(t.id) || m.Error != nil || json.Unmarshal(m.Result, &r) != nil {
 		return g.finishAttachSealLocked(t, p)
@@ -124,8 +127,10 @@ func (g *guard) answerAttachSealLocked(t *target, p *attachSealRead, m message) 
 	g.attachSealReads--
 	close(p.ready)
 	nt := &navTarget{target: t.id, ready: make(chan struct{}), start: time.Now(), sealSetup: true}
+	g.ownNav(nt)
 	nt.awayAt = g.reads.away(nt.start)
 	g.navTargets[t.id] = nt
+	g.invalidatePlacement()
 	g.observeSealedLocked(t, nt, f)
 	t.noteTabWitness(f)
 	return g.navAttachedLocked(nt, message{Result: encode(map[string]any{"sessionId": sid})})

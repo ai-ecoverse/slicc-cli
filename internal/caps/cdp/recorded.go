@@ -152,7 +152,7 @@ func (g *guard) queueRecordedLocked(v browserVerdict, k requestKey, method strin
 			g.heldRecorded = map[requestKey]*recordedQueue{}
 		}
 		g.heldRecorded[k] = q
-		q.timer = time.AfterFunc(ExtraHold, func() { g.expireRecorded(k, q) })
+		q.timer = g.afterFunc(ExtraHold, func() { g.expireRecorded(k, q) })
 	}
 	q.events = append(q.events, h)
 	g.heldRecordedCount++

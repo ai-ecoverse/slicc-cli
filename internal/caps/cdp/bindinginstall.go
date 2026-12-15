@@ -164,7 +164,7 @@ func (g *guard) startBindingLocked(sid string, id int64, sc *worldCtx, name stri
 		g.bindingPending = map[*bindingInstall]bool{}
 	}
 	g.bindingPending[i] = true
-	i.timer = time.AfterFunc(HistoryTimeout, func() { g.expireBinding(i) })
+	i.timer = g.afterFunc(HistoryTimeout, func() { g.expireBinding(i) })
 	return i.readDocument(g, func(g *guard, _ message) []byte {
 		available := "!(" + string(encode(name)) + " in this)"
 		if i.rule != nil && slices.Contains(i.rule.realms, i.realm()) {

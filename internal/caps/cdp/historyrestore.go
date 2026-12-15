@@ -433,6 +433,7 @@ func (g *guard) ensureHistoryExplicitHoldLocked(sid, parent, attached, typ strin
 	}
 	h = &heldSession{id: sid, parent: parent, target: attached, typ: typ, at: time.Now()}
 	g.held[sid] = h
+	g.invalidatePlacement()
 	return h
 }
 
@@ -643,6 +644,7 @@ func (g *guard) redecideHeldTargetLocked(target string) {
 	prev := t.protected
 	g.targetVerdictLocked(t)
 	t.protected = g.decide(t, prev)
+	g.invalidatePlacement()
 }
 
 func (g *guard) releaseUnresolvedToOrdinaryLocked(h *heldSession) browserVerdict {
@@ -663,6 +665,7 @@ func (g *guard) releaseUnresolvedToOrdinaryLocked(h *heldSession) browserVerdict
 		return part
 	}
 	delete(g.held, sid)
+	g.invalidatePlacement()
 	g.redecideHeldTargetLocked(info.TargetID)
 	m := &message{SessionID: parent, Method: "Target.attachedToTarget", Params: encode(map[string]any{"sessionId": sid, "waitingForDebugger": waiting, "targetInfo": map[string]any{"targetId": info.TargetID, "type": info.Type, "url": info.URL, "openerId": info.OpenerID, "openerFrameId": info.OpenerFrameID, "parentFrameId": info.ParentFrameID, "parentId": info.ParentID}})}
 	v, handled := g.attachedHideOrHoldDecisionLocked(m, sid, waiting, info, nil, false)
@@ -676,6 +679,7 @@ func (g *guard) releaseUnresolvedToOrdinaryLocked(h *heldSession) browserVerdict
 	}
 	h.params = params
 	g.held[sid] = h
+	g.invalidatePlacement()
 	part := g.deliverHeldLocked(h)
 	part.page = append(part.page, g.answerParkedHistoryReplyLocked(sid, reply, replyID, replySid, hasReply)...)
 	return part
@@ -755,6 +759,7 @@ func (g *guard) deliverHistoryHoldLocked(h *heldSession, allow bool, readSeq int
 		allow = false
 	}
 	delete(g.held, h.id)
+	g.invalidatePlacement()
 	parent, snap := h.historyParent, h.historySnap
 	reply, replyID, replySid, hasReply := h.reply, h.replyID, h.replySid, h.hasReply
 	if allow && (h.historyUnresolved || g.historyHoldIdentityOKLocked(parent, snap)) {
@@ -877,6 +882,7 @@ func (g *guard) redecideHistoryChildrenLocked(page string) [][]byte {
 		}
 		prev := t.protected
 		t.protected = true
+		g.invalidatePlacement()
 		if !prev {
 			send = append(send, g.protectLocked(t)...)
 		}

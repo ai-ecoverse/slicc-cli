@@ -38,7 +38,7 @@ func (g *guard) sealedURLHoldLocked(c *command, reason string) (pageVerdict, boo
 	g.endSealedURLWaitLocked(t)
 	w := &sealedURLWait{ready: make(chan struct{}), key: key}
 	t.sealedURLWait = w
-	w.timer = time.AfterFunc(holdTimeout(), func() { g.expireSealedURLWait(t, w) })
+	w.timer = g.afterFunc(holdTimeout(), func() { g.expireSealedURLWait(t, w) })
 	c.sealedHeld = true
 	g.logf("cdp: holding a recovery command until the browser reports the sealed page's URL target=%s session=%s method=%s", t.id, c.session, c.method)
 	return pageVerdict{wait: w.ready}, true

@@ -58,6 +58,7 @@ type Registry struct {
 	taken      map[string]bool
 	gone       map[string]*entry
 	links      map[*link.Link]*pusher
+	peerOrigin func(*link.Link) string
 
 	version      int
 	helloVersion int
@@ -152,6 +153,7 @@ func HostPorts(raw string, ep browser.Endpoint) ([]string, error) {
 }
 
 func Register(n *node.Node, r *Registry) {
+	r.PeerOrigins(n.PeerOrigin)
 	n.Handle(Cap, Kind, r.Handler())
 	n.OnHello(r.hello)
 	n.Subscribe(func(e node.Event) {

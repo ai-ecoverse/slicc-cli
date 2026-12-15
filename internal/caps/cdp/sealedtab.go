@@ -79,10 +79,11 @@ func (g *guard) trySealedTabLocked(m *message, sid string, info targetInfo, wait
 		r.bind()
 	}
 	g.sealedTabs[sid] = r
+	g.invalidatePlacement()
 	g.noteTabOrder(r, "hold-tab")
 	g.addRefusedLocked(sid)
 	g.noteAttachCutLocked(sid)
-	r.timer = time.AfterFunc(holdTimeout(), func() { g.expireSealedTab(r) })
+	r.timer = g.afterFunc(holdTimeout(), func() { g.expireSealedTab(r) })
 	params := map[string]any{"autoAttach": true, "flatten": true, "waitForDebuggerOnStart": false, "filter": []any{map[string]any{"type": "page"}, map[string]any{"exclude": true}}}
 	msg := g.callbackLocked(sid, "Target.setAutoAttach", params, func(a message) [][]byte {
 		if !g.tabProbeConsistentLocked(r) || !safeSetupReply(kindPlain, &a) {
@@ -130,17 +131,22 @@ func (g *guard) forgetSealedTabLocked(r *sealedTab) {
 		return
 	}
 	delete(g.sealedTabs, r.sid)
+	g.invalidatePlacement()
 	r.wake()
 	if r.retained != nil {
 		delete(g.hidden, r.retained.sid)
+		g.invalidatePlacement()
 		delete(g.hiddenOwner, r.retained.sid)
+		g.invalidatePlacement()
 		g.goneLocked(r.retained.sid)
 		r.retained.res.Release()
 		r.retained = nil
 	}
 	if g.hidden[r.child] {
 		delete(g.hidden, r.child)
+		g.invalidatePlacement()
 		delete(g.hiddenOwner, r.child)
+		g.invalidatePlacement()
 		g.goneLocked(r.child)
 	}
 	delete(g.relayCalls, r.call)
@@ -231,6 +237,7 @@ func (g *guard) settleSealedTabsLocked(v *browserVerdict) {
 		r.live = true
 		r.timer.Stop()
 		g.sessions[r.sid] = &session{id: r.sid, target: r.tab.id, parent: r.parent, typ: "tab", refused: true, at: time.Now()}
+		g.invalidatePlacement()
 		v.page = append(v.page, r.attach)
 		r.attach = nil
 		g.pendingRelease = append(g.pendingRelease, r.reservation)
@@ -254,7 +261,9 @@ func (g *guard) sealedTabEventLocked(m *message, data []byte) (browserVerdict, b
 			h.res.Release()
 			r.retained = nil
 			delete(g.hidden, h.sid)
+			g.invalidatePlacement()
 			delete(g.hiddenOwner, h.sid)
+			g.invalidatePlacement()
 			g.goneLocked(p.SessionID)
 			return browserVerdict{}, true
 		}

@@ -40,13 +40,14 @@ func (g *guard) popupOriginLocked(t *target) (<-chan struct{}, [][]byte) {
 	}
 	if g.relaySession == "" || g.popupReads >= maxHeldAnswers || g.popupOpening >= maxHeldAnswers {
 		t.popupVerdict = popupUnreadable
+		g.invalidatePlacement()
 		return nil, nil
 	}
 	p := &popupRead{ready: make(chan struct{})}
 	t.popupRead = p
 	g.popupReads++
 	g.popupOpening++
-	p.timer = time.AfterFunc(min(time.Second, holdTimeout()), func() { g.expirePopupRead(t, p) })
+	p.timer = g.afterFunc(min(time.Second, holdTimeout()), func() { g.expirePopupRead(t, p) })
 	msg := g.callbackLocked(g.relaySession, "Target.attachToTarget", map[string]any{"targetId": t.id, "flatten": true}, func(m message) [][]byte {
 		g.popupOpening--
 		var res struct {
@@ -85,6 +86,7 @@ func (g *guard) notePopupDefaultLocked(t *target, m *message, origin string) {
 		}
 		if json.Unmarshal(m.Params, &evidence) == nil && evidence.Context.Origin != nil && !contextOriginProtected(g.o, origin) {
 			t.popupVerdict = popupOrdinary
+			g.invalidatePlacement()
 		}
 	}
 }
@@ -166,6 +168,7 @@ func (g *guard) finishPopupReadLocked(t *target, p *popupRead, state popupVerdic
 	}
 	send := g.stopPopupReadLocked(t, p)
 	t.popupVerdict = state
+	g.invalidatePlacement()
 	if state == popupProtected {
 		send = append(send, g.markExecutingFrameLocked(t)...)
 	}
@@ -210,6 +213,7 @@ func (g *guard) invalidatePopupReadLocked(t *target) {
 		g.contextSettleSend = append(g.contextSettleSend, g.stopPopupReadLocked(t, p)...)
 	}
 	t.popupVerdict = popupUnknown
+	g.invalidatePlacement()
 }
 
 func (g *guard) expirePopupRead(t *target, p *popupRead) {

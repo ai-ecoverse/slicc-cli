@@ -37,22 +37,27 @@ func (g *guard) observeSealedLocked(t *target, nt *navTarget, f confirmFrame) {
 	}
 	if f.URL != "chrome-error://chromewebdata/" || g.mainFrameLoaded(f.URL, f.SecurityOrigin) || f.SecurityOrigin == "" && (t.executingProtected || t.contextMark != nil) {
 		t.sealedURL = ""
+		g.invalidatePlacement()
 		return
 	}
 	if f.UnreachableURL == "" || !g.o.SealedErrorDocument(f.URL, f.UnreachableURL, f.SecurityOrigin) {
 		t.sealedURL = ""
+		g.invalidatePlacement()
 		return
 	}
 	nt.blockedSealed = nt.blockedHistoryURL != "" && nt.blockedHistoryURL == f.UnreachableURL
 	t.sealedURL = f.UnreachableURL
+	g.invalidatePlacement()
 	t.executingProtected = false
 	t.ownMarked = false
 	t.ownMarkedContext = nil
 	forgetContextMark(t)
 	forgetDefaultOrigin(nt)
 	t.protected = false
+	g.invalidatePlacement()
 	nt.documentURL = f.URL
 	nt.errorURL = f.UnreachableURL
+	g.invalidatePlacement()
 	nt.securityOrigin = f.SecurityOrigin
 	nt.errorRecorded = true
 	nt.errorNavGen = nt.navGen

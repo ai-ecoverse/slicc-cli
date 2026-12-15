@@ -28,6 +28,8 @@ type Open struct {
 type Opened struct {
 	Product         string `json:"product"`
 	ProtocolVersion string `json:"protocolVersion"`
+	Placement       int    `json:"placement,omitempty"`
+	Nonce           string `json:"nonce,omitempty"`
 }
 
 var dropped = [][]byte{
@@ -144,6 +146,7 @@ func (r *Registry) serveStream(s relayStream) {
 		return
 	}
 	defer r.untrack(e, rl)
+	rl.negotiatePlacement(placementRequested(s.OpenPayload()) && r.sevenPeer(s), &opened)
 	if err := rl.acceptGuarded(opened); err != nil {
 		_ = conn.CloseNow()
 		return
@@ -272,6 +275,13 @@ type relay struct {
 	pageDecided atomic.Bool
 	writeFailed atomic.Bool
 	killOnce    sync.Once
+
+	placed          atomic.Bool
+	nonce           [16]byte
+	seq             uint64
+	barrier         uint64
+	pendingDebugger pageFrames
+	ingress         *ingressStamp
 }
 
 func (rl *relay) kill(reason string) {
@@ -285,7 +295,7 @@ func (rl *relay) browserWriteFailed() {
 	rl.browserDone.Store(true)
 	_ = rl.conn.CloseNow()
 	if rl.writeFailed.CompareAndSwap(false, true) {
-		time.AfterFunc(LostGrace, func() {
+		rl.g.afterFunc(LostGrace, func() {
 			if !rl.pageDecided.Load() {
 				rl.kill("ECONNRESET: browser socket closed")
 			}
@@ -299,6 +309,7 @@ func (rl *relay) run() {
 	defer close(stop)
 	defer rl.g.closeHeldWaits()
 	go rl.g.watch(stop)
+	go rl.watchPlacement(stop)
 	go func() {
 		defer close(done)
 		rl.toBrowser()
@@ -353,7 +364,7 @@ func (rl *relay) deliverBrowser(ctx context.Context, data []byte) bool {
 	v := rl.g.fromBrowser(data)
 	defer releaseReservations(v.releases)
 	if v.lost {
-		time.AfterFunc(LostGrace, func() {
+		rl.g.afterFunc(LostGrace, func() {
 			if !rl.browserDone.Load() {
 				rl.kill("ECONNRESET: " + refusedLost)
 			}
@@ -372,12 +383,15 @@ func (rl *relay) deliverBrowser(ctx context.Context, data []byte) bool {
 	if v.forward != nil {
 		v.page = append([][]byte{v.forward}, v.page...)
 	}
+	rl.setIngress(v.ingress)
+	defer rl.setIngress(nil)
 	for _, msg := range v.page {
 		if err := rl.writePage(msg); err != nil {
 			_ = rl.conn.CloseNow()
 			return false
 		}
 	}
+	rl.syncBarriers(false)
 	return true
 }
 
@@ -397,7 +411,7 @@ func (rl *relay) scheduleBrowserVerdict(v browserVerdict) {
 }
 
 func (rl *relay) scheduleInitial(nt *navTarget) {
-	time.AfterFunc(50*time.Millisecond, func() {
+	rl.g.afterFunc(50*time.Millisecond, func() {
 		if rl.browserDone.Load() || rl.pageEnded.Load() {
 			return
 		}
@@ -425,7 +439,7 @@ func (rl *relay) readBrowser(ctx context.Context) (websocket.MessageType, []byte
 }
 
 func (rl *relay) expireLater(sessionID string) {
-	time.AfterFunc(holdTimeout(), func() {
+	rl.g.afterFunc(holdTimeout(), func() {
 		rl.g.deliveryMu.Lock()
 		defer rl.g.deliveryMu.Unlock()
 		page, send := rl.g.expireHold(sessionID)
@@ -441,7 +455,7 @@ func (rl *relay) expireLater(sessionID string) {
 }
 
 func (rl *relay) expireExtrasLater(k requestKey) {
-	time.AfterFunc(ExtraHold, func() {
+	rl.g.afterFunc(ExtraHold, func() {
 		rl.g.deliveryMu.Lock()
 		defer rl.g.deliveryMu.Unlock()
 		page, releases := rl.g.expireExtras(k)
@@ -455,7 +469,7 @@ func (rl *relay) expireExtrasLater(k requestKey) {
 }
 
 func (rl *relay) expirePauseLater(k requestKey) {
-	time.AfterFunc(ExtraHold, func() {
+	rl.g.afterFunc(ExtraHold, func() {
 		rl.g.deliveryMu.Lock()
 		defer rl.g.deliveryMu.Unlock()
 		page, send, releases := rl.g.expirePause(k)
@@ -472,7 +486,7 @@ func (rl *relay) expirePauseLater(k requestKey) {
 }
 
 func (rl *relay) expireAnswerLater(k callKey) {
-	time.AfterFunc(ExtraHold, func() {
+	rl.g.afterFunc(ExtraHold, func() {
 		page, send, releases := rl.g.expireAnswer(k)
 		defer releaseReservations(releases)
 		for _, msg := range send {
@@ -491,7 +505,7 @@ func (rl *relay) expireExtensionPaintLater(p extensionPaintDeadline) {
 	if d < 0 {
 		d = 0
 	}
-	time.AfterFunc(d, func() {
+	rl.g.afterFunc(d, func() {
 		page, releases := rl.g.expireExtensionPaint(p.key, p.generation)
 		defer releaseReservations(releases)
 		if rl.browserDone.Load() || rl.pageEnded.Load() {
@@ -520,20 +534,13 @@ func (rl *relay) writePage(data []byte) error {
 	if data == nil {
 		return nil
 	}
-	reservation := rl.s.ReserveAllocation(len(data)+4, false)
-	if reservation == nil {
-		rl.kill("ENOBUFS: shared HTTP/CDP allocation limit")
-		return io.ErrShortBuffer
-	}
-	defer reservation.Release()
-	msg := pageFrame(data)
-	w := rl.g.beginPublication(original, data)
-	n, err := rl.s.Write(msg)
-	if err == nil && n != len(msg) {
-		err = io.ErrShortWrite
-	}
-	rl.g.finishPublication(w, err == nil)
-	return err
+	return rl.emitLocked(original, data, rl.ingress, true, io.ErrShortBuffer)
+}
+
+func (rl *relay) setIngress(in *ingressStamp) {
+	rl.pageMu.Lock()
+	rl.ingress = in
+	rl.pageMu.Unlock()
 }
 
 func (rl *relay) browserClosed(err error) {
@@ -627,6 +634,7 @@ func (rl *relay) toBrowser() {
 		if !ok {
 			return
 		}
+		rl.syncBarriers(false)
 		if parked || out == nil {
 			continue
 		}

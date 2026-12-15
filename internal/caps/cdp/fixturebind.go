@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -253,16 +252,5 @@ func (rl *relay) fixtureReply(c *command) []byte {
 func (rl *relay) writeOwn(data []byte) error {
 	rl.pageMu.Lock()
 	defer rl.pageMu.Unlock()
-	reservation := rl.s.ReserveAllocation(len(data)+4, false)
-	if reservation == nil {
-		rl.kill("ENOBUFS: shared HTTP/CDP allocation limit")
-		return errAllocation
-	}
-	defer reservation.Release()
-	msg := pageFrame(data)
-	n, err := rl.s.Write(msg)
-	if err == nil && n != len(msg) {
-		err = io.ErrShortWrite
-	}
-	return err
+	return rl.emitLocked(nil, data, nil, false, errAllocation)
 }

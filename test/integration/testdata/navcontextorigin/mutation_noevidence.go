@@ -128,6 +128,7 @@ type navTarget struct {
 	framesReads        int
 	wake               *time.Timer
 	blankAnnounced     bool
+	placementDirty     *placementFlag
 }
 
 func (nt *navTarget) settle(failed bool) {

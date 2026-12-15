@@ -58,6 +58,7 @@ func (g *guard) holdLocked(parent string, params map[string]any, info targetInfo
 		h.replySid = prev.replySid
 		h.reply = prev.reply
 		h.resumed = prev.resumed
+		g.invalidatePlacement()
 		h.adoptedTab = prev.adoptedTab
 		if h.params == nil {
 			h.params = prev.params
@@ -65,12 +66,14 @@ func (g *guard) holdLocked(parent string, params map[string]any, info targetInfo
 	}
 	if !holdResumeUnheldEnabled() {
 		g.held[sid] = h
+		g.invalidatePlacement()
 	}
 	if workerTypes[info.Type] {
 		if g.awaitingWorkerWitnessLocked(g.targets[info.TargetID]) {
 			send := g.touchLocked(info.TargetID, info.Type)
 			if waiting && !h.resumed {
 				h.resumed = true
+				g.invalidatePlacement()
 				g.noteHoldResumedLocked(sid)
 				send = append(send, g.resumeLocked(sid, h.target))
 			}
@@ -91,6 +94,7 @@ func (g *guard) holdLocked(parent string, params map[string]any, info targetInfo
 		return nil
 	}
 	h.resumed = true
+	g.invalidatePlacement()
 	g.noteHoldResumedLocked(sid)
 	out := [][]byte{g.resumeLocked(sid, info.TargetID)}
 	if holdResumeTwiceEnabled() {
@@ -243,6 +247,7 @@ func (g *guard) detachAnnouncedTabSessionLocked(sid string, protected bool) brow
 	}
 	target, parent, waiting := s.target, s.parent, s.waiting
 	s.refused = true
+	g.invalidatePlacement()
 	if protected {
 		g.addRefusedLocked(sid)
 		g.logf("cdp: detached an auto-attached session on a protected origin target=%s session=%s parent=%s waiting=%t", target, sid, parent, waiting)
@@ -327,10 +332,12 @@ func (g *guard) hideHeldPageAndTabsLocked(h *heldSession, protected bool, why st
 		if t := g.targets[h.target]; t != nil {
 			was = t.protected
 			t.protected = false
+			g.invalidatePlacement()
 		}
 		part := g.deliverHeldLocked(h)
 		if t := g.targets[h.target]; t != nil {
 			t.protected = was
+			g.invalidatePlacement()
 		}
 		v.send = append(v.send, part.send...)
 		v.page = append(v.page, part.page...)
@@ -384,6 +391,7 @@ func (g *guard) releaseLocked(targetID string, info any) browserVerdict {
 			h.params["targetInfo"] = info
 		}
 		delete(g.held, h.id)
+		g.invalidatePlacement()
 		if hide {
 			part := g.hideHeldPageAndTabsLocked(h, true, "protected hide")
 			v.send = append(v.send, part.send...)
@@ -400,6 +408,7 @@ func (g *guard) releaseLocked(targetID string, info any) browserVerdict {
 func (g *guard) deliverHeldLocked(h *heldSession) browserVerdict {
 	var v browserVerdict
 	delete(g.held, h.id)
+	g.invalidatePlacement()
 	if g.targetProtectedLocked(h.target) {
 		return g.hideHeldPageAndTabsLocked(h, true, "protected hide")
 	}
@@ -434,6 +443,7 @@ func (g *guard) deliverHeldLocked(h *heldSession) browserVerdict {
 		t.shown = true
 	}
 	g.sessions[h.id] = &session{id: h.id, target: h.target, parent: h.parent, typ: h.typ, waiting: waiting, at: time.Now()}
+	g.invalidatePlacement()
 	v.send = append(v.send, g.touchLocked(h.target, h.typ)...)
 	if h.params == nil {
 		h.params = map[string]any{}
@@ -494,6 +504,7 @@ func (g *guard) settleHeldWorkersLocked() browserVerdict {
 		}
 		prev := t.protected
 		t.protected = g.decide(t, prev)
+		g.invalidatePlacement()
 		if t.protected && !prev {
 			v.send = append(v.send, g.protectLocked(t)...)
 		}
@@ -526,8 +537,10 @@ func (g *guard) noteHiddenLocked(id, target string) {
 		return
 	}
 	g.hidden[id] = true
+	g.invalidatePlacement()
 	if target != "" {
 		g.hiddenOwner[id] = target
+		g.invalidatePlacement()
 	}
 }
 
@@ -539,6 +552,7 @@ func (g *guard) hideLocked(h *heldSession) [][]byte {
 	var send [][]byte
 	if h.waiting && !h.resumed {
 		h.resumed = true
+		g.invalidatePlacement()
 		g.noteHoldResumedLocked(h.id)
 		send = append(send, g.resumeLocked(h.id, h.target))
 	}
@@ -580,6 +594,7 @@ func (g *guard) releaseHeldWorkersForSessionLocked(session, why string) [][]byte
 			continue
 		}
 		delete(g.held, sid)
+		g.invalidatePlacement()
 		kind := "worker"
 		switch h.typ {
 		case "iframe":
@@ -598,8 +613,11 @@ func (g *guard) releaseHeldWorkersForSessionLocked(session, why string) [][]byte
 
 func (g *guard) clearNeverSeenHeldPageLocked(id string) {
 	delete(g.refused, id)
+	g.invalidatePlacement()
 	delete(g.hidden, id)
+	g.invalidatePlacement()
 	delete(g.hiddenOwner, id)
+	g.invalidatePlacement()
 	g.goneLocked(id)
 }
 
@@ -614,6 +632,7 @@ func (g *guard) detachHeldSessionLocked(h *heldSession) [][]byte {
 	var send [][]byte
 	if h.waiting && !h.resumed {
 		h.resumed = true
+		g.invalidatePlacement()
 		g.noteHoldResumedLocked(h.id)
 		send = append(send, g.resumeLocked(h.id, h.target))
 	}
@@ -652,6 +671,7 @@ func (g *guard) expireHold(sessionID string) (page, send [][]byte) {
 		return append(page, g.takeAnsweredHeldLocked()...), send
 	}
 	delete(g.held, sessionID)
+	g.invalidatePlacement()
 	g.logf("cdp: an auto-attached target never got a URL target=%s session=%s parent=%s waiting=%t", h.target, h.id, h.parent, h.waiting)
 	send = g.noteDocConfirmObserveLocked(h.target, "F")
 	g.fallthroughDocConfirmObserveLocked(h.target)
@@ -693,6 +713,7 @@ func (g *guard) dropHeldLocked(targetID string) (page, send [][]byte) {
 			continue
 		}
 		delete(g.held, sid)
+		g.invalidatePlacement()
 		if h.historyParent != "" || h.historyUnresolved {
 			g.answerHistoryHeldReplyLocked(h)
 		}
@@ -710,6 +731,7 @@ func (g *guard) blockChildLocked(parent, frame string) [][]byte {
 	}
 	if len(g.blockedChildren) < maxMarked {
 		g.blockedChildren[frame] = parent
+		g.frameEdit()
 	}
 	var send [][]byte
 	for sid, h := range g.held {
@@ -717,6 +739,7 @@ func (g *guard) blockChildLocked(parent, frame string) [][]byte {
 			continue
 		}
 		delete(g.held, sid)
+		g.invalidatePlacement()
 		part := g.hideHeldPageAndTabsLocked(h, true, "protected hide")
 		send = append(send, part.send...)
 		g.pendingPage = append(g.pendingPage, part.page...)
@@ -727,9 +750,11 @@ func (g *guard) blockChildLocked(parent, frame string) [][]byte {
 
 func (g *guard) clearBlockedChildrenLocked(targetID string) {
 	delete(g.blockedChildren, targetID)
+	g.frameEdit()
 	for frame, parent := range g.blockedChildren {
 		if parent == targetID {
 			delete(g.blockedChildren, frame)
+			g.frameEdit()
 		}
 	}
 }

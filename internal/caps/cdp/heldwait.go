@@ -106,7 +106,7 @@ func (g *guard) heldWaitForLocked(id string) *heldWait {
 	w := &heldWait{target: id, page: g.heldPageLocked(id), ch: make(chan struct{}), calls: map[callKey]bool{}}
 	g.heldWaits[id] = w
 	if heldLookupDeadline() {
-		w.timer = time.AfterFunc(time.Until(deadline), func() { g.expireHeldWait(w) })
+		w.timer = g.afterFunc(time.Until(deadline), func() { g.expireHeldWait(w) })
 	}
 	return w
 }

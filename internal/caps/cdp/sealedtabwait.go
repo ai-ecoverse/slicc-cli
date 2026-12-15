@@ -34,7 +34,7 @@ func (g *guard) waitTabLocked(r *sealedTab) <-chan struct{} {
 		g.noteTabOrder(r, "hold")
 		r.gate = make(chan struct{})
 		gate := r.gate
-		r.timer = time.AfterFunc(holdTimeout(), func() { g.expireTabGate(r, gate) })
+		r.timer = g.afterFunc(holdTimeout(), func() { g.expireTabGate(r, gate) })
 	}
 	return r.gate
 }
@@ -116,7 +116,9 @@ func (g *guard) releaseSealedChildLocked(r *sealedTab, v *browserVerdict) {
 	g.pendingRelease = append(g.pendingRelease, h.res)
 	var m message
 	delete(g.hidden, h.sid)
+	g.invalidatePlacement()
 	delete(g.hiddenOwner, h.sid)
+	g.invalidatePlacement()
 	if !r.requested || g.gone[h.sid] || g.sessionRefusedLocked(h.sid) || json.Unmarshal(h.data, &m) != nil {
 		return
 	}

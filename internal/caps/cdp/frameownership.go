@@ -15,9 +15,11 @@ func (g *guard) bindIframeDocumentLocked(t *target) {
 	}
 	if page := g.iframePageLocked(t); page != nil {
 		t.framePage, t.frameDocument = page, page.document
+		g.invalidatePlacement()
 		if w, ok := g.ownFrames[t.id]; ok && w.owner == nil {
 			w.owner, w.document = page, page.document
 			g.ownFrames[t.id] = w
+			g.frameEdit()
 		}
 	}
 }
@@ -44,7 +46,9 @@ func (g *guard) rootDocumentLocked(page *target, loader string) {
 		g.forgetFrameEventOwnerLocked(page)
 	}
 	page.document = loader
+	g.invalidatePlacement()
 	page.documentRevision++
+	g.invalidatePlacement()
 	g.forgetExtensionProbeWorldsForTargetLocked(page.id)
 }
 

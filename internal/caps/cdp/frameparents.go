@@ -135,6 +135,7 @@ func (g *guard) replaceIframeDocumentLocked(m *message, t *target, f confirmFram
 	replaced := m.Method == "Page.documentOpened" || f.LoaderID == "" || t.document != f.LoaderID || t.committedFrameURL != f.URL
 	if t.typ == "iframe" {
 		t.frameRemoved = false
+		g.invalidatePlacement()
 		t.committedFrameURL = f.URL
 	}
 	if t.typ != "iframe" || !replaced {
@@ -145,9 +146,12 @@ func (g *guard) replaceIframeDocumentLocked(m *message, t *target, f confirmFram
 		return
 	}
 	t.document = f.LoaderID
+	g.invalidatePlacement()
 	t.documentRevision++
+	g.invalidatePlacement()
 	g.finishIframeOriginLocked(t, false)
 	t.originUnreadable = needs
+	g.invalidatePlacement()
 }
 
 func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFrame) [][]byte {
@@ -177,6 +181,7 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 		g.commitRootDocumentLocked(t, f.LoaderID)
 	}
 	delete(g.frames, owner)
+	g.invalidatePlacement()
 	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
 	send = append(send, g.probeInheritedFrameLocked(t)...)
 	if t.typ != "iframe" && g.mainFrameLoaded(f.URL, f.SecurityOrigin) {
@@ -189,6 +194,7 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 	if t.executingProtected && f.LoaderID != "" && !chromeErrorDocument(f.URL) && g.ordinaryOwnOrigin(f.SecurityOrigin) {
 		t.executingProtected = false
 		t.protected = g.decide(t, false)
+		g.invalidatePlacement()
 	}
 	if m.Method == "Page.documentOpened" {
 		if nt := g.navTargets[t.id]; nt != nil && !nt.failed {
@@ -214,11 +220,14 @@ func (g *guard) replacedRootLocked(t *target, f confirmFrame) {
 		return
 	}
 	nt.revision++
+	g.invalidatePlacement()
 	nt.commits++
 	nt.documentURL, nt.loaderID, nt.securityOrigin = f.URL, f.LoaderID, f.SecurityOrigin
+	g.invalidatePlacement()
 	forgetDefaultOrigin(nt)
 	if !chromeErrorDocument(f.URL) || f.UnreachableURL != "" {
 		nt.errorURL = f.UnreachableURL
+		g.invalidatePlacement()
 	}
 	g.noteErrorPageSnapshotLocked(nt, f.URL, f.SecurityOrigin, f.UnreachableURL)
 }
@@ -242,6 +251,7 @@ func (g *guard) frameObservationOwnerLocked(session string) string {
 func (g *guard) removeIframeDocumentLocked(t *target) {
 	if t != nil && (iframeOriginRestricted(t) || t.originWitness != nil) {
 		t.frameRemoved = true
+		g.invalidatePlacement()
 		g.sealIframeOriginLocked(t)
 		g.flushIframeDiscoveryLocked(t)
 	}
@@ -290,17 +300,20 @@ func (g *guard) frameEventLocked(m *message) [][]byte {
 		if t := g.targets[p.FrameID]; t != nil {
 			t.frameOwner = nil
 			t.frameRemoved = false
+			g.invalidatePlacement()
 			t.frameDocument = ""
 		}
 	case "Page.frameDetached":
 		delete(t.inlineDocs, p.FrameID)
 		delete(t.console.frames, p.FrameID)
 		delete(g.frames[id], p.FrameID)
+		g.invalidatePlacement()
 		g.forgetExtensionFrameURLLocked(id, p.FrameID)
 		if p.Reason == "remove" {
 			g.noteFrameRemovalLocked(p.FrameID)
 			g.removeIframeDocumentLocked(g.targets[p.FrameID])
 			delete(g.ownFrames, p.FrameID)
+			g.frameEdit()
 			g.forgetChildFrameLocked(p.FrameID)
 			g.forgetFrameParentLocked(p.FrameID)
 			g.clearBlockedChildrenLocked(p.FrameID)

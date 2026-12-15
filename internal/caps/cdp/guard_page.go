@@ -102,6 +102,7 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	defer g.notePlacementLocked()
 	defer g.resolveHeldWaitsLocked()
 	if r := g.sealedTabs[c.session]; r != nil {
 		return g.sealedTabCommandLocked(c, r)
