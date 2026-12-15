@@ -27,7 +27,10 @@ type consoleFrames struct {
 	full          bool
 	revision      uint64
 	childRevision uint64
+	reads         int
 }
+
+const maxConsoleTreeReads = 64
 
 func (f *consoleFrame) currentRoot(t *target, nt *navTarget, allowPending bool) bool {
 	if nt == nil {
@@ -36,16 +39,42 @@ func (f *consoleFrame) currentRoot(t *target, nt *navTarget, allowPending bool) 
 	return t.url != "" && (nt.loaderID == "" || nt.loaderID == f.frame.LoaderID) && (!nt.unsure || allowPending && f.navigating)
 }
 
+func (g *guard) consoleFrameCheckLocked(t *target, nt *navTarget, current *consoleFrame, allowPending bool) string {
+	d := current.frame
+	switch {
+	case !current.verified:
+		return "unverified"
+	case current.open.max > current.open.guard || current.restore.max > current.restore.guard:
+		return "open-report"
+	case current.guard != nt || t.console.frames[d.ID] != current:
+		return "replaced"
+	case current.navigating && (!allowPending || current.restrictedPending):
+		return "navigating"
+	case g.frameUnderProtectedLocked(d.ID) || g.probingFrameOriginLocked(d.ID):
+		return "protected-or-probing"
+	}
+	return ""
+}
+
 func (g *guard) consoleFrameLocked(t *target, id string, allowPending bool) *consoleFrame {
 	f := t.console.frames[id]
 	nt := g.navTargets[t.id]
+	if f == nil {
+		g.consoleWithheldLocked("frame-unrecorded")
+	}
 	for current, depth := f, 0; current != nil && depth < maxFrameAncestors; depth++ {
 		d := current.frame
-		if !current.verified || current.open.max > current.open.guard || current.restore.max > current.restore.guard || current.guard != nt || current.navigating && (!allowPending || current.restrictedPending) || t.console.frames[d.ID] != current || g.frameUnderProtectedLocked(d.ID) || g.probingFrameOriginLocked(d.ID) {
+		if check := g.consoleFrameCheckLocked(t, nt, current, allowPending); check != "" {
+			level := "child-"
+			if d.ID == t.id {
+				level = "root-"
+			}
+			g.consoleWithheldLocked(level + check)
 			return nil
 		}
 		if d.ID == t.id {
 			if !current.currentRoot(t, nt, allowPending) {
+				g.consoleWithheldLocked("root-document")
 				return nil
 			}
 			if current.ownerTarget == nil {
@@ -53,6 +82,7 @@ func (g *guard) consoleFrameLocked(t *target, id string, allowPending bool) *con
 			}
 			t = current.ownerTarget
 			if !g.consoleOwnerUsableLocked(t) {
+				g.consoleWithheldLocked("owner")
 				return nil
 			}
 			nt = g.navTargets[t.id]
@@ -60,10 +90,12 @@ func (g *guard) consoleFrameLocked(t *target, id string, allowPending bool) *con
 			continue
 		}
 		if (g.frameParentOfLocked(d.ID) != "" && g.frameParentOfLocked(d.ID) != d.ParentID) || current.parent == nil || current.parent.frame.ID != d.ParentID || g.targets[d.ID] != nil && !g.targets[d.ID].gone {
+			g.consoleWithheldLocked("child-parent")
 			return nil
 		}
 		current = current.parent
 	}
+	g.consoleWithheldLocked("frame-depth")
 	return nil
 }
 
@@ -79,6 +111,9 @@ func (book *consoleFrames) place(t *target, nt *navTarget, d confirmFrame, repla
 	if attach && prior != nil && prior.frame.LoaderID != "" {
 		book.frames[d.ID] = &consoleFrame{frame: prior.frame, guard: nt, parent: parent}
 		return nil
+	}
+	if prior != nil && prior.parent == nil && parent != nil && !replace && prior.frame == d && prior.guard == nt && !prior.navigating {
+		prior.parent = parent
 	}
 	if prior == nil || replace || prior.frame != d || prior.guard != nt || prior.parent != parent || prior.navigating {
 		if d.ID == t.id {
@@ -157,17 +192,25 @@ func (g *guard) consoleFrameStartLocked(m *message) {
 	}
 }
 
-func (g *guard) consoleTreeObserver(nt *navTarget) func(message) {
+func (g *guard) consoleTreeObserver(nt *navTarget) func(message) [][]byte {
 	t := g.targets[nt.target]
 	if t == nil {
-		return func(message) {}
+		return func(message) [][]byte { return nil }
 	}
 	revision := t.console.revision
 	sid := nt.session
-	return func(m message) {
-		if m.Error == nil && m.SessionID == sid && !t.gone && g.targets[t.id] == t && nt == g.navTargets[t.id] && nt == g.navSessions[sid] && !nt.failed && t.console.revision == revision {
+	return func(m message) [][]byte {
+		live := m.Error == nil && m.SessionID == sid && !t.gone && g.targets[t.id] == t && nt == g.navTargets[t.id] && nt == g.navSessions[sid] && !nt.failed
+		if live && t.console.revision == revision {
 			g.consoleTreeLocked(t, m.Result)
+			return nil
 		}
+		if !live || nt.navigationURL != "" || nt.unsure || t.console.reads >= maxConsoleTreeReads {
+			return nil
+		}
+		t.console.reads++
+		g.logf("cdp: a console frame read raced a frame change; reading again target=%s", t.id)
+		return g.sampleConsoleTreeLocked(nt)
 	}
 }
 
@@ -177,10 +220,7 @@ func (g *guard) sampleConsoleTreeLocked(nt *navTarget) [][]byte {
 		return nil
 	}
 	observe := g.consoleTreeObserver(nt)
-	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
-		observe(m)
-		return nil
-	})}
+	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, observe)}
 }
 
 func (g *guard) consoleTreeLocked(t *target, raw json.RawMessage) {

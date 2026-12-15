@@ -53,11 +53,14 @@ func (g *guard) consoleCandidateLocked(t *target, id string) *consoleFrame {
 		return nil
 	}
 	f := t.console.frames[id]
-	if f == nil && id == t.id && len(t.console.frames) == 0 {
+	if f == nil && id == t.id {
 		nt := g.navTargets[t.id]
 		if nt != nil && nt.navigationURL == "" && !nt.unsure {
 			f = &consoleFrame{frame: confirmFrame{ID: id}, guard: nt, placeholder: true}
-			t.console.frames = map[string]*consoleFrame{id: f}
+			if t.console.frames == nil {
+				t.console.frames = map[string]*consoleFrame{}
+			}
+			t.console.frames[id] = f
 		}
 	}
 	return f

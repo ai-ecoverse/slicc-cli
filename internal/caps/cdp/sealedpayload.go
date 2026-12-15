@@ -227,6 +227,7 @@ func (g *guard) scrubSealedEvent(m map[string]any) (changed, drop bool) {
 
 func (g *guard) sealedEventDroppedLocked(sid, method string, p map[string]any) bool {
 	if consoleMethod(method) && !g.consoleEventAllowedLocked(sid, method, p) {
+		g.logConsoleWithheldLocked(method)
 		return true
 	}
 	if method == "Runtime.bindingCalled" {
