@@ -85,33 +85,6 @@ func plAnswerPause(t *testing.T, p *plStream, client string, e plPaused) {
 	}
 }
 
-func plFullReads(t *testing.T, p *plStream, private string) []plFrame {
-	t.Helper()
-	for attempt := 1; ; attempt++ {
-		full := []plFrame{
-			p.call(private, "Page.getFrameTree", map[string]any{}),
-			p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true}),
-		}
-		ok := true
-		for _, f := range full {
-			if f.err || f.flags&plUnmodified == 0 {
-				t.Fatalf("full placement read %v: %s", f, plHeadOf(f.data))
-			}
-			if f.status != plFresh || f.gen != full[0].gen {
-				ok = false
-			}
-		}
-		t.Logf("ci-receipt full-reads attempt=%d tree=%v doc=%v", attempt, full[0], full[1])
-		if ok {
-			return full
-		}
-		if attempt == 8 {
-			t.Fatalf("no fresh full placement in %d attempts", attempt)
-		}
-		time.Sleep(300 * time.Millisecond)
-	}
-}
-
 func plBarriersBetween(frames []plFrame, lo, hi uint64) []plFrame {
 	var out []plFrame
 	for _, f := range frames {
@@ -133,44 +106,20 @@ func TestCDPPlacementRequestStage(t *testing.T) {
 	time.Sleep(2500 * time.Millisecond)
 	t.Run("request-stage-positive", func(t *testing.T) {
 		p.t = t
-		late, barriers := 0, 0
-		for attempt := 1; ; attempt++ {
-			full := plFullReads(t, p, private)
+		order := []string{"tree", "DOM", "W0", "E", "W1"}
+		got := plProofAttempts(t, "request-stage-positive", p, order, func(n int) (map[string]plFrame, func()) {
+			tree := p.call(private, "Page.getFrameTree", map[string]any{})
+			doc := p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
 			w0 := p.call(private, "Page.getFrameTree", map[string]any{})
-			url := fmt.Sprintf("%s/fetched?attempt=%d", e.ordinary, attempt)
+			url := fmt.Sprintf("%s/fetched?attempt=%d", e.ordinary, n)
 			plStartFetch(t, p, client, url)
 			ev := plAwaitPaused(t, p, client, url, w0.seq)
 			w1 := p.call(private, "Page.getFrameTree", map[string]any{})
-			frames := p.snapshot()
-			between := plBarriersBetween(frames, full[0].seq, w1.seq)
-			err := plFence(p.nonce, frames, w0, ev.frame, w1)
-			t.Logf("ci-receipt request-stage-positive attempt=%d full=%v,%v W0=%v E=%v W1=%v barriers=%d fence=%v", attempt, full[0], full[1], w0, ev.frame, w1, len(between), err)
-			if ev.frame.status != plFresh && err == nil {
-				t.Fatalf("a %d-status E validated", ev.frame.status)
-			}
-			if len(between) > 0 && err == nil {
-				t.Fatal("a fence across a barrier validated")
-			}
-			plAnswerPause(t, p, client, ev)
-			if err == nil {
-				if ev.frame.flags&plUnmodified == 0 {
-					t.Logf("ci-receipt request-stage-positive E was rewritten by the guard: %s", plHeadOf(ev.frame.data))
-				}
-				t.Logf("ci-receipt request-stage-positive validated attempt=%d late-E=%d barrier-attempts=%d", attempt, late, barriers)
-				break
-			}
-			switch {
-			case ev.frame.status != plFresh:
-				late++
-			case len(between) > 0:
-				barriers++
-			default:
-				t.Fatalf("attempt %d: %v", attempt, err)
-			}
-			if attempt == 6 {
-				t.Fatalf("no request-stage fence in %d attempts: late-E=%d barrier-attempts=%d", attempt, late, barriers)
-			}
-			time.Sleep(300 * time.Millisecond)
+			named := map[string]plFrame{"tree": tree, "DOM": doc, "W0": w0, "E": ev.frame, "W1": w1}
+			return named, func() { plAnswerPause(t, p, client, ev) }
+		})
+		if got["E"].method != "Fetch.requestPaused" || got["E"].session != client {
+			t.Fatalf("E %v", got["E"])
 		}
 		if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
 			t.Fatal(err)
@@ -178,7 +127,7 @@ func TestCDPPlacementRequestStage(t *testing.T) {
 	})
 	t.Run("request-stage-across-change", func(t *testing.T) {
 		p.t = t
-		full := plFullReads(t, p, private)
+		full := []plFrame{p.call(private, "Page.getFrameTree", map[string]any{}), p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})}
 		w0 := p.call(private, "Page.getFrameTree", map[string]any{})
 		url := e.ordinary + "/fetched?across=1"
 		plStartFetch(t, p, client, url)

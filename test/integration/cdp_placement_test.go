@@ -387,8 +387,6 @@ func plFence(nonce [16]byte, frames []plFrame, w0, e, w1 plFrame) error {
 	return nil
 }
 
-var errBarrier = errors.New("barrier")
-
 type plEnv struct {
 	t        *testing.T
 	b        *chromeProc
@@ -517,50 +515,116 @@ type plRun struct {
 	w1   plFrame
 }
 
-func plFenceRun(t *testing.T, p *plStream, client, private string, n int) (plRun, error) {
-	t.Helper()
-	var r plRun
-	r.full = append(r.full, p.call(private, "Page.getFrameTree", map[string]any{}))
-	r.full = append(r.full, p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true}))
-	r.pre = plConsole(t, p, client, fmt.Sprintf("pl-pre-%d", n))
-	r.w0 = p.call(private, "Page.getFrameTree", map[string]any{})
-	r.e = plConsole(t, p, client, fmt.Sprintf("pl-event-%d", n))
-	r.w1 = p.call(private, "Page.getFrameTree", map[string]any{})
-	frames := p.snapshot()
-	for _, f := range frames {
-		if f.kind == plBarrier && f.seq > r.full[0].seq && f.seq < r.w1.seq {
-			return r, fmt.Errorf("%w: %v", errBarrier, f)
-		}
-	}
-	for _, f := range r.full {
-		if f.err || f.flags&plUnmodified == 0 || f.seq >= r.w0.seq {
-			return r, fmt.Errorf("full placement read %v: %s", f, plHeadOf(f.data))
-		}
-		if f.status != plFresh || f.gen != r.w0.gen {
-			return r, fmt.Errorf("%w: full placement read %v", errBarrier, f)
-		}
-	}
-	return r, plFence(p.nonce, frames, r.w0, r.e, r.w1)
+type plDiscard struct {
+	reason string
+	detail string
 }
 
-func plHeadOf(data []byte) string {
-	return string(data[:min(len(data), 300)])
+func (d *plDiscard) Error() string { return d.reason + ": " + d.detail }
+
+func plProof(nonce [16]byte, frames []plFrame, named map[string]plFrame, order []string) error {
+	for _, n := range order {
+		f := named[n]
+		if f.nonce != nonce {
+			return fmt.Errorf("%s %v carries another OPEN's nonce", n, f)
+		}
+		if f.err {
+			return fmt.Errorf("%s %v failed: %s", n, f, plHeadOf(f.data))
+		}
+	}
+	for _, n := range order {
+		if f := named[n]; f.status != plFresh {
+			return &plDiscard{"late", fmt.Sprintf("%s %v", n, f)}
+		}
+	}
+	for _, n := range order {
+		if f := named[n]; f.flags&plUnmodified == 0 {
+			return fmt.Errorf("%s %v went out fresh but modified: %s", n, f, plHeadOf(f.data))
+		}
+	}
+	first, last := named[order[0]], named[order[len(order)-1]]
+	for _, n := range order {
+		if f := named[n]; f.gen != first.gen {
+			return &plDiscard{"gen moved", fmt.Sprintf("%s gen %d, %s gen %d", order[0], first.gen, n, f.gen)}
+		}
+	}
+	for k := 1; k < len(order); k++ {
+		if named[order[k-1]].seq >= named[order[k]].seq {
+			return fmt.Errorf("%s seq %d is not below %s seq %d", order[k-1], named[order[k-1]].seq, order[k], named[order[k]].seq)
+		}
+	}
+	next := first.seq
+	for _, f := range frames {
+		if f.seq < first.seq || f.seq > last.seq {
+			continue
+		}
+		if f.seq != next {
+			return fmt.Errorf("seq gap at %d between %s and %s", next, order[0], order[len(order)-1])
+		}
+		next++
+		if f.kind == plBarrier {
+			return &plDiscard{"barrier", fmt.Sprintf("gen %d at seq %d", f.gen, f.seq)}
+		}
+	}
+	if next != last.seq+1 {
+		return fmt.Errorf("seq gap before %d", last.seq)
+	}
+	return nil
+}
+
+func plProofAttempts(t *testing.T, row string, p *plStream, order []string, attempt func(n int) (map[string]plFrame, func())) map[string]plFrame {
+	t.Helper()
+	nonce := p.nonce
+	reasons := map[string]int{}
+	for n := 1; n <= 8; n++ {
+		named, cleanup := attempt(n)
+		err := plProof(nonce, p.snapshot(), named, order)
+		if cleanup != nil {
+			cleanup()
+		}
+		var d *plDiscard
+		switch {
+		case err == nil:
+			parts := ""
+			for _, k := range order {
+				parts += fmt.Sprintf(" %s=%d", k, named[k].seq)
+			}
+			t.Logf("ci-receipt %s success attempt=%d nonce=%x gen=%d seq:%s discarded=%v", row, n, nonce, named[order[0]].gen, parts, reasons)
+			return named
+		case errors.As(err, &d):
+			reasons[d.reason]++
+			t.Logf("ci-receipt %s attempt=%d discarded reason=%s detail=%s", row, n, d.reason, d.detail)
+			time.Sleep(300 * time.Millisecond)
+		default:
+			t.Fatalf("%s attempt %d: %v", row, n, err)
+		}
+	}
+	t.Fatalf("%s unverified: no attempt satisfied the proof in 8 tries, discarded=%v", row, reasons)
+	return nil
 }
 
 func plOrdinaryFence(t *testing.T, p *plStream, client, private string) plRun {
 	t.Helper()
-	for attempt := 1; ; attempt++ {
-		r, err := plFenceRun(t, p, client, private, attempt)
-		if err == nil {
-			t.Logf("ci-receipt fence attempt=%d W0=%v E=%v W1=%v", attempt, r.w0, r.e, r.w1)
+	runs := map[int]plRun{}
+	order := []string{"tree", "DOM", "pre", "W0", "E", "W1"}
+	got := plProofAttempts(t, "ordinary-positive", p, order, func(n int) (map[string]plFrame, func()) {
+		var r plRun
+		r.full = append(r.full, p.call(private, "Page.getFrameTree", map[string]any{}))
+		r.full = append(r.full, p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true}))
+		r.pre = plConsole(t, p, client, fmt.Sprintf("pl-pre-%d", n))
+		r.w0 = p.call(private, "Page.getFrameTree", map[string]any{})
+		r.e = plConsole(t, p, client, fmt.Sprintf("pl-event-%d", n))
+		r.w1 = p.call(private, "Page.getFrameTree", map[string]any{})
+		runs[n] = r
+		return map[string]plFrame{"tree": r.full[0], "DOM": r.full[1], "pre": r.pre, "W0": r.w0, "E": r.e, "W1": r.w1}, nil
+	})
+	for _, r := range runs {
+		if r.w1.seq == got["W1"].seq {
 			return r
 		}
-		if !errors.Is(err, errBarrier) || attempt == 8 {
-			t.Fatalf("attempt %d: %v", attempt, err)
-		}
-		t.Logf("attempt %d read again: %v", attempt, err)
-		time.Sleep(300 * time.Millisecond)
 	}
+	t.Fatal("the successful attempt was lost")
+	return plRun{}
 }
 
 func plChildFrames(t *testing.T, f plFrame) int {
@@ -842,4 +906,8 @@ func TestCDPPlacementControls(t *testing.T) {
 			t.Fatalf("new OPEN frame %v", f)
 		}
 	})
+}
+
+func plHeadOf(data []byte) string {
+	return string(data[:min(len(data), 300)])
 }
