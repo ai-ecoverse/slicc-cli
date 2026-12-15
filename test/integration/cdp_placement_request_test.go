@@ -107,7 +107,7 @@ func TestCDPPlacementRequestStage(t *testing.T) {
 	t.Run("request-stage-positive", func(t *testing.T) {
 		p.t = t
 		order := []string{"tree", "DOM", "W0", "E", "W1"}
-		got := plProofAttempts(t, "request-stage-positive", p, order, func(n int) (map[string]plFrame, func()) {
+		got := plProofAttempts(t, "request-stage-positive", p, order, func(n int) (map[string]plFrame, func(), error) {
 			tree := p.call(private, "Page.getFrameTree", map[string]any{})
 			doc := p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true})
 			w0 := p.call(private, "Page.getFrameTree", map[string]any{})
@@ -116,7 +116,7 @@ func TestCDPPlacementRequestStage(t *testing.T) {
 			ev := plAwaitPaused(t, p, client, url, w0.seq)
 			w1 := p.call(private, "Page.getFrameTree", map[string]any{})
 			named := map[string]plFrame{"tree": tree, "DOM": doc, "W0": w0, "E": ev.frame, "W1": w1}
-			return named, func() { plAnswerPause(t, p, client, ev) }
+			return named, func() { plAnswerPause(t, p, client, ev) }, nil
 		})
 		if got["E"].method != "Fetch.requestPaused" || got["E"].session != client {
 			t.Fatalf("E %v", got["E"])

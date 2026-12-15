@@ -254,6 +254,15 @@ func (p *plStream) snapshot() []plFrame {
 
 func (p *plStream) await(what string, within time.Duration, pred func(plFrame) bool) plFrame {
 	p.t.Helper()
+	f, ok := p.tryAwait(what, within, pred)
+	if !ok {
+		p.t.Fatalf("%s: nothing within %s", what, within)
+	}
+	return f
+}
+
+func (p *plStream) tryAwait(what string, within time.Duration, pred func(plFrame) bool) (plFrame, bool) {
+	p.t.Helper()
 	deadline := time.After(within)
 	seen := 0
 	for {
@@ -265,7 +274,7 @@ func (p *plStream) await(what string, within time.Duration, pred func(plFrame) b
 		}
 		for ; seen < len(frames); seen++ {
 			if frames[seen].kind != plBarrier && pred(frames[seen]) {
-				return frames[seen]
+				return frames[seen], true
 			}
 		}
 		select {
@@ -273,7 +282,7 @@ func (p *plStream) await(what string, within time.Duration, pred func(plFrame) b
 		case <-p.done:
 			p.t.Fatalf("%s: stream ended", what)
 		case <-deadline:
-			p.t.Fatalf("%s: nothing within %s", what, within)
+			return plFrame{}, false
 		}
 	}
 }
@@ -499,12 +508,24 @@ func plWaitTrue(t *testing.T, p *plStream, session, expr string) {
 	}
 }
 
-func plConsole(t *testing.T, p *plStream, session, marker string) plFrame {
+func plTryConsole(t *testing.T, p *plStream, session, marker string, within time.Duration) (plFrame, bool) {
 	t.Helper()
 	p.send(session, "Runtime.evaluate", map[string]any{"expression": "console.log(" + jsArgs(marker) + ")"})
-	return p.await("console "+marker, 20*time.Second, func(f plFrame) bool {
+	return p.tryAwait("console "+marker, within, func(f plFrame) bool {
 		return f.method == "Runtime.consoleAPICalled" && f.session == session && bytes.Contains(f.data, []byte(marker))
 	})
+}
+
+func plConsole(t *testing.T, p *plStream, session, marker string) plFrame {
+	t.Helper()
+	for i := 1; i <= 6; i++ {
+		if f, ok := plTryConsole(t, p, session, fmt.Sprintf("%s-%d", marker, i), 4*time.Second); ok {
+			return f
+		}
+		t.Logf("ci-receipt console %s-%d was not offered: the guard withheld it", marker, i)
+	}
+	t.Fatalf("unverified: the guard withheld every console event %s on session %s", marker, session)
+	return plFrame{}
 }
 
 type plRun struct {
@@ -572,13 +593,15 @@ func plProof(nonce [16]byte, frames []plFrame, named map[string]plFrame, order [
 	return nil
 }
 
-func plProofAttempts(t *testing.T, row string, p *plStream, order []string, attempt func(n int) (map[string]plFrame, func())) map[string]plFrame {
+func plProofAttempts(t *testing.T, row string, p *plStream, order []string, attempt func(n int) (map[string]plFrame, func(), error)) map[string]plFrame {
 	t.Helper()
 	nonce := p.nonce
 	reasons := map[string]int{}
 	for n := 1; n <= 8; n++ {
-		named, cleanup := attempt(n)
-		err := plProof(nonce, p.snapshot(), named, order)
+		named, cleanup, err := attempt(n)
+		if err == nil {
+			err = plProof(nonce, p.snapshot(), named, order)
+		}
 		if cleanup != nil {
 			cleanup()
 		}
@@ -607,16 +630,22 @@ func plOrdinaryFence(t *testing.T, p *plStream, client, private string) plRun {
 	t.Helper()
 	runs := map[int]plRun{}
 	order := []string{"tree", "DOM", "pre", "W0", "E", "W1"}
-	got := plProofAttempts(t, "ordinary-positive", p, order, func(n int) (map[string]plFrame, func()) {
+	plConsole(t, p, client, "pl-ready")
+	got := plProofAttempts(t, "ordinary-positive", p, order, func(n int) (map[string]plFrame, func(), error) {
 		var r plRun
+		var ok bool
 		r.full = append(r.full, p.call(private, "Page.getFrameTree", map[string]any{}))
 		r.full = append(r.full, p.call(private, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true}))
-		r.pre = plConsole(t, p, client, fmt.Sprintf("pl-pre-%d", n))
+		if r.pre, ok = plTryConsole(t, p, client, fmt.Sprintf("pl-pre-%d", n), 5*time.Second); !ok {
+			return nil, nil, &plDiscard{"withheld", "the pre event was not offered"}
+		}
 		r.w0 = p.call(private, "Page.getFrameTree", map[string]any{})
-		r.e = plConsole(t, p, client, fmt.Sprintf("pl-event-%d", n))
+		if r.e, ok = plTryConsole(t, p, client, fmt.Sprintf("pl-event-%d", n), 5*time.Second); !ok {
+			return nil, nil, &plDiscard{"withheld", "E was not offered"}
+		}
 		r.w1 = p.call(private, "Page.getFrameTree", map[string]any{})
 		runs[n] = r
-		return map[string]plFrame{"tree": r.full[0], "DOM": r.full[1], "pre": r.pre, "W0": r.w0, "E": r.e, "W1": r.w1}, nil
+		return map[string]plFrame{"tree": r.full[0], "DOM": r.full[1], "pre": r.pre, "W0": r.w0, "E": r.e, "W1": r.w1}, nil, nil
 	})
 	for _, r := range runs {
 		if r.w1.seq == got["W1"].seq {
@@ -780,6 +809,7 @@ func TestCDPPlacementLifecycle(t *testing.T) {
 	e := newPlEnv(t, "seven")
 	t.Run("detach-replace", func(t *testing.T) {
 		p := e.open(1)
+		p.t = t
 		target, client, _ := e.page(p, e.ordinary+"/host")
 		slow := p.send(client, "Runtime.evaluate", map[string]any{"expression": "new Promise(r => setTimeout(() => r(1), 400))", "awaitPromise": true})
 		before := p.snapshot()
@@ -791,9 +821,15 @@ func TestCDPPlacementLifecycle(t *testing.T) {
 		replaced := plAttach(t, p, target)
 		p.result(replaced, "Page.enable", nil, nil)
 		p.result(replaced, "Runtime.enable", nil, nil)
+		p.result(replaced, "Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*/fetched*", "requestStage": "Request"}}}, nil)
 		plWaitTrue(t, p, replaced, "document.readyState === 'complete'")
 		time.Sleep(1500 * time.Millisecond)
-		ev := plConsole(t, p, replaced, "pl-replaced")
+		from, _ := plLastSeq(p)
+		url := e.ordinary + "/fetched?replaced=1"
+		plStartFetch(t, p, replaced, url)
+		paused := plAwaitPaused(t, p, replaced, url, from)
+		ev := paused.frame
+		plAnswerPause(t, p, replaced, paused)
 		frames := p.snapshot()
 		t.Logf("ci-receipt detach-replace detached=%v replaced-event=%v gen-before=%d", detached, ev, genBefore)
 		if detached.status == plFresh {
@@ -826,6 +862,7 @@ func TestCDPPlacementLifecycle(t *testing.T) {
 	})
 	t.Run("hold-release", func(t *testing.T) {
 		p := e.open(1)
+		p.t = t
 		_, client, _ := e.page(p, e.ordinary+"/host")
 		start := p.snapshot()
 		last := start[len(start)-1].seq
