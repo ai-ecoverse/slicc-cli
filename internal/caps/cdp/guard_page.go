@@ -131,7 +131,7 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	if reason := g.checkLocked(c); reason != "" {
 		return g.refusedCommandLocked(c, reason)
 	}
-	if v, wait := g.attachReadyLocked(c); wait {
+	if v, wait := g.admitWaitLocked(c); wait {
 		return v
 	}
 	if reply := g.sealedMetadataLocked(c); reply != nil {
@@ -195,6 +195,13 @@ func (g *guard) refusedCommandLocked(c *command, reason string) pageVerdict {
 	}
 	g.logf("cdp: refused %s: %s", c.method, reason)
 	return pageVerdict{reply: refusal(c.id, c.session, reason)}
+}
+
+func (g *guard) admitWaitLocked(c *command) (pageVerdict, bool) {
+	if v, wait := g.sealedURLNavigationHoldLocked(c); wait {
+		return v, true
+	}
+	return g.attachReadyLocked(c)
 }
 
 func (g *guard) attachReadyLocked(c *command) (pageVerdict, bool) {

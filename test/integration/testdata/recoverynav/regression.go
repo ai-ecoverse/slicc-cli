@@ -1560,3 +1560,138 @@ func TestRecoveryNavSealedTreeLockAfterAdmission(t *testing.T) {
 	c.g.failedFrameURLs[child] = true
 	rnRefusedAnswer(t, c.sealedTreeReply(cmd, c.rawTree(cmd)))
 }
+
+const rnRoute = "https://ordinary.test/doc?n=route-lag"
+
+func rnRouteChrome(t *testing.T, route bool) *rnChrome {
+	t.Helper()
+	c := rnNewChrome(t)
+	c.attach()
+	if route {
+		enable := c.command("Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": rnRoute}}})
+		if got := c.verdict(enable); got != "admit" {
+			t.Fatalf("Fetch.enable on the ordinary page: %s", got)
+		}
+		c.feed(encode(map[string]any{"id": enable.id, "sessionId": rnClient, "result": map[string]any{}}))
+	}
+	c.failed = rnProtected
+	c.started(rnProtected, "L1")
+	c.paused(rnProtected, "L1")
+	c.loadingFailed("L1")
+	c.commitError(rnProtected, "L1")
+	c.guardCommit()
+	c.clientCommit()
+	c.stopped()
+	c.answerHeld(false)
+	if _, ok := c.g.recoveryRootLocked(rnClient); !ok || c.g.targets[rnTarget].url == rnProtected {
+		t.Fatalf("expected a sealed error page whose target report still lags: url=%s", c.g.targets[rnTarget].url)
+	}
+	c.hold = true
+	return c
+}
+
+func (c *rnChrome) navigateLagged(url string, report bool, expire <-chan struct{}) pageVerdict {
+	c.t.Helper()
+	nav := c.command("Page.navigate", map[string]any{"url": url})
+	v := c.g.fromCommand(nav, nav.id, true)
+	c.outbound(v.send)
+	if report {
+		c.infoChanged(rnProtected, protect.Host(rnProtected))
+	}
+	for v.wait != nil {
+		if !rnClosed(v.wait) {
+			c.answerHeld(false)
+		}
+		if !rnClosed(v.wait) && expire != nil {
+			<-expire
+		}
+		if !rnClosed(v.wait) {
+			c.t.Fatalf("Page.navigate waits on nothing the browser will answer")
+		}
+		v = c.g.fromCommand(nav, nav.id, true)
+		c.outbound(v.send)
+	}
+	return v
+}
+
+func (c *rnChrome) routePaused() (shown, continued bool) {
+	c.started(rnRoute, "L2")
+	c.feed(rnEvent(rnNav, "Network.requestWillBeSent", map[string]any{"requestId": "N2", "loaderId": "L2", "frameId": rnTarget, "type": "Document", "documentURL": rnRoute, "request": map[string]any{"url": rnRoute, "method": "GET", "headers": map[string]any{}}}))
+	before := len(c.client)
+	v := c.g.fromBrowser(rnEvent(rnClient, "Fetch.requestPaused", map[string]any{"requestId": "interception-job-9.0", "networkId": "N2", "frameId": rnTarget, "resourceType": "Document", "request": map[string]any{"url": rnRoute, "method": "GET", "headers": map[string]any{}}}))
+	c.take(v)
+	for _, raw := range v.send {
+		if _, method, session := rnOutbound(raw); session == rnClient && strings.HasPrefix(method, "Fetch.continue") {
+			continued = true
+		}
+	}
+	for _, m := range c.client[before:] {
+		if strings.Contains(m, `"Fetch.requestPaused"`) && strings.Contains(m, rnRoute) {
+			shown = true
+		}
+	}
+	c.answerHeld(false)
+	return shown, continued
+}
+
+func TestRecoveryNavRouteSeesNavigationAfterLaggingReport(t *testing.T) {
+	c := rnRouteChrome(t, true)
+	v := c.navigateLagged(rnRoute, true, nil)
+	if v.forward == nil {
+		t.Fatalf("Page.navigate from the sealed page was not forwarded: %s", rnClassify(v))
+	}
+	shown, continued := c.routePaused()
+	if !shown || continued {
+		t.Fatalf("the client's route missed its navigation after the browser reported the failed URL: shown=%t continued=%t client=%v", shown, continued, c.client)
+	}
+	for _, m := range c.client {
+		if strings.Contains(m, `"Fetch.requestPaused"`) && strings.Contains(m, "seven.sliccy.ai") {
+			t.Fatalf("the shown pause names the failed URL: %s", m)
+		}
+	}
+}
+
+func TestRecoveryNavRouteWaitsOnlyForALaggingReport(t *testing.T) {
+	t.Run("no-route", func(t *testing.T) {
+		c := rnRouteChrome(t, false)
+		nav := c.command("Page.navigate", map[string]any{"url": rnRoute})
+		if v := c.g.fromCommand(nav, nav.id, true); v.forward == nil {
+			t.Fatalf("a session without Fetch must navigate at once: %s", rnClassify(v))
+		}
+	})
+	t.Run("reported", func(t *testing.T) {
+		c := rnRouteChrome(t, true)
+		c.infoChanged(rnProtected, protect.Host(rnProtected))
+		c.answerHeld(false)
+		nav := c.command("Page.navigate", map[string]any{"url": rnRoute})
+		if v := c.g.fromCommand(nav, nav.id, true); v.forward == nil {
+			t.Fatalf("a reported sealed page must navigate at once: %s", rnClassify(v))
+		}
+		if shown, continued := c.routePaused(); !shown || continued {
+			t.Fatalf("route missed its navigation: shown=%t continued=%t", shown, continued)
+		}
+	})
+	t.Run("protected-destination", func(t *testing.T) {
+		c := rnRouteChrome(t, true)
+		nav := c.command("Page.navigate", map[string]any{"url": rnVault})
+		if got := rnClassify(c.g.fromCommand(nav, nav.id, true)); !strings.HasPrefix(got, "refused: ") {
+			t.Fatalf("a protected destination must be refused at once, got %s", got)
+		}
+	})
+	t.Run("never-reported", func(t *testing.T) {
+		t.Setenv(HoldTimeoutEnv, "50ms")
+		c := rnRouteChrome(t, true)
+		nav := c.command("Page.navigate", map[string]any{"url": rnRoute})
+		v := c.g.fromCommand(nav, nav.id, true)
+		if v.wait == nil {
+			t.Fatalf("a lagging report must hold the navigation: %s", rnClassify(v))
+		}
+		<-v.wait
+		if v = c.g.fromCommand(nav, nav.id, true); v.forward == nil {
+			t.Fatalf("the navigation must go ahead when no report arrives in time: %s", rnClassify(v))
+		}
+		if shown, continued := c.routePaused(); !shown || continued {
+			t.Fatalf("route missed its navigation: shown=%t continued=%t", shown, continued)
+		}
+	})
+}

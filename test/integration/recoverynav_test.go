@@ -60,6 +60,12 @@ func rnMutations() []rnMutation {
 	errorPageAdmit := "if false ||"
 	return []rnMutation{
 		{
+			name:    "navigation-unheld-for-lagging-report",
+			edits:   []rnEdit{{"guard_page.go", "if v, wait := g.sealedURLNavigationHoldLocked(c); wait {", "if v, wait := g.sealedURLNavigationHoldLocked(c); wait && false {"}},
+			run:     "^TestRecoveryNavRouteSeesNavigationAfterLaggingReport$",
+			failing: "TestRecoveryNavRouteSeesNavigationAfterLaggingReport",
+		},
+		{
 			name:    "outlived-fence-uses-local-text",
 			edits:   []rnEdit{{"sealed.go", "if reason, ok := g.o.SessionChangedReason(); ok {", "if reason, ok := g.o.SessionChangedReason(); false && ok {"}},
 			run:     "^TestRecoveryNavSealedFenceRefusal$/^document-changed$",
