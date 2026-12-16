@@ -52,11 +52,12 @@ func (g *guard) chainLocked(k requestKey, p map[string]any) {
 	}
 	g.navChains[k] = chain
 	into := g.clean
-	protected := false
+	protected, sheetWithheld := false, false
 	for _, c := range chain {
 		if g.o.Loaded(c) {
 			into = g.tainted
 			protected = true
+			sheetWithheld = sheetWithheld || !g.o.SheetOrigin(c)
 		}
 	}
 	for _, t := range chain {
@@ -64,6 +65,9 @@ func (g *guard) chainLocked(k requestKey, p map[string]any) {
 			addAsset(into, k.session, canon)
 			if protected {
 				addAsset(g.knownRedirects, "", canon)
+			}
+			if sheetWithheld {
+				addAsset(g.sheetTainted, k.session, canon)
 			}
 		}
 	}
@@ -91,6 +95,7 @@ func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
 		Header struct {
 			StyleSheetID string `json:"styleSheetId"`
 			SourceURL    string `json:"sourceURL"`
+			FrameID      string `json:"frameId"`
 			HasSourceURL any    `json:"hasSourceURL"`
 		} `json:"header"`
 	}
@@ -100,16 +105,80 @@ func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
 	if p.Header.HasSourceURL == true {
 		own = ""
 	}
-	if g.assetURLLocked(m.SessionID, own) {
+	asset, redirected := g.assetURLLocked(m.SessionID, own), g.redirectedURLLocked(m.SessionID, own)
+	shown := (asset || redirected) && g.sheetShownLocked(m.SessionID, p.Header.FrameID, own)
+	g.noteShownSheetLocked(m.SessionID, p.Header.StyleSheetID, own, shown)
+	if shown {
+		asset, redirected = false, false
+	}
+	if asset {
 		addAsset(g.assets, m.SessionID, key)
 	}
-	if g.redirectedURLLocked(m.SessionID, own) {
+	if redirected {
 		addAsset(g.redirected, m.SessionID, key)
 	}
 	if g.redirected[m.SessionID].has(key) {
 		return browserVerdict{}
 	}
 	return browserVerdict{forward: data}
+}
+
+func (g *guard) noteShownSheetLocked(session, id, u string, shown bool) {
+	sheets := g.shownSheets[session]
+	if !shown {
+		delete(sheets, id)
+		return
+	}
+	if sheets == nil {
+		sheets = map[string]string{}
+		g.shownSheets[session] = sheets
+	}
+	if _, known := sheets[id]; known || len(sheets) < maxAssets {
+		sheets[id] = u
+	}
+}
+
+func (g *guard) keepShownSheetURL(m map[string]any) (map[string]any, string) {
+	p, _ := m["params"].(map[string]any)
+	h, _ := p["header"].(map[string]any)
+	id, _ := h["styleSheetId"].(string)
+	u, _ := h["sourceURL"].(string)
+	session, _ := m["sessionId"].(string)
+	if m["method"] != "CSS.styleSheetAdded" || u == "" {
+		return nil, ""
+	}
+	g.mu.Lock()
+	kept, ok := g.shownSheets[session][id]
+	g.mu.Unlock()
+	if !ok || kept != u {
+		return nil, ""
+	}
+	delete(h, "sourceURL")
+	return h, u
+}
+
+func (g *guard) sheetShownLocked(session, frame, u string) bool {
+	canon, ok := protect.Canonical(u)
+	target := g.worldTargetLocked(session)
+	if !ok || g.sheetTainted[target].has(canon) || g.tainted[target] != nil && g.tainted[target].full || !g.sheetOwnerLocked(session, frame) {
+		return false
+	}
+	return g.o.SheetOrigin(u) || !g.o.URL(u) && !g.o.Loaded(u)
+}
+
+func (g *guard) sheetOwnerLocked(session, frame string) bool {
+	t := g.sessionTargetLocked(session)
+	if t == nil || t.gone || t.typ != "page" && t.typ != "iframe" || t.protected || t.executingProtected || t.contextMark != nil {
+		return false
+	}
+	if g.sessionRefusedLocked(session) || g.targetLoadedLocked(t) || g.o.Loaded(t.url) || g.sealedSessionLocked(session) != nil || g.lockedContentEventsLocked(session) || g.paintLockedLocked(t.id) || g.frameUnderProtectedLocked(t.id) {
+		return false
+	}
+	if frame == t.id {
+		return true
+	}
+	raw, known := g.childFrames[frame]
+	return g.frames[t.id][frame] && known && !g.o.Loaded(raw) && !g.failedFrameURLs[frame] && !g.frameUnderProtectedLocked(frame)
 }
 
 func (g *guard) sheetIdentityEvent(m *message, data []byte) browserVerdict {

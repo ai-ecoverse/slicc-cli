@@ -69,13 +69,23 @@ func TestCoverageWithholdsObservedProtectedRedirects(t *testing.T) {
 		t.Fatalf("got %d reports, want 2: %v", len(reports), reports)
 	}
 	for _, r := range reports {
-		for _, k := range []string{"ordinaryUsed", "exposed", "redirectedUsed", "resourceRead", "markerSeen"} {
+		name, _ := r["case"].(string)
+		sheet := strings.HasPrefix(name, "css-redirect")
+		keys := []string{"ordinaryUsed", "exposed", "redirectedUsed", "resourceRead", "markerSeen"}
+		if sheet {
+			keys = append(keys, "redirectedText", "unpublishedTextRead")
+		}
+		for _, k := range keys {
 			if _, ok := r[k].(bool); !ok {
 				t.Errorf("%s: missing %s", r["case"], k)
 			}
 		}
+		shown := map[string]bool{"ordinaryUsed": true}
+		if sheet {
+			shown["exposed"], shown["redirectedUsed"], shown["redirectedText"] = true, true, true
+		}
 		for k, v := range r {
-			want := k == "ordinaryUsed"
+			want := shown[k]
 			if got, ok := v.(bool); ok && got != want {
 				t.Errorf("%s: %s is %v, want %t", r["case"], k, v, want)
 			}

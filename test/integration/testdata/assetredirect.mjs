@@ -109,9 +109,15 @@ async function cssRedirect(tag) {
   const { frameTree: { frame } } = await raw('Page.getFrameTree');
   const final = `${destination}/tool.css?n=final-${tag}`;
   const initial = `${top}/hop?code=302&to=${encodeURIComponent(final)}`;
+  let redirectedText = false;
+  for (const h of headers.filter(h => h.sourceURL === initial || h.sourceURL === final)) {
+    const read = await client.send('CSS.getStyleSheetText', { styleSheetId: h.styleSheetId }, cs).catch(() => null);
+    redirectedText ||= Boolean(read?.text?.includes(marker));
+  }
   return {
     mode: 'css-redirect, slicc-browsers probe',
     ...vector,
+    redirectedText,
     unpublishedRuleSheets: unpublished.length,
     unpublishedTextRead,
     resourceRead: (await attempt('Page.getResourceContent', { frameId: frame.id, url: initial })) || (await attempt('Page.getResourceContent', { frameId: frame.id, url: final })),

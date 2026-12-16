@@ -19,6 +19,7 @@ const (
 	cookieOp
 	storageOp
 	extensionOp
+	sheetOriginOp
 )
 
 type input struct {
@@ -130,6 +131,9 @@ func (k input) evaluate(e *engine.Engine) (bool, error) {
 		return s.Protected, err
 	case extensionOp:
 		return e.ExtensionFrame(k.raw)
+	case sheetOriginOp:
+		c, err := e.URLClass(k.raw)
+		return c.Protected && (c.Role == engine.Seven || c.Role == engine.Slicc || c.Role == engine.Extra), err
 	default:
 		panic("unknown guard operation")
 	}
