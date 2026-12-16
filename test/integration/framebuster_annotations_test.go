@@ -1,14 +1,21 @@
 package integration
 
 import (
+	"bytes"
 	"context"
+	"debug/buildinfo"
 	"encoding/json"
 	"os"
 	"os/exec"
+	"reflect"
+	"runtime/debug"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ai-ecoverse/mcpcat/annotations"
 	"github.com/ai-ecoverse/slicc-cli/internal/cdp"
 	"github.com/ai-ecoverse/slicc-cli/internal/framebuster"
 )
@@ -139,29 +146,47 @@ func (f annotationFrame) press(label string) {
 	f.t.Fatalf("frame %s: no %q button in the annotation editor", f.id, label)
 }
 
-func TestFramebusterBundlesThePinnedMcpcatAnnotationEditor(t *testing.T) {
-	var pkg struct {
-		DevDependencies map[string]string `json:"devDependencies"`
-	}
-	raw, err := os.ReadFile("../../package.json")
+func TestFramebusterShipsTheMcpcatAnnotationBundleItExpects(t *testing.T) {
+	info, err := buildinfo.ReadFile(binary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(raw, &pkg); err != nil {
+	list := exec.Command("go", "list", "-m", "-f", "{{.Version}}", "github.com/ai-ecoverse/mcpcat")
+	list.Dir = "../.."
+	out, err := list.Output()
+	if err != nil {
 		t.Fatal(err)
 	}
-	a := framebuster.Bundled()
-	if want := pkg.DevDependencies["@ai-ecoverse/mcpcat"]; a.Mcpcat != want || a.AnnotationsVersion != 1 {
-		t.Fatalf("annotations.json is mcpcat %s (annotations v%d), package.json pins %s: run node scripts/annotations.mjs", a.Mcpcat, a.AnnotationsVersion, want)
-	}
-	if _, err := os.Stat("../../node_modules/@ai-ecoverse/mcpcat/package.json"); err == nil {
-		cmd := exec.Command("node", "scripts/annotations.mjs", "--check")
-		cmd.Dir = "../.."
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
+	want := strings.TrimSpace(string(out))
+	var shipped *debug.Module
+	for _, m := range info.Deps {
+		if m.Path == "github.com/ai-ecoverse/mcpcat" {
+			shipped = m
 		}
 	}
+	if shipped == nil || shipped.Version != want || shipped.Replace != nil {
+		t.Fatalf("slicc ships mcpcat %+v, go.mod requires %s", shipped, want)
+	}
+	b := annotations.Bundled()
+	var raw annotations.Bundle
+	dec := json.NewDecoder(bytes.NewReader(annotations.JSON()))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		t.Fatalf("mcpcat %s annotations.json: %v", want, err)
+	}
+	if !reflect.DeepEqual(raw, b) {
+		t.Fatalf("mcpcat %s: Bundled() is not its annotations.json", want)
+	}
+	if b.AnnotationsVersion != 1 || b.Bytes <= 0 || len(b.Keys) == 0 || !slices.Contains(b.Keys, "id") {
+		t.Fatalf("mcpcat %s bundles annotations v%d (%d bytes, keys %v), the framebuster speaks v1", want, b.AnnotationsVersion, b.Bytes, b.Keys)
+	}
+	keys, _ := json.Marshal(b.Keys)
 	api, editor := framebuster.AnnotationScripts("slicc-annotations-test")
+	for _, part := range []struct{ script, fn string }{{api, b.API}, {editor, b.Editor}, {editor, b.Accept}, {editor, string(keys)}, {editor, "ANNOTATION_BYTES = " + strconv.Itoa(b.Bytes) + ";"}} {
+		if strings.TrimSpace(part.fn) == "" || !strings.Contains(part.script, part.fn) {
+			t.Fatalf("an annotation script lacks mcpcat %s's %.80q", want, part.fn)
+		}
+	}
 	for _, s := range []string{api, editor} {
 		if strings.Contains(s, "/*") || !strings.Contains(s, `"slicc-annotations-test"`) || !strings.Contains(s, "window.parent !== window.top") {
 			t.Fatalf("an annotation script lacks its gate or channel, or keeps a comment:\n%.300s", s)

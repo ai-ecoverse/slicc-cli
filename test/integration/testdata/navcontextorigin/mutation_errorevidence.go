@@ -78,6 +78,7 @@ type navTarget struct {
 	done               bool
 	failed             bool
 	loading            map[string]int
+	blockedLoaders     map[string]bool
 	started            int
 	unsure             bool
 	errorURL           string

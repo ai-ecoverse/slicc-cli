@@ -477,3 +477,110 @@ func TestCloseProtectedVaultPathsKept(t *testing.T) {
 		}
 	}
 }
+
+const blockedVault = "https://vault.sliccy.ai/doc?query-secret=blocked"
+
+func blockedTab(t *testing.T, document, origin string) (*guard, *navTarget) {
+	t.Helper()
+	g := closeProtectedGuard(t)
+	g.targets["TAB"] = &target{id: "TAB", typ: "page", url: document, protected: true}
+	nt := &navTarget{target: "TAB", session: "NAV", ready: make(chan struct{}), done: true, documentURL: document, securityOrigin: origin}
+	close(nt.ready)
+	g.navTargets["TAB"] = nt
+	g.navSessions["NAV"] = nt
+	return g, nt
+}
+
+func navEvent(g *guard, method string, params map[string]any) browserVerdict {
+	return g.fromBrowser(encode(map[string]any{"method": method, "sessionId": "NAV", "params": params}))
+}
+
+func startNavigation(g *guard, loader, url string) {
+	navEvent(g, "Page.frameStartedNavigating", map[string]any{"frameId": "TAB", "loaderId": loader, "url": url, "navigationType": "differentDocument"})
+}
+
+func pauseDocument(t *testing.T, g *guard, frame, loader, url string) int64 {
+	t.Helper()
+	v := navEvent(g, "Fetch.requestPaused", map[string]any{"requestId": "F-" + loader, "networkId": loader, "frameId": frame, "resourceType": "Document", "request": map[string]any{"url": url, "method": "GET", "headers": map[string]any{}}})
+	for _, raw := range v.send {
+		var m struct {
+			ID     int64  `json:"id"`
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(raw, &m) == nil && m.Method == "Fetch.failRequest" {
+			return m.ID
+		}
+	}
+	t.Fatalf("the guard did not fail the protected document request: %q", v.send)
+	return 0
+}
+
+func closeReason(g *guard, id string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.closeTargetReasonLocked(id)
+}
+
+func TestCloseProtectedBlockedVaultNavigationClosable(t *testing.T) {
+	g, _ := blockedTab(t, "https://ordinary.test/page", "https://ordinary.test")
+	startNavigation(g, "L1", blockedVault)
+	if closeReason(g, "TAB") == "" {
+		t.Fatal("tab navigating to an unblocked vault URL was closable")
+	}
+	pauseDocument(t, g, "TAB", "L1", blockedVault)
+	if reason := closeReason(g, "TAB"); reason != "" {
+		t.Fatalf("tab whose vault navigation the guard failed, before the failure and error commit arrive, was refused: %q", reason)
+	}
+	navEvent(g, "Network.loadingFailed", map[string]any{"requestId": "L1", "type": "Document", "errorText": "net::ERR_BLOCKED_BY_CLIENT"})
+	navEvent(g, "Page.frameNavigated", map[string]any{"type": "Navigation", "frame": map[string]any{"id": "TAB", "loaderId": "L1", "url": "chrome-error://chromewebdata/", "securityOrigin": "://", "unreachableUrl": blockedVault, "mimeType": "text/html"}})
+	if reason := closeReason(g, "TAB"); reason != "" {
+		t.Fatalf("committed error page for the failed vault URL was refused: %q", reason)
+	}
+}
+
+func TestCloseProtectedBlockedNavigationKeepsOtherEvidence(t *testing.T) {
+	g, _ := blockedTab(t, "https://ordinary.test/page", "https://ordinary.test")
+	startNavigation(g, "L1", blockedVault)
+	pauseDocument(t, g, "TAB", "L1", blockedVault)
+	startNavigation(g, "L2", blockedVault)
+	if closeReason(g, "TAB") == "" {
+		t.Fatal("a second, unblocked vault navigation was closable")
+	}
+	g, _ = blockedTab(t, "https://ordinary.test/page", "https://ordinary.test")
+	startNavigation(g, "L1", blockedVault)
+	pauseDocument(t, g, "CHILD", "L1", blockedVault)
+	if closeReason(g, "TAB") == "" {
+		t.Fatal("a failed child document marked the top-level vault navigation as blocked")
+	}
+	g, _ = blockedTab(t, "https://ordinary.test/page", "https://ordinary.test")
+	navEvent(g, "Page.frameStartedNavigating", map[string]any{"frameId": "TAB", "url": blockedVault, "navigationType": "differentDocument"})
+	pauseDocument(t, g, "TAB", "L1", blockedVault)
+	if closeReason(g, "TAB") == "" {
+		t.Fatal("a navigation without a loader was closable once a request was failed")
+	}
+	g, _ = blockedTab(t, "https://vault.sliccy.ai/unlock", "https://vault.sliccy.ai")
+	startNavigation(g, "L1", blockedVault)
+	pauseDocument(t, g, "TAB", "L1", blockedVault)
+	if closeReason(g, "TAB") == "" {
+		t.Fatal("live vault tab was closable while its next navigation was failed")
+	}
+}
+
+func TestCloseProtectedBlockedNavigationForgetsUnconfirmedFailure(t *testing.T) {
+	g, _ := blockedTab(t, "https://ordinary.test/page", "https://ordinary.test")
+	startNavigation(g, "L1", blockedVault)
+	id := pauseDocument(t, g, "TAB", "L1", blockedVault)
+	g.fromBrowser(encode(map[string]any{"id": id, "sessionId": "NAV", "error": map[string]any{"code": -32602, "message": "Invalid InterceptionId."}}))
+	if closeReason(g, "TAB") == "" {
+		t.Fatal("vault navigation was closable after Chrome rejected the guard's failRequest")
+	}
+	g, _ = blockedTab(t, "https://ordinary.test/page", "https://ordinary.test")
+	startNavigation(g, "L1", blockedVault)
+	pauseDocument(t, g, "TAB", "L1", blockedVault)
+	g.mu.Lock()
+	g.navDetachedLocked("NAV")
+	g.mu.Unlock()
+	if closeReason(g, "TAB") == "" {
+		t.Fatal("vault navigation was closable after the guarding session detached")
+	}
+}

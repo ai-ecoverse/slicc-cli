@@ -3,12 +3,11 @@ package framebuster
 import (
 	"context"
 	"crypto/rand"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"strconv"
-	"sync"
 
+	mcpcat "github.com/ai-ecoverse/mcpcat/annotations"
 	"github.com/ai-ecoverse/slicc-cli/internal/cdp"
 )
 
@@ -18,35 +17,12 @@ const (
 	maxBatch         = 200
 )
 
-//go:embed annotations.json
-var annotationsJSON []byte
-
-type Annotations struct {
-	Mcpcat             string   `json:"mcpcat"`
-	AnnotationsVersion int      `json:"annotationsVersion"`
-	Bytes              int      `json:"bytes"`
-	Keys               []string `json:"keys"`
-	API                string   `json:"api"`
-	Editor             string   `json:"editor"`
-	Accept             string   `json:"accept"`
-}
-
-var bundled = sync.OnceValue(func() Annotations {
-	var a Annotations
-	if err := json.Unmarshal(annotationsJSON, &a); err != nil {
-		panic("framebuster: annotations.json: " + err.Error())
-	}
-	return a
-})
-
-func Bundled() Annotations { return bundled() }
-
 const gate = `if (window.top === window || window.parent !== window.top) return;
   const seven = location.ancestorOrigins && location.ancestorOrigins[0];
   if (!seven || seven === location.origin) return;`
 
 func AnnotationScripts(channel string) (api, editor string) {
-	a := bundled()
+	a := mcpcat.Bundled()
 	ch := strconv.Quote(channel)
 	keys, _ := json.Marshal(a.Keys)
 	api = "(() => {\n  " + gate + "\n  (" + a.API + ")(" + ch + ");\n})();"

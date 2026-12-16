@@ -360,7 +360,7 @@ func (g *guard) closeNeedsProofLocked(id string) bool {
 	if nt == nil || nt.session == "" {
 		return false
 	}
-	navigating := nt.unsure || len(nt.loading) > 0
+	navigating := nt.mayCommitInFlight()
 	if !navigating || nt.navigationURL != "" {
 		return false
 	}
@@ -391,7 +391,7 @@ func (g *guard) keptCloseLocked(id string) bool {
 	if g.recordedProtectedErrorPageLocked(nt, documentURL) && !g.navigationAfterErrorLocked(nt) {
 		return false
 	}
-	navigating := nt != nil && (nt.unsure || len(nt.loading) > 0)
+	navigating := nt != nil && nt.mayCommitInFlight()
 	if navigating && (nt.navigationURL == "" || g.o.Kept(nt.navigationURL)) {
 		return true
 	}
@@ -412,7 +412,37 @@ func (g *guard) navigationAfterErrorLocked(nt *navTarget) bool {
 	if nt == nil || !nt.errorRecorded {
 		return false
 	}
-	return nt.navGen > nt.errorNavGen && (nt.unsure || len(nt.loading) > 0)
+	return nt.navGen > nt.errorNavGen && nt.mayCommitInFlight()
+}
+
+func (nt *navTarget) noteBlockedLoader(frame, loader string) {
+	if frame != nt.target || loader == "" {
+		return
+	}
+	if _, ok := nt.loading[loader]; !ok {
+		return
+	}
+	if nt.blockedLoaders == nil {
+		nt.blockedLoaders = map[string]bool{}
+	}
+	for l := range nt.blockedLoaders {
+		if _, ok := nt.loading[l]; !ok {
+			delete(nt.blockedLoaders, l)
+		}
+	}
+	nt.blockedLoaders[loader] = true
+}
+
+func (nt *navTarget) mayCommitInFlight() bool {
+	if nt.unsure {
+		return true
+	}
+	for l := range nt.loading {
+		if !nt.blockedLoaders[l] {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *guard) noteErrorPageSnapshotLocked(nt *navTarget, url, origin, unreachable string) {
