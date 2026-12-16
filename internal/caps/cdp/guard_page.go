@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
@@ -17,6 +18,7 @@ type command struct {
 	proof       *targetProof
 	sealedHeld  bool
 	settleAt    uint64
+	settleSince time.Time
 	id          int64
 	method      string
 	session     string

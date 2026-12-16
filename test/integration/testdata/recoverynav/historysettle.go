@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -217,6 +218,47 @@ func TestHistoryReadWaitsForTheWindowCommit(t *testing.T) {
 		c.stopped()
 		c.answerHeld(false)
 		hsRefused(t, "the read once the protected error page settled", c.verdict(cmd))
+	})
+	t.Run("repeated-navigations-end-at-the-total-limit", func(t *testing.T) {
+		t.Setenv(HoldTimeoutEnv, "1s")
+		c := hsWaiting(t)
+		cmd := c.command("Runtime.evaluate", map[string]any{"expression": "location.href"})
+		start := time.Now()
+		holds := 0
+		got := ""
+		for i := 0; i < 12; i++ {
+			v := c.g.fromCommand(cmd, cmd.id, true)
+			if v.wait == nil {
+				got = rnClassify(v)
+				break
+			}
+			if len(v.send) != 0 {
+				t.Fatalf("the hold sent %d messages to the browser", len(v.send))
+			}
+			holds++
+			time.Sleep(600 * time.Millisecond)
+			if rnClosed(v.wait) {
+				t.Fatalf("hold %d ended before its window changed or timed out", holds)
+			}
+			c.started(fmt.Sprintf("%s?n=%d", rnAway, i), fmt.Sprintf("LN%d", i))
+			if !rnClosed(v.wait) {
+				t.Fatalf("navigation %d did not retire the older window's wait", i)
+			}
+		}
+		held := time.Since(start)
+		if got != "refused: "+refusedHistory {
+			t.Fatalf("a read across %d navigations that never commit, held for %s: %q, want the history refusal", holds, held.Round(time.Millisecond), got)
+		}
+		if holds < 3 {
+			t.Errorf("the read was held %d times before the limit, want a new hold for each early window", holds)
+		}
+		if limit := 3 * time.Second; held > limit {
+			t.Errorf("the read was held for %s, more than the total limit %s", held.Round(time.Millisecond), limit)
+		}
+		fresh := c.command("Runtime.evaluate", map[string]any{"expression": "location.href"})
+		if fv := c.g.fromCommand(fresh, fresh.id, true); fv.wait == nil {
+			t.Fatalf("a new read in the current window: %s, want its own hold", rnClassify(fv))
+		}
 	})
 	t.Run("explicit-context-not-held", func(t *testing.T) {
 		c := hsWaiting(t)
