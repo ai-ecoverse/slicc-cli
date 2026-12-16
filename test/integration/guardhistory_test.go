@@ -16,8 +16,8 @@ import assert from 'node:assert/strict';
 import { attachHistoryFailures } from './testdata/link/historylock.js';
 const secret = 'PAGE-CONTENT-SENTINEL';
 const failures = [
-  { cause: 'target-info', kind: 'event', method: 'Target.targetInfoChanged', when: 'before', index: 7, sessionId: null, frameId: null, loaderId: null, nonNeutralFields: ['title', secret], title: secret },
-  { cause: 'read', kind: 'reply', method: 'Runtime.evaluate', when: 'after', sessionId: 'S1', observedRoot: { frameId: 'F1', loaderId: 'L1', url: secret }, outcome: 'answered', code: null, returnedRestoredUrl: true, value: secret },
+  { cause: 'target-info', kind: 'event', method: 'Target.targetInfoChanged', when: 'before', order: 'observer', index: 7, sessionId: null, frameId: null, loaderId: null, nonNeutralFields: ['title', secret], title: secret },
+  { cause: 'read', kind: 'reply', method: 'Runtime.evaluate', when: 'after', order: secret, sessionId: 'S1', observedRoot: { frameId: 'F1', loaderId: 'L1', url: secret }, outcome: 'answered', code: null, returnedRestoredUrl: true, value: secret },
   { cause: secret + ' ' + secret, kind: 'reply', method: 'Target.attachToTarget', outcome: 'answered', attachedSessionId: 'S2', code: -32000 },
 ];
 const history = (f) => ({ control: { history: { failures: [] } }, guarded: { history: { failures: f, locks: { seed: { state: 'held' } } } } });
@@ -31,7 +31,7 @@ const red = attachHistoryFailures(row('fail', { diagnostics: { evaluateAnswers: 
 assert.deepEqual(Object.keys(red.diagnostics).sort(), ['evaluateAnswers', 'historyFailures']);
 assert.deepEqual(red.diagnostics.historyFailures.control, []);
 const [info, read, attach] = red.diagnostics.historyFailures.guarded;
-assert.deepEqual(info, { cause: 'target-info', kind: 'event', method: 'Target.targetInfoChanged', when: 'before', index: 7, nonNeutralFields: ['title'] });
+assert.deepEqual(info, { cause: 'target-info', kind: 'event', method: 'Target.targetInfoChanged', when: 'before', order: 'observer', index: 7, nonNeutralFields: ['title'] });
 assert.deepEqual(read, { cause: 'read', kind: 'reply', method: 'Runtime.evaluate', when: 'after', outcome: 'answered', sessionId: 'S1', returnedRestoredUrl: true, observedRoot: { frameId: 'F1', loaderId: 'L1' } });
 assert.deepEqual(attach, { kind: 'reply', method: 'Target.attachToTarget', outcome: 'answered', attachedSessionId: 'S2', code: -32000 });
 const many = attachHistoryFailures(row('fail', { evidence: history(Array.from({ length: 100 }, () => failures[0])) }));

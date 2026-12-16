@@ -8,6 +8,7 @@ function copy(f) {
   for (const k of ['cause', 'kind', 'method', 'when', 'outcome']) if (word(f[k])) out[k] = f[k];
   for (const k of ['sessionId', 'frameId', 'loaderId', 'attachedSessionId']) if (ids(f[k])) out[k] = f[k];
   for (const k of ['index', 'code']) if (Number.isInteger(f[k])) out[k] = f[k];
+  if (f.order === 'observer' || f.order === 'client') out.order = f.order;
   if (typeof f.returnedRestoredUrl === 'boolean') out.returnedRestoredUrl = f.returnedRestoredUrl;
   if (Array.isArray(f.nonNeutralFields)) out.nonNeutralFields = f.nonNeutralFields.filter((k) => k === 'url' || k === 'title');
   if (f.observedRoot && typeof f.observedRoot === 'object') {
