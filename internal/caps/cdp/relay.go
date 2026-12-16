@@ -455,7 +455,7 @@ func (rl *relay) expireLater(sessionID string) {
 }
 
 func (rl *relay) expireExtrasLater(k requestKey) {
-	rl.g.afterFunc(ExtraHold, func() {
+	rl.g.afterRequestHold(ExtraHold, func() {
 		rl.g.deliveryMu.Lock()
 		defer rl.g.deliveryMu.Unlock()
 		page, releases := rl.g.expireExtras(k)
@@ -486,7 +486,7 @@ func (rl *relay) expirePauseLater(k requestKey) {
 }
 
 func (rl *relay) expireAnswerLater(k callKey) {
-	rl.g.afterFunc(ExtraHold, func() {
+	rl.g.afterRequestHold(ExtraHold, func() {
 		page, send, releases := rl.g.expireAnswer(k)
 		defer releaseReservations(releases)
 		for _, msg := range send {

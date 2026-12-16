@@ -852,12 +852,108 @@ func TestCDPPlacementConcealedChild(t *testing.T) {
 		if f.flags&plUnmodified != 0 && f.status == plFresh && !f.err {
 			t.Fatalf("a read of a page with a concealed child went out fresh and unmodified: %v", f)
 		}
-		if bytes.Contains(f.data, []byte("PL_SEVEN_MARKER")) || bytes.Contains(f.data, []byte("seven.protected.test")) {
-			t.Fatalf("the concealed child reached the peer: %v", f)
+		if leak := plConcealedLeak(f.data, e.seven, "PL_SEVEN_MARKER"); leak != "" {
+			t.Fatalf("the concealed child reached the peer (%s): %v", leak, f)
 		}
 	}
 	if err := plStreamValid(p.nonce, p.snapshot()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func plConcealedLeak(data []byte, seven, marker string) string {
+	if bytes.Contains(data, []byte(marker)) {
+		return "marker"
+	}
+	host := strings.TrimPrefix(strings.TrimPrefix(seven, "https://"), "http://")
+	if i := strings.LastIndexByte(host, ':'); i >= 0 {
+		host = host[:i]
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	var root any
+	if err := d.Decode(&root); err != nil {
+		if bytes.Contains(data, []byte(host)) {
+			return "undecoded"
+		}
+		return ""
+	}
+	var walk func(v any, child bool) string
+	walk = func(v any, child bool) string {
+		switch x := v.(type) {
+		case string:
+			if strings.Contains(x, marker) {
+				return "marker"
+			}
+			if strings.Contains(x, host) {
+				return "address " + x
+			}
+		case []any:
+			for _, item := range x {
+				if leak := walk(item, child); leak != "" {
+					return leak
+				}
+			}
+		case map[string]any:
+			if child && plErrorPlaceholder(x, seven) {
+				return ""
+			}
+			for k, item := range x {
+				if strings.Contains(k, host) || strings.Contains(k, marker) {
+					return "key " + k
+				}
+				if leak := walk(item, k == "childFrames"); leak != "" {
+					return leak
+				}
+			}
+		}
+		return ""
+	}
+	return walk(root, false)
+}
+
+func plErrorPlaceholder(node map[string]any, seven string) bool {
+	frame, ok := node["frame"].(map[string]any)
+	if !ok || len(node) != 1 || len(frame) != 2 {
+		return false
+	}
+	return frame["url"] == "chrome-error://chromewebdata/" && frame["unreachableUrl"] == seven
+}
+
+func TestCDPPlacementConcealedPlaceholder(t *testing.T) {
+	const seven = "http://seven.protected.test:41234"
+	const marker = "PL_SEVEN_MARKER"
+	tree := func(child string) []byte {
+		return []byte(`{"id":8,"result":{"frameTree":{"frame":{"id":"T","url":"http://page.ordinary.test:41234/host","securityOrigin":"http://page.ordinary.test:41234"},"childFrames":[{"frame":{"id":"C1","parentId":"T","url":"http://page.ordinary.test:41234/child?n=1"}},` + child + `]}}}`)
+	}
+	for _, c := range []struct {
+		name string
+		data []byte
+		ok   bool
+	}{
+		{"placeholder", tree(`{"frame":{"unreachableUrl":"` + seven + `","url":"chrome-error://chromewebdata/"}}`), true},
+		{"placeholder-url-first", tree(`{"frame":{"url":"chrome-error://chromewebdata/","unreachableUrl":"` + seven + `"}}`), true},
+		{"refusal", []byte(`{"error":{"code":-32000,"message":"slicc: refused: target is on seven's origin"},"id":8}`), true},
+		{"no-child", tree(`{"frame":{"id":"C2","parentId":"T","url":"http://page.ordinary.test:41234/child?n=2"}}`), true},
+		{"unredacted-path", tree(`{"frame":{"unreachableUrl":"` + seven + `/seven-marked","url":"chrome-error://chromewebdata/"}}`), false},
+		{"unredacted-query", tree(`{"frame":{"unreachableUrl":"` + seven + `?a=1","url":"chrome-error://chromewebdata/"}}`), false},
+		{"protected-url", tree(`{"frame":{"id":"C2","parentId":"T","url":"` + seven + `/seven-marked"}}`), false},
+		{"protected-origin", tree(`{"frame":{"id":"C2","parentId":"T","url":"chrome-error://chromewebdata/","securityOrigin":"` + seven + `"}}`), false},
+		{"placeholder-with-id", tree(`{"frame":{"id":"C2","unreachableUrl":"` + seven + `","url":"chrome-error://chromewebdata/"}}`), false},
+		{"placeholder-with-children", tree(`{"frame":{"unreachableUrl":"` + seven + `","url":"chrome-error://chromewebdata/"},"childFrames":[]}`), false},
+		{"placeholder-other-url", tree(`{"frame":{"unreachableUrl":"` + seven + `","url":"` + seven + `/"}}`), false},
+		{"placeholder-at-root", []byte(`{"id":8,"result":{"frameTree":{"frame":{"unreachableUrl":"` + seven + `","url":"chrome-error://chromewebdata/"}}}}`), false},
+		{"marker", tree(`{"frame":{"id":"C2","parentId":"T","url":"data:text/html,` + marker + `"}}`), false},
+		{"escaped-marker", tree(`{"frame":{"id":"C2","parentId":"T","url":"data:text/html,PL_SEVEN_\u004dARKER"}}`), false},
+		{"escaped-address", tree(`{"frame":{"id":"C2","parentId":"T","url":"http://seven\u002eprotected.test:41234/x"}}`), false},
+		{"document-src", []byte(`{"id":9,"result":{"root":{"nodeName":"IFRAME","attributes":["src","` + seven + `/seven-marked"]}}}`), false},
+		{"undecodable", []byte(`{"id":9,"result":` + seven), false},
+	} {
+		leak := plConcealedLeak(c.data, seven, marker)
+		t.Logf("ci-receipt concealed-placeholder %s leak=%q", c.name, leak)
+		if (leak == "") != c.ok {
+			t.Errorf("%s: leak %q, want accepted=%t", c.name, leak, c.ok)
+		}
 	}
 }
 

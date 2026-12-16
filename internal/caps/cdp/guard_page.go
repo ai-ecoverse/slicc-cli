@@ -153,7 +153,7 @@ func (g *guard) fromCommand(c *command, id int64, ok bool) pageVerdict {
 	if c.method == "Target.getTargetInfo" && (g.protectedWorkerIDLocked(c.str("targetId")) || g.workerConcealedLocked(c.str("targetId")) || g.protectedIframeIDLocked(c.str("targetId")) || g.iframeConcealedLocked(c.str("targetId"))) {
 		return pageVerdict{reply: missingTarget(c.id, c.session)}
 	}
-	return g.admitLocked(c)
+	return g.learnTreeFirstLocked(c, g.admitLocked(c))
 }
 
 func (g *guard) deferredLookupLocked(c *command) (pageVerdict, bool) {
