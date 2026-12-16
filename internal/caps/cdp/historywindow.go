@@ -28,6 +28,8 @@ type historyWindow struct {
 	restoreFull                   bool
 	displaced                     documentStamp
 	read                          *historyReadWait
+	settling                      *historySettleWait
+	lapsed                        uint64
 }
 
 func (h *historyWindow) close() {
@@ -59,6 +61,7 @@ func (h *historyWindow) matches(loader, url, kind string) bool {
 func (h *historyWindow) settle() {
 	h.waiting, h.traversal = false, false
 	h.private, h.client = historyIntent{}, historyIntent{}
+	h.endSettling()
 }
 
 func (g *guard) historyLockActive(nt *navTarget) bool {

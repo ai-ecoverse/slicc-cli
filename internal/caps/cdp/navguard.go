@@ -445,6 +445,7 @@ func (g *guard) navForgetLocked(targetID string) {
 		g.invalidatePlacement()
 		delete(g.openedReports, nt.session)
 	}
+	nt.window.endSettling()
 	nt.settle(true)
 	if nt.confirm != nil {
 		nt.confirm.settle(true)
