@@ -91,14 +91,19 @@ func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
 		Header struct {
 			StyleSheetID string `json:"styleSheetId"`
 			SourceURL    string `json:"sourceURL"`
+			HasSourceURL any    `json:"hasSourceURL"`
 		} `json:"header"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
 	key := assetKinds["styleSheetId"] + p.Header.StyleSheetID
-	if g.assetURLLocked(m.SessionID, p.Header.SourceURL) {
+	own := p.Header.SourceURL
+	if p.Header.HasSourceURL == true {
+		own = ""
+	}
+	if g.assetURLLocked(m.SessionID, own) {
 		addAsset(g.assets, m.SessionID, key)
 	}
-	if g.redirectedURLLocked(m.SessionID, p.Header.SourceURL) {
+	if g.redirectedURLLocked(m.SessionID, own) {
 		addAsset(g.redirected, m.SessionID, key)
 	}
 	if g.redirected[m.SessionID].has(key) {
