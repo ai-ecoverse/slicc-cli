@@ -2099,3 +2099,111 @@ func TestEmptyURLHoldExplicitAttachEmptyURLUsesDocConfirmNotPageHold(t *testing.
 		t.Fatal("non-explicit empty tab must still be announced under the empty-URL hold path")
 	}
 }
+
+func emptyURLPageLevelChanged(envelope, targetID, typ, url string) []byte {
+	ev := map[string]any{
+		"method": "Target.targetInfoChanged",
+		"params": map[string]any{
+			"targetInfo": map[string]any{"targetId": targetID, "type": typ, "url": url, "openerId": "SHARED"},
+		},
+	}
+	if envelope != "" {
+		ev["sessionId"] = envelope
+	}
+	return encode(ev)
+}
+
+func emptyURLHoldAttachPayload(ss []string, sessionID string) string {
+	if i := emptyURLHoldAttachIndex(ss, sessionID); i >= 0 {
+		return ss[i]
+	}
+	return ""
+}
+
+func TestEmptyURLHoldPageLevelInfoReleasesWithURL(t *testing.T) {
+	for _, envelope := range []string{"", "S-TAB"} {
+		t.Run("envelope="+envelope, func(t *testing.T) {
+			g := emptyURLHoldGuard(t)
+			tabClient := emptyURLHoldPayloads(g.fromBrowser(emptyURLTabAttach(true)))
+			_ = g.fromBrowser(emptyURLPageAttach(true))
+			if g.held["S-PAGE"] == nil {
+				t.Fatal("expected the empty-URL page to be held")
+			}
+			v := g.fromBrowser(emptyURLPageLevelChanged(envelope, "PAGE", "page", "https://ordinary.test/popup"))
+			ps := emptyURLHoldPayloads(v)
+			if g.held["S-PAGE"] != nil {
+				t.Fatalf("a page-level targetInfoChanged with a URL left the empty attach held: %v", ps)
+			}
+			attach := emptyURLHoldAttachPayload(ps, "S-PAGE")
+			if attach == "" || g.sessions["S-PAGE"] == nil {
+				t.Fatalf("the held page was not announced after its page-level URL: %v", ps)
+			}
+			if !strings.Contains(attach, `"url":"https://ordinary.test/popup"`) || strings.Contains(attach, `"url":""`) {
+				t.Fatalf("the released attach does not carry the filled URL: %s", attach)
+			}
+			all := append(tabClient, ps...)
+			if tabAt, pageAt := emptyURLHoldAttachIndex(all, "S-TAB"), emptyURLHoldAttachIndex(all, "S-PAGE"); tabAt < 0 || tabAt > pageAt {
+				t.Fatalf("page announced before its tab: %v", all)
+			}
+			again := emptyURLHoldPayloads(g.fromBrowser(emptyURLRelayChanged("PAGE", "page", "https://ordinary.test/popup")))
+			if emptyURLHoldAttachCount(again, "S-PAGE") != 0 {
+				t.Fatalf("the relay targetInfoChanged announced the released page twice: %v", again)
+			}
+		})
+	}
+}
+
+func TestEmptyURLHoldPageLevelInfoProtectedStaysRedacted(t *testing.T) {
+	for _, envelope := range []string{"", "S-TAB"} {
+		t.Run("envelope="+envelope, func(t *testing.T) {
+			g := emptyURLHoldGuard(t)
+			_ = g.fromBrowser(emptyURLTabAttach(true))
+			_ = g.fromBrowser(emptyURLPageAttach(true))
+			if g.held["S-PAGE"] == nil {
+				t.Fatal("expected the empty-URL page to be held")
+			}
+			v := g.fromBrowser(emptyURLPageLevelChanged(envelope, "PAGE", "page", "https://seven.sliccy.ai/popup"))
+			ps := emptyURLHoldPayloads(v)
+			if emptyURLHoldContains(ps, "seven.sliccy.ai/popup") {
+				t.Fatalf("a protected URL reached the client: %v", ps)
+			}
+			if emptyURLHoldAttachIndex(ps, "S-PAGE") >= 0 || g.sessions["S-PAGE"] != nil {
+				t.Fatalf("a protected page was announced: %v", ps)
+			}
+			if g.held["S-PAGE"] != nil {
+				t.Fatal("a page-level targetInfoChanged with a protected URL left the empty attach held")
+			}
+			if !g.hidden["S-PAGE"] {
+				t.Fatal("the protected held page was not hidden")
+			}
+			if g.sessions["S-TAB"] != nil || emptyURLHoldDetachIndex(emptyURLHoldSends(v), "S-TAB") < 0 {
+				t.Fatalf("the protected page left a dangling announced tab: %v", emptyURLHoldSends(v))
+			}
+			again := emptyURLHoldPayloads(g.fromBrowser(emptyURLRelayChanged("PAGE", "page", "https://seven.sliccy.ai/popup")))
+			if emptyURLHoldAttachIndex(again, "S-PAGE") >= 0 || emptyURLHoldContains(again, "seven.sliccy.ai/popup") {
+				t.Fatalf("the relay targetInfoChanged admitted the hidden page: %v", again)
+			}
+		})
+	}
+}
+
+func TestEmptyURLHoldPageLevelInfoProtectedUnconfirmedStaysHeld(t *testing.T) {
+	g := emptyURLHoldGuard(t)
+	_ = g.fromBrowser(emptyURLTabAttach(true))
+	_ = g.fromBrowser(emptyURLPageAttach(true))
+	g.navTargets["PAGE"] = &navTarget{target: "PAGE", ready: make(chan struct{}), start: time.Now()}
+	v := g.fromBrowser(emptyURLPageLevelChanged("", "PAGE", "page", "https://seven.sliccy.ai/popup"))
+	ps := emptyURLHoldPayloads(v)
+	if g.targetProtectedLocked("PAGE") {
+		t.Fatal("expected the protected URL to wait for document confirmation")
+	}
+	if emptyURLHoldContains(ps, "seven.sliccy.ai/popup") {
+		t.Fatalf("a protected URL reached the client: %v", ps)
+	}
+	if emptyURLHoldAttachIndex(ps, "S-PAGE") >= 0 || g.sessions["S-PAGE"] != nil {
+		t.Fatalf("a page on an unconfirmed protected URL was announced from the page-level event: %v", ps)
+	}
+	if g.held["S-PAGE"] == nil {
+		t.Fatal("a page on an unconfirmed protected URL left the hold")
+	}
+}
