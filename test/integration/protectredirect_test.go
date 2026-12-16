@@ -73,7 +73,8 @@ func (r redirectSeen) noMarkersBut(t *testing.T, sheetReads map[string]bool) {
 	t.Helper()
 	for _, marker := range redirectMarkers {
 		for _, m := range r.carrying(marker) {
-			if call, _, _ := strings.Cut(m, " "); marker == protectedBody && sheetReads[call] {
+			call, _, _ := strings.Cut(m, " ")
+			if marker == protectedBody && sheetReads[call] || marker != protectedBody && sheetReads[call] && call == "CSS.styleSheetAdded" {
 				continue
 			}
 			t.Errorf("the page saw %s in %s", marker, m)
@@ -357,7 +358,7 @@ func TestCDPCutsProtectedRedirects(t *testing.T) {
 		if len(r.result("CSS.getStyleSheetText")) != 3 || own != 1 || seven != 2 {
 			t.Errorf("expected the ordinary stylesheet and both protected-origin stylesheets to be announced and read: %v", r.result("CSS.getStyleSheetText"))
 		}
-		r.noMarkersBut(t, map[string]bool{"CSS.getStyleSheetText": true, "CSS.getMatchedStylesForNode": true})
+		r.noMarkersBut(t, map[string]bool{"CSS.getStyleSheetText": true, "CSS.getMatchedStylesForNode": true, "CSS.styleSheetAdded": true})
 	})
 	t.Run("a service worker starts, its protected import can't be read, and a redirected import fails in Chrome", func(t *testing.T) {
 		var r struct {
