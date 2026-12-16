@@ -459,3 +459,87 @@ func TestCDPPlacementReusedID(t *testing.T) {
 		}
 	})
 }
+
+type plRequestHoldRow struct {
+	name   string
+	method string
+	marker string
+	hold   func(t *testing.T, f *plFake) int64
+}
+
+func plRequestHoldRows() []plRequestHoldRow {
+	return []plRequestHoldRow{
+		{name: "network-extra", method: "Network.requestWillBeSentExtraInfo", marker: "pl-extra", hold: func(t *testing.T, f *plFake) int64 {
+			f.browser.Event(t, "S", "Network.requestWillBeSentExtraInfo", map[string]any{"requestId": "pl-extra", "associatedCookies": []any{}, "headers": map[string]any{"Cookie": "pl=held"}, "connectTiming": map[string]any{"requestTime": 1}})
+			return 0
+		}},
+		{name: "body-answer", marker: "slicc: refused", hold: func(t *testing.T, f *plFake) int64 {
+			return f.stream.send("S", "Network.getResponseBody", map[string]any{"requestId": "pl-body"})
+		}},
+		{name: "recorded-response", method: "Network.responseReceived", marker: "pl-recorded", hold: func(t *testing.T, f *plFake) int64 {
+			f.browser.Event(t, "S", "Network.responseReceived", map[string]any{"requestId": "pl-recorded", "loaderId": "generation", "frameId": "T", "type": "Fetch", "timestamp": 1, "hasExtraInfo": true, "response": map[string]any{"url": "https://ordinary.test/pl-recorded", "status": 200, "statusText": "OK", "headers": map[string]any{}, "requestHeaders": map[string]any{"Cookie": "pl=held"}, "mimeType": "text/plain"}})
+			return 0
+		}},
+	}
+}
+
+func TestCDPPlacementRequestHoldTimers(t *testing.T) {
+	for _, row := range plRequestHoldRows() {
+		t.Run(row.name, func(t *testing.T) {
+			f := newPlFake(t)
+			p := f.stream
+			p.t = t
+			p.result("S", "Network.enable", nil, nil)
+			w0 := p.call("S", "Page.getFrameTree", map[string]any{})
+			from, _ := plLastSeq(p)
+			start := time.Now()
+			id := row.hold(t, f)
+			time.Sleep(300 * time.Millisecond)
+			for _, fr := range p.snapshot() {
+				if fr.seq > from && bytes.Contains(fr.data, []byte(row.marker)) {
+					t.Fatalf("the %s was not held: %v", row.name, fr)
+				}
+			}
+			released := p.await("released "+row.name, 10*time.Second, func(fr plFrame) bool {
+				if fr.seq <= from || fr.kind != plMessage || fr.session != "S" {
+					return false
+				}
+				if id != 0 {
+					return fr.hasID && fr.id == id
+				}
+				return fr.method == row.method && bytes.Contains(fr.data, []byte(row.marker))
+			})
+			held := released.at.Sub(start)
+			time.Sleep(300 * time.Millisecond)
+			before, _ := plLastSeq(p)
+			f.browser.Emit(t, "small-forwardable")
+			e := p.await("event after the release", 5*time.Second, func(fr plFrame) bool { return fr.seq > before && fr.method == "Page.loadEventFired" })
+			w1 := p.call("S", "Page.getFrameTree", map[string]any{})
+			frames := p.snapshot()
+			between := plBarriersBetween(frames, w0.seq, w1.seq)
+			fence := plFence(p.nonce, frames, w0, e, w1)
+			t.Logf("ci-receipt request-hold-timer %s W0=%v released=%v held=%s E=%v W1=%v barriers=%v fence=%v", row.name, w0, released, held.Round(time.Millisecond), e, w1, between, fence)
+			if held < capcdp.ExtraHold-500*time.Millisecond {
+				t.Fatalf("the %s went out after %s, before its hold timer", row.name, held)
+			}
+			if released.status == plFresh {
+				t.Fatalf("a timer-released %s went out fresh: %v", row.name, released)
+			}
+			if bytes.Contains(released.data, []byte("pl=held")) {
+				t.Fatalf("the released %s kept its cookie: %s", row.name, released.data)
+			}
+			if id != 0 && !released.err {
+				t.Fatalf("the held answer was not refused: %s", released.data)
+			}
+			if len(between) != 0 || w1.gen != w0.gen {
+				t.Fatalf("the %s hold timer advanced the placement generation: %v", row.name, between)
+			}
+			if fence != nil {
+				t.Fatalf("a fence across the %s hold timer failed: %v", row.name, fence)
+			}
+			if err := plStreamValid(p.nonce, frames); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

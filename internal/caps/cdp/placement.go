@@ -112,10 +112,20 @@ func (g *guard) invalidatePlacement() {
 }
 
 func (g *guard) afterFunc(d time.Duration, f func()) *time.Timer {
+	return g.timerFunc(d, f, true)
+}
+
+func (g *guard) afterRequestHold(d time.Duration, f func()) *time.Timer {
+	return g.timerFunc(d, f, false)
+}
+
+func (g *guard) timerFunc(d time.Duration, f func(), advance bool) *time.Timer {
 	return time.AfterFunc(d, func() {
 		f()
 		g.mu.Lock()
-		g.placement.dirty.Store(true)
+		if advance {
+			g.placement.dirty.Store(true)
+		}
 		g.notePlacementLocked()
 		g.mu.Unlock()
 	})

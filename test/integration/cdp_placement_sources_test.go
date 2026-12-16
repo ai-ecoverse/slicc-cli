@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"fmt"
 	"go/ast"
 	"go/importer"
 	"go/parser"
@@ -54,7 +55,7 @@ func plTypedSources(t *testing.T, dir string) (*token.FileSet, []*ast.File, *typ
 		}
 		files = append(files, f)
 	}
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
 	if _, err := conf.Check("cdp", fset, files, info); err != nil {
 		t.Fatal(err)
@@ -272,6 +273,9 @@ func TestCDPPlacementSources(t *testing.T) {
 			if strings.Contains(line, "g.afterFunc(") {
 				checked["wrapped-timer"]++
 			}
+			if strings.Contains(line, "g.afterRequestHold(") {
+				checked["request-hold-timer"]++
+			}
 			if plPageWrite.MatchString(line) {
 				checked["page-write"]++
 				if base != "placementwrite.go" && base != "debugger.go" {
@@ -320,7 +324,180 @@ func TestCDPPlacementSources(t *testing.T) {
 	if carryCalls != 1 || carryAppends != 1 || admitGate != 2 || kinds["dropPlacementAdmitLocked"] < 3 || kinds["notePlacementAdmitLocked"] != 1 || kinds["clearPlacementAdmitsLocked"] != 1 {
 		t.Fatalf("held stamp paths: calls=%d appends=%d gates=%d marks=%v", carryCalls, carryAppends, admitGate, kinds)
 	}
-	if checked["timer-helper"] != 1 || checked["wrapped-timer"] < 30 || checked["page-write"] != 3 || len(sites) < 150 {
+	if checked["timer-helper"] != 1 || checked["wrapped-timer"]+checked["request-hold-timer"] < 30 || checked["request-hold-timer"] != len(plRequestHolds) || checked["page-write"] != 3 || len(sites) < 150 {
 		t.Fatalf("source shape changed: %v sites=%d", checked, len(sites))
+	}
+}
+
+var plRequestHolds = map[string]string{
+	"expireExtrasLater":   "expireExtras",
+	"expireAnswerLater":   "expireAnswer",
+	"queueRecordedLocked": "expireRecorded",
+}
+
+var plAdvanceCalls = map[string]bool{"invalidatePlacement": true, "frameEdit": true, "placementNavMark": true, "ownNav": true, "afterFunc": true, "timerFunc": true, "notePlacementLocked": true, "currentPlacementLocked": true, "enablePlacement": true}
+
+var plHoldBoundary = map[string]bool{"writePage": true, "afterRequestHold": true}
+
+var plHoldValues = map[string]bool{"fn": true, "bad": true, "fallback": true, "logf": true, "tryReserveBytes": true, "flush": true}
+
+func plFuncValue(info *types.Info, ce *ast.CallExpr) string {
+	if tv, ok := info.Types[ce.Fun]; ok && tv.IsType() {
+		return ""
+	}
+	var id *ast.Ident
+	switch f := ce.Fun.(type) {
+	case *ast.Ident:
+		id = f
+	case *ast.SelectorExpr:
+		id = f.Sel
+	case *ast.FuncLit:
+		return ""
+	default:
+		return "?"
+	}
+	if _, builtin := info.Uses[id].(*types.Builtin); builtin {
+		return ""
+	}
+	return id.Name
+}
+
+type plDecl struct {
+	fd   *ast.FuncDecl
+	base string
+	from int
+	to   int
+}
+
+func plCallee(info *types.Info, ce *ast.CallExpr) *types.Func {
+	var id *ast.Ident
+	switch f := ce.Fun.(type) {
+	case *ast.Ident:
+		id = f
+	case *ast.SelectorExpr:
+		id = f.Sel
+	}
+	if id == nil {
+		return nil
+	}
+	fn, _ := info.Uses[id].(*types.Func)
+	return fn
+}
+
+func plRequestHoldReach(fset *token.FileSet, files []*ast.File, info *types.Info) (holds map[string][]string, problems []string) {
+	decls := map[*types.Func]plDecl{}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			if fn, ok := info.Defs[fd.Name].(*types.Func); ok {
+				decls[fn] = plDecl{fd, filepath.Base(fset.Position(fd.Pos()).Filename), fset.Position(fd.Pos()).Line, fset.Position(fd.End()).Line}
+			}
+		}
+	}
+	sites := map[string][]int{}
+	for _, s := range plSites(fset, files, info) {
+		base, line, _ := strings.Cut(s.at, ":")
+		n, _ := strconv.Atoi(line)
+		sites[base] = append(sites[base], n)
+	}
+	holds = map[string][]string{}
+	for _, d := range decls {
+		ast.Inspect(d.fd.Body, func(n ast.Node) bool {
+			ce, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			fn := plCallee(info, ce)
+			if fn == nil || fn.Name() != "afterRequestHold" {
+				return true
+			}
+			at := d.base + ":" + strconv.Itoa(fset.Position(ce.Pos()).Line)
+			want, listed := plRequestHolds[d.fd.Name.Name]
+			if !listed || len(ce.Args) != 2 {
+				problems = append(problems, at+": a request-hold timer outside the listed holds")
+				return true
+			}
+			lit, ok := ce.Args[1].(*ast.FuncLit)
+			if !ok {
+				problems = append(problems, at+": a request-hold timer without its callback in place")
+				return true
+			}
+			seen := map[*types.Func]bool{}
+			var reached []string
+			var queue []ast.Node
+			queue = append(queue, lit.Body)
+			named := false
+			for len(queue) > 0 {
+				body := queue[0]
+				queue = queue[1:]
+				ast.Inspect(body, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok && plCallee(info, call) == nil {
+						if v := plFuncValue(info, call); v != "" && !plHoldValues[v] {
+							problems = append(problems, fmt.Sprintf("%s: the %s hold calls the func value %s at %s", at, d.fd.Name.Name, v, fset.Position(call.Pos())))
+						}
+						return true
+					}
+					id, ok := n.(*ast.Ident)
+					if !ok {
+						return true
+					}
+					callee, ok := info.Uses[id].(*types.Func)
+					if !ok {
+						return true
+					}
+					if plAdvanceCalls[callee.Name()] {
+						problems = append(problems, fmt.Sprintf("%s: the %s hold reaches %s at %s", at, d.fd.Name.Name, callee.Name(), fset.Position(id.Pos())))
+					}
+					if callee.Name() == want {
+						named = true
+					}
+					next, declared := decls[callee]
+					if !declared || seen[callee] || plHoldBoundary[callee.Name()] {
+						return true
+					}
+					seen[callee] = true
+					reached = append(reached, callee.Name())
+					for _, line := range sites[next.base] {
+						if line >= next.from && line <= next.to {
+							problems = append(problems, fmt.Sprintf("%s: the %s hold reaches a placement fact in %s at %s:%d", at, d.fd.Name.Name, callee.Name(), next.base, line))
+						}
+					}
+					queue = append(queue, next.fd.Body)
+					return true
+				})
+			}
+			if !named {
+				problems = append(problems, at+": the "+d.fd.Name.Name+" hold does not call "+want)
+			}
+			sort.Strings(reached)
+			holds[d.fd.Name.Name] = reached
+			return true
+		})
+	}
+	for name := range plRequestHolds {
+		if _, ok := holds[name]; !ok {
+			problems = append(problems, name+": no request-hold timer")
+		}
+	}
+	return holds, problems
+}
+
+func TestCDPPlacementRequestHoldSources(t *testing.T) {
+	dir := filepath.Join("..", "..", "internal", "caps", "cdp")
+	fset, files, info := plTypedSources(t, dir)
+	holds, problems := plRequestHoldReach(fset, files, info)
+	for _, name := range []string{"expireExtrasLater", "expireAnswerLater", "queueRecordedLocked"} {
+		t.Logf("ci-receipt request-hold %s reaches %d functions: %s", name, len(holds[name]), strings.Join(holds[name], " "))
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+	for name, reached := range holds {
+		if len(reached) == 0 {
+			t.Errorf("%s: the reach walk found no callee", name)
+		}
 	}
 }
