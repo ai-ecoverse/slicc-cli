@@ -2,6 +2,8 @@ package cdp
 
 import "time"
 
+const historySettleHolds = 3
+
 type historySettleWait struct {
 	ready chan struct{}
 	timer *time.Timer
@@ -40,6 +42,11 @@ func (g *guard) historySettleHoldLocked(c *command, reason string) (pageVerdict,
 	if !h.waiting || h.traversal || h.lapsed == h.epoch+1 || c.settleAt == h.epoch+1 {
 		return pageVerdict{}, false
 	}
+	now := time.Now()
+	if !c.settleSince.IsZero() && now.Sub(c.settleSince)+holdTimeout() > historySettleHolds*holdTimeout() {
+		g.logf("cdp: a held read reached its total hold limit target=%s session=%s method=%s", nt.target, c.session, c.method)
+		return pageVerdict{}, false
+	}
 	if h.settling != nil && h.settling.epoch != h.epoch {
 		h.endSettling()
 	}
@@ -51,6 +58,9 @@ func (g *guard) historySettleHoldLocked(c *command, reason string) (pageVerdict,
 		g.logf("cdp: holding a read until the guard sees the history window's commit target=%s session=%s method=%s", nt.target, c.session, c.method)
 	}
 	c.settleAt = h.epoch + 1
+	if c.settleSince.IsZero() {
+		c.settleSince = now
+	}
 	return pageVerdict{wait: w.ready}, true
 }
 
