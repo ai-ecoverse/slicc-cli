@@ -1394,7 +1394,7 @@ func TestFramebusterDisablesTheTabWhenItRearmsDuringASlowCleanup(t *testing.T) {
 	})
 	defer undo()
 	gone := tap.mark()
-	remove("slow")
+	host.eval(steerLate+"("+jsArgs("slow", framed+"/plain?tag=cleanup-away", false)+")", &ok)
 	first := tap.await(t, gone, "Fetch.disable on the seven tab", method("Fetch.disable", tab))
 	tap.await(t, gone, "Fetch.disable on the marked frame's iframe target", method("Fetch.disable", slow))
 	held := time.Now()
@@ -1405,7 +1405,11 @@ func TestFramebusterDisablesTheTabWhenItRearmsDuringASlowCleanup(t *testing.T) {
 		t.Fatalf("the rearm and the disarm took %s, longer than the held iframe session's cleanup", took)
 	}
 	off := tap.await(t, rearm.idx, "Fetch.disable on the seven tab after the rearmed node lost its last marked frame", method("Fetch.disable", tab))
+	tap.await(t, gone, "a detach from the unmarked frame's iframe target", method("Target.detachFromTarget", slow))
 	undo()
+	if id := fb.want("cleanup-away", "loaded"); id != slow {
+		t.Errorf("the unmarked frame is target %s, want %s", id, slow)
+	}
 	host.eval(addLate+"("+jsArgs(map[string]string{"after": framed + "/deny?tag=cleanup-after"})+")", &ok)
 	fb.want("cleanup-after", "refused")
 	if got := tap.find(off.idx, func(w fbWire) bool { return w.method == "Fetch.enable" || w.method == "Fetch.requestPaused" }); len(got) > 0 {
