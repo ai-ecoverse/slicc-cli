@@ -161,8 +161,8 @@ func TestTheWindowsWorkflowRunsArgsSixProfileAndInstallerTestsOnPushesToMain(t *
 }
 
 func TestThePipelineLintsAndTestsWhatThisRepoRunsLocally(t *testing.T) {
-	lint := "      lint: |\n        # renovate: datasource=github-releases depName=golangci/golangci-lint\n        GOLANGCI_LINT=v2.15.0\n        for attempt in 1 2 3 4 5; do\n          curl -fsSL \"https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT/install.sh\" | sh -s -- -b \"$RUNNER_TEMP/golangci-lint\" \"$GOLANGCI_LINT\" && break\n          [ \"$attempt\" = 5 ] && exit 1\n          sleep $((attempt * 15))\n        done\n        PATH=\"$RUNNER_TEMP/golangci-lint:$PATH\" npm run lint\n        npm run lint:sh\n"
-	if strings.Count(ciYAML(t), lint) != 1 || strings.Count(ciYAML(t), "\n      node-version: '>=26.13.0 <27'\n") != 1 || ciInput(t, "release-node-version") != "" {
+	step := regexp.MustCompile(regexp.QuoteMeta("      lint: |\n        # renovate: datasource=github-releases depName=golangci/golangci-lint\n        GOLANGCI_LINT=") + `v[0-9]+\.[0-9]+\.[0-9]+` + regexp.QuoteMeta("\n        for attempt in 1 2 3 4 5; do\n          curl -fsSL \"https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT/install.sh\" | sh -s -- -b \"$RUNNER_TEMP/golangci-lint\" \"$GOLANGCI_LINT\" && break\n          [ \"$attempt\" = 5 ] && exit 1\n          sleep $((attempt * 15))\n        done\n        PATH=\"$RUNNER_TEMP/golangci-lint:$PATH\" npm run lint\n        npm run lint:sh\n"))
+	if len(step.FindAllStringIndex(ciYAML(t), -1)) != 1 || strings.Count(ciYAML(t), "\n      node-version: '>=26.13.0 <27'\n") != 1 || ciInput(t, "release-node-version") != "" {
 		t.Errorf("ci.yml doesn't install the pinned golangci-lint with retries, run npm run lint and npm run lint:sh, on Node 26, with the release on the pipeline's own release-node-version:\n%s", ciYAML(t))
 	}
 	run := "      test: |\n        chrome=$(npx --yes --package @ai-ecoverse/slicc-cdp slicc-cdp find-browser | tail -1)\n        version=$(\"$chrome\" --version | sed 's/ *$//')\n        case $version in\n          \"Google Chrome for Testing \"*) ;;\n          *) echo \"::error title=Chrome::$chrome is $version, not the Chrome for Testing the pipeline installed\"; exit 1 ;;\n        esac\n        echo \"Integration tests run $version at $chrome\"\n        SLICC_TEST_CHROME=$chrome npm test\n"
@@ -174,7 +174,7 @@ func TestThePipelineLintsAndTestsWhatThisRepoRunsLocally(t *testing.T) {
 			t.Errorf("ci.yml sets %s: %s; npm test is the pipeline's default command and writes the JUnit report the integration check counts", name, got)
 		}
 	}
-	lint = npmScript(t, "lint")
+	lint := npmScript(t, "lint")
 	for _, want := range []string{"go vet ./...", "GOOS=darwin go vet ./...", "GOOS=windows go vet ./...", "golangci-lint run", "go mod tidy -diff"} {
 		if !strings.Contains(lint, want) {
 			t.Errorf("npm run lint lacks %q: %s", want, lint)

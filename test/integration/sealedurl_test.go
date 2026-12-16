@@ -264,17 +264,16 @@ func TestCDPSealedRecoveryWaitsForATrailingTargetURL(t *testing.T) {
 	if err := observer.Call(ctx, own.SessionID, "Page.enable", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	frame := func() (string, string) {
+	frame := func() string {
 		var tree struct {
 			FrameTree struct {
 				Frame struct {
-					URL            string `json:"url"`
-					UnreachableURL string `json:"unreachableUrl"`
+					URL string `json:"url"`
 				} `json:"frame"`
 			} `json:"frameTree"`
 		}
 		_ = observer.Call(ctx, own.SessionID, "Page.getFrameTree", nil, &tree)
-		return tree.FrameTree.Frame.URL, tree.FrameTree.Frame.UnreachableURL
+		return tree.FrameTree.Frame.URL
 	}
 	until := func(what string, ok func() bool) {
 		t.Helper()
@@ -286,7 +285,7 @@ func TestCDPSealedRecoveryWaitsForATrailingTargetURL(t *testing.T) {
 			time.Sleep(25 * time.Millisecond)
 		}
 	}
-	until("the ordinary start page", func() bool { u, _ := frame(); return u == start })
+	until("the ordinary start page", func() bool { return frame() == start })
 	var attached struct {
 		SessionID string `json:"sessionId"`
 	}
@@ -373,5 +372,5 @@ func TestCDPSealedRecoveryWaitsForATrailingTargetURL(t *testing.T) {
 	if err := client.Call(ctx, attached.SessionID, "Fetch.disable", nil, nil); err != nil {
 		t.Fatalf("Fetch.disable after the recovery: %v", err)
 	}
-	until("the recovered ordinary page", func() bool { u, _ := frame(); return u == dest })
+	until("the recovered ordinary page", func() bool { return frame() == dest })
 }
