@@ -71,9 +71,16 @@ func (c *ucChrome) osRead(t *testing.T, session string, root map[string]any) (st
 	if !strings.HasPrefix(out, "forward ") {
 		t.Fatalf("DOM.getDocument on %s was not forwarded: %s", session, out)
 	}
-	got := c.feed(ucReply(id, session, map[string]any{"root": root}))
+	before := len(c.client)
+	c.feed(ucReply(id, session, map[string]any{"root": root}))
+	var got []string
+	for _, m := range c.client[before:] {
+		if mid, _, s, _ := ucFields([]byte(m)); mid == id && s == session {
+			got = append(got, m)
+		}
+	}
 	if len(got) != 1 {
-		t.Fatalf("DOM.getDocument on %s: got %q", session, got)
+		t.Fatalf("DOM.getDocument on %s: got %q", session, c.client[before:])
 	}
 	return got[0], id
 }
@@ -159,6 +166,19 @@ func TestOpaqueSrcdocChild(t *testing.T) {
 		c := osChrome(t, ucOrigin, ucOrigin)
 		if out, id := c.osRead(t, osChildOne, osDocument("about:srcdoc", osHostURL)); !osRefusal(out, id, osChildOne) {
 			t.Fatalf("a srcdoc child without a verified opaque origin was published: %s", out)
+		}
+	})
+	t.Run("inherited-srcdoc", func(t *testing.T) {
+		c := ucNew(t)
+		c.target("SEVEN", "page", osHostURL, nil)
+		c.frames[osChild] = ucFrame(osChild, "SEVEN", "about:srcdoc", ucSevenOrig, "")
+		c.target(osChild, "iframe", "about:srcdoc", map[string]any{"parentFrameId": "SEVEN"})
+		if !c.g.targets[osChild].protected || c.g.opaqueSrcdocLocked(c.g.targets[osChild]) {
+			t.Fatal("a srcdoc child in its parent's protected origin was not protected")
+		}
+		cmd := c.command("", "Target.attachToTarget", map[string]any{"targetId": osChild, "flatten": true})
+		if v := c.g.fromCommand(cmd, cmd.id, true); string(v.reply) != string(refusal(cmd.id, "", refusedTarget)) {
+			t.Fatalf("attach to the inherited srcdoc child was not refused: reply=%s forward=%s", v.reply, v.forward)
 		}
 	})
 	t.Run("unread-child", func(t *testing.T) {
