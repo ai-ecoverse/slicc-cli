@@ -7,6 +7,7 @@ import { bindStockRoutes, burstWitness, stockLeg } from './guard-recovery.js';
 import { stockTrace } from './stocktrace.js';
 import { failureEvidence, foregroundMouseCall } from './foreground.js';
 import { answerLog, attachAnswers } from './answers.js';
+import { attachHistoryFailures } from './historylock.js';
 import { delayedInboundAudit } from './gate-audit-complete.mjs';
 import { scopeReplay, takeScopeReports } from './scope-replay.js';
 import { transcriptReplay, takeTranscriptReports } from './event-replay.js';
@@ -675,6 +676,7 @@ export function guardStart(getLink, opts) {
           const reports = takeScopeReports();
           if (reports.length) row.diagnostics = { ...(row.diagnostics && typeof row.diagnostics === 'object' ? row.diagnostics : {}), scopeReplay: reports };
         }
+        attachHistoryFailures(row);
         attachAnswers(row, answersByRow.get(rowKey(row)));
         answersByRow.delete(rowKey(row));
         state.started.delete(rowKey(row));

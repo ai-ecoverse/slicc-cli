@@ -869,7 +869,7 @@ func checkGuardSummary(t testing.TB, sum *guardSummary) {
 			}
 			t.Logf("%s: skip %s", name, r.Reason)
 		case r.Control != "pass" || r.Guarded != "pass" || r.Live != "pass":
-			t.Errorf("%s: control %s, guarded %s, live %s\n  why %s\n  errors %v\n  observed %s\n  notes %v%s%s", name, r.Control, r.Guarded, r.Live, r.Why, r.Errors, r.Observed, r.Notes, c9EvidenceLine(r), evaluateAnswersLine(r))
+			t.Errorf("%s: control %s, guarded %s, live %s\n  why %s\n  errors %v\n  observed %s\n  notes %v%s%s%s", name, r.Control, r.Guarded, r.Live, r.Why, r.Errors, r.Observed, r.Notes, c9EvidenceLine(r), evaluateAnswersLine(r), historyFailuresLine(r))
 		}
 	}
 	variants := map[string]bool{}
