@@ -16,7 +16,7 @@ type command struct {
 	iframeRead  *iframeOriginProbe
 	proof       *targetProof
 	sealedHeld  bool
-	settleHeld  bool
+	settleAt    uint64
 	id          int64
 	method      string
 	session     string

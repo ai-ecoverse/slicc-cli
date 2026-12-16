@@ -38,6 +38,7 @@ func (h *historyWindow) close() {
 	h.displaced = documentStamp{}
 	h.epoch++
 	h.releaseRead(true)
+	h.endSettling()
 }
 
 func (h *historyWindow) start(url, loader string, traversal, private bool) {

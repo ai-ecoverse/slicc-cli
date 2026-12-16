@@ -109,6 +109,115 @@ func TestHistoryReadWaitsForTheWindowCommit(t *testing.T) {
 			t.Fatalf("a second read after the hold timed out: %s, want an immediate history refusal", got)
 		}
 	})
+	t.Run("newer-navigation-gets-a-full-hold", func(t *testing.T) {
+		t.Setenv(HoldTimeoutEnv, "1s")
+		c := hsWaiting(t)
+		read := map[string]any{"expression": "location.href", "returnByValue": true}
+		early := c.command("Runtime.evaluate", read)
+		first := c.g.fromCommand(early, early.id, true)
+		if first.wait == nil {
+			t.Fatalf("a read before the guard's commit: %s, want it held", rnClassify(first))
+		}
+		time.Sleep(600 * time.Millisecond)
+		next := rnAway + "?next"
+		c.started(next, "L4")
+		if !rnClosed(first.wait) {
+			t.Fatal("a newer navigation did not retire the older window's wait")
+		}
+		again := c.g.fromCommand(early, early.id, true)
+		if again.wait == nil {
+			t.Fatalf("the early read once a newer navigation started: %s, want it held for the newer window", rnClassify(again))
+		}
+		if len(again.send) != 0 {
+			t.Fatalf("the renewed hold sent %d messages to the browser", len(again.send))
+		}
+		late := c.command("Runtime.evaluate", read)
+		lv := c.g.fromCommand(late, late.id, true)
+		if lv.wait == nil {
+			t.Fatalf("a read in the newer window: %s, want it held", rnClassify(lv))
+		}
+		time.Sleep(700 * time.Millisecond)
+		if rnClosed(again.wait) || rnClosed(lv.wait) {
+			t.Fatal("the older window's timeout ended the newer window's hold")
+		}
+		if nt := c.g.navTargets[rnTarget]; nt.window.lapsed == nt.window.epoch+1 {
+			t.Fatal("the older window's timeout marked the newer window lapsed")
+		}
+		c.commitDocument(next, "https://ordinary.test", "L4")
+		c.clientCommit()
+		c.guardCommit()
+		if !rnClosed(again.wait) || !rnClosed(lv.wait) {
+			t.Fatal("the guard's commit of the newer document did not release the reads")
+		}
+		for _, cmd := range []*command{early, late} {
+			if got := rnClassify(c.g.fromCommand(cmd, cmd.id, true)); got != "wait" {
+				t.Fatalf("after the guard's commit of the newer document: %s, want the default-context hold", got)
+			}
+		}
+		c.infoChanged(next, "away")
+		c.stopped()
+		c.answerHeld(false)
+		v, _ := c.hrAwait(t, early, 4*time.Second, func() { c.feed(c.hrContext(rnNav)) })
+		hrBound(t, v)
+		v = c.g.fromCommand(late, late.id, true)
+		c.outbound(v.send)
+		hrBound(t, v)
+	})
+	t.Run("newer-window-refused-at-its-own-timeout", func(t *testing.T) {
+		t.Setenv(HoldTimeoutEnv, "1s")
+		c := hsWaiting(t)
+		cmd := c.command("Runtime.evaluate", map[string]any{"expression": "location.href"})
+		first := c.g.fromCommand(cmd, cmd.id, true)
+		if first.wait == nil {
+			t.Fatalf("a read before the guard's commit: %s, want it held", rnClassify(first))
+		}
+		time.Sleep(600 * time.Millisecond)
+		c.started(rnAway+"?next", "L4")
+		v, waited := c.hrAwait(t, cmd, 5*time.Second, nil)
+		if got := rnClassify(v); got != "refused: "+refusedHistory {
+			t.Fatalf("without the newer window's commit: %s, want the history refusal", got)
+		}
+		if waited < 900*time.Millisecond {
+			t.Errorf("the newer window refused after %s, want its own 1s hold timeout", waited)
+		}
+		again := c.command("Runtime.evaluate", map[string]any{"expression": "location.href"})
+		if got := c.verdict(again); got != "refused: "+refusedHistory {
+			t.Fatalf("a second read after the newer window timed out: %s, want an immediate history refusal", got)
+		}
+	})
+	t.Run("newer-protected-navigation-stays-refused", func(t *testing.T) {
+		t.Setenv(HoldTimeoutEnv, "5s")
+		c := hsWaiting(t)
+		cmd := c.command("Runtime.evaluate", map[string]any{"expression": "location.href"})
+		first := c.g.fromCommand(cmd, cmd.id, true)
+		if first.wait == nil {
+			t.Fatalf("a read before the guard's commit: %s, want it held", rnClassify(first))
+		}
+		c.started(rnProtected, "L4")
+		c.paused(rnProtected, "L4")
+		c.loadingFailed("L4")
+		v := c.g.fromCommand(cmd, cmd.id, true)
+		if v.forward != nil {
+			t.Fatal("the read was admitted while a protected navigation was under way")
+		}
+		if v.wait != nil {
+			c.commitError(rnProtected, "L4")
+			c.guardCommit()
+			if !rnClosed(v.wait) {
+				t.Fatal("the guard's commit of the protected error page did not release the read")
+			}
+			v = c.g.fromCommand(cmd, cmd.id, true)
+		} else {
+			c.commitError(rnProtected, "L4")
+			c.guardCommit()
+		}
+		hsRefused(t, "the read once the protected error page committed", rnClassify(v))
+		c.clientCommit()
+		c.infoChanged(rnChromeError, "seven.sliccy.ai")
+		c.stopped()
+		c.answerHeld(false)
+		hsRefused(t, "the read once the protected error page settled", c.verdict(cmd))
+	})
 	t.Run("explicit-context-not-held", func(t *testing.T) {
 		c := hsWaiting(t)
 		cmd := c.command("Runtime.evaluate", map[string]any{"expression": "location.href", "contextId": 7})
