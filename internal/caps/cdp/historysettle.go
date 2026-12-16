@@ -5,6 +5,7 @@ import "time"
 type historySettleWait struct {
 	ready chan struct{}
 	timer *time.Timer
+	epoch uint64
 	done  bool
 }
 
@@ -24,7 +25,7 @@ func contextFreeRead(c *command) bool {
 }
 
 func (g *guard) historySettleHoldLocked(c *command, reason string) (pageVerdict, bool) {
-	if reason != refusedHistory || c.settleHeld || g.lost || !contextFreeRead(c) {
+	if reason != refusedHistory || g.lost || !contextFreeRead(c) {
 		return pageVerdict{}, false
 	}
 	s := g.sessions[c.session]
@@ -36,17 +37,20 @@ func (g *guard) historySettleHoldLocked(c *command, reason string) (pageVerdict,
 		return pageVerdict{}, false
 	}
 	h := &nt.window
-	if !h.waiting || h.traversal || h.lapsed == h.epoch+1 {
+	if !h.waiting || h.traversal || h.lapsed == h.epoch+1 || c.settleAt == h.epoch+1 {
 		return pageVerdict{}, false
+	}
+	if h.settling != nil && h.settling.epoch != h.epoch {
+		h.endSettling()
 	}
 	w := h.settling
 	if w == nil {
-		w = &historySettleWait{ready: make(chan struct{})}
+		w = &historySettleWait{ready: make(chan struct{}), epoch: h.epoch}
 		h.settling = w
 		w.timer = g.afterFunc(holdTimeout(), func() { g.expireHistorySettle(h, w) })
 		g.logf("cdp: holding a read until the guard sees the history window's commit target=%s session=%s method=%s", nt.target, c.session, c.method)
 	}
-	c.settleHeld = true
+	c.settleAt = h.epoch + 1
 	return pageVerdict{wait: w.ready}, true
 }
 
@@ -64,7 +68,7 @@ func (h *historyWindow) endSettling() {
 func (g *guard) expireHistorySettle(h *historyWindow, w *historySettleWait) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if h.settling != w || w.done {
+	if h.settling != w || w.done || w.epoch != h.epoch {
 		return
 	}
 	g.logf("cdp: the guard did not see the history window's commit within the hold timeout")
