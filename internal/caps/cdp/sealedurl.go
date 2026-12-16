@@ -15,13 +15,24 @@ type sealedURLKey struct {
 }
 
 func (g *guard) sealedURLHoldLocked(c *command, reason string) (pageVerdict, bool) {
+	if !c.sealedHeld && (reason != refusedErrorPage || c.method != "Fetch.enable" && !networkSettingMethods[c.method]) {
+		return pageVerdict{}, false
+	}
+	return g.sealedURLWaitLocked(c)
+}
+
+func (g *guard) sealedURLNavigationHoldLocked(c *command) (pageVerdict, bool) {
+	if c.method != "Page.navigate" || !c.sealedHeld && !g.fetchSessions[c.session] {
+		return pageVerdict{}, false
+	}
+	return g.sealedURLWaitLocked(c)
+}
+
+func (g *guard) sealedURLWaitLocked(c *command) (pageVerdict, bool) {
 	if c.sealedHeld {
 		if wait := g.navWaitLocked(c.session); wait != nil {
 			return pageVerdict{wait: wait}, true
 		}
-		return pageVerdict{}, false
-	}
-	if reason != refusedErrorPage || c.method != "Fetch.enable" && !networkSettingMethods[c.method] {
 		return pageVerdict{}, false
 	}
 	t, key, ok := g.sealedURLLagLocked(c.session)
