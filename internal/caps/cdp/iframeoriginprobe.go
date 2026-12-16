@@ -22,6 +22,8 @@ type iframeOriginProbe struct {
 	contextID        int64
 	unique           string
 	enable           callKey
+	contextOrigin    string
+	opaque           bool
 }
 
 type iframeDiscovery struct {
@@ -175,6 +177,14 @@ func (g *guard) blankWatchedLocked(t *target) bool {
 	return p.matchesDocument(t) && g.iframeReaders[p.session] == t
 }
 
+func (g *guard) opaqueSrcdocLocked(t *target) bool {
+	if t == nil || t.gone || t.typ != "iframe" || t.protected || !t.originChecked || iframeOriginRestricted(t) || g.stickyFrameLocked(t.id) || g.targetLoadedLocked(t) {
+		return false
+	}
+	p := t.originWitness
+	return p != nil && p.opaque && protect.Redact(p.url) == "about:srcdoc" && g.blankWatchedLocked(t)
+}
+
 func (g *guard) staleBlankReadLocked(t *target) bool {
 	return t != nil && !t.gone && t.typ == "iframe" && !t.protected && t.originProbe == nil && t.originChecked && t.url != "" && (t.originUnreadable || readsOwnOrigin(t.url)) && !g.blankWatchedLocked(t)
 }
@@ -277,6 +287,7 @@ func (g *guard) sampleIframeLocked(t *target, p *iframeOriginProbe) [][]byte {
 		}
 		p.loader = f.loader
 		if p.confirming {
+			p.opaque = f.origin != "" && opaqueConsoleOrigin(f.origin) && opaqueConsoleOrigin(p.contextOrigin)
 			t.document = p.loader
 			g.invalidatePlacement()
 			t.committedFrameURL = p.url
@@ -380,6 +391,7 @@ func (g *guard) iframeReaderEventLocked(t *target, m *message) browserVerdict {
 		origin = "null"
 	}
 	send := g.observeOwnFrameLocked(t.id, t.id, p.url, origin, "")
+	p.contextOrigin = origin
 	p.contextID = v.Context.ID
 	p.unique = v.Context.UniqueID
 	p.context = p.loader != ""
