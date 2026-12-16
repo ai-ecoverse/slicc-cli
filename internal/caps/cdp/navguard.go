@@ -78,6 +78,7 @@ type navTarget struct {
 	done               bool
 	failed             bool
 	loading            map[string]int
+	blockedLoaders     map[string]bool
 	started            int
 	unsure             bool
 	errorURL           string
@@ -356,9 +357,10 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 				nt.blockHistory(p.Request.URL)
 			}
 			send = append(send, g.blockChildLocked(nt.target, p.FrameID)...)
+			nt.noteBlockedLoader(p.FrameID, p.NetworkID)
 		}
 		g.logf("cdp: failed a protected document or client-issued request in a target this stream touched target=%s session=%s frame=%s", nt.target, nt.session, p.FrameID)
-		msg := g.failGuardedRequestLocked(nt, p.RequestID, p.Request.URL)
+		msg := g.failGuardedRequestLocked(nt, p.RequestID, p.Request.URL, p.NetworkID)
 		g.noteSetupProtectedNavLocked(nt, m)
 		return append(send, msg)
 	}
@@ -383,8 +385,11 @@ func (nt *navTarget) blockHistory(url string) {
 	}
 	nt.historyLocked = true
 }
-func (g *guard) failGuardedRequestLocked(nt *navTarget, id, url string) []byte {
+func (g *guard) failGuardedRequestLocked(nt *navTarget, id, url, loader string) []byte {
 	return g.callbackLocked(nt.session, "Fetch.failRequest", map[string]any{"requestId": id, "errorReason": "BlockedByClient"}, func(reply message) [][]byte {
+		if reply.Error != nil {
+			delete(nt.blockedLoaders, loader)
+		}
 		if nt.blockedHistoryURL == url {
 			nt.blockConfirmed = reply.Error == nil
 			if !nt.blockConfirmed {
@@ -410,6 +415,7 @@ func (g *guard) navDetachedLocked(sessionID string) {
 	nt.session = ""
 	g.invalidatePlacement()
 	nt.fetchArmed = false
+	nt.blockedLoaders = nil
 	nt.settle(true)
 	nt.failed = true
 	g.invalidatePlacement()
