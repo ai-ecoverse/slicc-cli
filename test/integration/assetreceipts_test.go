@@ -214,3 +214,60 @@ func TestInspectorAndInjectedSheetsAreJudgedLikeRegularSheets(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceURLCommentSheetsAreJudgedLikeInlineSheets(t *testing.T) {
+	const vault = "https://vault.sliccy.ai/sheet.css"
+	client, b := stage1Link(t)
+	headers := []map[string]any{
+		{"styleSheetId": "inline-labelled", "sourceURL": vault, "origin": "regular", "isInline": true, "hasSourceURL": true, "frameId": "T"},
+		{"styleSheetId": "injected-labelled", "sourceURL": vault, "origin": "injected", "isInline": false, "hasSourceURL": true, "frameId": "T"},
+		{"styleSheetId": "linked-labelled", "sourceURL": vault, "origin": "regular", "isInline": false, "hasSourceURL": true, "frameId": "T"},
+		{"styleSheetId": "data-labelled", "sourceURL": "data:text/css,body%7B%7D", "origin": "regular", "isInline": false, "hasSourceURL": true, "frameId": "T"},
+		{"styleSheetId": "tool-labelled", "sourceURL": "webpack://app/src/theme.css", "origin": "regular", "isInline": false, "hasSourceURL": true, "frameId": "T"},
+		{"styleSheetId": "linked-vault", "sourceURL": vault, "origin": "regular", "isInline": false, "hasSourceURL": false, "frameId": "T"},
+		{"styleSheetId": "unflagged-vault", "sourceURL": vault, "origin": "regular", "isInline": false, "frameId": "T"},
+		{"styleSheetId": "string-flag-vault", "sourceURL": vault, "origin": "regular", "isInline": false, "hasSourceURL": "true", "frameId": "T"},
+		{"styleSheetId": "inline-vault", "sourceURL": vault, "origin": "regular", "isInline": true, "hasSourceURL": false, "frameId": "T"},
+	}
+	public := []string{"inline-labelled", "injected-labelled", "linked-labelled", "data-labelled", "tool-labelled"}
+	withheld := []string{"linked-vault", "unflagged-vault", "string-flag-vault", "inline-vault"}
+	for _, h := range headers {
+		b.Event(t, "S", "CSS.styleSheetAdded", map[string]any{"header": h})
+	}
+	for _, h := range headers {
+		b.Event(t, "S", "CSS.styleSheetChanged", map[string]any{"styleSheetId": h["styleSheetId"]})
+	}
+	events := assetEvents(t, client)
+	var added, changed []string
+	for _, p := range events["CSS.styleSheetAdded"] {
+		added = append(added, p["header"].(map[string]any)["styleSheetId"].(string))
+	}
+	for _, p := range events["CSS.styleSheetChanged"] {
+		changed = append(changed, p["styleSheetId"].(string))
+	}
+	if !slices.Equal(added, public) {
+		t.Errorf("stylesheet headers %v, want %v", added, public)
+	}
+	if !slices.Equal(changed, public) {
+		t.Errorf("stylesheet change events %v, want %v", changed, public)
+	}
+	b.Reply("CSS.getStyleSheetText", map[string]any{"text": "p{}"})
+	for _, id := range public {
+		if stage1.Result(t, client.Call(t, "CSS.getStyleSheetText", "S", map[string]any{"styleSheetId": id}))["text"] != "p{}" {
+			t.Errorf("stylesheet text of %s did not reach the peer", id)
+		}
+	}
+	for _, id := range withheld {
+		stage1.Refused(t, client.Call(t, "CSS.getStyleSheetText", "S", map[string]any{"styleSheetId": id}))
+	}
+	var rows []any
+	for _, h := range headers {
+		rows = append(rows, map[string]any{"styleSheetId": h["styleSheetId"], "startOffset": 0, "endOffset": 3, "used": true})
+	}
+	for _, c := range []struct{ method, key string }{{"CSS.takeCoverageDelta", "coverage"}, {"CSS.stopRuleUsageTracking", "ruleUsage"}} {
+		b.Reply(c.method, map[string]any{c.key: rows})
+		if got := rowIDs(t, stage1.Result(t, client.Call(t, c.method, "S", nil)), c.key, "styleSheetId"); !slices.Equal(got, public) {
+			t.Errorf("%s rows %v, want %v", c.method, got, public)
+		}
+	}
+}
