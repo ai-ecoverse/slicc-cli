@@ -18,7 +18,7 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/flow"
 )
 
-const launchUsage = `usage: slicc launch [--browser <id>] [--profile <name>] [--url <url>] [--headless] [--no-seven-flags] [--kill] [--json]
+const launchUsage = `usage: slicc launch [--browser <id>] [--profile <name>] [--url <url>] [--headless] [--no-slicc-flags] [--kill] [--json]
 
 Launch a browser with CDP in a separate SLICC profile, print its CDP URL and
 keep running until interrupted. On exit, close the browser it started.
@@ -32,7 +32,7 @@ keep running until interrupted. On exit, close the browser it started.
                      browser six used (or --browser) in it
   --url <url>        page to open at start
   --headless         run without a window
-  --no-seven-flags   leave out the flags that keep a background seven tab
+  --no-slicc-flags   leave out the flags that keep a background SLICC tab
                      running (see README.md)
   --kill             an Electron app that is already running is quit and
                      started again with remote debugging
@@ -57,6 +57,7 @@ func parseLaunch(args []string, stdout, stderr io.Writer) (launchFlags, int, boo
 	fs.StringVar(&f.profile, "profile", "", "")
 	fs.StringVar(&f.url, "url", "", "")
 	fs.BoolVar(&f.headless, "headless", false, "")
+	fs.BoolVar(&f.noSeven, "no-slicc-flags", false, "")
 	fs.BoolVar(&f.noSeven, "no-seven-flags", false, "")
 	fs.BoolVar(&f.kill, "kill", false, "")
 	fs.BoolVar(&f.json, "json", false, "")

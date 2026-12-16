@@ -27,10 +27,10 @@ import (
 const (
 	wwwMarker     = "Default/IndexedDB/https_www.sliccy.ai_0.indexeddb.leveldb"
 	localMarker   = "Default/IndexedDB/http_localhost_5710_0.indexeddb.leveldb"
-	homeLine      = "slicc: SLICC six's Chrome profile holds six's data, so seven opens there, on https://www.sliccy.ai/7/, where six moves into seven in place (as with --profile six). Use --profile or --cdp to choose another."
-	unsureLine    = "slicc: couldn't tell for sure that SLICC six's Chrome profile holds six's data, so seven opens as usual; to move six into seven in place, run slicc --profile six"
-	localLine     = "slicc: SLICC six's Chrome profile also holds data from six before June 2026, on http://localhost:5710; seven can't move it, so it stays in six's profile as it is."
-	fallbackMsg   = "No SLICC browser or debugging endpoint found, so seven opens in your default browser for pairing."
+	homeLine      = "slicc: SLICC six's Chrome profile holds six's data, so SLICC opens there, on https://www.sliccy.ai/7/, where six moves into SLICC 7 in place (as with --profile six). Use --profile or --cdp to choose another."
+	unsureLine    = "slicc: couldn't tell for sure that SLICC six's Chrome profile holds six's data, so SLICC opens as usual; to move six into SLICC 7 in place, run slicc --profile six"
+	localLine     = "slicc: SLICC six's Chrome profile also holds data from six before June 2026, on http://localhost:5710; SLICC can't move it, so it stays in six's profile as it is."
+	fallbackMsg   = "No SLICC browser or debugging endpoint found, so SLICC opens in your default browser for pairing."
 	noSliccyRules = "--host-resolver-rules=MAP www.sliccy.ai ~NOTFOUND, MAP seven.sliccy.ai ~NOTFOUND"
 )
 
@@ -826,8 +826,8 @@ func TestTUISixHomeRowComesFirstAndEnterTakesIt(t *testing.T) {
 	}
 	view := h.view()
 	for _, want := range []string{
-		"SLICC six profiles  moves SLICC six into seven in place, on www.sliccy.ai/7/",
-		"↵ Moves SLICC six into seven in place: opens https://www.sliccy.ai/7/ in SLICC profile six in ",
+		"SLICC six profiles  moves SLICC six into SLICC 7 in place, on www.sliccy.ai/7/",
+		"↵ Moves SLICC six into SLICC 7 in place: opens https://www.sliccy.ai/7/ in SLICC profile six in ",
 	} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("no %q:\n%s", want, view)

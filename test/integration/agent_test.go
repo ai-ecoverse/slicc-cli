@@ -158,7 +158,7 @@ func TestPromptJSONPrintsTheRawEvents(t *testing.T) {
 func TestPromptWithoutTheCapExitsThree(t *testing.T) {
 	s := newLocalSeven(t)
 	s.p.agentDo("configure({allow: false})")
-	want := "this seven doesn't allow remote control from this device; turn it on in seven's Linked devices"
+	want := "this SLICC instance doesn't allow remote control from this device; turn it on in SLICC's Linked devices"
 	for _, verb := range [][]string{{"prompt", "hi"}, {"watch"}, {"abort"}} {
 		pr := s.run(t, nil, verb[0], verb[1:]...)
 		if code := pr.wait(t, 60*time.Second); code != 3 || !strings.Contains(pr.stderr.String(), want) {
@@ -174,12 +174,12 @@ func TestPromptWhenBusy(t *testing.T) {
 	s := newLocalSeven(t)
 	s.p.agentDo("configure({busy: true})")
 	pr := s.run(t, nil, "prompt", "--reject", "now")
-	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "seven is busy") {
+	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "SLICC is busy") {
 		t.Fatalf("reject: exit %d, %q", code, pr.stderr.String())
 	}
 	long := strings.Repeat("x", 70*1024)
 	pr = s.run(t, strings.NewReader(long), "prompt", "--reject", "-")
-	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "seven is busy") {
+	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "SLICC is busy") {
 		t.Fatalf("a long reject: exit %d, %q", code, pr.stderr.String())
 	}
 	pr = s.run(t, nil, "prompt", "--steer", "this way")

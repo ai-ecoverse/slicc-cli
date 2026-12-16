@@ -163,7 +163,7 @@ func TestAttachJSONReportsTheLinkLifecycle(t *testing.T) {
 	if e := f.next(t, "connecting"); !strings.Contains(e.raw, `"mode":"cdp"`) {
 		t.Fatalf("connecting %s", e.raw)
 	}
-	f.waitStderr(t, "waiting for a seven tab")
+	f.waitStderr(t, "waiting for a SLICC tab")
 	b.openPage(t, srv.URL+"/index.html")
 	f.next(t, "connecting")
 	le := f.next(t, "linked")

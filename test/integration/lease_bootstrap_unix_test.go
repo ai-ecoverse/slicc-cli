@@ -39,7 +39,7 @@ const (
 	coldHubPrompt       = "Tray hub origin the requester uses (https://www.sliccy.ai for Seven in production; not a page address):"
 	coldNothingDialed   = "Nothing has been dialed yet. Give this fingerprint to the requester over a channel you trust; the requester pins this broker with it."
 	coldRequesterPrompt = "Requester's DTLS SHA-256 fingerprint, as the requester gave it to you over a channel you trust (not from the hub):"
-	coldJoinPrompt      = "Paste the requester's join URL here (hidden; a Seven shows it under Network → Link a device):"
+	coldJoinPrompt      = "Paste the requester's join URL here (hidden; SLICC shows it under Network → Link a device):"
 )
 
 type coldFixture struct {

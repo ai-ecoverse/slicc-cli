@@ -17,8 +17,8 @@ const (
 )
 
 var (
-	ErrNoApprovals = errors.New("this seven doesn't report its approvals; update it")
-	ErrNoDecide    = errors.New("this seven doesn't take answers to its approvals; update it")
+	ErrNoApprovals = errors.New("this SLICC instance doesn't report its approvals; update it")
+	ErrNoDecide    = errors.New("this SLICC instance doesn't take answers to its approvals; update it")
 )
 
 var Answers = []string{"once", "always", "deny", "stop"}
@@ -78,7 +78,7 @@ func (e *DecideRefusal) Error() string { return e.Message }
 func parseApprovals(b []byte) (Approvals, error) {
 	var a Approvals
 	if err := json.Unmarshal(b, &a); err != nil {
-		return a, fmt.Errorf("seven sent approvals that aren't JSON: %w", err)
+		return a, fmt.Errorf("SLICC sent approvals that aren't JSON: %w", err)
 	}
 	raw, err := rawObject(b, "approvals")
 	if err != nil {
@@ -132,7 +132,7 @@ func decideErr(err error) error {
 		return &DecideRefusal{Code: code, Message: msg}
 	case code == "ENOENT":
 		if msg == "" {
-			msg = "seven has no approval with that id"
+			msg = "SLICC has no approval with that id"
 		}
 		return &DecideRefusal{Code: code, Message: msg}
 	case code == "EOPNOTSUPP" && (msg == "" || strings.Contains(msg, "no approvals")):

@@ -396,6 +396,9 @@ func TestCDPRefusedNewLeavesTargetListUnchanged(t *testing.T) {
 		if a.status != 500 || !strings.Contains(a.body, "slicc: refused:") {
 			t.Fatalf("PUT /json/new?%s: %d %q", target, a.status, a.body)
 		}
+		if target == "https://vault.sliccy.ai/" && !strings.Contains(a.body, refusedText) {
+			t.Fatalf("protected URL refusal: %q", a.body)
+		}
 		if st := s.state(); st.Opens != opens {
 			t.Fatalf("a locally refused /json/new?%s opened a link stream: opens %d → %d, methods %v", target, opens, st.Opens, st.Methods)
 		}
@@ -625,7 +628,7 @@ func TestCDPStartupRefusals(t *testing.T) {
 	other := pageServer(t)
 	s.b.openPage(t, other.URL+"/index.html")
 	p := startAgentCmd(t, nil, nil, "cdp", "--cdp", s.b.endpoint, "--origin", other.URL, "--port", "0")
-	if code := p.wait(t, 90*time.Second); code != 1 || !strings.HasSuffix(p.stderr.String(), "slicc cdp: this seven can't share its browser yet; update it\n") {
+	if code := p.wait(t, 90*time.Second); code != 1 || !strings.HasSuffix(p.stderr.String(), "slicc cdp: this SLICC instance can't share its browser yet; update it\n") {
 		t.Fatalf("a seven without cdp-in: exit %d, stderr %q", code, p.stderr.String())
 	}
 }
@@ -756,20 +759,20 @@ func TestCDPReconnectsAfterTheLinkDrops(t *testing.T) {
 	join := h.joinURL(tr)
 	proc := startAgentCmd(t, env, strings.NewReader(join+"\n"), "-", "cdp", "--port", "0", "--json")
 	c := listening(t, proc)
-	if !strings.Contains(c.stderr.String(), "slicc: serving seven's browser at "+c.url+" (link test page)\n") {
+	if !strings.Contains(c.stderr.String(), "slicc: serving SLICC's browser at "+c.url+" (link test page)\n") {
 		t.Fatalf("stderr:\n%s", c.stderr.String())
 	}
 	cl := dialEndpoint(t, c.browserSocket(t), nil)
 	cl.call(1, "Browser.getVersion", nil, "")
 	p.eval("linkTest.drop()", &out)
-	if code, reason := cl.closeStatus(30 * time.Second); code != websocket.StatusInternalError || reason != "lost the link to seven" {
+	if code, reason := cl.closeStatus(30 * time.Second); code != websocket.StatusInternalError || reason != "lost the link to SLICC" {
 		t.Fatalf("a dropped link closed the socket with %d %q, want 1011", code, reason)
 	}
 	sawGateway := false
 	deadline := time.Now().Add(90 * time.Second)
 	for {
 		a := c.get(t, "/json/version")
-		if a.status == 502 && a.body == "no link to seven" {
+		if a.status == 502 && a.body == "no link to SLICC" {
 			sawGateway = true
 		}
 		if a.status == 200 && sawGateway {
@@ -946,7 +949,7 @@ func TestCDPRefusesToServeWithoutItsControlSocket(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 	p := startAgentCmd(t, nil, strings.NewReader(""), "cdp", "--signal", "stdio", "--port", strconv.Itoa(port))
-	if code := p.wait(t, 30*time.Second); code != 1 || !strings.Contains(p.stderr.String(), "slicc cdp: can't serve the control socket (") || !strings.Contains(p.stderr.String(), "couldn't keep port "+strconv.Itoa(port)+" from seven; not serving") {
+	if code := p.wait(t, 30*time.Second); code != 1 || !strings.Contains(p.stderr.String(), "slicc cdp: can't serve the control socket (") || !strings.Contains(p.stderr.String(), "couldn't keep port "+strconv.Itoa(port)+" from SLICC; not serving") {
 		t.Fatalf("exit %d, stderr %q", code, p.stderr.String())
 	}
 	if c, err := net.DialTimeout("tcp4", "127.0.0.1:"+strconv.Itoa(port), 2*time.Second); err == nil {
@@ -1018,7 +1021,7 @@ func TestCDPClosesConnectionsFromBeforeItIsReady(t *testing.T) {
 	closedWithoutAByte(t, beforeServe, "a connection made before Serve")
 	closedWithoutAByte(t, beforeReady, "a connection made before the ready time")
 	time.Sleep(time.Until(ready) + 100*time.Millisecond)
-	if a := cdpHTTP(t, http.MethodGet, "http://"+addr+"/json/version", nil); a.status != 502 || a.body != "no link to seven" {
+	if a := cdpHTTP(t, http.MethodGet, "http://"+addr+"/json/version", nil); a.status != 502 || a.body != "no link to SLICC" {
 		t.Fatalf("a connection after the ready time: %d %q", a.status, a.body)
 	}
 }

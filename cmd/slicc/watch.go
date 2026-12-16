@@ -13,7 +13,7 @@ import (
 const watchUsage = `usage: slicc <join-url> watch [--plain] [--json] [--thinking] [--since <entry-id>]
                               [--cone <id|name>]
 ` + watchSynopsis + `
-Follow seven's agent as it works, until Ctrl-C. Prompts and the assistant's
+Follow SLICC's agent as it works, until Ctrl-C. Prompts and the assistant's
 text go to stdout; tool calls, results, notices and errors go to stderr,
 styled on a terminal and plain otherwise. When the stream or the link drops,
 slicc reconnects with backoff and resumes after the last event it showed,
@@ -22,7 +22,7 @@ without repeating any.
 flags:
   --thinking         also show the agent's thinking, on stderr
   --since <id>       start after this transcript entry (an event's id)
-  --cone <id|name>   follow this cone, not the one seven's tab shows
+  --cone <id|name>   follow this cone, not the one SLICC's tab shows
   --json             print the raw NDJSON events on stdout instead, after
                      slicc's own opened line for each stream, and its
                      reconnecting line before each new try

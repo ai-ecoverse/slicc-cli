@@ -16,7 +16,7 @@ const (
 	methodNotFound    = -32601
 )
 
-var ErrUnguarded = errors.New("it has no browser session, so slicc can't watch its tabs or keep seven's origin out of them")
+var ErrUnguarded = errors.New("it has no browser session, so slicc can't watch its tabs or keep SLICC's origin out of them")
 
 func checkGuard(ctx context.Context, ep browser.Endpoint) error {
 	if ep.WSOnly {

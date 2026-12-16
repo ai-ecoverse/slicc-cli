@@ -320,7 +320,7 @@ func TestDefaultPlainOpensSevenInARunningBrowser(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	out := f.stderr.String()
-	if strings.Contains(out, "left seven") {
+	if strings.Contains(out, "navigated away from SLICC") {
 		t.Fatalf("the new tab's blank context was reported: %q", out)
 	}
 	if !strings.Contains(out, "slicc: done") || strings.Contains(out, "\x1b[") {
@@ -447,7 +447,7 @@ func TestDefaultPlainSaysAnExtraWithoutABrowserSessionWasLeftOut(t *testing.T) {
 	f := startFlow(t, append(isolatedEnv(t), "NO_COLOR=1"), "--plain", "--no-kernel", "--no-jerk", "--page", page,
 		"--cdp", seven.srv.URL, "--cdp", unguarded, "--cdp", second.srv.URL,
 		"--browser", id(seven.srv.URL), "--browser", id(unguarded), "--browser", id(second.srv.URL))
-	f.waitStderr(t, "seven can't drive Narrow through slicc: it has no browser session")
+	f.waitStderr(t, "SLICC can't drive Narrow through slicc: it has no browser session")
 	second.srv.Close()
 	f.waitStderr(t, "quit; it is no longer listed for cdp")
 	out := f.stderr.String()

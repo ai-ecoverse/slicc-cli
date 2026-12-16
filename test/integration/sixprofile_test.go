@@ -623,7 +623,7 @@ func TestSixAttachOpensSevenAndLeavesTheProfileAsItWas(t *testing.T) {
 	if !strings.Contains(fb.raw, `"profile":"six"`) || !strings.Contains(fb.raw, `"openedTab":true`) || fb.CDP != b.endpoint {
 		t.Fatalf("foreign-browser %s", fb.raw)
 	}
-	f.waitStderr(t, "(profile six) at "+b.endpoint+", which slicc didn't launch; opened a new seven tab.")
+	f.waitStderr(t, "(profile six) at "+b.endpoint+", which slicc didn't launch; opened a new SLICC tab.")
 	up := f.next(t, "linked")
 	if up.Tab != strings.TrimSuffix(pageURL, "/") {
 		t.Fatalf("linked %s", up.raw)
@@ -924,7 +924,7 @@ func TestBrowsersListsSixsChromeLastAndOnlyProfileSixUsesIt(t *testing.T) {
 		t.Fatalf("our profile's endpoint: %+v", o)
 	}
 	out, _, code := runWithEnv(t, env, "browsers")
-	if code != 0 || !strings.Contains(out, "running, seven open, SLICC six's profile") {
+	if code != 0 || !strings.Contains(out, "running, SLICC open, SLICC six's profile") {
 		t.Fatalf("browsers: %d %s", code, out)
 	}
 	id := "cdp:127.0.0.1:" + strconv.Itoa(six.port)

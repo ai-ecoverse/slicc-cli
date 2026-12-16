@@ -55,7 +55,7 @@ func TestDiscoverPrintsSevensTabsAsTheirOrigin(t *testing.T) {
 	printed = append(printed, f.stderr.String())
 	a := startAttach(t, "--cdp", b.endpoint, "--name", "it-node")
 	a.waitStderr(t, `link up with "link test page"`, 60*time.Second)
-	if !strings.Contains(a.stderr.String(), "found seven at "+origin+"\n") {
+	if !strings.Contains(a.stderr.String(), "found SLICC at "+origin+"\n") {
 		t.Errorf("attach doesn't name the seven tab by its origin:\n%s", a.stderr.String())
 	}
 	reap(t, a.cmd, "slicc attach")
@@ -64,7 +64,7 @@ func TestDiscoverPrintsSevensTabsAsTheirOrigin(t *testing.T) {
 	(&navEnv{linkEnv: &linkEnv{t: t, b: b}}).closeTarget(tab.target)
 	plain := startFlow(t, append(env, "NO_COLOR=1"), "--plain", "--cdp", b.endpoint, "--browser", id, "--page", origin+"/#proxy=http://x&key=fake-value-0022")
 	plain.waitStderr(t, `linked with "link test page" in `+origin+"\n")
-	for _, want := range []string{"opened " + origin + " in a new tab\n", "found seven at " + origin + "\n"} {
+	for _, want := range []string{"opened " + origin + " in a new tab\n", "found SLICC at " + origin + "\n"} {
 		if !strings.Contains(plain.stderr.String(), want) {
 			t.Errorf("--plain didn't say %q:\n%s", want, plain.stderr.String())
 		}

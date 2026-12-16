@@ -87,6 +87,22 @@ func TestHelpGoesToStdout(t *testing.T) {
 	}
 }
 
+func TestHelpNamesSLICC(t *testing.T) {
+	for _, command := range []string{"", "launch", "open", "pair", "unpair", "attach", "tray", "prompt", "watch", "abort", "wait", "agents", "approvals", "decide", "cdp"} {
+		args := []string{"--help"}
+		if command != "" {
+			args = append([]string{command}, args...)
+		}
+		out, stderr, code := slicc(t, args...)
+		if code != 0 || !strings.Contains(out, "SLICC") || strings.Contains(strings.ToLower(out), "seven") {
+			t.Errorf("%v: code %d, output %q, stderr %q", args, code, out, stderr)
+		}
+		if command == "launch" && !strings.Contains(out, "--no-slicc-flags") {
+			t.Errorf("launch help lacks --no-slicc-flags: %q", out)
+		}
+	}
+}
+
 func TestUnknownCommandFailsWithUsage(t *testing.T) {
 	_, errOut, code := slicc(t, "frobnicate")
 	if code != 2 || !strings.Contains(errOut, `unknown command "frobnicate"`) || !strings.Contains(errOut, "usage:") {

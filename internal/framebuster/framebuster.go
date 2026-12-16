@@ -659,11 +659,11 @@ func (b *buster) arm(ctx context.Context) bool {
 		b.mu.Unlock()
 		b.tab.Unlock()
 		_ = b.call(ctx, b.o.Session, "Network.enable", map[string]any{"maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": 0}, nil, lookupTimeout)
-		b.o.Logf("framebuster: a marked frame is in the seven tab; pausing its document responses")
+		b.o.Logf("framebuster: a marked frame is in the SLICC tab; pausing its document responses")
 		return true
 	}
 	b.tab.Unlock()
-	b.o.Logf("framebuster: Fetch.enable on the seven tab: %v", err)
+	b.o.Logf("framebuster: Fetch.enable on the SLICC tab: %v", err)
 	b.mu.Lock()
 	b.armed = false
 	b.owed = true
@@ -697,7 +697,7 @@ func (b *buster) owe(ctx context.Context, frames []*cdp.Session, disarmed bool) 
 		quiet := !b.armed
 		b.mu.Unlock()
 		if done && disarmed && quiet {
-			b.o.Logf("framebuster: no marked frame is left in the seven tab; its document responses go through unpaused")
+			b.o.Logf("framebuster: no marked frame is left in the SLICC tab; its document responses go through unpaused")
 		}
 		b.drop(ctx, frames)
 		if !done {
@@ -746,11 +746,11 @@ func (b *buster) disable(ctx context.Context, try int) (bool, error) {
 		b.owed = false
 		b.mu.Unlock()
 		if gone {
-			b.o.Logf("framebuster: the seven tab's session is gone, and its Fetch interception with it")
+			b.o.Logf("framebuster: the SLICC tab's session is gone, and its Fetch interception with it")
 		}
 		return true, err
 	}
-	b.o.Logf("framebuster: Fetch.disable on the seven tab (try %d of %d): %v", try, disableTries, err)
+	b.o.Logf("framebuster: Fetch.disable on the SLICC tab (try %d of %d): %v", try, disableTries, err)
 	return false, err
 }
 
@@ -773,7 +773,7 @@ func (b *buster) disarm(ctx context.Context, wait bool) {
 		return
 	}
 	if b.release(ctx, 1, disableTries) {
-		b.o.Logf("framebuster: no marked frame is left in the seven tab; its document responses go through unpaused")
+		b.o.Logf("framebuster: no marked frame is left in the SLICC tab; its document responses go through unpaused")
 	}
 	b.drop(ctx, frames)
 }
@@ -896,7 +896,7 @@ func (b *buster) follow(ctx context.Context, round int, frameID, u, loader strin
 		b.o.Logf("framebuster: reload a marked frame on its own iframe target: %v", err)
 		return
 	}
-	b.o.Logf("framebuster: reloaded %s once more on its own iframe target, as the frame left the seven tab's process before the reload reached it", protect.Redact(u))
+	b.o.Logf("framebuster: reloaded %s once more on its own iframe target, as the frame left the SLICC tab's process before the reload reached it", protect.Redact(u))
 }
 
 func (b *buster) paused(ctx context.Context, s *cdp.Session, own string, raw json.RawMessage) {
@@ -1029,7 +1029,7 @@ func (b *buster) embedder(ctx context.Context) string {
 		} `json:"status"`
 	}
 	if err := b.call(ctx, b.o.Session, "Network.getSecurityIsolationStatus", map[string]any{"frameId": b.o.MainFrame}, &res, lookupTimeout); err != nil {
-		b.o.Logf("framebuster: read the seven tab's embedder policy: %v", err)
+		b.o.Logf("framebuster: read the SLICC tab's embedder policy: %v", err)
 		return RequireCorp
 	}
 	switch res.Status.COEP.Value {

@@ -14,13 +14,13 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/node"
 )
 
-const jerkLocalUsage = `  --no-jerk            don't offer this machine's slicc-jerk to seven (the
+const jerkLocalUsage = `  --no-jerk            don't offer this machine's slicc-jerk to SLICC (the
                        jerk and jerk-seal capabilities)
 `
 
-const jerkFollowUsage = `  --jerk               offer this machine's slicc-jerk to seven for status
+const jerkFollowUsage = `  --jerk               offer this machine's slicc-jerk to SLICC for status
                        and sign-ins (the jerk capability)
-  --jerk-seal          also let seven seal this machine's tokens into its
+  --jerk-seal          also let SLICC seal this machine's tokens into its
                        vault (jerk-seal; implies --jerk)
 `
 

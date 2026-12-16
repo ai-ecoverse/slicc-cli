@@ -12,7 +12,7 @@ import (
 
 const promptUsage = `usage: slicc <join-url> prompt [flags] <text>|@file|-
 ` + promptSynopsis + `
-Send a prompt to seven's agent and stream its answer. The assistant's text
+Send a prompt to SLICC's agent and stream its answer. The assistant's text
 goes to stdout as it streams; tool calls, results, notices and errors go to
 stderr, styled on a terminal and plain otherwise. @file reads the prompt from
 a file, and - (or @-) from stdin. The words after the flags are joined with
@@ -20,14 +20,14 @@ spaces.
 
 ` + promptHow + `
 flags:
-  --allsettled <quiet>  go on after the run until seven has nothing left to
+  --allsettled <quiet>  go on after the run until SLICC has nothing left to
                         do (its scoops included) and nothing has come from it
                         for <quiet>, like 2m; later runs stream too, and
                         --json ends with {"t":"settled"}
-  --steer               if seven is busy, steer the running turn with it
+  --steer               if SLICC is busy, steer the running turn with it
                         (default: queue it as a follow-up)
-  --reject              if seven is busy, don't send it; exit 1
-  --cone <id|name>      send it to this cone, not the one seven's tab shows
+  --reject              if SLICC is busy, don't send it; exit 1
+  --cone <id|name>      send it to this cone, not the one SLICC's tab shows
                         (slicc agents --cones lists them); the target is
                         reported on stderr, or as {"t":"cone"} with --json
   --thinking            also show the agent's thinking, on stderr
@@ -35,7 +35,7 @@ flags:
   --plain               no styling, even on a terminal
 ` + promptFlags + `
 Exit status: 0 when the run ends normally, 1 on an error, an aborted run or a
-lost link, 2 for bad usage, 3 when seven doesn't allow remote control from
+lost link, 2 for bad usage, 3 when SLICC doesn't allow remote control from
 ` + promptExit
 
 func runPrompt(ctx context.Context, f agentFlags, aio agentIO) int {
@@ -120,7 +120,7 @@ func settlePrompt(ctx context.Context, f agentFlags, aio agentIO, r *agentctl.Re
 	case coneFailed(err):
 		return agentFail(aio, "prompt", err)
 	case err != nil:
-		fmt.Fprint(aio.stderr, "slicc prompt: lost the link to seven; the run goes on there\n")
+		fmt.Fprint(aio.stderr, "slicc prompt: lost the link to SLICC; the run goes on there\n")
 		return 1
 	case st.Busy == nil:
 		_ = st.Close()
@@ -152,7 +152,7 @@ func settlePrompt(ctx context.Context, f agentFlags, aio agentIO, r *agentctl.Re
 	case settleInterrupted:
 		return interruptPrompt(f, aio, l)
 	}
-	fmt.Fprint(aio.stderr, "slicc prompt: lost the link to seven; the run goes on there\n")
+	fmt.Fprint(aio.stderr, "slicc prompt: lost the link to SLICC; the run goes on there\n")
 	return 1
 }
 
@@ -176,7 +176,7 @@ func promptOpenFailed(aio agentIO, err error) int {
 		fmt.Fprintf(aio.stderr, "slicc prompt: %s\n", refusedMessage(err))
 		return exitNoControl
 	case errors.Is(err, agentctl.ErrBusy):
-		fmt.Fprint(aio.stderr, "slicc prompt: seven is busy, so the prompt wasn't sent (leave out --reject to queue it)\n")
+		fmt.Fprint(aio.stderr, "slicc prompt: SLICC is busy, so the prompt wasn't sent (leave out --reject to queue it)\n")
 		return 1
 	}
 	return agentFail(aio, "prompt", err)
@@ -244,9 +244,9 @@ func promptEnd(e agentctl.Event) promptResult {
 func promptStreamError(err error) promptResult {
 	switch {
 	case errors.Is(err, agentctl.ErrBusy):
-		return promptResult{code: 1, msg: "seven is busy, so the prompt wasn't sent (leave out --reject to queue it)"}
+		return promptResult{code: 1, msg: "SLICC is busy, so the prompt wasn't sent (leave out --reject to queue it)"}
 	case errors.Is(err, io.EOF):
-		return promptResult{code: 1, msg: "seven ended the stream before the run ended"}
+		return promptResult{code: 1, msg: "SLICC ended the stream before the run ended"}
 	}
-	return promptResult{code: 1, msg: "lost the link to seven; the run goes on there"}
+	return promptResult{code: 1, msg: "lost the link to SLICC; the run goes on there"}
 }

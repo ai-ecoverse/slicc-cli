@@ -62,7 +62,7 @@ func (st *SnapshotStream[T]) Close() error { return st.s.Reset("ECANCELED") }
 func rawObject(b []byte, what string) (map[string]json.RawMessage, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(b, &raw); err != nil || raw == nil {
-		return nil, fmt.Errorf("seven sent %s that isn't a JSON object", what)
+		return nil, fmt.Errorf("SLICC sent %s that isn't a JSON object", what)
 	}
 	delete(raw, "t")
 	return raw, nil

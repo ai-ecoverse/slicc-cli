@@ -20,10 +20,10 @@ const unpairSchema = 1
 
 const unpairUsage = `usage: slicc unpair [<fingerprint> | --all] [--json]
 
-Forget sevens paired with slicc open or slicc pair. Without arguments it
+Forget SLICC instances paired with slicc open or slicc pair. Without arguments it
 lists them: the page's fingerprint, its origin and when it paired. With a
 fingerprint (or a unique prefix of it, colons and case ignored) it forgets
-that one, and with --all every one. A forgotten seven can't link again
+that one, and with --all every one. A forgotten SLICC instance can't link again
 until it pairs with a new pairing URL, and a link that is up closes at once
 when the slicc open or pair that holds it knows how (slicc from this
 version on); an older one keeps its link until it drops.
@@ -92,7 +92,7 @@ func runUnpair(args []string, stdout, stderr io.Writer) int {
 		if *asJSON {
 			return printUnpair(stdout, gone, closed)
 		}
-		fmt.Fprintf(stdout, "forgot %d paired sevens\n", len(gone))
+		fmt.Fprintf(stdout, "paired SLICC instances forgotten: %d\n", len(gone))
 		printClosed(stderr, closed)
 		return 0
 	case len(named) == 1:
@@ -114,7 +114,7 @@ func runUnpair(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if len(list) == 0 {
-		fmt.Fprintln(stdout, "no paired sevens")
+		fmt.Fprintln(stdout, "no paired SLICC instances")
 		return 0
 	}
 	for _, p := range list {
@@ -127,10 +127,10 @@ func unpairOne(peers *loopback.Peers, prefix string, asJSON bool, stdout, stderr
 	p, err := peers.Remove(prefix)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		fmt.Fprintf(stderr, "slicc unpair: no paired seven matches %s\n", prefix)
+		fmt.Fprintf(stderr, "slicc unpair: no paired SLICC instance matches %s\n", prefix)
 		return 1
 	case errors.Is(err, loopback.ErrAmbiguous):
-		fmt.Fprintf(stderr, "slicc unpair: more than one paired seven matches %s; give more of the fingerprint\n", prefix)
+		fmt.Fprintf(stderr, "slicc unpair: more than one paired SLICC instance matches %s; give more of the fingerprint\n", prefix)
 		return 1
 	case err != nil:
 		fmt.Fprintf(stderr, "slicc unpair: %v\n", err)

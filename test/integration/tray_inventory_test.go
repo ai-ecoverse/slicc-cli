@@ -122,7 +122,7 @@ func TestTrayListsAFollowAndWipesItOnceKilled(t *testing.T) {
 	}
 
 	out, errOut, code := sliccEnv(t, env, "tray")
-	if code != 0 || !strings.Contains(out, "PID") || !strings.Contains(out, strconv.Itoa(pid)+"  follow") {
+	if code != 0 || !strings.Contains(out, "PID") || !strings.Contains(out, "SLICC") || !strings.Contains(out, strconv.Itoa(pid)+"  follow") {
 		t.Fatalf("slicc tray: code %d\n%s\n%s", code, out, errOut)
 	}
 	short := r.Device[:4] + "…" + r.Device[len(r.Device)-4:]

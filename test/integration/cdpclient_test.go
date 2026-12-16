@@ -104,7 +104,7 @@ func TestSetupNeverNamesOriginsThatArentSeven(t *testing.T) {
 	if err := env.p.session.Call(ctx, "Page.navigate", map[string]any{"url": other.URL + "/?n=away"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	env.a.waitStderr(t, "the seven tab left seven", 30*time.Second)
+	env.a.waitStderr(t, "the tab navigated away from SLICC", 30*time.Second)
 	if out := env.a.stderr.String(); strings.Contains(out, otherHost) {
 		t.Fatalf("stderr names an origin that isn't seven (%s):\n%s", otherHost, out)
 	}
@@ -135,9 +135,9 @@ func TestDefaultNoticesABrowserSliccDidntLaunch(t *testing.T) {
 				h := newFakeHome(t)
 				writeActivePort(t, h.chromeDataDir(), activePortOf(t, b))
 				f := startFlow(t, append(h.env, "NO_COLOR=1"), mode, "--page", pageURL)
-				what := "opened a new seven tab"
+				what := "opened a new SLICC tab"
 				if withTab {
-					what = "found a seven tab"
+					what = "found a SLICC tab"
 				}
 				line := "slicc: using Google Chrome (profile default) at " + b.endpoint + ", which slicc didn't launch; " + what + ". Use --browser or --cdp to choose another."
 				f.waitStderr(t, line)

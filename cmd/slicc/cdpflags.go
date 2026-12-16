@@ -108,7 +108,7 @@ func cdpBrowsers(ctx context.Context, seven string, extra, origins []string, pol
 		defer cancel()
 		_, err := r.Add(pctx, raw, isSeven)
 		if errors.Is(err, capcdp.ErrUnguarded) {
-			status("seven can't drive this browser through slicc: %v. The rest of the link works", err)
+			status("SLICC can't drive this browser through slicc: %v. The rest of the link works", err)
 			return nil
 		}
 		if err != nil {
@@ -149,7 +149,7 @@ func followBrowsers(n *node.Node, r *capcdp.Registry, status func(string, ...any
 	for _, b := range r.List() {
 		ids = append(ids, b.ID)
 	}
-	status("cdp on (%s): seven gets full control of these browsers, except tabs, cookies and storage on sliccy.ai and the browser's privileged pages", strings.Join(ids, ", "))
+	status("cdp on (%s): SLICC gets full control of these browsers, except tabs, cookies and storage on sliccy.ai and the browser's privileged pages", strings.Join(ids, ", "))
 }
 
 func serveBrowsers(ctx context.Context, n *node.Node, r *capcdp.Registry) {

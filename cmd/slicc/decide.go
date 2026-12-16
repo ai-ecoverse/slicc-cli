@@ -16,16 +16,16 @@ const decideUsage = `usage: slicc <join-url> decide <id> once|always|deny|stop [
        slicc decide --cdp <url> [--origin <origin>]... <id> once|always|deny|stop [flags]
        slicc decide --signal stdio <id> once|always|deny|stop [flags]
 
-Answer one of seven's approvals, by the id slicc approvals shows: allow it
+Answer one of SLICC's approvals, by the id slicc approvals shows: allow it
 once, always, deny it, or deny it and stop the turn that asked.
 
 flags:
-  --reason <text>    tell seven why
+  --reason <text>    tell SLICC why
   --json             print one {"schema":1,"event":"decided",...} line, or an
-                     error line when seven refuses
+                     error line when SLICC refuses
 ` + watchFlags + `
-Exit status: 0 once seven took the answer, 1 when seven refuses it (its reason
-goes to stderr) or the link can't be set up, 2 for bad usage, 3 when seven
+Exit status: 0 once SLICC took the answer, 1 when SLICC refuses it (its reason
+goes to stderr) or the link can't be set up, 2 for bad usage, 3 when SLICC
 doesn't allow this device to answer, 130 on Ctrl-C.
 `
 

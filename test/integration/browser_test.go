@@ -347,7 +347,7 @@ func TestBrowsersPlainOutput(t *testing.T) {
 	h := newFakeHome(t)
 	seven := newFakeCDP(t, "Chrome/150.0.7000.1", sevenPages())
 	out, _, code := runWithEnv(t, h.env, "browsers", "--cdp", seven.URL)
-	if code != 0 || !strings.HasPrefix(out, "ID ") || !strings.Contains(out, "running, seven open") || !strings.Contains(out, seven.URL) {
+	if code != 0 || !strings.HasPrefix(out, "ID ") || !strings.Contains(out, "running, SLICC open") || !strings.Contains(out, seven.URL) {
 		t.Fatalf("code %d, output %q", code, out)
 	}
 	_, errOut, code := runWithEnv(t, h.env, "browsers", "extra")

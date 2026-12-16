@@ -49,7 +49,7 @@ func TestTheDefaultFlowReattachesWhenTheBrowserDropsItsCDPConnection(t *testing.
 	f.waitHello(t, 2)
 	time.Sleep(300 * time.Millisecond)
 	p.running(t)
-	if out := p.stderr.String(); strings.Contains(out, "slicc: done") || strings.Contains(out, "seven tab closed") {
+	if out := p.stderr.String(); strings.Contains(out, "slicc: done") || strings.Contains(out, "SLICC tab closed") {
 		t.Fatalf("a dropped connection ended the run:\n%s", out)
 	}
 }

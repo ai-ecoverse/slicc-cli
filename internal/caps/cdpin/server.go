@@ -303,7 +303,7 @@ func failure(err error) (int, string) {
 	case errors.As(err, &ce):
 		return http.StatusInternalServerError, ce.Message
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded):
-		return http.StatusGatewayTimeout, "seven didn't answer"
+		return http.StatusGatewayTimeout, "SLICC didn't answer"
 	}
 	return http.StatusBadGateway, err.Error()
 }

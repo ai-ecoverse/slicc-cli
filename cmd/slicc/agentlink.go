@@ -233,7 +233,7 @@ func (rl *remoteLinks) once(ctx context.Context) (*link.Link, error) {
 		case err := <-served:
 			stop()
 			if err == nil {
-				err = errors.New("seven closed the setup")
+				err = errors.New("SLICC closed the setup")
 			}
 			return nil, rl.classify(err)
 		case <-timer.C:
@@ -249,7 +249,7 @@ func (rl *remoteLinks) once(ctx context.Context) (*link.Link, error) {
 func (rl *remoteLinks) classify(err error) error {
 	code := tray.ErrorCode(err)
 	if code == "UNLINKED" {
-		return &fatalError{msg: "seven unlinked this device"}
+		return &fatalError{msg: "SLICC unlinked this device"}
 	}
 	if msg, ok := fatalFollowCodes[code]; ok {
 		telemetry.ReportError(telemetry.Signal, err)

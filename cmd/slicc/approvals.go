@@ -15,7 +15,7 @@ const eventSchema = 1
 
 const approvalsUsage = `usage: slicc <join-url> approvals [--watch] [--json] [--plain]
 ` + approvalsSynopsis + `
-List what seven's approvals wait for a person to answer: one line per item,
+List what SLICC's approvals wait for a person to answer: one line per item,
 with its id, kind, agent, the judge's verdict, the time left and a short
 detail. Answer one with slicc decide.
 
@@ -27,9 +27,9 @@ flags:
   --plain            no escape codes: with --watch on a terminal, print each
                      list after the last instead of redrawing it
 ` + watchFlags + `
-Exit status: 0 after the list (or on Ctrl-C with --watch), 1 when seven
+Exit status: 0 after the list (or on Ctrl-C with --watch), 1 when SLICC
 doesn't report its approvals or the link can't be set up, 2 for bad usage, 3
-when seven doesn't allow remote control from this device, 130 on Ctrl-C.
+when SLICC doesn't allow remote control from this device, 130 on Ctrl-C.
 `
 
 type approvalsPrinter struct {

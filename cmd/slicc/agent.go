@@ -20,7 +20,7 @@ const (
 	agentSetupTimeout = time.Minute
 	exitNoControl     = 3
 	exitInterrupted   = 130
-	noControlMessage  = "this seven doesn't allow remote control from this device; turn it on in seven's Linked devices"
+	noControlMessage  = "this SLICC instance doesn't allow remote control from this device; turn it on in SLICC's Linked devices"
 )
 
 type agentFlags struct {
@@ -329,7 +329,7 @@ func refusedMessage(err error) string {
 
 func setupFailed(ctx context.Context, aio agentIO, verb string, err error) int {
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		err = fmt.Errorf("no seven answered within %s", agentSetupTimeout)
+		err = fmt.Errorf("SLICC did not answer within %s", agentSetupTimeout)
 	}
 	return agentFail(aio, verb, err)
 }

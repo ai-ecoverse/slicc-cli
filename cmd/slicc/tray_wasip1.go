@@ -29,10 +29,10 @@ const trayUsage = `usage: slicc tray [--json]
        slicc tray unlink <device>
        slicc tray retry
 
-This seven's tray: the machines and sevens linked to it.
+The local tray: linked computers and other SLICC instances.
 
   slicc tray          the tray's state and one line per device; --json prints
-                      seven's answer as JSON
+                      SLICC's answer as JSON
   slicc tray url      print the join URL, the tray's credential. Only this
                       command prints it: slicc tray url > /dev/clipboard
   slicc tray rotate   make a new join URL; the old one stops working
@@ -42,10 +42,10 @@ This seven's tray: the machines and sevens linked to it.
                       slicc tray
   slicc tray retry    reconnect the tray's links
 
-slicc asks this seven's link facade (SLICC_LINK_URL), which only root and
-members of sudo may use. seven may ask you to approve rotate and unlink.
+slicc asks the local link facade (SLICC_LINK_URL), which only root and
+members of sudo may use. SLICC may ask you to approve rotate and unlink.
 
-exit status: 0 on success, 1 on failure, 2 for bad usage, 3 when this seven
+exit status: 0 on success, 1 on failure, 2 for bad usage, 3 when this SLICC instance
 refuses.
 `
 
@@ -154,7 +154,7 @@ func (t trayClient) fetch() (json.RawMessage, trayStatus, error) {
 		return nil, s, err
 	}
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, s, errors.New("seven's link facade sent a malformed tray status")
+		return nil, s, errors.New("SLICC's link facade sent a malformed tray status")
 	}
 	return raw, s, nil
 }
@@ -273,10 +273,10 @@ func (t trayClient) joinURL(stdout, stderr io.Writer) int {
 		URL string `json:"url"`
 	}
 	if json.Unmarshal(raw, &u) != nil || u.URL == "" {
-		return trayFail(stderr, errors.New("seven's link facade sent no join URL"))
+		return trayFail(stderr, errors.New("SLICC's link facade sent no join URL"))
 	}
 	if _, err := joinurl.Parse(u.URL); err != nil || strings.ContainsFunc(u.URL, unicode.IsControl) {
-		return trayFail(stderr, errors.New("seven's link facade sent something that isn't a join URL"))
+		return trayFail(stderr, errors.New("SLICC's link facade sent something that isn't a join URL"))
 	}
 	fmt.Fprintln(stdout, strings.TrimSpace(u.URL))
 	return 0
@@ -323,10 +323,10 @@ func matchDevice(id, arg string) bool {
 }
 
 var trayCodes = map[string]string{
-	"EACCES":     "this seven refused",
-	"ENOTCONN":   "this seven's tray isn't connected",
-	"ENOENT":     "this seven has no such device",
-	"EOPNOTSUPP": "this seven's link facade has no tray",
+	"EACCES":     "this SLICC instance refused",
+	"ENOTCONN":   "the local tray isn't connected",
+	"ENOENT":     "this SLICC instance has no such device",
+	"EOPNOTSUPP": "the local link facade has no tray",
 }
 
 func trayFail(stderr io.Writer, err error) int {

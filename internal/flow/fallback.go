@@ -6,7 +6,7 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/browser"
 )
 
-const FallbackNotice = "No SLICC browser or debugging endpoint found, so seven opens in your default browser for pairing. Use --profile or --cdp to choose."
+const FallbackNotice = "No SLICC browser or debugging endpoint found, so SLICC opens in your default browser for pairing. Use --profile or --cdp to choose."
 
 const KindPair browser.Kind = "default-browser"
 

@@ -16,9 +16,9 @@ const conesEvent = "cones"
 const minConePrefix = 8
 
 var (
-	ErrNoCones    = errors.New("this seven can't list or address its cones; update it, or leave out --cone to reach the cone its tab shows")
-	ErrUntargeted = errors.New("this seven didn't confirm the cone; nothing was sent to it")
-	ErrAbortAside = errors.New("this seven didn't confirm the cone it aborted; it may have aborted the cone its tab shows instead")
+	ErrNoCones    = errors.New("this SLICC instance can't list or address its cones; update it, or leave out --cone to reach the cone its tab shows")
+	ErrUntargeted = errors.New("this SLICC instance didn't confirm the cone; nothing was sent to it")
+	ErrAbortAside = errors.New("this SLICC instance didn't confirm the cone it aborted; it may have aborted the cone its tab shows instead")
 )
 
 type Cone struct {
@@ -48,7 +48,7 @@ type conesOpen struct {
 type NoConeError struct{ Selector string }
 
 func (e *NoConeError) Error() string {
-	return fmt.Sprintf("no cone %q in this seven (slicc agents --cones lists them)", OneLineFull(e.Selector))
+	return fmt.Sprintf("no cone %q in this SLICC instance (slicc agents --cones lists them)", OneLineFull(e.Selector))
 }
 
 type AmbiguousConeError struct {
@@ -69,20 +69,20 @@ func (e *GoneConeError) Error() string {
 	if e.Message != "" {
 		return fmt.Sprintf("cone %s: %s", e.ID, e.Message)
 	}
-	return fmt.Sprintf("seven has no cone %s now", e.ID)
+	return fmt.Sprintf("SLICC has no cone %s now", e.ID)
 }
 
 func parseCones(b []byte) (ConeList, error) {
 	var c ConeList
 	if err := json.Unmarshal(b, &c); err != nil {
-		return c, fmt.Errorf("seven sent a cone list that isn't JSON: %w", err)
+		return c, fmt.Errorf("SLICC sent a cone list that isn't JSON: %w", err)
 	}
 	raw, err := rawObject(b, "a cone list")
 	if err != nil {
 		return c, err
 	}
 	if _, ok := raw["cones"]; !ok {
-		return c, errors.New("seven sent a cone list without cones")
+		return c, errors.New("SLICC sent a cone list without cones")
 	}
 	c.Raw = raw
 	return c, nil
@@ -161,7 +161,7 @@ func ConeLabel(c Cone) string {
 func RenderCones(w io.Writer, c ConeList, now time.Time) {
 	name := OneLineFull(c.Instance.Name)
 	if name == "" {
-		name = "seven"
+		name = "SLICC"
 	}
 	n := len(c.Cones)
 	noun := "cones"

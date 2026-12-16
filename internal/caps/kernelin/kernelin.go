@@ -336,7 +336,7 @@ func (s *Service) handle(c net.Conn, listenPort int) {
 	l := s.current()
 	if l == nil {
 		s.cfg.Logf("kernel %s %d ← 502 no page", head.Method, port)
-		answer(c, 502, "no seven page connected")
+		answer(c, 502, "no SLICC page connected")
 		return
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, s.cfg.OpenTimeout)
@@ -368,7 +368,7 @@ func dialFailure(err error, timedOut bool, port int) (int, string) {
 		}
 		return 502, fmt.Sprintf("kernel port %d: %s", port, Reason(re.Reason()))
 	}
-	return 502, "no seven page connected"
+	return 502, "no SLICC page connected"
 }
 
 func Reason(s string) string {

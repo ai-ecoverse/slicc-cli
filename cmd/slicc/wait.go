@@ -13,21 +13,21 @@ const exitTimedOut = 124
 const waitUsage = `usage: slicc <join-url> wait [--allsettled <quiet>] [--timeout <limit>]
                              [--cone <id|name>] [--json]
 ` + waitSynopsis + `
-Wait until seven's agent has nothing left to do: no run or queued input on
+Wait until SLICC's agent has nothing left to do: no run or queued input on
 the cone or on the scoops it started, and no result still to be delivered to
-it. Nothing is sent to the agent. Once seven has settled, slicc says so on
+it. Nothing is sent to the agent. Once SLICC has settled, slicc says so on
 stderr and exits.
 
 flags:
-  --allsettled <quiet>  also wait until nothing has come from seven for this
+  --allsettled <quiet>  also wait until nothing has come from SLICC for this
                         long, like 2m (default 0s)
   --timeout <limit>     give up after this long, like 30m (default: no limit)
-  --cone <id|name>      wait for this cone, not the one seven's tab shows
+  --cone <id|name>      wait for this cone, not the one SLICC's tab shows
   --json                print the raw NDJSON events on stdout, then
                         {"t":"settled"}
 ` + waitFlags + `
-Exit status: 0 once seven has settled, 1 when seven doesn't report whether
-it's busy or the link ends first, 2 for bad usage, 3 when seven doesn't allow
+Exit status: 0 once SLICC has settled, 1 when SLICC doesn't report whether
+it's busy or the link ends first, 2 for bad usage, 3 when SLICC doesn't allow
 remote control from ` + waitExit
 
 func runWait(ctx context.Context, f agentFlags, aio agentIO) int {
@@ -37,7 +37,7 @@ func runWait(ctx context.Context, f agentFlags, aio agentIO) int {
 	}
 	defer cancel()
 	timedOut := func() int {
-		fmt.Fprintf(aio.stderr, "slicc wait: seven didn't settle within %s\n", f.timeout)
+		fmt.Fprintf(aio.stderr, "slicc wait: SLICC didn't settle within %s\n", f.timeout)
 		return exitTimedOut
 	}
 	links, err := f.links(ctx, aio, func(string, ...any) {})
@@ -92,7 +92,7 @@ func runWait(ctx context.Context, f agentFlags, aio agentIO) int {
 		if f.json {
 			_, _ = fmt.Fprint(aio.stdout, settledLine)
 		}
-		fmt.Fprint(aio.stderr, "slicc: seven is idle\n")
+		fmt.Fprint(aio.stderr, "slicc: SLICC is idle\n")
 		return 0
 	case settleInterrupted:
 		return exitInterrupted
@@ -102,6 +102,6 @@ func runWait(ctx context.Context, f agentFlags, aio agentIO) int {
 		}
 		return timedOut()
 	}
-	fmt.Fprint(aio.stderr, "slicc wait: lost the link to seven before it settled\n")
+	fmt.Fprint(aio.stderr, "slicc wait: lost the link to SLICC before it settled\n")
 	return 1
 }

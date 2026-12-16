@@ -179,7 +179,7 @@ func TestKernelServiceNewestPageWins(t *testing.T) {
 	_ = d.node.Close()
 	_ = a.node.Close()
 	waitLinkDown(t, s, 0)
-	if status, body := kernelGet(t, s); status != 502 || body != "no seven page connected\n" {
+	if status, body := kernelGet(t, s); status != 502 || body != "no SLICC page connected\n" {
 		t.Fatalf("got %d %q with no page", status, body)
 	}
 }
@@ -211,7 +211,7 @@ func TestKernelServiceLinkDiesBeforeOpened(t *testing.T) {
 	s := newKernelService(t, kernelin.Config{})
 	die := newLinkPair(t, "die", kernelin.Cap)
 	s.Add(die.node)
-	if status, body := kernelGet(t, s); status != 502 || body != "no seven page connected\n" {
+	if status, body := kernelGet(t, s); status != 502 || body != "no SLICC page connected\n" {
 		t.Fatalf("got %d %q", status, body)
 	}
 }

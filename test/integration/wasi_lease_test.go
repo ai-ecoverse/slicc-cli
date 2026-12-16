@@ -52,7 +52,7 @@ func TestWasiLeaseRequester(t *testing.T) {
 	}
 	cases = append(cases,
 		wasiCase{Name: "help offline", Argv: []string{"slicc", "lease", "--help"}, check: func(t *testing.T, r wasiResult) { wantExit(t, r, 0, "Only the native owner", ""); trayConns(t, r, 0) }},
-		wasiCase{Name: "unsupported BIOS", Argv: []string{"slicc", "lease", "status"}, Scenario: []map[string]any{refused("EPROTO")}, check: func(t *testing.T, r wasiResult) { wantExit(t, r, 1, "", "update Seven BIOS"); trayConns(t, r, 1) }},
+		wasiCase{Name: "unsupported BIOS", Argv: []string{"slicc", "lease", "status"}, Scenario: []map[string]any{refused("EPROTO")}, check: func(t *testing.T, r wasiResult) { wantExit(t, r, 1, "", "update SLICC BIOS"); trayConns(t, r, 1) }},
 		wasiCase{Name: "facade denial", Argv: []string{"slicc", "lease", "status"}, Scenario: []map[string]any{refused("EACCES: denied")}, check: func(t *testing.T, r wasiResult) { wantExit(t, r, 3, "", "access denied"); trayConns(t, r, 1) }},
 		wasiCase{Name: "missing result", Argv: []string{"slicc", "lease", "status"}, Scenario: []map[string]any{opened(ev())}, check: func(t *testing.T, r wasiResult) { wantExit(t, r, 1, "", "malformed lease reply") }},
 		wasiCase{Name: "not a private reply", Argv: []string{"slicc", "lease", "pair", pin}, Scenario: []map[string]any{opened(ev("status", 0, "stdout", trayLeaderJU, "stderr", ""))}, check: func(t *testing.T, r wasiResult) {

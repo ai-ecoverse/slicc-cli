@@ -438,7 +438,7 @@ func (m Model) header() string {
 	if m.cfg.PickLease != nil {
 		return m.st.leaseHeader(m.width, 1)
 	}
-	left := m.st.title.Render("slicc") + m.st.faint.Render(" · choose where seven runs")
+	left := m.st.title.Render("slicc") + m.st.faint.Render(" · choose where SLICC runs")
 	var counts []string
 	add := func(n int, one, many string) {
 		switch {
@@ -472,7 +472,7 @@ func (m Model) sectionHeader(g group) string {
 			desc = "select one session · no access granted yet"
 		}
 	case groupLaunch:
-		label, desc = "Launch", "in a SLICC profile of its own, for testing SLICC seven"
+		label, desc = "Launch", "in a SLICC profile of its own, for testing SLICC"
 	case groupSix:
 		if m.cfg.PickLease != nil {
 			return m.sectionLine("Running six profiles", "select one session")
@@ -482,7 +482,7 @@ func (m Model) sectionHeader(g group) string {
 		}
 		return m.sectionLine("SLICC six profiles", "") + "  " + m.risk().Render("re-use existing SLICC profile (might lose data)")
 	case groupPair:
-		label, desc = "Pair", "seven in your everyday browser, linked over loopback without cdp"
+		label, desc = "Pair", "SLICC in your everyday browser, linked over loopback without cdp"
 	}
 	return m.sectionLine(label, desc)
 }
@@ -652,7 +652,7 @@ func (m Model) chips(ei int) []span {
 	switch groupOf(e) {
 	case groupRunning, groupHeadless:
 		if e.Endpoint.SevenOpen {
-			out = append(out, span{m.st.good, "seven is open"})
+			out = append(out, span{m.st.good, "SLICC is open"})
 		}
 		if flow.IsHeadless(e) {
 			out = append(out, span{m.st.faint, "headless"})
@@ -671,7 +671,7 @@ func (m Model) chips(ei int) []span {
 		if e.Endpoint != nil {
 			out = append(out, span{m.st.good, "running"})
 			if e.Endpoint.SevenOpen {
-				out = append(out, span{m.st.good, "seven is open"})
+				out = append(out, span{m.st.good, "SLICC is open"})
 			}
 		} else if t, ok := m.used[e.ID]; ok {
 			out = append(out, span{m.st.faint, usedAgo(m.cfg.Now(), t)})
@@ -728,38 +728,38 @@ func (m Model) opens(e browser.Entry) string {
 	case groupLaunch:
 		p := m.st.title.Render(strconv.Quote(m.profileName(e)))
 		if !m.profileExists(e) {
-			return "Opens seven in " + name + " " + majorVersion(e.Version) + " (create new " + e.Name + " profile " + p + " for testing SLICC seven)"
+			return "Opens SLICC in " + name + " " + majorVersion(e.Version) + " (create new " + e.Name + " profile " + p + " for testing SLICC)"
 		}
-		return "Opens seven in " + name + " " + majorVersion(e.Version) + " (SLICC profile " + p + ")"
+		return "Opens SLICC in " + name + " " + majorVersion(e.Version) + " (SLICC profile " + p + ")"
 	case groupRunning, groupHeadless:
 		if e.Endpoint.SevenOpen {
-			return "Links the seven tab in " + name + " at " + hostPort(e.Endpoint.CDP)
+			return "Links the SLICC tab in " + name + " at " + hostPort(e.Endpoint.CDP)
 		}
-		return "Opens seven in " + name + " at " + hostPort(e.Endpoint.CDP) + " (new tab)"
+		return "Opens SLICC in " + name + " at " + hostPort(e.Endpoint.CDP) + " (new tab)"
 	case groupSix:
 		if flow.IsSixHome(e) {
 			return m.sixHomeOpens(e, name)
 		}
 		if e.Endpoint != nil && e.Endpoint.SevenOpen {
-			return "Links the seven tab in SLICC profile " + name + ", running in " + m.sixBrowser(e) + " at " + hostPort(e.Endpoint.CDP)
+			return "Links the SLICC tab in SLICC profile " + name + ", running in " + m.sixBrowser(e) + " at " + hostPort(e.Endpoint.CDP)
 		}
 		if e.Endpoint != nil {
-			return "Opens seven in SLICC profile " + name + ", running in " + m.sixBrowser(e) + " at " + hostPort(e.Endpoint.CDP) + " (new tab) " + m.risk().Render("(might lose data)")
+			return "Opens SLICC in SLICC profile " + name + ", running in " + m.sixBrowser(e) + " at " + hostPort(e.Endpoint.CDP) + " (new tab) " + m.risk().Render("(might lose data)")
 		}
 		return "Re-uses existing SLICC profile " + name + " in " + m.sixBrowser(e) + " " + m.risk().Render("(might lose data)")
 	case groupPair:
-		return "Opens seven in your " + m.st.title.Render("default browser") + " and pairs it over loopback (no cdp: slicc controls no browser)"
+		return "Opens SLICC in your " + m.st.title.Render("default browser") + " and pairs it over loopback (no cdp: slicc controls no browser)"
 	}
 	return "Adds " + name + " as an extra browser"
 }
 
-const sixMoves = "moves SLICC six into seven in place, on www.sliccy.ai/7/"
+const sixMoves = "moves SLICC six into SLICC 7 in place, on www.sliccy.ai/7/"
 
 func (m Model) sixHomeOpens(e browser.Entry, name string) string {
 	if e.Endpoint != nil {
-		return "Moves SLICC six into seven in place: opens " + flow.SixPage + " in SLICC profile " + name + ", running in " + m.sixBrowser(e) + " at " + hostPort(e.Endpoint.CDP)
+		return "Moves SLICC six into SLICC 7 in place: opens " + flow.SixPage + " in SLICC profile " + name + ", running in " + m.sixBrowser(e) + " at " + hostPort(e.Endpoint.CDP)
 	}
-	return "Moves SLICC six into seven in place: opens " + flow.SixPage + " in SLICC profile " + name + " in " + m.sixBrowser(e)
+	return "Moves SLICC six into SLICC 7 in place: opens " + flow.SixPage + " in SLICC profile " + name + " in " + m.sixBrowser(e)
 }
 
 func (m Model) risk() lipgloss.Style {
@@ -806,9 +806,9 @@ func (m Model) detail() (string, string) {
 		if m.open[g] {
 			verb = "Hides "
 		}
-		hint := "browsers without a window, usually left by tests; seven would run where you can't see it"
+		hint := "browsers without a window, usually left by tests; SLICC would run where you can't see it"
 		if g == groupElectron {
-			hint = "Electron apps can't host seven; select them with space as extra browsers"
+			hint = "Electron apps can't host SLICC; select them with space as extra browsers"
 		}
 		return enter + verb + title, hint
 	}
@@ -841,7 +841,7 @@ func (m Model) detail() (string, string) {
 		if e.Installed.DebugSupport == browser.DebugDisabled {
 			return "  " + m.st.faint.Render(displayName(e)+" blocks remote debugging, so it can't be picked"), tilde(e.Installed.Path)
 		}
-		return "  " + m.opens(e) + " with " + m.st.key.Render("space") + "; Electron apps can't host seven", tilde(e.Installed.Path)
+		return "  " + m.opens(e) + " with " + m.st.key.Render("space") + "; Electron apps can't host SLICC", tilde(e.Installed.Path)
 	}
 }
 

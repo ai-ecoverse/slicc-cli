@@ -229,7 +229,7 @@ func TestLeaseReviewPrompts(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "not on https://hub.example") || cp.child != nil {
 			t.Fatalf("a join URL on another hub was not refused before any start: %v", err)
 		}
-		order := []string{"loopback HTTP origin:", "Local link label:", "Broker SHA-256 fingerprint for https://hub.example: " + pin + "\n", "Nothing has been dialed yet. Give this fingerprint to the requester", "Requester's DTLS SHA-256 fingerprint", "join URL here (hidden; a Seven shows it under Network → Link a device):"}
+		order := []string{"loopback HTTP origin:", "Local link label:", "Broker SHA-256 fingerprint for https://hub.example: " + pin + "\n", "Nothing has been dialed yet. Give this fingerprint to the requester", "Requester's DTLS SHA-256 fingerprint", "join URL here (hidden; SLICC shows it under Network → Link a device):"}
 		at := 0
 		for _, want := range order {
 			i := strings.Index(out[at:], want)

@@ -6,11 +6,11 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/browser"
 )
 
-const SixHomeNotice = "SLICC six's Chrome profile holds six's data, so seven opens there, on " + SixPage + ", where six moves into seven in place (as with --profile six). Use --profile or --cdp to choose another."
+const SixHomeNotice = "SLICC six's Chrome profile holds six's data, so SLICC opens there, on " + SixPage + ", where six moves into SLICC 7 in place (as with --profile six). Use --profile or --cdp to choose another."
 
-const SixUnknownNotice = "couldn't tell for sure that SLICC six's Chrome profile holds six's data, so seven opens as usual; to move six into seven in place, run slicc --profile six"
+const SixUnknownNotice = "couldn't tell for sure that SLICC six's Chrome profile holds six's data, so SLICC opens as usual; to move six into SLICC 7 in place, run slicc --profile six"
 
-const SixLocalNotice = "SLICC six's Chrome profile also holds data from six before June 2026, on http://localhost:5710; seven can't move it, so it stays in six's profile as it is."
+const SixLocalNotice = "SLICC six's Chrome profile also holds data from six before June 2026, on http://localhost:5710; SLICC can't move it, so it stays in six's profile as it is."
 
 func SixHomeWins(o browser.Options, entries []browser.Entry) bool {
 	return nothingToHost(o, entries, true)

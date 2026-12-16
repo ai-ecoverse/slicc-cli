@@ -93,7 +93,7 @@ func entryState(e browser.Entry) string {
 			parts = append(parts, "headless")
 		}
 		if e.Endpoint.SevenOpen {
-			parts = append(parts, "seven open")
+			parts = append(parts, "SLICC open")
 		}
 		if e.Endpoint.WSOnly {
 			parts = append(parts, "websocket only")

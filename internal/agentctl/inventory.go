@@ -13,7 +13,7 @@ import (
 
 const EventInventory = "inventory"
 
-var ErrNoInventory = errors.New("this seven doesn't report its agents; update it")
+var ErrNoInventory = errors.New("this SLICC instance doesn't report its agents; update it")
 
 type UnavailableError struct{ Message string }
 
@@ -57,7 +57,7 @@ type InventoryStream = SnapshotStream[Snapshot]
 func parseSnapshot(b []byte) (Snapshot, error) {
 	var s Snapshot
 	if err := json.Unmarshal(b, &s); err != nil {
-		return s, fmt.Errorf("seven sent an inventory that isn't JSON: %w", err)
+		return s, fmt.Errorf("SLICC sent an inventory that isn't JSON: %w", err)
 	}
 	raw, err := rawObject(b, "an inventory")
 	if err != nil {
@@ -127,7 +127,7 @@ func Summary(s Snapshot) string {
 func RenderInventory(w io.Writer, s Snapshot, now time.Time) {
 	name := OneLineFull(s.Instance.Name)
 	if name == "" {
-		name = "seven"
+		name = "SLICC"
 	}
 	reported := time.UnixMilli(s.ReportedAt)
 	fmt.Fprintf(w, "%s: %s (reported %s ago)\n", name, Summary(s), Ago(now.Sub(reported)))

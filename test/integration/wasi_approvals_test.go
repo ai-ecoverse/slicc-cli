@@ -47,11 +47,11 @@ func TestWasiApprovals(t *testing.T) {
 		{Name: "older seven", Argv: []string{"slicc", wasiJoin, "approvals"},
 			Scenario: []map[string]any{refused("EINVAL")},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 1, "", "slicc approvals: this seven doesn't report its approvals; update it\n")
+				wantExit(t, r, 1, "", "slicc approvals: this SLICC instance doesn't report its approvals; update it\n")
 			}},
 		{Name: "decide", Argv: []string{"slicc", wasiJoin, "decide", "apr-1", "once"},
 			check: func(t *testing.T, r wasiResult) {
-				if r.Status != 2 || r.Stderr != "slicc: decide isn't available inside seven\n" || len(r.Log) != 0 {
+				if r.Status != 2 || r.Stderr != "slicc: decide isn't available inside SLICC\n" || len(r.Log) != 0 {
 					t.Fatalf("exit %d, stderr %q, %d facade connections", r.Status, r.Stderr, len(r.Log))
 				}
 			}},

@@ -17,8 +17,8 @@ func TestSixHomePickerShowsItsNoticesBeforeEnter(t *testing.T) {
 	markSixData(t, dir, wwwMarker, localMarker)
 	holdSixLock(t, dir, os.Getpid())
 	p := startTTY(t, sixEnv(h, "home"))
-	p.wait(t, 0, "choose where seven runs")
-	p.wait(t, 0, "↵ Moves SLICC six into seven in place: opens https://www.sliccy.ai/7/ in SLICC profile six")
+	p.wait(t, 0, "choose where SLICC runs")
+	p.wait(t, 0, "↵ Moves SLICC six into SLICC 7 in place: opens https://www.sliccy.ai/7/ in SLICC profile six")
 	p.wait(t, 0, strings.TrimPrefix(localLine, "slicc: "))
 	mark := len(p.text())
 	p.keys(t, "\r")
@@ -33,7 +33,7 @@ func TestTUIResumeSkipsAnEndpointDiscoveryMarkedConflict(t *testing.T) {
 	makeSixTree(t, dir, shared.activePort())
 	env := overrideEnv(sixEnv(h, "home"), map[string]string{"SLICC_RESUME": `{"v":1,"browsers":[{"cdp":"` + shared.URL + `"}]}`})
 	p := startTTY(t, env)
-	s := p.wait(t, 0, "choose where seven runs")
+	s := p.wait(t, 0, "choose where SLICC runs")
 	if port := ":" + strconv.Itoa(shared.port); strings.Contains(s, port) {
 		t.Fatalf("the picker lists %s, which discovery marked conflict:\n%s", port, s)
 	}

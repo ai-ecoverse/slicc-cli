@@ -124,7 +124,7 @@ func TestALinkMovesToTheSevenTabThatGetsReady(t *testing.T) {
 	}
 	f.open("T2")
 	w = waits.wait(t, signal.WaitNotReady, 2)
-	if !strings.Contains(w.Message, "2 seven tabs are open") {
+	if !strings.Contains(w.Message, "2 SLICC tabs are open") {
 		t.Fatalf("message %q", w.Message)
 	}
 	if n := f.helloCount(); n != 0 {
@@ -135,7 +135,7 @@ func TestALinkMovesToTheSevenTabThatGetsReady(t *testing.T) {
 	if target := f.targetOf(session); target != "T2" {
 		t.Fatalf("hello went to %s, want T2", target)
 	}
-	cs.status.wait(t, "the seven tab isn't ready to link; moving to another seven tab that is")
+	cs.status.wait(t, "the SLICC tab isn't ready to link; moving to another SLICC tab that is")
 	f.offer(session, nonce, f.lastContext())
 	if m := cs.next(t, signal.TypeOffer); m.Nonce != nonce {
 		t.Fatalf("offer nonce %q, want %q", m.Nonce, nonce)
@@ -156,7 +156,7 @@ func TestNoSevenTabAtAllSaysWhyItWaits(t *testing.T) {
 	opts := quickRetries()
 	opts.Waiting = waits.add
 	cs := startCrashSignal(t, f, opts)
-	cs.status.wait(t, "waiting for a seven tab")
+	cs.status.wait(t, "waiting for a SLICC tab")
 	if w := waits.wait(t, signal.WaitNoTab, 0); w.Message != signal.NoSevenTab {
 		t.Fatalf("message %q", w.Message)
 	}

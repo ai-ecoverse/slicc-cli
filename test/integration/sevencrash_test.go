@@ -530,8 +530,8 @@ func TestACrashedSevenTabIsReloadedAndLinkedAgain(t *testing.T) {
 	if bye := cs.next(t, signal.TypeBye); bye.Nonce != first || bye.Reason != "seven tab crashed" {
 		t.Fatalf("bye %+v", bye)
 	}
-	cs.status.wait(t, "seven tab crashed")
-	cs.status.wait(t, "reloading the seven tab")
+	cs.status.wait(t, "SLICC tab crashed")
+	cs.status.wait(t, "reloading the SLICC tab")
 	second := cs.link(t, 2)
 	if second == first {
 		t.Fatal("the same nonce after the reload")
@@ -542,10 +542,10 @@ func TestACrashedSevenTabIsReloadedAndLinkedAgain(t *testing.T) {
 	if n := f.count("Runtime.addBinding") - bindings; n != 1 {
 		t.Fatalf("%d addBinding calls after the crash, want 1 on the reloaded tab: %v", n, f.callList())
 	}
-	if n := cs.status.has("seven tab closed"); n != 0 {
+	if n := cs.status.has("SLICC tab closed"); n != 0 {
 		t.Fatalf("a crash reported as a close: %q", cs.status.all())
 	}
-	if n := cs.status.has("found seven at"); n != 2 {
+	if n := cs.status.has("found SLICC at"); n != 2 {
 		t.Fatalf("found seven %d times: %q", n, cs.status.all())
 	}
 	cs.stillUp(t)
@@ -594,7 +594,7 @@ func TestASetupThatTimesOutOnALiveTabIsTriedAgain(t *testing.T) {
 	f.hangBinding = 2
 	cs := startCrashSignal(t, f, quickRetries())
 	cs.link(t, 1)
-	if n := cs.status.has("couldn't link the seven tab (context deadline exceeded), trying again in"); n != 2 {
+	if n := cs.status.has("couldn't link the SLICC tab (context deadline exceeded), trying again in"); n != 2 {
 		t.Fatalf("%d retries reported: %q", n, cs.status.all())
 	}
 	cs.stillUp(t)
@@ -608,14 +608,14 @@ func TestAClosedSevenTabStillEndsTheLinkAndWaitsForAnother(t *testing.T) {
 	if bye := cs.next(t, signal.TypeBye); bye.Nonce != first || bye.Reason != "seven tab closed" {
 		t.Fatalf("bye %+v", bye)
 	}
-	cs.status.wait(t, "seven tab closed")
-	cs.status.wait(t, "waiting for a seven tab")
+	cs.status.wait(t, "SLICC tab closed")
+	cs.status.wait(t, "waiting for a SLICC tab")
 	if n := f.count("Page.reload"); n != 0 {
 		t.Fatalf("a closed tab was reloaded %d times", n)
 	}
 	f.open("T2")
 	cs.link(t, 2)
-	if n := cs.status.has("seven tab crashed"); n != 0 {
+	if n := cs.status.has("SLICC tab crashed"); n != 0 {
 		t.Fatalf("a close reported as a crash: %q", cs.status.all())
 	}
 }
@@ -699,15 +699,15 @@ func outlivesACrash(t *testing.T, f *crashBrowser, p *crashProc) {
 	default:
 	}
 	out := p.logs.String()
-	for _, want := range []string{"seven tab crashed\n", "reloading the seven tab\n"} {
+	for _, want := range []string{"SLICC tab crashed\n", "reloading the SLICC tab\n"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if n := strings.Count(out, "found seven at https://seven.sliccy.ai\n"); n != 2 {
+	if n := strings.Count(out, "found SLICC at https://seven.sliccy.ai\n"); n != 2 {
 		t.Fatalf("found seven %d times:\n%s", n, out)
 	}
-	if strings.Contains(out, "seven tab closed") {
+	if strings.Contains(out, "SLICC tab closed") {
 		t.Fatalf("a crash reported as a close:\n%s", out)
 	}
 }
@@ -732,8 +732,8 @@ func TestTheLinkComesBackAfterTheSevenTabCrashes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	_ = env.p.session.Call(ctx, "Page.crash", nil, nil)
 	cancel()
-	env.a.waitStderr(t, "slicc: seven tab crashed\n", 15*time.Second)
-	env.a.waitStderr(t, "slicc: reloading the seven tab\n", 15*time.Second)
+	env.a.waitStderr(t, "slicc: SLICC tab crashed\n", 15*time.Second)
+	env.a.waitStderr(t, "slicc: reloading the SLICC tab\n", 15*time.Second)
 	env.p.waitFor("typeof globalThis.linkTest === 'object' && document.readyState === 'complete'", 30*time.Second)
 	if nonce := env.waitUp(st.Nonce); nonce == st.Nonce || nonce == "" {
 		t.Fatalf("nonce %q after the crash, was %q", nonce, st.Nonce)
@@ -741,7 +741,7 @@ func TestTheLinkComesBackAfterTheSevenTabCrashes(t *testing.T) {
 	if r := env.echoTest(300000, false); !r.OK {
 		t.Fatalf("after the crash: %+v", r)
 	}
-	if out := env.a.stderr.String(); strings.Contains(out, "seven tab closed") {
+	if out := env.a.stderr.String(); strings.Contains(out, "SLICC tab closed") {
 		t.Fatalf("a crash reported as a close:\n%s", out)
 	}
 }

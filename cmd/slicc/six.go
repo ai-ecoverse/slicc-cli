@@ -110,7 +110,7 @@ func sixCommand(args []string) string {
 }
 
 func sixPointer(stderr io.Writer, flag string, args []string) int {
-	fmt.Fprintf(stderr, "slicc: %s is a SLICC six option. This is the new SLICC (seven). For SLICC six, run: %s\n", flag, sixCommand(args))
+	fmt.Fprintf(stderr, "slicc: %s is a SLICC six option. This is SLICC 7. For SLICC six, run: %s\n", flag, sixCommand(args))
 	return 2
 }
 
@@ -149,7 +149,7 @@ func isDir(p string) bool {
 func checkMounts(specs []string, prog string, stderr io.Writer) int {
 	for _, spec := range specs {
 		if example, ok := sixMount(spec); ok {
-			fmt.Fprintf(stderr, "%s: --mount %s is SLICC six's form, <os-path>:<vfs-path>. This is the new SLICC (seven): use --mount <path>[:<name>][:ro], such as --mount %s, then mount the folder in seven.\n", prog, spec, shellQuote(example))
+			fmt.Fprintf(stderr, "%s: --mount %s is SLICC six's form, <os-path>:<vfs-path>. This is SLICC 7: use --mount <path>[:<name>][:ro], such as --mount %s, then mount the folder in SLICC.\n", prog, spec, shellQuote(example))
 			return 2
 		}
 	}

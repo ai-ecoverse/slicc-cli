@@ -14,14 +14,14 @@ const (
 	promptSynopsis = `       slicc prompt --cdp <url> [--origin <origin>]... [flags] <text>|@file|-
        slicc prompt --signal stdio [flags] <text>|@file
 `
-	promptHow = `With a join URL, slicc links to that seven through the tray hub as this
-device; seven must allow remote control from it (Linked devices). With --cdp,
-slicc links to the seven tab in that CDP browser, as slicc attach does. The
-link offers nothing to seven.
+	promptHow = `With a join URL, slicc links to SLICC through the tray hub as this
+device; SLICC must allow remote control from it (Linked devices). With --cdp,
+slicc links to the SLICC tab in that CDP browser, as slicc attach does. The
+link offers nothing to SLICC.
 `
 	promptFlags = `  --abort-on-interrupt  abort the run on Ctrl-C (by default it goes on)
   --cdp <url>           link over CDP instead of a join URL
-  --origin <origin>     with --cdp, also accept seven on this origin
+  --origin <origin>     with --cdp, also accept SLICC on this origin
   --signal stdio        carry the local setup messages as NDJSON on stdin
                         and stdout instead of CDP (for a test harness);
                         stdout also carries the events, as with --json
@@ -33,20 +33,20 @@ link offers nothing to seven.
        slicc watch --signal stdio [--thinking]
 `
 	watchFlags = `  --cdp <url>        link over CDP instead of a join URL
-  --origin <origin>  with --cdp, also accept seven on this origin
+  --origin <origin>  with --cdp, also accept SLICC on this origin
   --signal stdio     carry the local setup messages as NDJSON on stdin
                      and stdout instead of CDP (for a test harness);
                      stdout also carries the events, as with --json
 `
 	watchExit = `0 on Ctrl-C, 1 when the link can't be set up for good, 2 for bad
-usage, 3 when seven doesn't allow remote control from this device.
+usage, 3 when SLICC doesn't allow remote control from this device.
 `
 
 	waitSynopsis = `       slicc wait --cdp <url> [--origin <origin>]... [flags]
        slicc wait --signal stdio [flags]
 `
 	waitFlags = `  --cdp <url>           link over CDP instead of a join URL
-  --origin <origin>     with --cdp, also accept seven on this origin
+  --origin <origin>     with --cdp, also accept SLICC on this origin
   --signal stdio        carry the local setup messages as NDJSON on stdin
                         and stdout instead of CDP (for a test harness);
                         stdout also carries the events, as with --json
@@ -62,7 +62,7 @@ usage, 3 when seven doesn't allow remote control from this device.
        slicc abort --signal stdio
 `
 	abortFlags = `  --cdp <url>        link over CDP instead of a join URL
-  --origin <origin>  with --cdp, also accept seven on this origin
+  --origin <origin>  with --cdp, also accept SLICC on this origin
   --signal stdio     carry the local setup messages as NDJSON on stdin
                      and stdout instead of CDP (for a test harness);
                      --cdp is then not needed

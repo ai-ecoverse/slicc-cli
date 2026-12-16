@@ -227,7 +227,7 @@ func leaseJobJourney(t *testing.T, bin, client string) {
 			t.Fatal(err)
 		}
 		p.keys(t, launcherPin+"\n")
-		p.wait(t, 0, coldJoinPrompt)
+		p.wait(t, 0, "Paste the requester's join URL here (hidden; a Seven shows it under Network → Link a device):")
 		join := jobLog(t, log, regexp.MustCompile(`Join URL for the owner's hidden prompt \(a reusable bearer; give it to the owner only\): (\S+)\n`))[1]
 		refused("E_PENDING", "--lease", "L1", "snapshot")
 		p.keys(t, join+"\n")

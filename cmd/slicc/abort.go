@@ -10,13 +10,13 @@ import (
 
 const abortUsage = `usage: slicc <join-url> abort [--cone <id|name>]
 ` + abortSynopsis + `
-Abort the run seven's agent is working on, if any.
+Abort the run SLICC's agent is working on, if any.
 
 flags:
-  --cone <id|name>   abort this cone's run, not the one seven's tab shows
+  --cone <id|name>   abort this cone's run, not the one SLICC's tab shows
 ` + abortFlags + `
 Exit status: 0 when the run was aborted or nothing was running, 1 on an
-error, 2 for bad usage, 3 when seven doesn't allow remote control from this
+error, 2 for bad usage, 3 when SLICC doesn't allow remote control from this
 device, 130 on Ctrl-C.
 `
 

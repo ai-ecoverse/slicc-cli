@@ -29,12 +29,12 @@ const (
 )
 
 var (
-	ErrNotAllowed  = errors.New("this seven doesn't allow remote control from this device")
-	ErrBusy        = errors.New("seven is busy")
+	ErrNotAllowed  = errors.New("this SLICC instance doesn't allow remote control from this device")
+	ErrBusy        = errors.New("SLICC is busy")
 	ErrTooLong     = fmt.Errorf("the prompt is longer than %d MiB", MaxPrompt>>20)
 	ErrEmpty       = errors.New("the prompt is empty")
 	ErrNotUTF8     = errors.New("the prompt is not UTF-8 text")
-	ErrNoBusy      = errors.New("this seven doesn't report when its agent is idle; update it")
+	ErrNoBusy      = errors.New("this SLICC instance doesn't report when its agent is idle; update it")
 	errLineTooLong = errors.New("an event line is too long")
 )
 

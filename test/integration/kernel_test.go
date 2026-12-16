@@ -356,8 +356,8 @@ func (e *kernelEnv) testKernelTimeout(t *testing.T) {
 
 func (e *kernelEnv) testKernelNoPage(t *testing.T) {
 	e.p.eval("linkTest.drop()", nil)
-	e.a.waitStderr(t, "link closed by seven", 10*time.Second)
-	wantProxyError(t, e.get(t, e.host(5173), "/"), 502, "no seven page connected")
+	e.a.waitStderr(t, "link closed by SLICC", 10*time.Second)
+	wantProxyError(t, e.get(t, e.host(5173), "/"), 502, "no SLICC page connected")
 }
 
 func (b *chromeProc) openTarget(t *testing.T, url string) *page {

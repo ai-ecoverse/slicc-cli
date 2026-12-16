@@ -94,7 +94,7 @@ func testSixNavigation(t *testing.T, method string) {
 	waitLeft := func(want int) {
 		t.Helper()
 		deadline := time.Now().Add(10 * time.Second)
-		for strings.Count(f.stderr.String(), "the seven tab left seven") < want {
+		for strings.Count(f.stderr.String(), "the tab navigated away from SLICC") < want {
 			if time.Now().After(deadline) {
 				t.Fatalf("no left-seven notice %d", want)
 			}

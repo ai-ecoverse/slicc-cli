@@ -136,7 +136,7 @@ func TestDefaultBrowserRowPairsInTheDashboard(t *testing.T) {
 
 	picker := p.wait(t, 0, "Default browser")
 	var items []string
-	for _, l := range strings.Split(picker[strings.LastIndex(picker, "choose where seven runs"):], "\n") {
+	for _, l := range strings.Split(picker[strings.LastIndex(picker, "choose where SLICC runs"):], "\n") {
 		if strings.Contains(l, "○") || strings.Contains(l, "▸ ") {
 			items = append(items, l)
 		}
@@ -151,15 +151,15 @@ func TestDefaultBrowserRowPairsInTheDashboard(t *testing.T) {
 	if at < 0 {
 		t.Fatalf("no Default browser row in %q", items)
 	}
-	if !strings.Contains(p.text(), "Pair  seven in your everyday browser, linked over loopback without cdp") {
+	if !strings.Contains(p.text(), "Pair  SLICC in your everyday browser, linked over loopback without cdp") {
 		t.Fatal("no Pair section")
 	}
 	p.keys(t, strings.Repeat("j", at))
-	p.wait(t, 0, "↵ Opens seven in your default browser and pairs it over loopback")
+	p.wait(t, 0, "↵ Opens SLICC in your default browser and pairs it over loopback")
 	mark := len(p.text())
 	p.keys(t, "\r")
-	dash := p.wait(t, mark, "waiting for seven")
-	for _, want := range []string{"Default browser  paired over loopback · no cdp  hosts seven", "↵ new pairing URL", "opened the pairing URL in the default browser"} {
+	dash := p.wait(t, mark, "waiting for SLICC")
+	for _, want := range []string{"Default browser  paired over loopback · no cdp  hosts SLICC", "↵ new pairing URL", "opened the pairing URL in the default browser"} {
 		dash = p.wait(t, mark, want)
 	}
 	u := screenURL.FindString(dash)

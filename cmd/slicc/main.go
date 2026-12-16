@@ -11,35 +11,35 @@ import (
 
 var version = "dev"
 
-const usage = `slicc: SLICC's command line for seven
+const usage = `slicc: SLICC's command line
 
 usage:
-  slicc [flags]             find browsers, open seven in the best one and link
+  slicc [flags]             find browsers, open SLICC in the best one and link
                             it; flags below
-  slicc attach --cdp <url>  link a seven open in a running CDP browser
-  slicc open                link seven in your everyday browser, without CDP:
+  slicc attach --cdp <url>  link an open SLICC tab in a running CDP browser
+  slicc open                link SLICC in your everyday browser, without CDP:
                             open a pairing URL in the default browser
                             (also slicc --default-browser)
   slicc pair                the same, but only print the pairing URL
-  slicc unpair [--all]      list or forget sevens paired with open or pair
-  slicc <join-url> follow   follow a seven's tray from this machine
+  slicc unpair [--all]      list or forget paired SLICC instances
+  slicc <join-url> follow   follow a SLICC tray from this machine
                             (- or @<file> in place of <join-url> reads it
                             from stdin or a file, out of sight of ps)
   slicc tray [-a] [-q]      list the slicc processes here that hold a link
   slicc <join-url> prompt [--allsettled <quiet>] <text>
-                            send a prompt to seven's agent and stream the
-                            answer (--allsettled: until seven has settled)
-  slicc <join-url> watch    follow seven's agent as it works
+                            send a prompt to SLICC's agent and stream the
+                            answer (--allsettled: until SLICC has settled)
+  slicc <join-url> watch    follow SLICC's agent as it works
   slicc <join-url> wait [--allsettled <quiet>] [--timeout <limit>]
-                            wait until seven's agent has nothing left to do
+                            wait until SLICC's agent has nothing left to do
   slicc <join-url> abort    abort the agent's run
   slicc <join-url> agents [--watch]
-                            list seven's agents, their status and model
+                            list SLICC's agents, their status and model
                             (--cones: its cones by id and name, for --cone
                             on prompt, watch, wait and abort; these also
                             take --cdp <url> instead of a join URL)
   slicc <join-url> cdp [--port <n>]
-                            serve seven's browser as a CDP endpoint on this
+                            serve SLICC's browser as a CDP endpoint on this
                             machine, for Playwright and Puppeteer
   slicc lease review|grant|status|deny|revoke   manage a signed, scoped browser lease
   slicc browsers            list CDP endpoints and installed browsers, ranked

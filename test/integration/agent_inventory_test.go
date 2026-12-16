@@ -160,11 +160,11 @@ func TestAgentsRefusalsAndOlderSevens(t *testing.T) {
 		code  int
 		says  string
 	}{
-		{"inventory(null)", nil, 1, "slicc agents: this seven doesn't report its agents; update it"},
-		{"inventory(null)", []string{"--watch"}, 1, "slicc agents: this seven doesn't report its agents; update it"},
-		{"inventory(null, 'EOPNOTSUPP: this agent has no inventory')", nil, 1, "this seven doesn't report its agents; update it"},
+		{"inventory(null)", nil, 1, "slicc agents: this SLICC instance doesn't report its agents; update it"},
+		{"inventory(null)", []string{"--watch"}, 1, "slicc agents: this SLICC instance doesn't report its agents; update it"},
+		{"inventory(null, 'EOPNOTSUPP: this agent has no inventory')", nil, 1, "this SLICC instance doesn't report its agents; update it"},
 		{"inventory(null, 'EOPNOTSUPP: the agent is not running')", nil, 1, "slicc agents: the agent is not running"},
-		{"inventory(null, 'EACCES')", nil, 3, "turn it on in seven's Linked devices"},
+		{"inventory(null, 'EACCES')", nil, 3, "turn it on in SLICC's Linked devices"},
 	}
 	for _, c := range cases {
 		s.p.agentDo(c.setup)
@@ -177,7 +177,7 @@ func TestAgentsRefusalsAndOlderSevens(t *testing.T) {
 	s.p.agentDo("configure({allow: false})")
 	for _, args := range [][]string{nil, {"--watch"}} {
 		pr := s.run(t, nil, "agents", args...)
-		if code := pr.wait(t, 60*time.Second); code != 3 || !strings.Contains(pr.stderr.String(), "turn it on in seven's Linked devices") {
+		if code := pr.wait(t, 60*time.Second); code != 3 || !strings.Contains(pr.stderr.String(), "turn it on in SLICC's Linked devices") {
 			t.Fatalf("%v without the cap: exit %d, %s", args, code, pr.stderr.String())
 		}
 	}

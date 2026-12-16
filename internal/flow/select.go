@@ -12,7 +12,7 @@ import (
 	"github.com/ai-ecoverse/slicc-cli/internal/browser"
 )
 
-var ErrNoBrowser = errors.New("no browser to control: run `slicc open` to link seven in your everyday browser")
+var ErrNoBrowser = errors.New("no browser to control: run `slicc open` to link SLICC in your everyday browser")
 
 func CanHost(e browser.Entry) error {
 	if e.Kind == browser.KindEndpoint || e.Kind == browser.KindSix || IsPair(e) {
@@ -22,7 +22,7 @@ func CanHost(e browser.Entry) error {
 		return fmt.Errorf("%s is not a browser", e.ID)
 	}
 	if e.Installed.Engine == browser.EngineElectron {
-		return fmt.Errorf("%s is an Electron app and can't host seven; select it with space as an extra browser", e.Name)
+		return fmt.Errorf("%s is an Electron app and can't host SLICC; select it with space as an extra browser", e.Name)
 	}
 	return nil
 }

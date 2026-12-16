@@ -130,8 +130,8 @@ func TestPromptConeSelectorsThatMatchNothingOrMany(t *testing.T) {
 		sel, stderr string
 	}{
 		{"research", `2 cones match "research" (` + coneB + `, ` + coneC + `); give the id of one`},
-		{"zzzzzzzzzzzzzzzzzzzzzz", `no cone "zzzzzzzzzzzzzzzzzzzzzz" in this seven (slicc agents --cones lists them)`},
-		{"hR7c", `no cone "hR7c" in this seven`},
+		{"zzzzzzzzzzzzzzzzzzzzzz", `no cone "zzzzzzzzzzzzzzzzzzzzzz" in this SLICC instance (slicc agents --cones lists them)`},
+		{"hR7c", `no cone "hR7c" in this SLICC instance`},
 	}
 	for _, c := range cases {
 		pr := s.run(t, nil, "prompt", "--cone", c.sel, "hi")
@@ -153,11 +153,11 @@ func TestPromptConeOnAPeerWithoutTargeting(t *testing.T) {
 	s := newLocalSeven(t)
 	s.p.agentDo("configure({busy: true})")
 	pr := s.run(t, nil, "prompt", "--cone", "research", "hi")
-	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "this seven can't list or address its cones; update it") {
+	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "this SLICC instance can't list or address its cones; update it") {
 		t.Fatalf("exit %d, stderr %q", code, pr.stderr.String())
 	}
 	pr = s.run(t, nil, "agents", "--cones")
-	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "this seven can't list or address its cones") {
+	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "this SLICC instance can't list or address its cones") {
 		t.Fatalf("agents --cones: exit %d, stderr %q", code, pr.stderr.String())
 	}
 	st := s.p.agent()
@@ -167,7 +167,7 @@ func TestPromptConeOnAPeerWithoutTargeting(t *testing.T) {
 
 	s.p.agentDo("cones(" + twoCones + ", {shown: '" + coneA + "', echo: false})")
 	pr = s.run(t, nil, "prompt", "--cone", "research", "hi")
-	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "this seven didn't confirm the cone; nothing was sent to it") {
+	if code := pr.wait(t, 60*time.Second); code != 1 || !strings.Contains(pr.stderr.String(), "this SLICC instance didn't confirm the cone; nothing was sent to it") {
 		t.Fatalf("no echo: exit %d, stderr %q", code, pr.stderr.String())
 	}
 	st = s.p.agent()
@@ -181,7 +181,7 @@ func TestPromptConeOnAPeerWithoutTargeting(t *testing.T) {
 
 	s.p.agentDo("cones(" + twoCones + ", {shown: '" + coneA + "', reset: 'EOPNOTSUPP: cone targeting is not supported'})")
 	w := s.run(t, nil, "watch", "--cone", "research")
-	if code := w.wait(t, 60*time.Second); code != 1 || !strings.Contains(w.stderr.String(), "this seven can't list or address its cones") {
+	if code := w.wait(t, 60*time.Second); code != 1 || !strings.Contains(w.stderr.String(), "this SLICC instance can't list or address its cones") {
 		t.Fatalf("watch on EOPNOTSUPP: exit %d, stderr %q", code, w.stderr.String())
 	}
 	s.p.agentDo("cones(" + twoCones + ", {shown: '" + coneA + "', reset: 'EOPNOTSUPP: the agent is not running'})")
@@ -226,7 +226,7 @@ func TestPromptConeBusyRejects(t *testing.T) {
 func TestWaitAndAbortTargetACone(t *testing.T) {
 	s := newConeSeven(t, twoCones)
 	pr := s.run(t, nil, "wait", "--cone", "research", "--timeout", "20s")
-	if code := pr.wait(t, 60*time.Second); code != 0 || !strings.Contains(pr.stderr.String(), "seven is idle") {
+	if code := pr.wait(t, 60*time.Second); code != 0 || !strings.Contains(pr.stderr.String(), "SLICC is idle") {
 		t.Fatalf("wait: exit %d, stderr %q", code, pr.stderr.String())
 	}
 	ab := s.run(t, nil, "abort", "--cone", coneB)

@@ -10,33 +10,33 @@ import (
 
 var version = "dev"
 
-const usage = `slicc: SLICC's command line, inside seven
+const usage = `slicc: SLICC’s in-kernel command line
 
 usage:
   slicc <join-url> prompt [--allsettled <quiet>] <text>
-                            send a prompt to another seven's agent and stream
+                            send a prompt to the remote agent and stream
                             the answer (--allsettled: until it has settled)
-  slicc <join-url> watch    watch that seven's agent as it works
+  slicc <join-url> watch    watch the remote agent as it works
   slicc <join-url> wait [--allsettled <quiet>] [--timeout <limit>]
                             wait until that agent has nothing left to do
   slicc <join-url> abort    abort that agent's run
   slicc <join-url> approvals [--watch]
-                            list what that seven's approvals wait for
+                            list pending approvals on the remote instance
   slicc lease --help        request and use a read-only browser lease
-  slicc tray                this seven's tray: its state and linked devices
+  slicc tray                the local tray: its state and linked devices
   slicc tray url|rotate|unlink <device>|retry
                             print or rotate the join URL, drop a device,
                             reconnect (slicc tray --help)
   slicc --version           print the version
   slicc --help              print this help
 
-slicc reaches the other seven through this seven's link facade
-(SLICC_LINK_URL), and tray asks it about this seven. slicc's other commands
-aren't available inside seven.
+slicc reaches the other SLICC instance through the local link facade
+(SLICC_LINK_URL). The tray command uses the same facade for local requests.
+Other slicc commands aren't available inside SLICC.
 `
 
 func unavailable(stderr io.Writer, command string) int {
-	fmt.Fprintf(stderr, "slicc: %s isn't available inside seven\n", command)
+	fmt.Fprintf(stderr, "slicc: %s isn't available inside SLICC\n", command)
 	return 2
 }
 

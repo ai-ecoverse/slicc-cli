@@ -599,10 +599,10 @@ func TestFollowStopsOnTerminalFailures(t *testing.T) {
 	cases := []struct {
 		joinURL, want string
 	}{
-		{h.joinURL(expired), "seven's tray has expired; get a new join URL from seven (TRAY_EXPIRED)"},
-		{h.srv.URL + "/join/unknown.00112233445566778899", "the join URL is not valid; get a new one from seven (INVALID_JOIN_CAPABILITY)"},
-		{h.joinURL(untrusted), "seven does not trust this device; link it again from seven (UNTRUSTED)"},
-		{h.joinURL(old), "seven does not support this slicc version; update slicc or seven (UNSUPPORTED_RUNTIME)"},
+		{h.joinURL(expired), "SLICC's tray has expired; get a new join URL from SLICC (TRAY_EXPIRED)"},
+		{h.srv.URL + "/join/unknown.00112233445566778899", "the join URL is not valid; get a new one from SLICC (INVALID_JOIN_CAPABILITY)"},
+		{h.joinURL(untrusted), "SLICC does not trust this device; link it again from SLICC (UNTRUSTED)"},
+		{h.joinURL(old), "SLICC does not support this slicc version; update slicc or SLICC (UNSUPPORTED_RUNTIME)"},
 	}
 	for _, c := range cases {
 		fp := startFollow(t, env, c.joinURL)
@@ -688,7 +688,7 @@ func TestFollowStopsWhenTheAnswerHasNoFingerprint(t *testing.T) {
 	if code := fp.wait(t, 30*time.Second); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
-	want := "slicc: internal error: seven found no SHA-256 fingerprint in this device's answer; please report this (NO_FINGERPRINT)\n"
+	want := "slicc: internal error: SLICC found no SHA-256 fingerprint in this device's answer; please report this (NO_FINGERPRINT)\n"
 	if !strings.Contains(fp.stderr.String(), want) {
 		t.Fatalf("output:\n%s", fp.stderr.String())
 	}
@@ -697,7 +697,7 @@ func TestFollowStopsWhenTheAnswerHasNoFingerprint(t *testing.T) {
 func TestFollowCDP(t *testing.T) {
 	env, h, trays, p, _ := followSetup(t, 1)
 	fp := startFollow(t, env, h.joinURL(trays[0]), "--cdp", p.b.endpoint)
-	fp.waitStderr(t, "slicc: cdp on (chrome): seven gets full control", 15*time.Second)
+	fp.waitStderr(t, "slicc: cdp on (chrome): SLICC gets full control", 15*time.Second)
 	p.waitUp(t, "")
 	var hello struct {
 		Caps     []string       `json:"caps"`

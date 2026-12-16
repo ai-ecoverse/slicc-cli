@@ -2,7 +2,7 @@
   "name": "slicc-cli",
   "version": "0.0.0",
   "private": true,
-  "description": "SLICC's command line: launches and links browsers, and shares a machine's network, compute and browsers with seven over WebRTC",
+  "description": "SLICC's command line: launches and links browsers, and shares a machine's network, compute and browsers with SLICC over WebRTC",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
