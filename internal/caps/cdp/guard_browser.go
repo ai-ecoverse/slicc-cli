@@ -849,10 +849,12 @@ func (g *guard) withParams(m *message, data []byte, fn func(p map[string]any) (k
 }
 
 func (g *guard) targetEvent(m *message, data []byte) browserVerdict {
-	return g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
+	var released browserVerdict
+	v := g.withParams(m, data, func(p map[string]any) (bool, bool, [][]byte) {
 		info, obj := toInfo(p["targetInfo"])
 		g.noteStreamOpenedLocked(info)
 		send := g.infoLocked(p["targetInfo"])
+		released = g.releaseOnTargetEventLocked(m, info)
 		if t := g.targets[info.TargetID]; t != nil && t.originProbe != nil {
 			g.retainIframeDiscoveryLocked(t, m, data)
 		}
@@ -868,6 +870,19 @@ func (g *guard) targetEvent(m *message, data []byte) browserVerdict {
 		changed := obj != nil && (g.targetProtectedLocked(info.TargetID) || g.infoVerdictLocked(info).protected || blanked)
 		return keep, changed, send
 	})
+	v.send = append(v.send, released.send...)
+	v.page = append(v.page, released.page...)
+	return v
+}
+
+func (g *guard) releaseOnTargetEventLocked(m *message, info targetInfo) browserVerdict {
+	if info.URL == "" || info.TargetID == "" || len(g.held) == 0 {
+		return browserVerdict{}
+	}
+	if !g.targetProtectedLocked(info.TargetID) && g.infoVerdictLocked(info).protected {
+		return browserVerdict{}
+	}
+	return g.releaseLocked(info.TargetID, decodeParams(m.Params)["targetInfo"])
 }
 
 func (g *guard) protectedWorkerLocked(info targetInfo) bool {
