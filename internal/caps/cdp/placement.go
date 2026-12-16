@@ -26,6 +26,7 @@ const (
 	maxFrameLoaders  = maxFrameTreeNodes
 	maxCarried       = 64
 	carriedMethod    = "DOM.getDocument"
+	treeMethod       = "Page.getFrameTree"
 )
 
 type frameLoader struct {
@@ -47,6 +48,7 @@ type placementState struct {
 	carried []*ingressStamp
 	frames  [3]uint64
 	warm    bool
+	trees   map[string]bool
 }
 
 type ingressStamp struct {
@@ -173,6 +175,28 @@ func (g *guard) forgetPlacementSessionLocked(session string) {
 			delete(g.placement.holds, k)
 		}
 	}
+	delete(g.placement.trees, session)
+}
+
+func (g *guard) learnTreeFirstLocked(c *command, v pageVerdict) pageVerdict {
+	if !g.placement.on || c.method != treeMethod || v.forward == nil || g.placement.trees[c.session] || !g.sessionOrdinaryLocked(c.session) {
+		return v
+	}
+	if g.placement.trees == nil || len(g.placement.trees) >= maxCarried*4 {
+		g.placement.trees = map[string]bool{}
+	}
+	g.placement.trees[c.session] = true
+	v.send = append(v.send, g.callbackLocked(c.session, treeMethod, nil, g.learnTreeLocked))
+	return v
+}
+
+func (g *guard) learnTreeLocked(m message) [][]byte {
+	if m.ID == nil || !g.sessionOrdinaryLocked(m.SessionID) {
+		return nil
+	}
+	v := g.treeResponseLocked(true, &m)
+	g.pendingPage = append(g.pendingPage, v.page...)
+	return v.send
 }
 
 func (g *guard) holdPlacementLocked(k callKey, document bool) {
@@ -245,6 +269,7 @@ func (g *guard) enablePlacement() ([16]byte, bool) {
 	}
 	g.placement.seeds = [2]maphash.Seed{maphash.MakeSeed(), maphash.MakeSeed()}
 	g.placement.loaders = map[string]frameLoader{}
+	g.placement.trees = map[string]bool{}
 	g.placement.on = true
 	g.placement.gen = 0
 	g.placement.dirty.Store(false)
