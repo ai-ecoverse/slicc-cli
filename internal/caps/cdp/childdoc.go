@@ -13,11 +13,13 @@ type childDocStripState struct {
 	markFrames   []string
 	markPage     bool
 	hitProtected bool
+	opaqueSrcdoc bool
 }
 
 type childDocSnapshot struct {
-	origins *protect.Origins
-	session string
+	origins      *protect.Origins
+	session      string
+	opaqueSrcdoc bool
 }
 
 var childDocCommandWalkMethods = map[string]bool{
@@ -151,13 +153,14 @@ func (g *guard) scrubChildDocuments(m map[string]any) (changed, refuse bool) {
 
 func newChildDocStripState(snap childDocSnapshot) *childDocStripState {
 	return &childDocStripState{
-		origins: snap.origins,
-		session: snap.session,
+		origins:      snap.origins,
+		session:      snap.session,
+		opaqueSrcdoc: snap.opaqueSrcdoc,
 	}
 }
 
 func (g *guard) snapshotChildDocLocked(session string) childDocSnapshot {
-	return childDocSnapshot{session: session, origins: g.o}
+	return childDocSnapshot{session: session, origins: g.o, opaqueSrcdoc: g.opaqueSrcdocLocked(g.sessionTargetLocked(session))}
 }
 
 func messageHasError(m *message) bool {
@@ -223,7 +226,7 @@ func (g *guard) refreshChildDocMessage(m *message, out []byte) {
 }
 
 func (g *guard) applyChildDocStripLocked(data []byte, method, session string, id *int64) (out []byte, drop bool) {
-	out, drop, _ = applyChildDocStrip(data, method, childDocSnapshot{session: session, origins: g.o}, id)
+	out, drop, _ = applyChildDocStrip(data, method, g.snapshotChildDocLocked(session), id)
 	return out, drop
 }
 
@@ -778,6 +781,9 @@ func stripChildDocDocumentField(t map[string]any, k string, doc map[string]any, 
 		if childDocReplyRootExempt(doc, st) {
 			return false, false, []childDocJob{{doc, true, depth + 1, childDocCarrierNone}}
 		}
+		if carrier == childDocCarrierResult && k == "root" && childDocOpaqueSrcdocRoot(doc, st) {
+			return false, false, []childDocJob{{doc, true, depth + 1, childDocCarrierNone}}
+		}
 		noteChildDocMark(st, nil)
 		return false, true, nil
 	}
@@ -785,6 +791,12 @@ func stripChildDocDocumentField(t map[string]any, k string, doc map[string]any, 
 		return false, false, []childDocJob{{doc, true, depth + 1, childDocCarrierNone}}
 	}
 	return stripChildDocClassifyValue(t, doc, parentOrdinary, depth, st)
+}
+
+func childDocOpaqueSrcdocRoot(doc map[string]any, st *childDocStripState) bool {
+	docURL, _, _ := childDocNodeURLField(doc, "documentURL")
+	baseURL, _, baseBad := childDocNodeURLField(doc, "baseURL")
+	return st.opaqueSrcdoc && docURL == "about:srcdoc" && !baseBad && !protect.Unparseable(baseURL)
 }
 
 func childDocPathExempt(carrier childDocCarrier, key string) bool {

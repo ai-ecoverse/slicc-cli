@@ -9,7 +9,7 @@ require (
 	filippo.io/edwards25519 v1.2.0
 	github.com/ai-ecoverse/go-optel v1.0.1
 	github.com/ai-ecoverse/mcpcat v0.40.0
-	github.com/ai-ecoverse/slicc-browsers v1.83.0
+	github.com/ai-ecoverse/slicc-browsers v1.83.1
 	github.com/andybalholm/brotli v1.3.0
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/charmbracelet/x/conpty v0.2.0
@@ -25,16 +25,16 @@ require (
 	github.com/pion/logging v0.2.4
 	github.com/pion/sdp/v3 v3.0.20
 	github.com/pion/stun/v4 v4.0.1
-	github.com/pion/transport/v5 v5.1.6
+	github.com/pion/transport/v5 v5.1.7
 	github.com/pion/turn/v5 v5.1.4
 	github.com/pion/webrtc/v4 v4.2.29
 	github.com/pkg/sftp v1.13.13
 	github.com/tetratelabs/wazero v1.12.0
-	golang.org/x/crypto v0.60.0
+	golang.org/x/crypto v0.61.0
 	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.51.0
-	golang.org/x/term v0.48.0
-	golang.org/x/text v0.44.0
+	golang.org/x/term v0.49.0
+	golang.org/x/text v0.45.0
 )
 
 require (
