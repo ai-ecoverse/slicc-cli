@@ -30,11 +30,11 @@ require (
 	github.com/pion/webrtc/v4 v4.2.29
 	github.com/pkg/sftp v1.13.13
 	github.com/tetratelabs/wazero v1.12.0
-	golang.org/x/crypto v0.60.0
+	golang.org/x/crypto v0.61.0
 	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.51.0
-	golang.org/x/term v0.48.0
-	golang.org/x/text v0.44.0
+	golang.org/x/term v0.49.0
+	golang.org/x/text v0.45.0
 )
 
 require (
