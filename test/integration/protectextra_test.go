@@ -471,6 +471,9 @@ func extraInfoScript(seven, allowed string) []string {
 	reqExtra := func(id, cookie string) string {
 		return netEvent("requestWillBeSentExtraInfo", `{"requestId":"`+id+`","associatedCookies":[],"headers":{"Cookie":"`+cookie+`"}}`)
 	}
+	reqAuth := func(id, value string) string {
+		return netEvent("requestWillBeSentExtraInfo", `{"requestId":"`+id+`","associatedCookies":[],"headers":{"Authorization":"`+value+`","Accept":"text/event-stream"}}`)
+	}
 	resExtra := func(id, cookie string) string {
 		return netEvent("responseReceivedExtraInfo", `{"requestId":"`+id+`","statusCode":200,"headers":{"Set-Cookie":"`+cookie+`"},"headersText":"HTTP/1.1 200 OK\r\nSet-Cookie: `+cookie+`\r\n\r\n"}`)
 	}
@@ -483,7 +486,7 @@ func extraInfoScript(seven, allowed string) []string {
 		reqExtra("plain", "a=kept-cookie"), resExtra("plain", "a=kept-set"),
 		req("plain", allowed+"/sse", ""), res("plain", allowed+"/sse"), done("plain"),
 		req("hop", allowed+"/go", ""), reqExtra("hop", "a=kept-hop"), resExtra("hop", "s=secret-hop"),
-		req("hop", seven+"/sse", `,"redirectResponse":{"url":"`+allowed+`/go","headers":{}}`), res("hop", seven+"/sse"),
+		req("hop", seven+"/sse", `,"redirectResponse":{"url":"`+allowed+`/go","headers":{}}`), reqAuth("hop", "Bearer secret-hop-auth"), res("hop", seven+"/sse"),
 		resExtra("orphan", "s=secret-orphan"),
 	}
 }
@@ -538,13 +541,13 @@ func TestCDPHoldsExtraInfoUntilItsRequestIsKnown(t *testing.T) {
 	for _, e := range r.Events {
 		order[e.RequestID] = append(order[e.RequestID], strings.TrimPrefix(e.Method, "Network."))
 		if strings.Contains(e.Text, "secret") {
-			t.Errorf("%s for %s carried seven's cookie: %s", e.Method, e.RequestID, e.Text)
+			t.Errorf("%s for %s carried seven's credentials: %s", e.Method, e.RequestID, e.Text)
 		}
 	}
 	want := map[string]string{
 		"early":  "requestWillBeSent responseReceivedExtraInfo requestWillBeSentExtraInfo responseReceived loadingFinished",
 		"plain":  "requestWillBeSent responseReceived requestWillBeSentExtraInfo responseReceivedExtraInfo loadingFinished",
-		"hop":    "requestWillBeSent requestWillBeSent requestWillBeSentExtraInfo responseReceivedExtraInfo responseReceived",
+		"hop":    "requestWillBeSent requestWillBeSent requestWillBeSentExtraInfo responseReceivedExtraInfo requestWillBeSentExtraInfo responseReceived",
 		"orphan": "responseReceivedExtraInfo",
 	}
 	for id, w := range want {
@@ -556,5 +559,18 @@ func TestCDPHoldsExtraInfoUntilItsRequestIsKnown(t *testing.T) {
 		if !strings.Contains(string(b2), kept) {
 			t.Errorf("an allowed request lost %s: %s", kept, b2)
 		}
+	}
+	hopLeg := false
+	for _, e := range r.Events {
+		if e.RequestID != "hop" || e.Method != "Network.requestWillBeSentExtraInfo" {
+			continue
+		}
+		if strings.Contains(strings.ToLower(e.Text), "authorization") {
+			t.Errorf("the extra info of the hop into seven kept its Authorization header: %s", e.Text)
+		}
+		hopLeg = hopLeg || strings.Contains(e.Text, "text/event-stream")
+	}
+	if !hopLeg {
+		t.Errorf("the extra info of the hop into seven did not reach the client with its other headers: %s", b2)
 	}
 }
