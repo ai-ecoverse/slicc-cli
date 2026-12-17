@@ -678,11 +678,14 @@ func TestFrameCarrierAncestorNameTree(t *testing.T) {
 			if names["X"] != "" {
 				t.Fatalf("%s %s: the protected frame kept its name: %v", method, pc.name, names)
 			}
-			if carrierHas(out, carrierText) || names["P"] != carrierShared || names["O"] != carrierShared || g.stickyFrameLocked("C") || g.stickyFrameLocked("G") {
-				t.Fatalf("%s %s: protected subtree not opaque, ordinary sibling lost, or descendant marked: %v", method, pc.name, names)
+			if names["C"] != carrierText || names["G"] != carrierText+"-grand" || names["P"] != carrierShared || names["O"] != carrierShared || g.stickyFrameLocked("C") || g.stickyFrameLocked("G") {
+				t.Fatalf("%s %s: ordinary descendants of the protected frame lost, ordinary sibling lost, or descendant marked: %v", method, pc.name, names)
 			}
-			if d, _ := carrierFrameField(t, out, "X", "domainAndRegistry"); d != "" {
-				t.Fatalf("%s %s: the protected parent keeps text: %q", method, pc.name, d)
+			if u, _ := carrierFrameField(t, out, "C", "url"); u != carrierOther {
+				t.Fatalf("%s %s: the ordinary child of the protected frame lost its URL: %q", method, pc.name, u)
+			}
+			if got, want := carrierFrameJSON(t, out, "X"), string(encode(map[string]any{"id": "X", "parentId": "P", "loaderId": "L-X", "url": carrierProtectedOrigin(pc), "securityOrigin": carrierProtectedOrigin(pc)})); got != want {
+				t.Fatalf("%s %s: the protected parent exposes more than id, loader, parent and origin: %s want %s", method, pc.name, got, want)
 			}
 		}
 	}
@@ -1026,5 +1029,91 @@ func TestFrameCarrierQuarantineRestoreRace(t *testing.T) {
 				t.Fatalf("%s %s: restore race did not latch", order, method)
 			}
 		}
+	}
+}
+
+func carrierProtectedOrigin(pc carrierParentCase) string {
+	return map[string]string{"seven": "https://seven.sliccy.ai", "wrapper": "https://seven.sliccy.ai", "vault-origin-only": "https://vault.sliccy.ai"}[pc.name]
+}
+
+func carrierFrameJSON(t *testing.T, out []string, id string) string {
+	t.Helper()
+	var found any
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			if f, isFrame := x["frame"].(map[string]any); isFrame {
+				if fid, _ := f["id"].(string); fid == id {
+					found = f
+				}
+			}
+			for _, val := range x {
+				walk(val)
+			}
+		case []any:
+			for _, val := range x {
+				walk(val)
+			}
+		}
+	}
+	for _, o := range out {
+		var v any
+		if err := json.Unmarshal([]byte(o), &v); err != nil {
+			t.Fatalf("client bytes are not JSON: %s", o)
+		}
+		walk(v)
+	}
+	return string(encode(found))
+}
+
+func TestFrameCarrierProtectedParentWithholdsInheritedChildren(t *testing.T) {
+	for _, method := range []string{"Page.getFrameTree", "Page.getResourceTree"} {
+		g := carrierGuard(t)
+		below := func(id string) map[string]any {
+			return carrierNode(carrierFrame(id+"-below", id, carrierOther+"/"+id, carrierOtherOrig, carrierText+"-below-"+id))
+		}
+		failed := carrierFrame("E", "X", carrierErrorDoc, "://", carrierText+"-error")
+		failed["unreachableUrl"] = "https://ordinary.test/missing"
+		tree := carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared),
+			carrierNode(carrierFrame("X", "P", "https://seven.sliccy.ai/os/", "https://seven.sliccy.ai", "carrier-parent-name"),
+				carrierNode(carrierFrame("B", "X", "about:blank", "https://seven.sliccy.ai", carrierText+"-blank"), below("B")),
+				carrierNode(carrierFrame("S", "X", "about:srcdoc", "://", carrierText+"-srcdoc"), below("S")),
+				carrierNode(carrierFrame("D", "X", "data:text/html,x", "://", carrierText+"-data"), below("D")),
+				carrierNode(failed, below("E")),
+				carrierNode(carrierFrame("V", "X", "https://vault.sliccy.ai/x?q=1", "https://vault.sliccy.ai", carrierText+"-vault"), carrierNode(carrierFrame("V-below", "V", carrierOther+"/v", carrierOtherOrig, carrierShared+"-v"))),
+				carrierNode(carrierFrame("C", "X", carrierOther, carrierOtherOrig, carrierShared+"-c"))))
+		out := carrierTreeReply(t, g, 7, method, tree)
+		if carrierRefused(out) || carrierLatched(g) {
+			t.Fatalf("%s: a protected child under an ordinary page must not refuse: %v", method, out)
+		}
+		if carrierHas(out, carrierText) || carrierHas(out, "/os/") || carrierHas(out, "ordinary.test/missing") {
+			t.Fatalf("%s: an inherited, opaque, error or protected descendant of the protected frame reached the client: %v", method, out)
+		}
+		names := carrierNames(t, out)
+		for _, id := range []string{"B", "S", "D", "E", "B-below", "S-below", "D-below", "E-below"} {
+			if _, ok := names[id]; ok {
+				t.Fatalf("%s: %s must stay withheld: %v", method, id, names)
+			}
+		}
+		if names["C"] != carrierShared+"-c" || names["V-below"] != carrierShared+"-v" {
+			t.Fatalf("%s: an ordinary descendant of a protected frame is missing: %v", method, names)
+		}
+		if got, want := carrierFrameJSON(t, out, "X"), string(encode(map[string]any{"id": "X", "parentId": "P", "loaderId": "L-X", "url": "https://seven.sliccy.ai", "securityOrigin": "https://seven.sliccy.ai"})); got != want {
+			t.Fatalf("%s: the protected parent exposes more than id, loader, parent and origin: %s want %s", method, got, want)
+		}
+		if got, want := carrierFrameJSON(t, out, "V"), string(encode(map[string]any{"id": "V", "parentId": "X", "loaderId": "L-V", "url": "https://vault.sliccy.ai", "securityOrigin": "https://vault.sliccy.ai"})); got != want {
+			t.Fatalf("%s: the protected grandchild exposes more than id, loader, parent and origin: %s want %s", method, got, want)
+		}
+	}
+}
+
+func TestFrameCarrierProtectedLeafKeepsPlaceholder(t *testing.T) {
+	for _, method := range []string{"Page.getFrameTree", "Page.getResourceTree"} {
+		g := carrierGuard(t)
+		tree := carrierNode(carrierFrame("P", "", carrierPage, carrierOrigin, carrierShared),
+			carrierNode(carrierFrame("X", "P", "https://seven.sliccy.ai/os/", "https://seven.sliccy.ai", carrierText),
+				carrierNode(carrierFrame("B", "X", "about:blank", "https://seven.sliccy.ai", carrierText+"-blank"))))
+		requireFirstChildPlaceholder(t, carrierTreeReply(t, g, 7, method, tree), "https://seven.sliccy.ai")
 	}
 }

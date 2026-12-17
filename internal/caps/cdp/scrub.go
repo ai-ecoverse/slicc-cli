@@ -50,6 +50,7 @@ func (g *guard) scrub(data []byte) []byte {
 	if !ok {
 		return data
 	}
+	projected := g.projectedTreeReply(m, data)
 	sealed, drop := g.scrubSealedEvent(m)
 	if drop {
 		return nil
@@ -69,14 +70,14 @@ func (g *guard) scrub(data []byte) []byte {
 		return data
 	}
 	sheets := g.cutSheetURLs(m)
-	carriers := frameCarrierClassifyFirst() && g.scrubFrameCarriers(m)
+	carriers := frameCarrierClassifyFirst() && !projected && g.scrubFrameCarriers(m)
 	stripped := stripExtensionFrameMarkers(m)
 	worlds := g.scrubWorlds(m)
 	assets := g.scrubAssets(m)
 	failed := g.scrubFailed(m)
 	frames := g.scrubExtensionFrames(m)
 	value := g.scrubValue(m)
-	if !frameCarrierClassifyFirst() {
+	if !frameCarrierClassifyFirst() && !projected {
 		carriers = g.scrubFrameCarriers(m)
 	}
 	marked := g.markExtensionFramePlacement(m)
