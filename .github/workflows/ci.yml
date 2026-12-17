@@ -29,6 +29,7 @@ jobs:
       PIPELINE_RELEASE_SECRET_3: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY_ID || '' }}
       PIPELINE_RELEASE_SECRET_4: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY_ISSUER_ID || '' }}
       PIPELINE_RELEASE_SECRET_5: ${{ github.event_name == 'push' && secrets.APPLE_API_KEY_P8_BASE64 || '' }}
+      PIPELINE_RELEASE_SECRET_6: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
       AWS_BEARER_TOKEN_BEDROCK: ${{ secrets.AWS_BEARER_TOKEN_BEDROCK }}
       SLICC_ISSUES_TOKEN: ${{ secrets.SLICC_ISSUES_TOKEN }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -58,9 +59,9 @@ jobs:
       timeout-minutes: 45
       release-timeout-minutes: 135
       review-timeout-minutes: 90
-      release-secrets: APPLE_CERTIFICATE_BASE64 APPLE_DEVELOPER_CERTIFICATE_PASSWORD APPLE_API_KEY_ID APPLE_API_KEY_ISSUER_ID APPLE_API_KEY_P8_BASE64
+      release-secrets: APPLE_CERTIFICATE_BASE64 APPLE_DEVELOPER_CERTIFICATE_PASSWORD APPLE_API_KEY_ID APPLE_API_KEY_ISSUER_ID APPLE_API_KEY_P8_BASE64 SLICC_RELEASE_TOKEN
       attest: artifacts/release/SHA256SUMS
-      after-release: scripts/go-warm.sh "$RELEASE_VERSION"
+      after-release: scripts/release-latest.sh "$RELEASE_VERSION" && scripts/go-warm.sh "$RELEASE_VERSION"
       review-prompt: |
         SLICC-CLI
 
