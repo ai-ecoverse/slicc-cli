@@ -445,6 +445,7 @@ func (g *guard) navForgetLocked(targetID string) {
 	g.forgetFulfilledTargetLocked(targetID)
 	delete(g.keptURLLatch, targetID)
 	delete(g.tainted, targetID)
+	delete(g.sheetTainted, targetID)
 	delete(g.clean, targetID)
 	if nt.session != "" {
 		delete(g.navSessions, nt.session)

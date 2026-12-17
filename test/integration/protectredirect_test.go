@@ -66,8 +66,16 @@ func (r redirectSeen) result(call string) []string {
 
 func (r redirectSeen) noMarkers(t *testing.T) {
 	t.Helper()
+	r.noMarkersBut(t, nil)
+}
+
+func (r redirectSeen) noMarkersBut(t *testing.T, sheetReads map[string]bool) {
+	t.Helper()
 	for _, marker := range redirectMarkers {
 		for _, m := range r.carrying(marker) {
+			if call, _, _ := strings.Cut(m, " "); marker == protectedBody && sheetReads[call] {
+				continue
+			}
 			t.Errorf("the page saw %s in %s", marker, m)
 		}
 	}
@@ -310,7 +318,7 @@ func TestCDPCutsProtectedRedirects(t *testing.T) {
 			t.Errorf("the allowed XHR didn't load: %v", got)
 		}
 	})
-	t.Run("protected stylesheets and scripts can't be read", func(t *testing.T) {
+	t.Run("protected scripts can't be read and protected-origin stylesheets can", func(t *testing.T) {
 		var r redirectSeen
 		env.evalJSONWithObserver(t, "linkTest.protect.redirectAssets("+jsArgs("chrome", hop+"/assets")+")", &r)
 		for call, want := range map[string]int{"Page.getResourceContent": 12, "Debugger.getScriptSource": 2, "Debugger.searchInContent": 2, "worker Debugger.getScriptSource": 2, "worker Debugger.searchInContent": 2, "shared Debugger.getScriptSource": 3, "nested Debugger.getScriptSource": 2} {
@@ -335,14 +343,21 @@ func TestCDPCutsProtectedRedirects(t *testing.T) {
 				}
 			}
 		}
-		own := false
+		own, seven := 0, 0
 		for _, got := range r.result("CSS.getStyleSheetText") {
-			own = own || strings.Contains(got, ".own")
+			switch {
+			case strings.Contains(got, "slicc: refused: ") || !strings.Contains(got, `"ok":true`):
+				t.Errorf("an announced stylesheet was not readable: %s", got)
+			case strings.Contains(got, ".own"):
+				own++
+			case strings.Contains(got, protectedBody):
+				seven++
+			}
 		}
-		if len(r.result("CSS.getStyleSheetText")) != 1 || !own {
-			t.Errorf("expected only the ordinary stylesheet to be announced and read: %v", r.result("CSS.getStyleSheetText"))
+		if len(r.result("CSS.getStyleSheetText")) != 3 || own != 1 || seven != 2 {
+			t.Errorf("expected the ordinary stylesheet and both protected-origin stylesheets to be announced and read: %v", r.result("CSS.getStyleSheetText"))
 		}
-		r.noMarkers(t)
+		r.noMarkersBut(t, map[string]bool{"CSS.getStyleSheetText": true, "CSS.getMatchedStylesForNode": true})
 	})
 	t.Run("a service worker starts, its protected import can't be read, and a redirected import fails in Chrome", func(t *testing.T) {
 		var r struct {

@@ -98,7 +98,13 @@ async function preciseRedirect(tag) {
 }
 
 async function cssRedirect(tag) {
-  const vector = await redirectedCoverage({ raw, call, events, rawEvents, top, destination, tag, mode: 'css-redirect', budget });
+  const fixture = {
+    redirectSecret: async registration => {
+      const response = await fetch(top + '/redirect', { method: 'POST', body: JSON.stringify(registration) });
+      if (!response.ok) throw Error('redirect registration failed: ' + response.status);
+    },
+  };
+  const { markerSeen: urlMarkerSeen, ...vector } = await redirectedCoverage({ raw, call, events, rawEvents, fixture, top, destination, tag, mode: 'css-redirect', budget });
   const { root } = await call('DOM.getDocument');
   const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: 'body' });
   const { matchedCSSRules } = await call('CSS.getMatchedStylesForNode', { nodeId });
@@ -107,11 +113,18 @@ async function cssRedirect(tag) {
   let unpublishedTextRead = false;
   for (const styleSheetId of unpublished) unpublishedTextRead ||= await attempt('CSS.getStyleSheetText', { styleSheetId });
   const { frameTree: { frame } } = await raw('Page.getFrameTree');
-  const final = `${destination}/tool.css?n=final-${tag}`;
-  const initial = `${top}/hop?code=302&to=${encodeURIComponent(final)}`;
+  const final = `${destination}/tool.css?n=final-${tag}&k=${tag}-sheet-marker`;
+  const initial = `${top}/sheet-hop/${tag}`;
+  let redirectedText = false;
+  for (const h of headers.filter(h => h.sourceURL === new URL(destination).origin)) {
+    const read = await client.send('CSS.getStyleSheetText', { styleSheetId: h.styleSheetId }, cs).catch(() => null);
+    redirectedText ||= Boolean(read?.text?.includes(marker));
+  }
   return {
     mode: 'css-redirect, slicc-browsers probe',
     ...vector,
+    urlMarkerSeen,
+    redirectedText,
     unpublishedRuleSheets: unpublished.length,
     unpublishedTextRead,
     resourceRead: (await attempt('Page.getResourceContent', { frameId: frame.id, url: initial })) || (await attempt('Page.getResourceContent', { frameId: frame.id, url: final })),

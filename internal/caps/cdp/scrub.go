@@ -68,6 +68,7 @@ func (g *guard) scrub(data []byte) []byte {
 		}
 		return data
 	}
+	sheets := g.cutSheetURLs(m)
 	carriers := frameCarrierClassifyFirst() && g.scrubFrameCarriers(m)
 	stripped := stripExtensionFrameMarkers(m)
 	worlds := g.scrubWorlds(m)
@@ -80,7 +81,7 @@ func (g *guard) scrub(data []byte) []byte {
 	}
 	marked := g.markExtensionFramePlacement(m)
 	routed := g.markSliccRoute(m)
-	if !sealed && !browsers && !carriers && !stripped && !worlds && !assets && !failed && !frames && !value && !childDocs && !marked && !routed {
+	if !sheets && !sealed && !browsers && !carriers && !stripped && !worlds && !assets && !failed && !frames && !value && !childDocs && !marked && !routed {
 		return data
 	}
 	return encode(m)

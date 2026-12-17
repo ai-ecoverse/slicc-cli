@@ -40,23 +40,28 @@ func rowIDs(t *testing.T, payload map[string]any, key, id string) []string {
 func TestCoverageAssetResponseSources(t *testing.T) {
 	const ordinary = "https://ordinary.test/"
 	const vault = "https://vault.sliccy.ai/"
+	const extension = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"
 	for _, sample := range []struct {
 		name, script, embedder, sheet, worker string
 		chain                                 []string
-		cache, request, public                bool
+		cache, request, public, sheetPublic   bool
 	}{
-		{name: "network", script: ordinary + "first.js", sheet: ordinary + "sheet.css", request: true, public: true},
-		{name: "worker-network", script: ordinary + "first.js", sheet: ordinary + "sheet.css", worker: "network", request: true, public: true},
-		{name: "worker-cache", script: ordinary + "first.js", sheet: ordinary + "sheet.css", worker: "cache-storage", cache: true, request: true, public: true},
-		{name: "worker-generated", script: ordinary + "first.js", sheet: ordinary + "sheet.css", worker: "fallback-code", request: true, public: true},
-		{name: "data", script: "data:text/javascript,void(0)", sheet: "data:text/css,p%7B%7D", request: true, public: true},
-		{name: "blob", script: "blob:" + ordinary + "83d69bab-be58-4992-80f9-91a805a5ac99", sheet: "blob:" + ordinary + "07183497-5cef-49cb-a500-31325cf8646b", request: true, public: true},
-		{name: "cache-without-request", script: ordinary + "first.js", sheet: ordinary + "sheet.css", cache: true, public: true},
-		{name: "unfetched", script: ordinary + "first.js", sheet: ordinary + "sheet.css", public: true},
-		{name: "ordinary-redirect", script: ordinary + "first.js", sheet: ordinary + "sheet.css", chain: []string{ordinary + "final"}, request: true, public: true},
-		{name: "protected-redirect", script: ordinary + "first.js", sheet: ordinary + "sheet.css", chain: []string{vault + "final"}, request: true},
-		{name: "protected-hop", script: ordinary + "first.js", sheet: ordinary + "sheet.css", chain: []string{vault + "hop", ordinary + "final"}, request: true},
-		{name: "protected-embedder", script: ordinary + "display.js", embedder: ordinary + "first.js", sheet: ordinary + "sheet.css", chain: []string{vault + "final"}, request: true},
+		{name: "network", script: ordinary + "first.js", sheet: ordinary + "sheet.css", request: true, public: true, sheetPublic: true},
+		{name: "worker-network", script: ordinary + "first.js", sheet: ordinary + "sheet.css", worker: "network", request: true, public: true, sheetPublic: true},
+		{name: "worker-cache", script: ordinary + "first.js", sheet: ordinary + "sheet.css", worker: "cache-storage", cache: true, request: true, public: true, sheetPublic: true},
+		{name: "worker-generated", script: ordinary + "first.js", sheet: ordinary + "sheet.css", worker: "fallback-code", request: true, public: true, sheetPublic: true},
+		{name: "data", script: "data:text/javascript,void(0)", sheet: "data:text/css,p%7B%7D", request: true, public: true, sheetPublic: true},
+		{name: "blob", script: "blob:" + ordinary + "83d69bab-be58-4992-80f9-91a805a5ac99", sheet: "blob:" + ordinary + "07183497-5cef-49cb-a500-31325cf8646b", request: true, public: true, sheetPublic: true},
+		{name: "cache-without-request", script: ordinary + "first.js", sheet: ordinary + "sheet.css", cache: true, public: true, sheetPublic: true},
+		{name: "unfetched", script: ordinary + "first.js", sheet: ordinary + "sheet.css", public: true, sheetPublic: true},
+		{name: "ordinary-redirect", script: ordinary + "first.js", sheet: ordinary + "sheet.css", chain: []string{ordinary + "final"}, request: true, public: true, sheetPublic: true},
+		{name: "protected-redirect", script: ordinary + "first.js", sheet: ordinary + "sheet.css", chain: []string{vault + "final"}, request: true, sheetPublic: true},
+		{name: "protected-hop", script: ordinary + "first.js", sheet: ordinary + "sheet.css", chain: []string{vault + "hop", ordinary + "final"}, request: true, sheetPublic: true},
+		{name: "protected-embedder", script: ordinary + "display.js", embedder: ordinary + "first.js", sheet: ordinary + "sheet.css", chain: []string{vault + "final"}, request: true, sheetPublic: true},
+		{name: "protected-origin", script: vault + "first.js", sheet: vault + "sheet.css", request: true, sheetPublic: true},
+		{name: "protected-blob", script: "blob:" + vault + "83d69bab-be58-4992-80f9-91a805a5ac99", sheet: "blob:" + vault + "07183497-5cef-49cb-a500-31325cf8646b", request: true, sheetPublic: true},
+		{name: "extension-redirect", script: ordinary + "first.js", sheet: ordinary + "sheet.css", chain: []string{extension + "final"}, request: true},
+		{name: "extension-origin", script: extension + "first.js", sheet: extension + "sheet.css", request: true},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			client, b := stage1Link(t)
@@ -98,13 +103,13 @@ func TestCoverageAssetResponseSources(t *testing.T) {
 				sheets = append(sheets, p["header"].(map[string]any)["styleSheetId"].(string))
 			}
 			wantSheets := []string{"own"}
-			if sample.public {
+			if sample.sheetPublic {
 				wantSheets = []string{"sheet", "own"}
 			}
 			if !slices.Equal(sheets, wantSheets) {
 				t.Errorf("stylesheet headers %v, want %v", sheets, wantSheets)
 			}
-			if changed := len(events["CSS.styleSheetChanged"]) == 1; changed != sample.public {
+			if changed := len(events["CSS.styleSheetChanged"]) == 1; changed != sample.sheetPublic {
 				t.Errorf("stylesheet change events %d", len(events["CSS.styleSheetChanged"]))
 			}
 			deltas := events["Profiler.preciseCoverageDeltaUpdate"]
@@ -126,7 +131,7 @@ func TestCoverageAssetResponseSources(t *testing.T) {
 			}
 			b.Reply("CSS.getStyleSheetText", map[string]any{"text": "p{}"})
 			read := client.Call(t, "CSS.getStyleSheetText", "S", map[string]any{"styleSheetId": "sheet"})
-			if sample.public {
+			if sample.sheetPublic {
 				if stage1.Result(t, read)["text"] != "p{}" {
 					t.Fatal("missing stylesheet text")
 				}
@@ -140,17 +145,18 @@ func TestCoverageAssetResponseSources(t *testing.T) {
 				method, key, id string
 				rows            []any
 				public, other   string
+				shown           bool
 			}{
-				{"Profiler.takePreciseCoverage", "result", "scriptId", scriptRows, "script", "other"},
-				{"Profiler.getBestEffortCoverage", "result", "scriptId", scriptRows, "script", "other"},
-				{"Profiler.takeTypeProfile", "result", "scriptId", []any{map[string]any{"url": sample.script, "scriptId": "script", "entries": []any{}}, map[string]any{"url": ordinary + "other.js", "scriptId": "other", "entries": []any{}}}, "script", "other"},
-				{"CSS.takeCoverageDelta", "coverage", "styleSheetId", sheetRows, "sheet", "own"},
-				{"CSS.stopRuleUsageTracking", "ruleUsage", "styleSheetId", sheetRows, "sheet", "own"},
+				{"Profiler.takePreciseCoverage", "result", "scriptId", scriptRows, "script", "other", sample.public},
+				{"Profiler.getBestEffortCoverage", "result", "scriptId", scriptRows, "script", "other", sample.public},
+				{"Profiler.takeTypeProfile", "result", "scriptId", []any{map[string]any{"url": sample.script, "scriptId": "script", "entries": []any{}}, map[string]any{"url": ordinary + "other.js", "scriptId": "other", "entries": []any{}}}, "script", "other", sample.public},
+				{"CSS.takeCoverageDelta", "coverage", "styleSheetId", sheetRows, "sheet", "own", sample.sheetPublic},
+				{"CSS.stopRuleUsageTracking", "ruleUsage", "styleSheetId", sheetRows, "sheet", "own", sample.sheetPublic},
 			} {
 				b.Reply(c.method, map[string]any{c.key: c.rows})
 				got := rowIDs(t, stage1.Result(t, client.Call(t, c.method, "S", nil)), c.key, c.id)
 				want := []string{c.other}
-				if sample.public {
+				if c.shown {
 					want = []string{c.public, c.other}
 				}
 				if !slices.Equal(got, want) {
@@ -163,6 +169,7 @@ func TestCoverageAssetResponseSources(t *testing.T) {
 
 func TestInspectorAndInjectedSheetsAreJudgedLikeRegularSheets(t *testing.T) {
 	const vault = "https://vault.sliccy.ai/sheet.css"
+	const extension = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/sheet.css"
 	client, b := stage1Link(t)
 	headers := []map[string]any{
 		{"styleSheetId": "inspector", "sourceURL": "", "origin": "inspector", "isInline": false, "frameId": "T"},
@@ -171,9 +178,12 @@ func TestInspectorAndInjectedSheetsAreJudgedLikeRegularSheets(t *testing.T) {
 		{"styleSheetId": "regular-vault", "sourceURL": vault, "origin": "regular", "isInline": false, "frameId": "T"},
 		{"styleSheetId": "inspector-vault", "sourceURL": vault, "origin": "inspector", "isInline": false, "frameId": "T"},
 		{"styleSheetId": "injected-vault", "sourceURL": vault, "origin": "injected", "isInline": false, "frameId": "T"},
+		{"styleSheetId": "regular-extension", "sourceURL": extension, "origin": "regular", "isInline": false, "frameId": "T"},
+		{"styleSheetId": "inspector-extension", "sourceURL": extension, "origin": "inspector", "isInline": false, "frameId": "T"},
+		{"styleSheetId": "injected-extension", "sourceURL": extension, "origin": "injected", "isInline": false, "frameId": "T"},
 	}
-	public := []string{"inspector", "injected", "injected-linked"}
-	withheld := []string{"regular-vault", "inspector-vault", "injected-vault"}
+	public := []string{"inspector", "injected", "injected-linked", "regular-vault", "inspector-vault", "injected-vault"}
+	withheld := []string{"regular-extension", "inspector-extension", "injected-extension"}
 	for _, h := range headers {
 		b.Event(t, "S", "CSS.styleSheetAdded", map[string]any{"header": h})
 	}
@@ -217,6 +227,7 @@ func TestInspectorAndInjectedSheetsAreJudgedLikeRegularSheets(t *testing.T) {
 
 func TestSourceURLCommentSheetsAreJudgedLikeInlineSheets(t *testing.T) {
 	const vault = "https://vault.sliccy.ai/sheet.css"
+	const file = "file:///sheet.css"
 	client, b := stage1Link(t)
 	headers := []map[string]any{
 		{"styleSheetId": "inline-labelled", "sourceURL": vault, "origin": "regular", "isInline": true, "hasSourceURL": true, "frameId": "T"},
@@ -228,9 +239,13 @@ func TestSourceURLCommentSheetsAreJudgedLikeInlineSheets(t *testing.T) {
 		{"styleSheetId": "unflagged-vault", "sourceURL": vault, "origin": "regular", "isInline": false, "frameId": "T"},
 		{"styleSheetId": "string-flag-vault", "sourceURL": vault, "origin": "regular", "isInline": false, "hasSourceURL": "true", "frameId": "T"},
 		{"styleSheetId": "inline-vault", "sourceURL": vault, "origin": "regular", "isInline": true, "hasSourceURL": false, "frameId": "T"},
+		{"styleSheetId": "linked-file", "sourceURL": file, "origin": "regular", "isInline": false, "hasSourceURL": false, "frameId": "T"},
+		{"styleSheetId": "unflagged-file", "sourceURL": file, "origin": "regular", "isInline": false, "frameId": "T"},
+		{"styleSheetId": "string-flag-file", "sourceURL": file, "origin": "regular", "isInline": false, "hasSourceURL": "true", "frameId": "T"},
+		{"styleSheetId": "inline-file", "sourceURL": file, "origin": "regular", "isInline": true, "hasSourceURL": false, "frameId": "T"},
 	}
-	public := []string{"inline-labelled", "injected-labelled", "linked-labelled", "data-labelled", "tool-labelled"}
-	withheld := []string{"linked-vault", "unflagged-vault", "string-flag-vault", "inline-vault"}
+	public := []string{"inline-labelled", "injected-labelled", "linked-labelled", "data-labelled", "tool-labelled", "linked-vault", "unflagged-vault", "string-flag-vault", "inline-vault"}
+	withheld := []string{"linked-file", "unflagged-file", "string-flag-file", "inline-file"}
 	for _, h := range headers {
 		b.Event(t, "S", "CSS.styleSheetAdded", map[string]any{"header": h})
 	}

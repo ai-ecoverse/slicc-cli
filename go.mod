@@ -9,7 +9,7 @@ require (
 	filippo.io/edwards25519 v1.2.0
 	github.com/ai-ecoverse/go-optel v1.0.1
 	github.com/ai-ecoverse/mcpcat v0.40.0
-	github.com/ai-ecoverse/slicc-browsers v1.82.1
+	github.com/ai-ecoverse/slicc-browsers v1.83.1
 	github.com/andybalholm/brotli v1.3.0
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/charmbracelet/x/conpty v0.2.0

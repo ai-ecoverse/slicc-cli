@@ -2,23 +2,52 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 const redirectFixtureMarker = "protected-fixture-0042"
 
+type assetHop struct {
+	Path   string `json:"path"`
+	To     string `json:"to"`
+	Code   int    `json:"code"`
+	Body   string `json:"body"`
+	Remove bool   `json:"remove"`
+}
+
 func assetRedirects(t *testing.T) []assetReport {
 	t.Helper()
+	var hops sync.Map
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		vault := strings.Contains(r.Host, ".sliccy.ai")
+		hop, held := hops.Load(r.URL.Path)
 		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/redirect":
+			var reg assetHop
+			if json.NewDecoder(r.Body).Decode(&reg) != nil || !strings.HasPrefix(reg.Path, "/") {
+				http.Error(w, "invalid redirect registration", http.StatusBadRequest)
+				return
+			}
+			if reg.Remove {
+				hops.Delete(reg.Path)
+			} else {
+				hops.Store(reg.Path, reg)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case held && !vault:
+			reg := hop.(assetHop)
+			w.Header().Set("Location", reg.To)
+			w.WriteHeader(reg.Code)
+			_, _ = w.Write([]byte(reg.Body))
 		case r.URL.Path == "/hop":
 			code, err := strconv.Atoi(r.URL.Query().Get("code"))
 			if err != nil {
@@ -69,13 +98,21 @@ func TestCoverageWithholdsObservedProtectedRedirects(t *testing.T) {
 		t.Fatalf("got %d reports, want 2: %v", len(reports), reports)
 	}
 	for _, r := range reports {
-		for _, k := range []string{"ordinaryUsed", "exposed", "redirectedUsed", "resourceRead", "markerSeen"} {
+		name, _ := r["case"].(string)
+		sheet := strings.HasPrefix(name, "css-redirect")
+		keys := []string{"ordinaryUsed", "exposed", "redirectedUsed", "resourceRead", "markerSeen"}
+		shown := map[string]bool{"ordinaryUsed": true}
+		if sheet {
+			keys = []string{"ordinaryUsed", "seen", "redirectedUsed", "unannounced", "urlMarkerSeen", "redirectedText", "unpublishedTextRead", "resourceRead", "markerSeen"}
+			shown["seen"], shown["redirectedUsed"], shown["redirectedText"] = true, true, true
+		}
+		for _, k := range keys {
 			if _, ok := r[k].(bool); !ok {
 				t.Errorf("%s: missing %s", r["case"], k)
 			}
 		}
 		for k, v := range r {
-			want := k == "ordinaryUsed"
+			want := shown[k]
 			if got, ok := v.(bool); ok && got != want {
 				t.Errorf("%s: %s is %v, want %t", r["case"], k, v, want)
 			}

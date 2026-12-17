@@ -341,6 +341,7 @@ func unclassifiedOverlay(t *testing.T, root, scratch string, sources map[string]
 	replace[filepath.Join(root, "internal/caps/cdp/iframeadmission_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/iframeadmission.go")
 	replace[filepath.Join(root, "internal/caps/cdp/decision_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/decision.go")
 	replace[filepath.Join(root, "internal/caps/cdp/blankread_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/blankread.go")
+	replace[filepath.Join(root, "internal/caps/cdp/sheetowner_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/sheetowner.go")
 	replace[filepath.Join(root, "internal/caps/cdp/opaquesrcdoc_test.go")] = filepath.Join(root, "test/integration/testdata/unclassified/opaquesrcdoc.go")
 	for path, source := range sources {
 		replace[path] = unclassifiedTempFile(t, scratch, "source-*.go", []byte(source))
@@ -370,7 +371,7 @@ func unclassifiedChild(t *testing.T, root, cache, overlay, run string) (string, 
 	return string(output), exit.ExitCode()
 }
 
-var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder|Publication|Creator|TabOrder|BlankRead|Decision|Admission|OpaqueSrcdoc)(\S+) \(`)
+var unclassifiedResult = regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): Test(?:Unclassified|GuardOrder|Publication|Creator|TabOrder|BlankRead|Decision|Admission|SheetOwner|OpaqueSrcdoc)(\S+) \(`)
 
 func unclassifiedRowsOf(output string) map[string]string {
 	results := map[string]string{}
@@ -471,6 +472,10 @@ func TestCDPUnclassifiedFramesRowsAndMutants(t *testing.T) {
 	t.Run("BlankRead", func(t *testing.T) {
 		t.Parallel()
 		runGuardMatrix(t, cache, "^TestBlankRead", blankReadRows, blankReadMutations())
+	})
+	t.Run("SheetOwner", func(t *testing.T) {
+		t.Parallel()
+		runGuardMatrix(t, cache, "^TestSheetOwner", sheetOwnerRows, sheetOwnerMutations())
 	})
 	t.Run("OpaqueSrcdoc", func(t *testing.T) {
 		t.Parallel()

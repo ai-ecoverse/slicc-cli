@@ -531,6 +531,11 @@ func (o *Origins) MayNameHost(raw string) bool {
 	return slices.ContainsFunc(rules.Domains, mentions) || slices.ContainsFunc(rules.Hosts, mentions) || o != nil && slices.ContainsFunc(o.hosts, mentions)
 }
 
+func (o *Origins) SheetOrigin(raw string) bool {
+	v, ok := o.decide(input{op: sheetOriginOp, raw: raw})
+	return ok && v
+}
+
 func (o *Origins) Loaded(raw string) bool {
 	return o.refuses(input{op: loadedOp, raw: raw})
 }
