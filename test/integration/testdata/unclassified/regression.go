@@ -1088,7 +1088,8 @@ func TestUnclassifiedProtected(t *testing.T) {
 				} `json:"frameTree"`
 			} `json:"result"`
 		}
-		if json.Unmarshal([]byte(out), &result) != nil || len(result.Result.Tree.Kids) != 1 || string(result.Result.Tree.Kids[0]) != string(encode(map[string]any{"frame": map[string]any{"securityOrigin": ucSevenOrig}})) {
+		released := map[string]any{"frame": map[string]any{"id": "IF", "parentId": ucPage, "loaderId": "L-IF", "url": ucSevenOrig, "securityOrigin": ucSevenOrig}, "childFrames": []any{ucNode(ucFrame("IN", "IF", ucOrdinary, ucOrigin, "private-descendant"))}, "resources": []any{}}
+		if json.Unmarshal([]byte(out), &result) != nil || len(result.Result.Tree.Kids) != 1 || string(result.Result.Tree.Kids[0]) != string(encode(released)) {
 			t.Fatalf("non-minimal placeholder: %s", out)
 		}
 		c.refused(ucClient, "Page.getFrameTree", refusedTarget)

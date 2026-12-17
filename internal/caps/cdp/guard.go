@@ -277,6 +277,8 @@ type guard struct {
 	cacheNamesEpoch       uint64
 	cacheNamesCalls       map[callKey]*cacheNamesCall
 	sealedTrees           map[callKey]sealedTreeCall
+	lockedTrees           map[callKey]lockedTreeCall
+	projectedTrees        map[callKey][]byte
 	openedReports         map[string]uint64
 	sealedTreeHolds       map[callKey]heldSealedTree
 	pendingMethods        map[callKey]string
@@ -449,6 +451,8 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		treeCalls:             map[callKey]bool{},
 		cacheNamesCalls:       map[callKey]*cacheNamesCall{},
 		sealedTrees:           map[callKey]sealedTreeCall{},
+		lockedTrees:           map[callKey]lockedTreeCall{},
+		projectedTrees:        map[callKey][]byte{},
 		openedReports:         map[string]uint64{},
 		sealedTreeHolds:       map[callKey]heldSealedTree{},
 		pendingMethods:        map[callKey]string{},
@@ -1611,6 +1615,7 @@ func (g *guard) forgetSessionLocked(id string) {
 			delete(g.sealedTrees, k)
 		}
 	}
+	g.forgetLockedTreesLocked(id)
 	delete(g.openedReports, id)
 	for k := range g.sealedTreeHolds {
 		if k.session == id {

@@ -171,7 +171,10 @@ func (g *guard) carrierTreeLocked(node map[string]any, root bool, sc *carrierSco
 	if f, _ := node["frame"].(map[string]any); f != nil {
 		protected := g.carrierOwnProtected(f) || g.carrierErrorFrameLocked(f, sc) || root && carrierInherits(f) && g.targetProtectedLocked(sc.target)
 		if protected && !root {
+			kids := g.ownOriginChildrenLocked(node, sc)
+			_, resources := node["resources"]
 			g.replaceProtectedFrameLocked(node, f)
+			g.releaseProtectedFrameLocked(node, f, kids, resources)
 			return true
 		}
 		if protected && blankFrameCarriers(f) {
@@ -212,6 +215,38 @@ func (g *guard) replaceProtectedFrameLocked(node, f map[string]any) {
 		frame["securityOrigin"] = origin
 	}
 	node["frame"] = frame
+}
+
+func (g *guard) ownOriginChildrenLocked(node map[string]any, sc *carrierScope) []any {
+	kids, _ := node["childFrames"].([]any)
+	var kept []any
+	for _, k := range kids {
+		child, _ := k.(map[string]any)
+		f, _ := child["frame"].(map[string]any)
+		u, _ := f["url"].(string)
+		origin, _ := f["securityOrigin"].(string)
+		if f == nil || protect.Inheriting(u) || chromeErrorDocument(u) || carrierOpaqueOrigin(origin) || protect.Redact(origin) != origin {
+			continue
+		}
+		g.carrierTreeLocked(child, false, sc)
+		kept = append(kept, child)
+	}
+	return kept
+}
+
+func (g *guard) releaseProtectedFrameLocked(node, f map[string]any, kids []any, resources bool) {
+	origin, _ := node["frame"].(map[string]any)["securityOrigin"].(string)
+	id, _ := f["id"].(string)
+	parent, _ := f["parentId"].(string)
+	loader, _ := f["loaderId"].(string)
+	if len(kids) == 0 || origin == "" || id == "" || parent == "" || loader == "" {
+		return
+	}
+	node["frame"] = map[string]any{"id": id, "parentId": parent, "loaderId": loader, "url": origin, "securityOrigin": origin}
+	node["childFrames"] = kids
+	if resources {
+		node["resources"] = []any{}
+	}
 }
 
 func (g *guard) placeholderOriginLocked(f map[string]any) string {

@@ -2642,14 +2642,186 @@ func hsLockedTreeRead(t *testing.T, method string) []string {
 
 func TestHistorySetupLockedTreeReads(t *testing.T) {
 	frame := `"frame":{"id":"HS-PAGE","loaderId":"L0","mimeType":"text/html","securityOrigin":"https://ordinary.test","url":"https://ordinary.test/page"}`
-	child := `"childFrames":[{"frame":{"securityOrigin":"https://seven.sliccy.ai"}}]`
+	child := `{"frame":{"id":"HS-CHILD","loaderId":"LC","parentId":"HS-PAGE","securityOrigin":"https://seven.sliccy.ai","url":"https://seven.sliccy.ai"}`
 	for method, want := range map[string]string{
-		"Page.getFrameTree":    `{"id":101,"result":{"frameTree":{` + child + `,` + frame + `}},"sessionId":"HS-CLIENT"}`,
-		"Page.getResourceTree": `{"id":101,"result":{"frameTree":{` + child + `,` + frame + `,"resources":[{"mimeType":"text/javascript","type":"Script","url":"https://seven.sliccy.ai"},{"mimeType":"text/javascript","type":"Script","url":"https://ordinary.test/app.js"}]}},"sessionId":"HS-CLIENT"}`,
+		"Page.getFrameTree":    `{"id":101,"result":{"frameTree":{"childFrames":[` + child + `}],` + frame + `}},"sessionId":"HS-CLIENT"}`,
+		"Page.getResourceTree": `{"id":101,"result":{"frameTree":{"childFrames":[` + child + `,"resources":[]}],` + frame + `,"resources":[{"mimeType":"text/javascript","type":"Script","url":"https://ordinary.test/app.js"}]}},"sessionId":"HS-CLIENT"}`,
 	} {
 		t.Run(method, func(t *testing.T) {
 			if got := hsLockedTreeRead(t, method); len(got) != 1 || got[0] != want {
 				t.Fatalf("the locked tree reply changed:\n got  %q\n want %s", got, want)
+			}
+		})
+	}
+}
+
+func hsLockedTreeReply(t *testing.T, c *hsChrome, method string, tree map[string]any, between func()) []string {
+	t.Helper()
+	raw, out, _ := c.call(hsCall{"tree", method, nil})
+	if out != "forward "+raw {
+		t.Fatalf("%s on the history-locked tab: %s", method, out)
+	}
+	id, _, _, _ := hsOutbound([]byte(raw))
+	if between != nil {
+		between()
+	}
+	c.client = nil
+	c.feed(hsReply(id, hsClient, map[string]any{"frameTree": tree}))
+	got := make([]string, len(c.client))
+	for i, p := range c.client {
+		got[i] = string(c.g.scrub([]byte(p)))
+	}
+	return got
+}
+
+func hsTreeNode(frame map[string]any, resources bool, kids ...map[string]any) map[string]any {
+	n := map[string]any{"frame": frame}
+	if len(kids) > 0 {
+		list := make([]any, len(kids))
+		for i, k := range kids {
+			list[i] = k
+		}
+		n["childFrames"] = list
+	}
+	if resources {
+		n["resources"] = []any{}
+	}
+	return n
+}
+
+func hsTreeFrame(id, parent, loader, url, origin, name string) map[string]any {
+	f := map[string]any{"id": id, "loaderId": loader, "url": url, "securityOrigin": origin, "mimeType": "text/html", "name": name}
+	if parent != "" {
+		f["parentId"] = parent
+	}
+	return f
+}
+
+func hsTreeFrames(t *testing.T, out []string) map[string]map[string]any {
+	t.Helper()
+	if len(out) != 1 {
+		t.Fatalf("want one reply, got %q", out)
+	}
+	var m struct {
+		Result struct {
+			FrameTree map[string]any `json:"frameTree"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out[0]), &m); err != nil || m.Result.FrameTree == nil {
+		t.Fatalf("want a tree, got %s", out[0])
+	}
+	frames := map[string]map[string]any{}
+	var walk func(n map[string]any)
+	walk = func(n map[string]any) {
+		f, _ := n["frame"].(map[string]any)
+		id, _ := f["id"].(string)
+		frames[id] = f
+		kids, _ := n["childFrames"].([]any)
+		for _, k := range kids {
+			if child, ok := k.(map[string]any); ok {
+				walk(child)
+			}
+		}
+	}
+	walk(m.Result.FrameTree)
+	return frames
+}
+
+func hsLockedNestedTree(c *hsChrome, resources bool) map[string]any {
+	root := hsTreeFrame(hsTarget, "", c.loader, hsOrdinary, "https://ordinary.test", "top-name")
+	mid := hsTreeFrame("HS-MID", hsTarget, "LM", hsSeven+"mid?q=secret", "https://seven.sliccy.ai", "mid-secret")
+	inner := hsTreeFrame("HS-INNER", "HS-MID", "LI", "https://third.test/inner?q=1", "https://third.test", "inner-name")
+	blank := hsTreeFrame("HS-BLANK", "HS-MID", "LB", "about:blank", "https://seven.sliccy.ai", "blank-secret")
+	srcdoc := hsTreeFrame("HS-SRCDOC", "HS-MID", "LS", "about:srcdoc", "://", "srcdoc-secret")
+	vault := hsTreeFrame("HS-VAULT", "HS-MID", "LV", "https://vault.sliccy.ai/x?q=secret", "https://vault.sliccy.ai", "vault-secret")
+	return hsTreeNode(root, resources, hsTreeNode(mid, resources, hsTreeNode(inner, resources), hsTreeNode(blank, resources), hsTreeNode(srcdoc, resources), hsTreeNode(vault, resources)))
+}
+
+func TestHistorySetupLockedTreeProtectedChildren(t *testing.T) {
+	for _, method := range []string{"Page.getFrameTree", "Page.getResourceTree"} {
+		t.Run(method, func(t *testing.T) {
+			c := hsLockedTab(t)
+			out := hsLockedTreeReply(t, c, method, hsLockedNestedTree(c, method == "Page.getResourceTree"), nil)
+			if strings.Contains(out[0], "secret") {
+				t.Fatalf("protected text reached the client: %s", out[0])
+			}
+			frames := hsTreeFrames(t, out)
+			if root := frames[hsTarget]; root["url"] != hsOrdinary || root["securityOrigin"] != "https://ordinary.test" || root["mimeType"] != "text/html" || root["name"] != "top-name" {
+				t.Fatalf("the ordinary locked root changed: %v", root)
+			}
+			for id, origin := range map[string]string{"HS-MID": "https://seven.sliccy.ai", "HS-BLANK": "https://seven.sliccy.ai", "HS-SRCDOC": "https://seven.sliccy.ai", "HS-VAULT": "https://vault.sliccy.ai"} {
+				f := frames[id]
+				if len(f) != 5 || f["url"] != origin || f["securityOrigin"] != origin || f["loaderId"] == nil || f["parentId"] == nil {
+					t.Fatalf("protected or inherited frame %s exposes more than id, loader, parent and origin: %v", id, f)
+				}
+			}
+			if inner := frames["HS-INNER"]; inner["url"] != "https://third.test/inner?q=1" || inner["name"] != "inner-name" || inner["parentId"] != "HS-MID" {
+				t.Fatalf("the ordinary grandchild of a protected frame is missing or reduced: %v", inner)
+			}
+			c.requireLocked()
+		})
+	}
+}
+
+func TestHistorySetupLockedTreeProtectedRootRefused(t *testing.T) {
+	for _, method := range []string{"Page.getFrameTree", "Page.getResourceTree"} {
+		t.Run(method, func(t *testing.T) {
+			c := hsLockedTab(t)
+			root := hsTreeFrame(hsTarget, "", c.loader, hsSeven+"os/?q=secret", "https://seven.sliccy.ai", "seven-secret")
+			out := hsLockedTreeReply(t, c, method, hsTreeNode(root, method == "Page.getResourceTree"), nil)
+			if len(out) != 1 || !strings.Contains(out[0], "slicc: refused: ") || strings.Contains(out[0], "secret") || strings.Contains(out[0], `"result"`) {
+				t.Fatalf("a protected locked root must stay refused: %q", out)
+			}
+		})
+	}
+}
+
+func TestHistorySetupLockedTreeCommitBetweenRefused(t *testing.T) {
+	for _, method := range []string{"Page.getFrameTree", "Page.getResourceTree"} {
+		t.Run(method, func(t *testing.T) {
+			c := hsLockedTab(t)
+			tree := hsLockedNestedTree(c, method == "Page.getResourceTree")
+			out := hsLockedTreeReply(t, c, method, tree, func() { c.topFrameNavigated("L-NEXT") })
+			if len(out) != 1 || !strings.Contains(out[0], "slicc: refused: ") || strings.Contains(out[0], `"result"`) {
+				t.Fatalf("a commit between the read and its answer must refuse the answer: %q", out)
+			}
+		})
+	}
+}
+
+func TestHistorySetupLockedTreeUnknownOriginKeepsFilter(t *testing.T) {
+	for _, method := range []string{"Page.getFrameTree", "Page.getResourceTree"} {
+		t.Run(method, func(t *testing.T) {
+			c := hsLockedTab(t)
+			root := hsTreeFrame(hsTarget, "", c.loader, "about:blank", "://", "blank-root")
+			child := hsTreeFrame("HS-CHILD", hsTarget, "LC", hsSeven+"embed?q=secret", "https://seven.sliccy.ai", "seven-secret")
+			out := hsLockedTreeReply(t, c, method, hsTreeNode(root, method == "Page.getResourceTree", hsTreeNode(child, method == "Page.getResourceTree")), nil)
+			if strings.Contains(out[0], "secret") {
+				t.Fatalf("protected text reached the client: %s", out[0])
+			}
+			frames := hsTreeFrames(t, out)
+			if r := frames[hsTarget]; r["url"] != "about:blank" || r["securityOrigin"] != "://" || r["name"] != "blank-root" || r["mimeType"] != "text/html" {
+				t.Fatalf("a locked root without a known origin must keep the current filter: %v", r)
+			}
+			if !strings.Contains(out[0], `"childFrames":[{"frame":{"securityOrigin":"https://seven.sliccy.ai"}}]`) {
+				t.Fatalf("the protected child must keep the origin-only placeholder: %s", out[0])
+			}
+		})
+	}
+}
+
+func TestHistorySetupLockedTreeLockAfterDispatchRefused(t *testing.T) {
+	for _, method := range []string{"Page.getFrameTree", "Page.getResourceTree"} {
+		t.Run(method, func(t *testing.T) {
+			c := hsCleanTab(t)
+			tree := hsLockedNestedTree(c, method == "Page.getResourceTree")
+			out := hsLockedTreeReply(t, c, method, tree, func() {
+				c.g.mu.Lock()
+				c.nt().historyLocked = true
+				c.g.mu.Unlock()
+			})
+			if len(out) != 1 || !strings.Contains(out[0], "slicc: refused: ") || strings.Contains(out[0], `"result"`) {
+				t.Fatalf("a read that the lock overtook must not be answered without the projection: %q", out)
 			}
 		})
 	}
