@@ -130,18 +130,13 @@ func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
 }
 
 func (g *guard) noteCutSheetLocked(session, id string, cut bool) {
-	sheets := g.cutSheets[session]
 	if !cut {
-		delete(sheets, id)
+		if s := g.cutSheets[session]; s != nil {
+			delete(s.keys, id)
+		}
 		return
 	}
-	if sheets == nil {
-		sheets = map[string]bool{}
-		g.cutSheets[session] = sheets
-	}
-	if sheets[id] || len(sheets) < maxAssets {
-		sheets[id] = true
-	}
+	addAsset(g.cutSheets, session, id)
 }
 
 func sheetURLKey(k string) bool {
@@ -201,10 +196,12 @@ func (g *guard) cutSheetURLs(m map[string]any) bool {
 				id = own
 			}
 			if id != "" {
-				changed = g.cutSheetFields(t, sheets[id]) || changed
+				changed = g.cutSheetFields(t, sheets.has(id)) || changed
 			}
-			for _, v := range t {
-				stack = append(stack, sheetNode{v, id, n.depth + 1})
+			for k, v := range t {
+				if !opaque[k] {
+					stack = append(stack, sheetNode{v, id, n.depth + 1})
+				}
 			}
 		case []any:
 			for _, v := range t {

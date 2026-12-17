@@ -219,3 +219,58 @@ func TestSheetOwnerWithheld(t *testing.T) {
 		c.soWithheld(ucClient, "S1", ucSeven+"theme.css", ucPage)
 	})
 }
+
+func TestSheetOwnerOpaque(t *testing.T) {
+	for _, method := range []string{"Runtime.evaluate", "Runtime.callFunctionOn"} {
+		t.Run(method, func(t *testing.T) {
+			c := soOrdinary(t)
+			if c.soAnnounced(ucClient, "S1", soVault+"theme.css?k=v", "", ucPage) == nil {
+				t.Fatal("the sheet on the ordinary page was not announced")
+			}
+			call, out := c.send(ucClient, method, map[string]any{"expression": "1", "functionDeclaration": "function(){}", "objectId": "1", "returnByValue": true})
+			if !strings.HasPrefix(out, "forward ") {
+				t.Fatalf("%s not forwarded: %s", method, out)
+			}
+			value := map[string]any{"styleSheetId": "S1", "sourceURL": soVault + "theme.css?k=v", "other": map[string]any{"styleSheetId": "example", "sourceURL": soVault + "page.css?k=v"}}
+			want, _ := json.Marshal(value)
+			mark := len(c.client)
+			c.feed(ucReply(call, ucClient, map[string]any{"result": map[string]any{"type": "object", "value": value}}))
+			for _, raw := range c.client[mark:] {
+				var m struct {
+					Result struct {
+						Result struct {
+							Value json.RawMessage `json:"value"`
+						} `json:"result"`
+					} `json:"result"`
+				}
+				if json.Unmarshal([]byte(raw), &m) == nil && m.Result.Result.Value != nil {
+					var got, w any
+					_ = json.Unmarshal(m.Result.Result.Value, &got)
+					_ = json.Unmarshal(want, &w)
+					g, _ := json.Marshal(got)
+					w2, _ := json.Marshal(w)
+					if string(g) != string(w2) {
+						t.Errorf("the by-value result changed to %s, want %s", g, w2)
+					}
+					return
+				}
+			}
+			t.Fatal("the by-value result did not reach the client")
+		})
+	}
+}
+
+func TestSheetOwnerFull(t *testing.T) {
+	c := soOrdinary(t)
+	for i := range maxAssets {
+		c.g.noteCutSheetLocked(ucClient, "F"+itoa(int64(i)), true)
+	}
+	c.soChain(ucOrigin+"/theme.css", ucSeven+"hop", ucOrigin+"/final.css?k=v")
+	header := c.soAnnounced(ucClient, "S1", ucOrigin+"/final.css?k=v", ucOrigin+"/theme.css.map", ucPage)
+	if header == nil {
+		t.Fatal("the sheet on the ordinary page was not announced")
+	}
+	if header["sourceURL"] != ucOrigin || header["sourceMapURL"] != "" {
+		t.Errorf("announced sourceURL %v and sourceMapURL %v after the cut sheets filled, want %q and none", header["sourceURL"], header["sourceMapURL"], ucOrigin)
+	}
+}
