@@ -239,7 +239,8 @@ func (g *guard) releaseProtectedFrameLocked(node, f map[string]any, kids []any, 
 	id, _ := f["id"].(string)
 	parent, _ := f["parentId"].(string)
 	loader, _ := f["loaderId"].(string)
-	if len(kids) == 0 || origin == "" || id == "" || parent == "" || loader == "" {
+	url, _ := f["url"].(string)
+	if len(kids) == 0 || origin == "" || id == "" || parent == "" || loader == "" || chromeErrorDocument(url) {
 		return
 	}
 	node["frame"] = map[string]any{"id": id, "parentId": parent, "loaderId": loader, "url": origin, "securityOrigin": origin}

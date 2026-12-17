@@ -50,7 +50,7 @@ func (g *guard) scrub(data []byte) []byte {
 	if !ok {
 		return data
 	}
-	projected := g.projectedTreeReply(data)
+	projected := g.projectedTreeReply(m, data)
 	sealed, drop := g.scrubSealedEvent(m)
 	if drop {
 		return nil

@@ -454,8 +454,8 @@ func hsMutations() []hsMutation {
 			from:    "\t\tif protected && !root {\n",
 			to:      "\t\tif false && protected && !root {\n",
 			file:    "internal/caps/cdp/framecarrier.go",
-			run:     "^TestHistorySetupLockedTreeReads$/^Page.getFrameTree$",
-			failing: "TestHistorySetupLockedTreeReads/Page.getFrameTree",
+			run:     "^TestHistorySetupLockedTreeUnknownOriginKeepsFilter$/^Page.getFrameTree$",
+			failing: "TestHistorySetupLockedTreeUnknownOriginKeepsFilter/Page.getFrameTree",
 		},
 		{
 			name:    "probe-identity-hold-bypassed",

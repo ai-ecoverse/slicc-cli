@@ -156,17 +156,22 @@ func (g *guard) lockedTreeReplyLocked(m *message, call lockedTreeCall) browserVe
 	return browserVerdict{forward: out, page: g.takeContextSettlePageLocked(), send: g.takeContextSettleSendLocked()}
 }
 
-func (g *guard) projectedTreeReply(data []byte) bool {
-	var m struct {
-		ID        *int64 `json:"id"`
-		SessionID string `json:"sessionId"`
-	}
-	if json.Unmarshal(data, &m) != nil || m.ID == nil {
+func (g *guard) projectedTreeReply(m map[string]any, data []byte) bool {
+	num, ok := m["id"].(json.Number)
+	if !ok || m["result"] == nil {
 		return false
 	}
+	id, err := num.Int64()
+	if err != nil {
+		return false
+	}
+	session, _ := m["sessionId"].(string)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	k := callKey{m.SessionID, *m.ID}
+	if len(g.projectedTrees) == 0 {
+		return false
+	}
+	k := callKey{session, id}
 	out, ok := g.projectedTrees[k]
 	if !ok {
 		return false
