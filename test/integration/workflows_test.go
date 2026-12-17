@@ -95,9 +95,10 @@ func TestCIIsOneCallerOfTheSharedPipelineAtTheHarnessRelease(t *testing.T) {
 	for i, name := range releaseSecrets {
 		head += fmt.Sprintf("      PIPELINE_RELEASE_SECRET_%d: ${{ github.event_name == 'push' && secrets.%s || '' }}\n", i+1, name)
 	}
+	head += fmt.Sprintf("      PIPELINE_RELEASE_SECRET_%d: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}\n", len(releaseSecrets)+1)
 	head += "      AWS_BEARER_TOKEN_BEDROCK: ${{ secrets.AWS_BEARER_TOKEN_BEDROCK }}\n      SLICC_ISSUES_TOKEN: ${{ secrets.SLICC_ISSUES_TOKEN }}\n      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n    with:\n"
 	if !strings.HasPrefix(jobs, head) {
-		t.Fatalf("ci.yml's ci job doesn't call pipeline.yml@v%s on every event with the five Apple secrets in release-secrets' slots on pushes only and the pipeline's three own secrets:\n%s", version, jobs)
+		t.Fatalf("ci.yml's ci job doesn't call pipeline.yml@v%s on every event with the five Apple secrets and the workflow token in release-secrets' slots on pushes only and the pipeline's three own secrets:\n%s", version, jobs)
 	}
 	for _, name := range []string{"release-secrets", "attest", "after-release", "release-timeout-minutes", "review-prompt"} {
 		if !strings.Contains(jobs, "\n      "+name+":") {
@@ -221,14 +222,14 @@ func TestSemanticReleasePublishesFromTheTrustedCIWorkflow(t *testing.T) {
 	if !strings.Contains(readRepo(t, "scripts/release-build.sh"), `SLICC_SIGN="${SLICC_SIGN:-required}" bash scripts/package.sh`) {
 		t.Error("the release build doesn't require signing and notarization")
 	}
-	if got := ciInput(t, "release-secrets"); got != strings.Join(releaseSecrets, " ") {
-		t.Errorf("release-secrets is %q; the release signs and notarizes with the five Apple secrets", got)
+	if got := ciInput(t, "release-secrets"); got != strings.Join(releaseSecrets, " ")+" SLICC_RELEASE_TOKEN" {
+		t.Errorf("release-secrets is %q; the release signs and notarizes with the five Apple secrets, and after-release promotes the draft with SLICC_RELEASE_TOKEN", got)
 	}
 	if got := ciInput(t, "attest"); got != "artifacts/release/SHA256SUMS" {
 		t.Errorf("attest is %q; slicc update needs the pipeline's attestation of SHA256SUMS", got)
 	}
-	if got := ciInput(t, "after-release"); got != `scripts/go-warm.sh "$RELEASE_VERSION"` {
-		t.Errorf("after-release is %q", got)
+	if got := ciInput(t, "after-release"); got != `scripts/release-latest.sh "$RELEASE_VERSION" && scripts/go-warm.sh "$RELEASE_VERSION"` {
+		t.Errorf("after-release is %q; it makes the attested draft latest, then warms the Go proxy", got)
 	}
 }
 

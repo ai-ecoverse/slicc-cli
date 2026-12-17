@@ -14,6 +14,8 @@
     [
       "@semantic-release/github",
       {
+        "draftRelease": true,
+        "successComment": ":tada: This ${issue.pull_request ? 'PR is included' : 'issue has been resolved'} in version ${nextRelease.version} :tada:\n\nThe release is available on [GitHub release](https://github.com/ai-ecoverse/slicc-cli/releases/tag/${nextRelease.gitTag})\n\nYour **[semantic-release](https://github.com/semantic-release/semantic-release)** bot :package::rocket:",
         "assets": [
           { "path": "artifacts/release/slicc-*" },
           { "path": "artifacts/release/install.sh", "label": "install.sh" },

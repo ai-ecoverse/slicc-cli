@@ -230,7 +230,7 @@ Go 1.27.4 or newer, golangci-lint 2.15.0 or newer and Node 24 or newer. `npm ci`
 | `npm test` | the integration tests in [`test/integration/`](test/integration/), which build the binary and drive it |
 | `npm run dist` | cross-build every target into `artifacts/release/`, unsigned |
 
-The integration tests specify `slicc`'s behaviour, the link protocol included, and a behaviour change comes with one. CI ([`ci.yml`](.github/workflows/ci.yml), the shared [slicc-shared-web](https://github.com/ai-ecoverse/slicc-shared-web#readme) pipeline) runs lint, the tests on Linux and AI reviews on every pull request; `windows.yml` runs the Windows tests on `main`. semantic-release releases from `main`: `fix:`, `feat:` and `perf:` titles release. [AGENTS.md](AGENTS.md) has the repository's rules.
+The integration tests specify `slicc`'s behaviour, the link protocol included, and a behaviour change comes with one. CI ([`ci.yml`](.github/workflows/ci.yml), the shared [slicc-shared-web](https://github.com/ai-ecoverse/slicc-shared-web#readme) pipeline) runs lint, the tests on Linux and AI reviews on every pull request; `windows.yml` runs the Windows tests on `main`. semantic-release releases from `main`: `fix:`, `feat:` and `perf:` titles release. The GitHub release stays a draft until its `SHA256SUMS.sigstore.json` is attached and verifies, and only then becomes latest, so `install.sh` and `slicc update` keep taking the previous release until then. [AGENTS.md](AGENTS.md) has the repository's rules.
 
 ### Rotating the trusted root
 
