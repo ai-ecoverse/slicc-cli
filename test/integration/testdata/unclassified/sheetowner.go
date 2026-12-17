@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -24,21 +25,50 @@ func soOrdinary(t *testing.T) *ucChrome {
 	return c
 }
 
-func (c *ucChrome) soSheet(session, id, u, frame string) bool {
+func (c *ucChrome) soAnnounced(session, id, u, sourceMap, frame string) map[string]any {
 	c.t.Helper()
 	mark := len(c.client)
-	c.feed(ucEvent(session, "CSS.styleSheetAdded", map[string]any{"header": map[string]any{"styleSheetId": id, "sourceURL": u, "origin": "regular", "isInline": false, "frameId": frame}}))
+	c.feed(ucEvent(session, "CSS.styleSheetAdded", map[string]any{"header": map[string]any{"styleSheetId": id, "sourceURL": u, "sourceMapURL": sourceMap, "origin": "regular", "isInline": false, "frameId": frame}}))
 	for _, raw := range c.client[mark:] {
 		_, method, sid, params := ucFields([]byte(raw))
 		header, _ := params["header"].(map[string]any)
 		if sid == session && method == "CSS.styleSheetAdded" && header["styleSheetId"] == id {
-			if header["sourceURL"] != u {
-				c.t.Errorf("the announced sheet changed its sourceURL to %v", header["sourceURL"])
-			}
-			return true
+			return header
 		}
 	}
-	return false
+	return nil
+}
+
+func (c *ucChrome) soSheet(session, id, u, frame string) bool {
+	c.t.Helper()
+	return c.soAnnounced(session, id, u, "", frame) != nil
+}
+
+func (c *ucChrome) soMedia(session, id, u string) any {
+	c.t.Helper()
+	call, out := c.send(session, "CSS.getMatchedStylesForNode", map[string]any{"nodeId": 1})
+	if !strings.HasPrefix(out, "forward ") {
+		c.t.Fatalf("matched styles not forwarded: %s", out)
+	}
+	media := map[string]any{"text": "screen", "source": "linkedSheet", "sourceURL": u}
+	rule := map[string]any{"styleSheetId": id, "origin": "regular", "selectorList": map[string]any{"text": "body"}, "media": []any{media}}
+	mark := len(c.client)
+	c.feed(ucReply(call, session, map[string]any{"matchedCSSRules": []any{map[string]any{"rule": rule, "matchingSelectors": []any{0}}}}))
+	for _, raw := range c.client[mark:] {
+		var m struct {
+			Result struct {
+				Rules []struct {
+					Rule struct {
+						Media []map[string]any `json:"media"`
+					} `json:"rule"`
+				} `json:"matchedCSSRules"`
+			} `json:"result"`
+		}
+		if json.Unmarshal([]byte(raw), &m) == nil && len(m.Result.Rules) == 1 && len(m.Result.Rules[0].Rule.Media) == 1 {
+			return m.Result.Rules[0].Rule.Media[0]["sourceURL"]
+		}
+	}
+	return nil
 }
 
 func (c *ucChrome) soText(session, id string) bool {
@@ -76,23 +106,33 @@ func (c *ucChrome) soWithheld(session, id, u, frame string) {
 }
 
 func TestSheetOwnerOrdinary(t *testing.T) {
+	const ordinaryMap = ucOrigin + "/theme.css.map"
 	for _, row := range []struct {
-		name, url string
-		chain     []string
+		name, url, sourceMap, wantURL, wantMap string
+		chain                                  []string
 	}{
-		{name: "seven", url: ucSeven + "theme.css"},
-		{name: "vault", url: soVault + "theme.css?n=1"},
-		{name: "blob", url: "blob:" + soVault + "07183497-5cef-49cb-a500-31325cf8646b"},
-		{name: "redirect", url: soHop, chain: []string{soHop, soVault + "theme.css?n=final"}},
-		{name: "hop", url: ucOrigin + "/theme.css", chain: []string{ucOrigin + "/theme.css", ucSeven + "hop", ucOrigin + "/final.css"}},
+		{name: "plain", url: ucOrigin + "/theme.css?k=v", sourceMap: ordinaryMap, wantURL: ucOrigin + "/theme.css?k=v", wantMap: ordinaryMap},
+		{name: "seven", url: ucSeven + "theme.css?k=v#f", sourceMap: ordinaryMap, wantURL: ucSevenOrig},
+		{name: "vault", url: soVault + "theme.css?n=1", sourceMap: soVault + "theme.css.map", wantURL: "https://vault.sliccy.ai"},
+		{name: "blob", url: "blob:" + soVault + "07183497-5cef-49cb-a500-31325cf8646b", wantURL: "https://vault.sliccy.ai"},
+		{name: "redirect", url: soHop, sourceMap: ordinaryMap, wantURL: ucOrigin, chain: []string{soHop, soVault + "theme.css?n=final"}},
+		{name: "hop", url: ucOrigin + "/theme.css", sourceMap: ordinaryMap, wantURL: ucOrigin, chain: []string{ucOrigin + "/theme.css", ucSeven + "hop", ucOrigin + "/final.css"}},
+		{name: "source-map", url: ucOrigin + "/theme.css?k=v", sourceMap: ucSeven + "theme.css.map?k=v", wantURL: ucOrigin},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := soOrdinary(t)
 			if len(row.chain) != 0 {
 				c.soChain(row.chain...)
 			}
-			if !c.soSheet(ucClient, "S1", row.url, ucPage) {
+			header := c.soAnnounced(ucClient, "S1", row.url, row.sourceMap, ucPage)
+			if header == nil {
 				t.Fatal("the sheet on the ordinary page was not announced")
+			}
+			if header["sourceURL"] != row.wantURL || header["sourceMapURL"] != row.wantMap {
+				t.Errorf("announced sourceURL %v and sourceMapURL %v, want %q and %q", header["sourceURL"], header["sourceMapURL"], row.wantURL, row.wantMap)
+			}
+			if got := c.soMedia(ucClient, "S1", row.url); got != row.wantURL {
+				t.Errorf("matched rule media sourceURL %v, want %q", got, row.wantURL)
 			}
 			if !c.soText(ucClient, "S1") {
 				t.Error("the sheet text was not readable")

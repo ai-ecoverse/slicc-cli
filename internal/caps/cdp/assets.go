@@ -2,13 +2,15 @@ package cdp
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/protect"
 )
 
 const (
-	maxAssets = 65536
-	maxChain  = 32
+	maxAssets     = 65536
+	maxChain      = 32
+	maxSheetDepth = 64
 )
 
 var assetKinds = map[string]string{"styleSheetId": "sheet:", "scriptId": "script:"}
@@ -100,6 +102,10 @@ func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
 		} `json:"header"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
+	var raw struct {
+		Header map[string]any `json:"header"`
+	}
+	_ = json.Unmarshal(m.Params, &raw)
 	key := assetKinds["styleSheetId"] + p.Header.StyleSheetID
 	own := p.Header.SourceURL
 	if p.Header.HasSourceURL == true {
@@ -107,7 +113,7 @@ func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
 	}
 	asset, redirected := g.assetURLLocked(m.SessionID, own), g.redirectedURLLocked(m.SessionID, own)
 	shown := (asset || redirected) && g.sheetShownLocked(m.SessionID, p.Header.FrameID, own)
-	g.noteShownSheetLocked(m.SessionID, p.Header.StyleSheetID, own, shown)
+	g.noteCutSheetLocked(m.SessionID, p.Header.StyleSheetID, shown || asset || g.sheetURLProtected(raw.Header))
 	if shown {
 		asset, redirected = false, false
 	}
@@ -123,38 +129,90 @@ func (g *guard) styleSheetEvent(m *message, data []byte) browserVerdict {
 	return browserVerdict{forward: data}
 }
 
-func (g *guard) noteShownSheetLocked(session, id, u string, shown bool) {
-	sheets := g.shownSheets[session]
-	if !shown {
+func (g *guard) noteCutSheetLocked(session, id string, cut bool) {
+	sheets := g.cutSheets[session]
+	if !cut {
 		delete(sheets, id)
 		return
 	}
 	if sheets == nil {
-		sheets = map[string]string{}
-		g.shownSheets[session] = sheets
+		sheets = map[string]bool{}
+		g.cutSheets[session] = sheets
 	}
-	if _, known := sheets[id]; known || len(sheets) < maxAssets {
-		sheets[id] = u
+	if sheets[id] || len(sheets) < maxAssets {
+		sheets[id] = true
 	}
 }
 
-func (g *guard) keepShownSheetURL(m map[string]any) (map[string]any, string) {
-	p, _ := m["params"].(map[string]any)
-	h, _ := p["header"].(map[string]any)
-	id, _ := h["styleSheetId"].(string)
-	u, _ := h["sourceURL"].(string)
+func sheetURLKey(k string) bool {
+	return strings.HasSuffix(strings.ToLower(k), "url")
+}
+
+func (g *guard) sheetURLProtected(h map[string]any) bool {
+	for k, v := range h {
+		if u, ok := v.(string); ok && u != "" && sheetURLKey(k) && (g.o.URL(u) || g.o.Loaded(u)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *guard) cutSheetFields(t map[string]any, all bool) bool {
+	changed := false
+	for k, v := range t {
+		u, ok := v.(string)
+		if !ok || u == "" || !sheetURLKey(k) || !all && !g.o.URL(u) && !g.o.Loaded(u) {
+			continue
+		}
+		cut := redactURL(u)
+		if k == "sourceMapURL" {
+			cut = ""
+		}
+		if cut != u {
+			t[k], changed = cut, true
+		}
+	}
+	return changed
+}
+
+type sheetNode struct {
+	v     any
+	sheet string
+	depth int
+}
+
+func (g *guard) cutSheetURLs(m map[string]any) bool {
 	session, _ := m["sessionId"].(string)
-	if m["method"] != "CSS.styleSheetAdded" || u == "" {
-		return nil, ""
-	}
 	g.mu.Lock()
-	kept, ok := g.shownSheets[session][id]
-	g.mu.Unlock()
-	if !ok || kept != u {
-		return nil, ""
+	defer g.mu.Unlock()
+	sheets := g.cutSheets[session]
+	changed := false
+	stack := []sheetNode{{v: m["params"]}, {v: m["result"]}}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n.depth > maxSheetDepth {
+			continue
+		}
+		switch t := n.v.(type) {
+		case map[string]any:
+			id := n.sheet
+			if own, ok := t["styleSheetId"].(string); ok {
+				id = own
+			}
+			if id != "" {
+				changed = g.cutSheetFields(t, sheets[id]) || changed
+			}
+			for _, v := range t {
+				stack = append(stack, sheetNode{v, id, n.depth + 1})
+			}
+		case []any:
+			for _, v := range t {
+				stack = append(stack, sheetNode{v, n.sheet, n.depth + 1})
+			}
+		}
 	}
-	delete(h, "sourceURL")
-	return h, u
+	return changed
 }
 
 func (g *guard) sheetShownLocked(session, frame, u string) bool {

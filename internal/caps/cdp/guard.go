@@ -368,7 +368,7 @@ type guard struct {
 	clean                 map[string]*assetSet
 	assets                map[string]*assetSet
 	redirected            map[string]*assetSet
-	shownSheets           map[string]map[string]string
+	cutSheets             map[string]map[string]bool
 	heldPauses            map[requestKey][]heldPause
 	heldPauseCount        int
 	commitMarks           map[callKey]commitMark
@@ -503,7 +503,7 @@ func newGuard(o *protect.Origins, logf func(format string, args ...any)) *guard 
 		clean:                 map[string]*assetSet{},
 		assets:                map[string]*assetSet{},
 		redirected:            map[string]*assetSet{},
-		shownSheets:           map[string]map[string]string{},
+		cutSheets:             map[string]map[string]bool{},
 		heldPauses:            map[requestKey][]heldPause{},
 		commitMarks:           map[callKey]commitMark{},
 		casting:               map[string]bool{},
@@ -1577,7 +1577,7 @@ func (g *guard) forgetSessionLocked(id string) {
 	delete(g.saturated, id)
 	delete(g.assets, id)
 	delete(g.redirected, id)
-	delete(g.shownSheets, id)
+	delete(g.cutSheets, id)
 	g.forgetExtrasLocked(id)
 	for k := range g.pending {
 		if k.session == id {
