@@ -483,6 +483,9 @@ func (g *guard) framePrintLocked() [3]uint64 {
 	for id, v := range g.childFrames {
 		p.entry('C', id, v)
 	}
+	for id := range g.opaqueFrames {
+		p.entry('n', id)
+	}
 	for id, l := range g.placement.loaders {
 		p.entry('l', id, l.loader, l.parent, l.session)
 	}

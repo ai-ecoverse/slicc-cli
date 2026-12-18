@@ -512,9 +512,30 @@ func releaseHeldScript(allowed string) fakeScript {
 
 func dataWorkerScript(seven, allowed string) fakeScript {
 	page := map[string]any{"targetId": "P-ordinary", "type": "page", "url": allowed + "/doc"}
-	ordinaryData := map[string]any{"targetId": "W-data-plain", "type": "worker", "url": "data:text/javascript,1", "parentFrameId": "FRAME-plain"}
-	protectedData := map[string]any{"targetId": "W-data-seven", "type": "worker", "url": "data:text/javascript,1", "parentFrameId": "FRAME-seven"}
-	bodies := map[string]map[string]any{"P-ordinary": page, "W-data-plain": ordinaryData, "W-data-seven": protectedData}
+	opaqueFrame := map[string]any{"targetId": "F-opaque", "type": "iframe", "url": "://", "openerId": "P-ordinary"}
+	worker := func(id, url string, creator map[string]any) map[string]any {
+		info := map[string]any{"targetId": id, "type": "worker", "url": url}
+		for k, v := range creator {
+			info[k] = v
+		}
+		return info
+	}
+	frameOf := func(id string) map[string]any { return map[string]any{"openerFrameId": id, "parentFrameId": id} }
+	workers := []map[string]any{
+		worker("W-data-plain", "data:text/javascript,1", map[string]any{"parentFrameId": "FRAME-plain"}),
+		worker("W-data-seven", "data:text/javascript,1", map[string]any{"parentFrameId": "FRAME-seven"}),
+		worker("W-box", allowed+"/worker.mjs", frameOf("FRAME-box")),
+		worker("W-box-data", "data:text/javascript,1", frameOf("FRAME-box")),
+		worker("W-sealed", allowed+"/worker.mjs", frameOf("FRAME-sealed")),
+		worker("W-sealed-data", "data:text/javascript,1", frameOf("FRAME-sealed")),
+		worker("W-data-opaque", "data:text/javascript,1", map[string]any{"openerId": "P-ordinary", "openerFrameId": "F-opaque"}),
+	}
+	bodies := map[string]map[string]any{"P-ordinary": page, "F-opaque": opaqueFrame}
+	infos := []any{page, opaqueFrame}
+	for _, w := range workers {
+		bodies[w["targetId"].(string)] = w
+		infos = append(infos, w)
+	}
 	created := func(info map[string]any) string {
 		raw, _ := json.Marshal(map[string]any{"method": "Target.targetCreated", "params": map[string]any{"targetInfo": info}})
 		return string(raw)
@@ -526,15 +547,19 @@ func dataWorkerScript(seven, allowed string) fakeScript {
 		})
 		return string(raw)
 	}
-	frame := func(id, raw string) string {
-		rawEvent, _ := json.Marshal(map[string]any{
-			"sessionId": "S-page",
-			"method":    "Page.frameNavigated",
-			"params":    map[string]any{"frame": map[string]any{"id": id, "parentId": "P-ordinary", "url": raw, "securityOrigin": raw}},
-		})
-		return string(rawEvent)
+	on := func(method string, params map[string]any) string {
+		raw, _ := json.Marshal(map[string]any{"sessionId": "S-page", "method": method, "params": params})
+		return string(raw)
 	}
-	armed := false
+	frame := func(id, parent, url, origin string) []string {
+		f := map[string]any{"id": id, "loaderId": "L-" + id, "url": url, "securityOrigin": origin}
+		if parent == "" {
+			return []string{on("Page.frameNavigated", map[string]any{"frame": f})}
+		}
+		f["parentId"] = parent
+		return []string{on("Page.frameAttached", map[string]any{"frameId": id, "parentFrameId": parent}), on("Page.frameNavigated", map[string]any{"frame": f})}
+	}
+	armed, explicit := false, 0
 	return func(method string, params json.RawMessage) (string, []string) {
 		switch method {
 		case "Fixture.step":
@@ -548,22 +573,24 @@ func dataWorkerScript(seven, allowed string) fakeScript {
 					return "{}", nil
 				}
 				armed = true
-				return "{}", []string{
-					created(page),
-					attach("S-page", page),
-					frame("FRAME-plain", allowed+"/frame"),
-					frame("FRAME-seven", seven+"/doc"),
-					created(ordinaryData),
-					attach("S-data-plain", ordinaryData),
-					created(protectedData),
-					attach("S-data-seven", protectedData),
+				events := []string{created(page), attach("S-page", page)}
+				events = append(events, frame("FRAME-plain", "P-ordinary", allowed+"/frame", allowed)...)
+				events = append(events, frame("FRAME-seven", "P-ordinary", seven+"/doc", seven)...)
+				events = append(events, frame("FRAME-root", "", allowed+"/doc", allowed)...)
+				events = append(events, frame("FRAME-box", "FRAME-root", "about:srcdoc", "null")...)
+				events = append(events, frame("FRAME-sealed", "FRAME-seven", "about:srcdoc", "null")...)
+				events = append(events, created(opaqueFrame))
+				for _, w := range workers {
+					id := w["targetId"].(string)
+					events = append(events, created(w), attach("S-"+strings.TrimPrefix(id, "W-"), w))
 				}
+				return "{}", events
 			}
 		case "Target.getTargets":
 			if !armed {
 				return `{"targetInfos":[]}`, nil
 			}
-			raw, _ := json.Marshal(map[string]any{"targetInfos": []any{page, ordinaryData, protectedData}})
+			raw, _ := json.Marshal(map[string]any{"targetInfos": infos})
 			return string(raw), nil
 		case "Target.getTargetInfo":
 			var p struct {
@@ -575,7 +602,8 @@ func dataWorkerScript(seven, allowed string) fakeScript {
 				return string(raw), nil
 			}
 		case "Target.attachToTarget":
-			return `{"sessionId":"S-explicit"}`, nil
+			explicit++
+			return `{"sessionId":"S-explicit-` + strconv.Itoa(explicit) + `"}`, nil
 		case "Target.detachFromTarget", "Runtime.runIfWaitingForDebugger":
 			return "{}", nil
 		}
@@ -583,7 +611,7 @@ func dataWorkerScript(seven, allowed string) fakeScript {
 	}
 }
 
-func TestCDPHidesDataWorkersFromOrdinarySubFrames(t *testing.T) {
+func TestCDPSubFrameWorkersFollowTheirCreatorFrames(t *testing.T) {
 	env, fake := setupFakeProtectPage(t, func(seven, allowed string) fakeScript {
 		return dataWorkerScript(seven, allowed)
 	})
@@ -596,40 +624,51 @@ func TestCDPHidesDataWorkersFromOrdinarySubFrames(t *testing.T) {
 		List []struct {
 			TargetID string `json:"targetId"`
 		} `json:"list"`
-		PlainAttach cdpOutcome `json:"plainAttach"`
-		SevenAttach cdpOutcome `json:"sevenAttach"`
+		Attach map[string]cdpOutcome `json:"attach"`
 	}
 	env.evalJSONWithin(t, "linkTest.protect.dataWorkerFrames('chrome-2')", &result, 20*time.Second)
+	delivered := []string{"W-data-plain", "W-box", "W-box-data", "W-data-opaque"}
+	hidden := []string{"W-data-seven", "W-sealed", "W-sealed-data"}
+	session := func(id string) string { return "S-" + strings.TrimPrefix(id, "W-") }
 	listed := map[string]bool{}
 	for _, item := range result.List {
 		listed[item.TargetID] = true
 	}
-	if listed["W-data-plain"] || listed["W-data-seven"] {
-		t.Fatalf("data: worker listing: %+v", result.List)
-	}
+	attached := map[string]bool{}
 	for _, event := range result.Events {
-		if event.SessionID == "S-data-plain" || event.SessionID == "S-data-seven" || event.TargetID == "W-data-plain" || event.TargetID == "W-data-seven" {
-			t.Fatalf("sub-frame data: worker reached the client: %+v", event)
+		if event.Method == "Target.attachedToTarget" {
+			attached[event.SessionID] = true
 		}
-	}
-	if result.PlainAttach.OK || result.PlainAttach.Error.Message != refusedText {
-		t.Fatalf("attach of ordinary sub-frame data: worker: %+v", result.PlainAttach)
-	}
-	if result.SevenAttach.OK || result.SevenAttach.Error.Message != refusedText {
-		t.Fatalf("attach of protected data: worker: %+v", result.SevenAttach)
 	}
 	got := fake.received()
-	detachedPlain, detachedSeven := false, false
-	for _, line := range got {
-		if strings.Contains(line, "Target.detachFromTarget") && strings.Contains(line, "S-data-plain") {
-			detachedPlain = true
+	detached := func(id string) bool {
+		for _, line := range got {
+			if strings.Contains(line, "Target.detachFromTarget") && strings.Contains(line, `"`+session(id)+`"`) {
+				return true
+			}
 		}
-		if strings.Contains(line, "Target.detachFromTarget") && strings.Contains(line, "S-data-seven") {
-			detachedSeven = true
+		return false
+	}
+	for _, id := range delivered {
+		if !listed[id] || !attached[session(id)] || !result.Attach[id].OK || detached(id) {
+			t.Errorf("worker %s was not delivered: listed=%t attached=%t attach=%+v detached=%t", id, listed[id], attached[session(id)], result.Attach[id], detached(id))
 		}
 	}
-	if !detachedPlain || !detachedSeven {
-		t.Fatalf("sub-frame data: workers were not detached: plain=%t seven=%t", detachedPlain, detachedSeven)
+	for _, id := range hidden {
+		if listed[id] || attached[session(id)] {
+			t.Errorf("worker %s reached the client: listed=%t attached=%t", id, listed[id], attached[session(id)])
+		}
+		for _, event := range result.Events {
+			if event.SessionID == session(id) || event.TargetID == id {
+				t.Errorf("worker %s event reached the client: %+v", id, event)
+			}
+		}
+		if result.Attach[id].OK || result.Attach[id].Error.Message != refusedText {
+			t.Errorf("attach of worker %s: %+v", id, result.Attach[id])
+		}
+		if !detached(id) {
+			t.Errorf("worker %s was not detached", id)
+		}
 	}
 }
 
