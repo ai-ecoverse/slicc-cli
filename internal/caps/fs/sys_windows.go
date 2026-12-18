@@ -17,7 +17,9 @@ const (
 	forbidden         = "\x00\\:"
 	symlinksSupported = false
 	chmodSupported    = false
-	shareAll          = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+
+	checkedMkdirSupported = false
+	shareAll              = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 )
 
 func createFile(p string, access, disposition, flags uint32) (windows.Handle, error) {
@@ -358,3 +360,7 @@ func statfsOf(root string) (Statfs, error) {
 }
 
 func normalization() string { return "none" }
+
+func makeDirIn(string, string, string, string) error {
+	return fail("ENOTSUP", noCheckedMkdir)
+}

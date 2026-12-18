@@ -179,7 +179,7 @@ type entry struct {
 	Attr Attr   `json:"attr"`
 }
 
-func listBatchOf(d *os.File, dir string) ([]byte, bool, error) {
+func listBatchOf(d *os.File, dir, scope string) ([]byte, bool, error) {
 	names, err := d.Readdirnames(listBatch)
 	done := errors.Is(err, io.EOF) || len(names) == 0
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -193,18 +193,19 @@ func listBatchOf(d *os.File, dir string) ([]byte, bool, error) {
 		if err != nil {
 			continue
 		}
-		_ = enc.Encode(entry{Name: name, Attr: in.attr()})
+		_ = enc.Encode(entry{Name: name, Attr: in.keyed(scope)})
 	}
 	return buf.Bytes(), done, nil
 }
 
 type listing struct {
-	d   *os.File
-	dir string
-	lex string
+	d     *os.File
+	dir   string
+	lex   string
+	scope string
 }
 
-func (s *Server) openListing(m *Mount, a args) (listing, []byte, bool, error) {
+func (s *Server) openListing(m *Mount, a args, scope string) (listing, []byte, bool, error) {
 	p, err := a.path()
 	if err != nil {
 		return listing{}, nil, true, err
@@ -228,12 +229,12 @@ func (s *Server) openListing(m *Mount, a args) (listing, []byte, bool, error) {
 	if err != nil {
 		return listing{}, nil, true, err
 	}
-	lines, done, err := listBatchOf(d, t.path)
+	lines, done, err := listBatchOf(d, t.path, scope)
 	if err != nil {
 		_ = d.Close()
 		return listing{}, nil, true, err
 	}
-	return listing{d: d, dir: t.path, lex: t.lex}, lines, done, nil
+	return listing{d: d, dir: t.path, lex: t.lex, scope: scope}, lines, done, nil
 }
 
 func (s *Server) nextListing(m *Mount, ls listing) ([]byte, bool, error) {
@@ -256,11 +257,15 @@ func (s *Server) nextListing(m *Mount, ls listing) ([]byte, bool, error) {
 	if err1 != nil || err2 != nil || !os.SameFile(a, b) {
 		return nil, true, fail("ESTALE", "the directory moved during the list")
 	}
-	return listBatchOf(d, rp)
+	return listBatchOf(d, rp, ls.scope)
 }
 
 func (s *Server) list(st *link.Stream, m *Mount, a args) error {
-	ls, lines, done, err := s.openListing(m, a)
+	scope, err := s.scope(st.Link(), m)
+	if err != nil {
+		return err
+	}
+	ls, lines, done, err := s.openListing(m, a, scope)
 	if err != nil {
 		return err
 	}

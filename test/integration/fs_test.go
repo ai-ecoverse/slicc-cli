@@ -880,6 +880,7 @@ func (e *fsEnv) testFSHandlesDie(t *testing.T) {
 		t.Fatalf("write %v", r)
 	}
 	name, _ := c.open(t, map[string]any{"path": "hello.txt"})
+	key := c.ok(t, "stat", map[string]any{"path": ""}).str("directoryKey")
 	pid := e.a.cmd.Process.Pid
 	if runtime.GOOS == "linux" && !openIn(pid, filepath.Join(e.folder, "dying.txt")) {
 		t.Fatal("the write handle isn't open in slicc")
@@ -889,6 +890,14 @@ func (e *fsEnv) testFSHandlesDie(t *testing.T) {
 	e.waitUp(old)
 	c.errno(t, "release", map[string]any{"fh": fh}, "EBADF")
 	c.errno(t, "read", map[string]any{"fh": name, "offset": 0, "size": 1}, "EBADF")
+	if runtime.GOOS != "windows" {
+		c.errno(t, "mkdir", map[string]any{"path": "relinked", "parent": key}, "ESTALE")
+		fresh := c.ok(t, "stat", map[string]any{"path": ""}).str("directoryKey")
+		if fresh == "" || fresh == key {
+			t.Fatalf("a new link's key %q, the old link's %q", fresh, key)
+		}
+		c.ok(t, "mkdir", map[string]any{"path": "relinked", "parent": fresh})
+	}
 	if readFile(t, filepath.Join(e.folder, "dying.txt")) != "kept" {
 		t.Fatal("what was written is gone")
 	}

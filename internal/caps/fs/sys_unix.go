@@ -17,6 +17,8 @@ const (
 	forbidden         = "\x00"
 	symlinksSupported = true
 	chmodSupported    = true
+
+	checkedMkdirSupported = true
 )
 
 func realpath(p string) (string, error) {
@@ -42,6 +44,7 @@ func infoOf(st *unix.Stat_t) info {
 		atimeNs: st.Atim.Nano(),
 		mode:    u32(st.Mode) & 0o7777,
 		ino:     st.Ino,
+		dev:     uint64(st.Dev),
 		kind:    KindFile,
 	}
 	switch u32(st.Mode) & unix.S_IFMT {
@@ -114,6 +117,33 @@ func removeDir(p string) error { return unix.Rmdir(p) }
 func renamePath(from, to string) error { return unix.Rename(from, to) }
 
 func makeDir(p string) error { return unix.Mkdir(p, 0o777) }
+
+func makeDirIn(parent, name, scope, want string) error {
+	d, err := openDir(parent)
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+		return fail("ESTALE", staleParent)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	in, err := fstatInfo(d)
+	if err != nil {
+		return err
+	}
+	if in.kind != KindDirectory || in.key(scope) != want {
+		return fail("ESTALE", staleParent)
+	}
+	rc, err := d.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var merr error
+	if err := rc.Control(func(fd uintptr) { merr = unix.Mkdirat(int(fd), name, 0o777) }); err != nil {
+		return err
+	}
+	return merr
+}
 
 func makeSymlink(target, p string) error { return unix.Symlink(target, p) }
 

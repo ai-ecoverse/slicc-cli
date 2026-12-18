@@ -51,6 +51,7 @@ type FSCapabilities struct {
 	CaseInsensitive bool   `json:"caseInsensitive"`
 	Normalization   string `json:"normalization"`
 	Ranges          bool   `json:"ranges"`
+	CheckedMkdir    bool   `json:"checkedMkdir,omitempty"`
 }
 
 type Mount struct {
