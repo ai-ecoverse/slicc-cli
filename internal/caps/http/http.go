@@ -25,7 +25,7 @@ const (
 	CredentialedCap     = "credentialed"
 	PrebufferSize       = 1 << 20
 	TLSHandshakeTimeout = 30 * time.Second
-	UserAgent           = "slicc-cli"
+	UserAgent           = "slicc-cli (+https://www.sliccy.com/man/user-agent)"
 )
 
 type Dialer interface {

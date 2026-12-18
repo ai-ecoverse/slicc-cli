@@ -562,7 +562,7 @@ func (e *linkEnv) testWSHeaders(t *testing.T, up *wsUpstream) {
 	if r.Opened.Protocol == nil || *r.Opened.Protocol != "" || up.header("no-proto").Get("Sec-Websocket-Protocol") != "" {
 		t.Fatalf("no protocols: %+v", r)
 	}
-	if got := up.header("no-proto").Values("User-Agent"); !slices.Equal(got, []string{"slicc-cli"}) {
+	if got := up.header("no-proto").Values("User-Agent"); !slices.Equal(got, []string{defaultAgent}) {
 		t.Fatalf("user-agent without one given: %q", got)
 	}
 }
