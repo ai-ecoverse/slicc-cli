@@ -17,6 +17,8 @@ const (
 	forbidden         = "\x00"
 	symlinksSupported = true
 	chmodSupported    = true
+
+	checkedMkdirSupported = true
 )
 
 func realpath(p string) (string, error) {
@@ -35,6 +37,8 @@ func u32[T ~uint16 | ~uint32](v T) uint32 { return uint32(v) }
 
 func i64[T ~int32 | ~uint32 | ~int64](v T) int64 { return int64(v) }
 
+func u64[T ~int32 | ~uint32 | ~int64 | ~uint64](v T) uint64 { return uint64(v) }
+
 func infoOf(st *unix.Stat_t) info {
 	i := info{
 		size:    st.Size,
@@ -42,6 +46,7 @@ func infoOf(st *unix.Stat_t) info {
 		atimeNs: st.Atim.Nano(),
 		mode:    u32(st.Mode) & 0o7777,
 		ino:     st.Ino,
+		dev:     u64(st.Dev),
 		kind:    KindFile,
 	}
 	switch u32(st.Mode) & unix.S_IFMT {
@@ -114,6 +119,44 @@ func removeDir(p string) error { return unix.Rmdir(p) }
 func renamePath(from, to string) error { return unix.Rename(from, to) }
 
 func makeDir(p string) error { return unix.Mkdir(p, 0o777) }
+
+func makeDirIn(parent, name, scope, want string) error {
+	d, err := openSearch(parent)
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+		return fail("ESTALE", staleParent)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	in, err := fstatInfo(d)
+	if err != nil {
+		return err
+	}
+	if in.kind != KindDirectory || in.key(scope, fileBirth(d)) != want {
+		return fail("ESTALE", staleParent)
+	}
+	rc, err := d.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var merr error
+	if err := rc.Control(func(fd uintptr) { merr = unix.Mkdirat(int(fd), name, 0o777) }); err != nil {
+		return err
+	}
+	return merr
+}
+
+func openSearch(p string) (*os.File, error) {
+	fd, err := unix.Open(p, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	for errors.Is(err, unix.EINTR) {
+		fd, err = unix.Open(p, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), p), nil
+}
 
 func makeSymlink(target, p string) error { return unix.Symlink(target, p) }
 

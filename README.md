@@ -146,7 +146,7 @@ PID   MODE    SLICC           DEVICE     STATE                   OFFERS
 
 ## Host folders
 
-`--mount ~/project` shares a folder with SLICC's kernel, which mounts it with its `hostfs` driver (in SLICC: `mount -t hostfs <device>/project /mnt/p`). Add `:<name>` to choose the name SLICC sees and `:ro` to make it read-only. Nothing outside a shared folder is reachable, symlinks included, and names never reveal host paths. Some folders are never shared, even inside one that is: slicc's own config (its keys and tray state), browser profiles, and slicc-jerk's and fnox's files. In the dashboard, `m` shares another folder while the link is up. SLICC six's form, `--mount <os-path>:<vfs-path>`, is refused with a hint.
+`--mount ~/project` shares a folder with SLICC's kernel, which mounts it with its `hostfs` driver (in SLICC: `mount -t hostfs <device>/project /mnt/p`). Add `:<name>` to choose the name SLICC sees and `:ro` to make it read-only. Nothing outside a shared folder is reachable, symlinks included, and names never reveal host paths. Some folders are never shared, even inside one that is: slicc's own config (its keys and tray state), browser profiles, and slicc-jerk's and fnox's files. In the dashboard, `m` shares another folder while the link is up. SLICC six's form, `--mount <os-path>:<vfs-path>`, is refused with a hint. On macOS and Linux, a folder SLICC creates lands in the very folder SLICC checked: if something replaced that folder in the meantime, the create fails rather than landing in the replacement. On Windows, SLICC's kernel checks the folders above instead.
 
 ## Network policy
 

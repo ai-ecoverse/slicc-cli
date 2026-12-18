@@ -125,6 +125,7 @@ func newMount(name, root string, readonly bool) Mount {
 			CaseInsensitive: probeCase(root),
 			Normalization:   normalization(),
 			Ranges:          true,
+			CheckedMkdir:    checkedMkdirSupported,
 		},
 	}
 }
