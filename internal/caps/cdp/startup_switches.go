@@ -7,7 +7,7 @@ func startupScriptsEnabled() bool {
 }
 
 func startupBindingsEnabled() bool {
-	return false
+	return true
 }
 
 func startupWithholdEnabled() bool {

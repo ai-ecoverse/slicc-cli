@@ -208,7 +208,7 @@ func TestBindingInstallScope(t *testing.T) {
 			if v.forward != nil || len(v.send) != 0 {
 				t.Fatalf("reached wire: %s %s", v.forward, v.send)
 			}
-			c.checkedReply(v.reply, false)
+			c.checkedReply(v.reply, mode == "unscoped" || mode == "empty")
 		})
 	}
 }

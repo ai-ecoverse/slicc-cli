@@ -365,10 +365,13 @@ func TestGuardSkipExplicitAttachOnlyOnTheExplicitAttachRows(t *testing.T) {
 
 func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
 	declared := guardCapabilities()
-	for _, cap := range []string{"clientStartupScripts", "startupDocumentHold", "sealedTreeReplay", "eventRoutes", "signInMarker"} {
+	for _, cap := range []string{"startupDocumentHold", "sealedTreeReplay", "eventRoutes", "signInMarker"} {
 		if _, present := declared[cap]; present {
 			t.Fatalf("unexpected declaration of %s", cap)
 		}
+	}
+	if !declared["clientStartupScripts"] {
+		t.Fatal("clientStartupScripts must be declared: the guard admits start-up scripts and main-world bindings in verified ordinary documents")
 	}
 	if !declared["coverage"] {
 		t.Fatal("coverage must be declared for the measured client-tool rows")
@@ -401,12 +404,15 @@ func TestGuardSkipsRequireUndeclaredClientToolOrReplayCapability(t *testing.T) {
 		id, target, cap string
 		want            string
 	}{
-		{"E7.binding-expose", "ordinary", "clientStartupScripts", guardSkipUnsupported},
+		{"E7.binding-expose", "ordinary", "clientStartupScripts", guardSkipUnexplained},
 		{"E7.binding-expose", "ordinary", "stockPuppeteer", guardSkipUnexplained},
 		{"E7.binding-expose", "vault", "clientStartupScripts", guardSkipUnexplained},
+		{"E7.binding-page.seven", "seven", "clientStartupScripts", guardSkipUnexplained},
+		{"E7.client-tools.startup", "vault", "clientStartupScripts", guardSkipUnexplained},
 		{"E7.client-tools.precise", "vault", "coverage", guardSkipUnexplained},
 		{"E7.client-tools.precise", "vault", "protectedFrameDrivable", guardSkipUnsupported},
-		{"E7.client-tools.unreleased", "ordinary", "startupDocumentHold", guardSkipUnexplained},
+		{"E7.client-tools.unreleased", "ordinary", "clientStartupScripts", guardSkipUnexplained},
+		{"E7.client-tools.unreleased", "ordinary", "startupDocumentHold", guardSkipUnsupported},
 		{"E7.binding", "ordinary", "clientStartupScripts", guardSkipUnexplained},
 		{"C8.sealed-tree.before-commit", "ordinary", "sealedTreeReplay", guardSkipUnexplained},
 		{"C8.sealed-attach.trees", "ordinary", "sealedTreeReplay", guardSkipUnexplained},
