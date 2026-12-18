@@ -1,6 +1,8 @@
 package fs
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -195,14 +197,14 @@ func (s *Server) call(l *link.Link, m *Mount, op string, a args, readonly bool) 
 	}
 	gate.RLock()
 	defer gate.RUnlock()
-	var ss *session
+	var scope string
 	if op == "stat" || op == "mkdir" {
 		var err error
-		if ss, err = s.session(l); err != nil {
+		if scope, err = s.scope(l, m); err != nil {
 			return nil, err
 		}
 	}
-	return pathOp(m, op, a, ss)
+	return pathOp(m, op, a, scope)
 }
 
 type session struct {
@@ -210,8 +212,8 @@ type session struct {
 	next    uint64
 	handles map[uint64]*handle
 	count   map[*Mount]int
+	scopes  map[*Mount]string
 	closed  bool
-	keys    keys
 }
 
 type handle struct {
@@ -233,7 +235,7 @@ func (s *Server) session(l *link.Link) (*session, error) {
 	if ss := s.sessions[l]; ss != nil {
 		return ss, nil
 	}
-	ss := &session{handles: map[uint64]*handle{}, count: map[*Mount]int{}, keys: newKeys()}
+	ss := &session{handles: map[uint64]*handle{}, count: map[*Mount]int{}, scopes: map[*Mount]string{}}
 	s.sessions[l] = ss
 	if l != nil {
 		go func() {
@@ -247,6 +249,31 @@ func (s *Server) session(l *link.Link) (*session, error) {
 		}()
 	}
 	return ss, nil
+}
+
+func (s *Server) scope(l *link.Link, m *Mount) (string, error) {
+	if !checkedMkdirSupported {
+		return "", nil
+	}
+	ss, err := s.session(l)
+	if err != nil {
+		return "", err
+	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.closed {
+		return "", fail("EBADF")
+	}
+	if k := ss.scopes[m]; k != "" {
+		return k, nil
+	}
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	k := hex.EncodeToString(b)
+	ss.scopes[m] = k
+	return k, nil
 }
 
 func (ss *session) add(h *handle) (uint64, error) {
@@ -284,7 +311,6 @@ func (ss *session) close() {
 	ss.handles = map[uint64]*handle{}
 	ss.count = map[*Mount]int{}
 	ss.closed = true
-	ss.keys.drop(nil)
 	ss.mu.Unlock()
 	for _, h := range handles {
 		h.shut()

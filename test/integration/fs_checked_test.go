@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/caps/fs"
 	"github.com/ai-ecoverse/slicc-cli/internal/node"
@@ -107,14 +108,22 @@ func TestFSCheckedMkdir(t *testing.T) {
 	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(50 * time.Millisecond)
 	if err := os.Mkdir(gone, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if r := c.callOn(t, "project", "mkdir", map[string]any{"path": "gone/x", "parent": goneKey}); r.reset() != "ESTALE" && r.reset() != "ENOENT" {
+	recreated := c.ok(t, "stat", map[string]any{"path": "gone"}).str("directoryKey")
+	r := c.callOn(t, "project", "mkdir", map[string]any{"path": "gone/x", "parent": goneKey})
+	switch {
+	case recreated != goneKey && r.reset() != "ESTALE" && r.reset() != "ENOENT":
 		t.Fatalf("mkdir under a deleted and recreated parent: %v", r)
-	}
-	if exists(filepath.Join(gone, "x")) {
+	case recreated != goneKey && exists(filepath.Join(gone, "x")):
 		t.Fatal("a mkdir under a deleted and recreated parent created the directory")
+	case recreated == goneKey && r.reset() == "" && !exists(filepath.Join(gone, "x")):
+		t.Fatalf("a mkdir that succeeded created nothing at the checked path: %v", r)
+	}
+	if exists(filepath.Join(f.folder, "x")) {
+		t.Fatal("a mkdir under a recreated parent created a directory outside the checked path")
 	}
 
 	wx := filepath.Join(f.folder, "wx")

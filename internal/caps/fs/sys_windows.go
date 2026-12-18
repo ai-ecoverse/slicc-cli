@@ -361,10 +361,6 @@ func statfsOf(root string) (Statfs, error) {
 
 func normalization() string { return "none" }
 
-func openSearch(string) (*os.File, error) {
-	return nil, fail("ENOTSUP", noCheckedMkdir)
-}
-
-func mkdirAt(*os.File, string) error {
+func makeDirIn(string, string, string, string) error {
 	return fail("ENOTSUP", noCheckedMkdir)
 }

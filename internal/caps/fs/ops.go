@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"path/filepath"
 	"syscall"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
@@ -25,7 +26,7 @@ type openFlags struct {
 
 type empty struct{}
 
-func pathOp(m *Mount, op string, a args, ss *session) (any, error) {
+func pathOp(m *Mount, op string, a args, scope string) (any, error) {
 	switch op {
 	case "stat", "mkdir", "rmdir", "unlink", "readlink", "setattr":
 		p, err := a.path()
@@ -41,7 +42,7 @@ func pathOp(m *Mount, op string, a args, ss *session) (any, error) {
 				return nil, err
 			}
 		}
-		return onePath(op, m, t, a, ss)
+		return onePath(op, t, a, scope)
 	case "rename":
 		return rename(m, a)
 	case "symlink":
@@ -55,19 +56,17 @@ func pathOp(m *Mount, op string, a args, ss *session) (any, error) {
 	return nil, fail("EINVAL", "unknown op")
 }
 
-func onePath(op string, m *Mount, t target, a args, ss *session) (any, error) {
+func onePath(op string, t target, a args, scope string) (any, error) {
 	switch op {
 	case "stat":
 		st, err := lstatInfo(t.path)
 		if err != nil {
 			return nil, err
 		}
-		attr := st.attr()
-		attr.DirectoryKey = ss.key(m, t.path, st)
-		return attr, nil
+		return st.keyed(scope, t.path), nil
 	case "mkdir":
 		if a.has("parent") {
-			return empty{}, checkedMkdir(m, t, a, ss)
+			return empty{}, checkedMkdir(t, a, scope)
 		}
 		return empty{}, makeDir(t.path)
 	case "rmdir":
@@ -101,8 +100,8 @@ func onePath(op string, m *Mount, t target, a args, ss *session) (any, error) {
 
 const noCheckedMkdir = "this host can't bind a mkdir to its parent"
 
-func checkedMkdir(m *Mount, t target, a args, ss *session) error {
-	if !checkedMkdirSupported || ss == nil {
+func checkedMkdir(t target, a args, scope string) error {
+	if scope == "" {
 		return fail("ENOTSUP", noCheckedMkdir)
 	}
 	want, ok := a.str("parent")
@@ -112,7 +111,7 @@ func checkedMkdir(m *Mount, t target, a args, ss *session) error {
 	if t.root {
 		return fail("EEXIST", systemMessages["EEXIST"])
 	}
-	return ss.mkdirIn(m, t.path, want)
+	return makeDirIn(filepath.Dir(t.path), filepath.Base(t.path), scope, want)
 }
 
 func rename(m *Mount, a args) (any, error) {

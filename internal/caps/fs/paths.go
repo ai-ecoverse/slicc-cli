@@ -42,6 +42,22 @@ func (i info) attr() Attr {
 	return Attr{Kind: i.kind, Size: i.size, Mtime: float64(i.mtimeNs) / 1e6, Mode: i.mode & 0o7777, Ino: i.ino, Etag: i.etag()}
 }
 
+func (i info) key(scope string, birth int64) string {
+	k := scope + "." + strconv.FormatUint(i.dev, 16) + "." + strconv.FormatUint(i.ino, 16)
+	if birth != 0 {
+		k += "." + strconv.FormatInt(birth, 16)
+	}
+	return k
+}
+
+func (i info) keyed(scope, p string) Attr {
+	a := i.attr()
+	if scope != "" && i.kind == KindDirectory {
+		a.DirectoryKey = i.key(scope, birthOf(p))
+	}
+	return a
+}
+
 const staleParent = "the parent directory changed since it was looked up"
 
 type target struct {

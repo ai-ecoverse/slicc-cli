@@ -120,18 +120,22 @@ func renamePath(from, to string) error { return unix.Rename(from, to) }
 
 func makeDir(p string) error { return unix.Mkdir(p, 0o777) }
 
-func openSearch(p string) (*os.File, error) {
-	fd, err := unix.Open(p, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	for errors.Is(err, unix.EINTR) {
-		fd, err = unix.Open(p, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+func makeDirIn(parent, name, scope, want string) error {
+	d, err := openSearch(parent)
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+		return fail("ESTALE", staleParent)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return os.NewFile(uintptr(fd), p), nil
-}
-
-func mkdirAt(d *os.File, name string) error {
+	defer func() { _ = d.Close() }()
+	in, err := fstatInfo(d)
+	if err != nil {
+		return err
+	}
+	if in.kind != KindDirectory || in.key(scope, fileBirth(d)) != want {
+		return fail("ESTALE", staleParent)
+	}
 	rc, err := d.SyscallConn()
 	if err != nil {
 		return err
@@ -141,6 +145,17 @@ func mkdirAt(d *os.File, name string) error {
 		return err
 	}
 	return merr
+}
+
+func openSearch(p string) (*os.File, error) {
+	fd, err := unix.Open(p, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	for errors.Is(err, unix.EINTR) {
+		fd, err = unix.Open(p, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), p), nil
 }
 
 func makeSymlink(target, p string) error { return unix.Symlink(target, p) }

@@ -130,7 +130,6 @@ func (ss *session) drop(m *Mount) {
 		}
 	}
 	delete(ss.count, m)
-	ss.keys.drop(m)
 	ss.mu.Unlock()
 	for _, h := range files {
 		h.shut()
