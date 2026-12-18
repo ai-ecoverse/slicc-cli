@@ -533,7 +533,7 @@ func (e *linkEnv) testWSHeaders(t *testing.T, up *wsUpstream) {
 			{"Sec-WebSocket-Key", "AAAAAAAAAAAAAAAAAAAAAA=="}, {"Sec-WebSocket-Version", "8"},
 			{"Sec-WebSocket-Extensions", "permessage-deflate"}, {"Sec-WebSocket-Protocol", "evil"},
 			{"X-Thing", "a"}, {"x-thing", "b"}, {"Cookie", "a=1"}, {"cookie", "b=2"}, {"X-Latin", "caf\u00e9"},
-			{"Accept-Encoding", "gzip"}, {"Proxy-Authorization", "secret"},
+			{"Accept-Encoding", "gzip"}, {"Proxy-Authorization", "secret"}, {"User-Agent", "git/2.47.0"},
 		},
 	}
 	r := e.ws(t, map[string]any{"open": open, "steps": []map[string]any{{"close": 1000}, {"end": true}}})
@@ -543,14 +543,14 @@ func (e *linkEnv) testWSHeaders(t *testing.T, up *wsUpstream) {
 	h := up.header("headers")
 	want := map[string]string{
 		"Origin": "https://prog.example", "Authorization": wsSecretToken, "Upgrade": "websocket", "Connection": "Upgrade",
-		"Sec-Websocket-Version": "13", "Sec-Websocket-Protocol": "chat.v1, chat.v2", "X-Thing": "a, b", "Cookie": "a=1; b=2", "X-Latin": "caf\xe9",
+		"Sec-Websocket-Version": "13", "Sec-Websocket-Protocol": "chat.v1, chat.v2", "X-Thing": "a, b", "Cookie": "a=1; b=2", "X-Latin": "caf\xe9", "User-Agent": "git/2.47.0",
 	}
 	for k, v := range want {
 		if got := strings.Join(h.Values(k), "|"); got != v {
 			t.Fatalf("%s: got %q, want %q (all %v)", k, got, v, h)
 		}
 	}
-	for _, k := range []string{"Sec-Websocket-Extensions", "X-Gone", "User-Agent", "Accept-Encoding", "Proxy-Authorization"} {
+	for _, k := range []string{"Sec-Websocket-Extensions", "X-Gone", "Accept-Encoding", "Proxy-Authorization"} {
 		if v, ok := h[k]; ok {
 			t.Fatalf("%s sent as %q", k, v)
 		}
@@ -561,6 +561,9 @@ func (e *linkEnv) testWSHeaders(t *testing.T, up *wsUpstream) {
 	r = e.ws(t, map[string]any{"open": map[string]any{"url": up.url("/echo?tag=no-proto")}, "steps": []map[string]any{{"close": 1000}, {"end": true}}})
 	if r.Opened.Protocol == nil || *r.Opened.Protocol != "" || up.header("no-proto").Get("Sec-Websocket-Protocol") != "" {
 		t.Fatalf("no protocols: %+v", r)
+	}
+	if got := up.header("no-proto").Values("User-Agent"); !slices.Equal(got, []string{"slicc-cli"}) {
+		t.Fatalf("user-agent without one given: %q", got)
 	}
 }
 

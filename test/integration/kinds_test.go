@@ -198,8 +198,12 @@ func (e *linkEnv) testRequestHeaders(t *testing.T) {
 		}
 	}
 	r := e.get(t, echo+"/")
-	if _, ok := parseEchoed(t, r.Body64).headers["user-agent"]; ok {
-		t.Fatal("a User-Agent was added")
+	if got := parseEchoed(t, r.Body64).headers["user-agent"]; len(got) != 1 || got[0] != "slicc-cli" {
+		t.Fatalf("user-agent without one given: got %q, want slicc-cli", got)
+	}
+	r = e.get(t, echo+"/", [2]string{"User-Agent", ""})
+	if v, ok := parseEchoed(t, r.Body64).headers["user-agent"]; ok {
+		t.Fatalf("an empty User-Agent was sent as %q", v)
 	}
 }
 

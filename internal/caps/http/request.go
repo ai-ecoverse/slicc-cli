@@ -270,7 +270,7 @@ func BuildRequest(head RequestHead) (*nethttp.Request, error) {
 		Proto:      "HTTP/1.1",
 		ProtoMajor: 1,
 		ProtoMinor: 1,
-		Header:     nethttp.Header{"User-Agent": {""}},
+		Header:     nethttp.Header{"User-Agent": {UserAgent}},
 		Host:       u.Host,
 	}
 	for _, h := range headers {
