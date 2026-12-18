@@ -158,6 +158,8 @@ func (e *linkEnv) testResolve(t *testing.T) {
 	}
 }
 
+const defaultAgent = "slicc-cli (+https://www.sliccy.com/man/user-agent)"
+
 func (e *linkEnv) testRequestHeaders(t *testing.T) {
 	echo := "http://" + rawEcho(t)
 	headers := [][2]string{
@@ -198,8 +200,12 @@ func (e *linkEnv) testRequestHeaders(t *testing.T) {
 		}
 	}
 	r := e.get(t, echo+"/")
-	if _, ok := parseEchoed(t, r.Body64).headers["user-agent"]; ok {
-		t.Fatal("a User-Agent was added")
+	if got := parseEchoed(t, r.Body64).headers["user-agent"]; len(got) != 1 || got[0] != defaultAgent {
+		t.Fatalf("user-agent without one given: got %q, want %q", got, defaultAgent)
+	}
+	r = e.get(t, echo+"/", [2]string{"User-Agent", ""})
+	if v, ok := parseEchoed(t, r.Body64).headers["user-agent"]; ok {
+		t.Fatalf("an empty User-Agent was sent as %q", v)
 	}
 }
 

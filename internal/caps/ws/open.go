@@ -107,7 +107,7 @@ func Header(pairs [][2]string) (nethttp.Header, error) {
 		h[textproto.CanonicalMIMEHeaderKey(e.Name)] = []string{latin1Bytes(e.Value)}
 	}
 	if _, ok := h["User-Agent"]; !ok {
-		h["User-Agent"] = []string{""}
+		h["User-Agent"] = []string{httpcap.UserAgent}
 	}
 	return h, nil
 }
