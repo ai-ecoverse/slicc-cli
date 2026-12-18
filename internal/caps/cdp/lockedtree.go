@@ -181,6 +181,7 @@ func (g *guard) projectedTreeReply(m map[string]any, data []byte) bool {
 }
 
 func (g *guard) forgetLockedTreesLocked(session string) {
+	g.forgetFramedTreesLocked(session)
 	for k := range g.lockedTrees {
 		if k.session == session {
 			delete(g.lockedTrees, k)

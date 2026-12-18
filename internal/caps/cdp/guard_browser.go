@@ -364,6 +364,7 @@ type responseMeta struct {
 	versionCall bool
 	markMethod  string
 	treeCall    bool
+	framedTree  bool
 	sealedTree  *sealedTreeCall
 	lockedTree  *lockedTreeCall
 	cacheNames  *cacheNamesCall
@@ -405,6 +406,8 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	delete(g.pendingMethods, k)
 	meta.treeCall = g.treeCalls[k]
 	delete(g.treeCalls, k)
+	meta.framedTree = g.framedTrees[k]
+	delete(g.framedTrees, k)
 	if call, ok := g.sealedTrees[k]; ok {
 		meta.sealedTree = &call
 		delete(g.sealedTrees, k)
@@ -506,8 +509,8 @@ func (g *guard) responseLocked(m *message, data []byte) browserVerdict {
 	}
 	g.noteVersionReplyLocked(meta.k, !meta.versionCall || m.Error != nil)
 	g.noteExtensionMarkReplyLocked(meta.k, meta.markMethod, m.Error != nil)
-	tree := g.treeResponseLocked(meta.treeCall, m)
-	if tree.forward != nil {
+	tree, done := g.clientTreeResponseLocked(meta, m)
+	if done {
 		return tree
 	}
 	treePage, treeSend := tree.page, tree.send

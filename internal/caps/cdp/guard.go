@@ -274,6 +274,7 @@ type guard struct {
 	contextSettlePage     [][]byte
 	contextSettleSend     [][]byte
 	treeCalls             map[callKey]bool
+	framedTrees           map[callKey]bool
 	cacheNamesEpoch       uint64
 	cacheNamesCalls       map[callKey]*cacheNamesCall
 	sealedTrees           map[callKey]sealedTreeCall

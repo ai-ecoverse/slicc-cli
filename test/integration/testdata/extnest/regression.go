@@ -283,7 +283,7 @@ var frameContentReads = []struct {
 	method string
 	params map[string]any
 }{
-	{"Page.getFrameTree", nil},
+	{"Page.getResourceTree", nil},
 	{"DOM.getDocument", map[string]any{"depth": -1, "pierce": true}},
 	{"Accessibility.getFullAXTree", nil},
 	{"DOMSnapshot.captureSnapshot", map[string]any{"computedStyles": []any{}}},

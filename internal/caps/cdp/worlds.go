@@ -680,7 +680,7 @@ func (g *guard) worldCheckLocked(c *command) string {
 	}
 	t := g.sessionTargetLocked(c.session)
 	if t != nil {
-		if reason := g.frameContentCheckLocked(c, t.id); reason != "" {
+		if reason := g.frameContentCheckLocked(c, t.id); reason != "" && !g.framedTreeAdmittedLocked(c, t) {
 			if c.method == "DOM.getDocument" {
 				g.logChildDocAdmitMeasureLocked(t.id, true, "admit-refusal")
 			}
