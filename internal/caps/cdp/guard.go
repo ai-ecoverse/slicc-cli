@@ -285,6 +285,7 @@ type guard struct {
 	pendingMethods        map[callKey]string
 	childDocMeasureLogged map[string]map[string]bool
 	childFrames           map[string]string
+	opaqueFrames          map[string]bool
 	failedFrameURLs       map[string]bool
 	ownFrames             map[string]frameOrigin
 	eventFrames           map[string]*target
@@ -982,7 +983,28 @@ func (g *guard) workerFromProtectedCreatorLocked(t *target) bool {
 	if owner := g.sessionOwnerLocked(parent); owner != nil && owner.protected {
 		return true
 	}
-	return strings.HasPrefix(strings.ToLower(t.url), "data:") && !g.workerCreatorUnprotectedLocked(t)
+	if strings.HasPrefix(strings.ToLower(t.url), "data:") && t.opener == "" && t.openerFrame == "" && t.parentFrame == "" {
+		return true
+	}
+	return g.workerOpaqueLocked(t) && g.workerAncestryLocked(t, g.creatorProtectedLocked)
+}
+
+func (g *guard) workerOpaqueLocked(t *target) bool {
+	return strings.HasPrefix(strings.ToLower(t.url), "data:") || g.opaqueFrames[t.openerFrame] || g.opaqueFrames[t.parentFrame]
+}
+
+func (g *guard) workerAncestryLocked(t *target, match func(string) bool) bool {
+	for _, id := range []string{t.openerFrame, t.parentFrame, t.opener} {
+		seen := map[string]bool{}
+		for depth := 0; id != "" && !seen[id] && depth < maxFrameAncestors; depth++ {
+			seen[id] = true
+			if match(id) {
+				return true
+			}
+			id = g.frameParentOfLocked(id)
+		}
+	}
+	return false
 }
 
 func parentFrameOf(info targetInfo) string {
@@ -1005,8 +1027,19 @@ func (g *guard) frameEvidenceURL(url, origin, unreachable string) string {
 }
 
 func (g *guard) noteChildFrameLocked(id, raw string) [][]byte {
-	if id == "" || protect.Inheriting(raw) || raw == "null" || raw == "://" {
+	if id == "" || protect.Inheriting(raw) {
 		return nil
+	}
+	if raw == "null" || raw == "://" {
+		if g.opaqueFrames[id] || len(g.opaqueFrames) >= 4096 {
+			return nil
+		}
+		if g.opaqueFrames == nil {
+			g.opaqueFrames = map[string]bool{}
+		}
+		g.opaqueFrames[id] = true
+		g.frameEdit()
+		return g.redecideWorkersLocked(id)
 	}
 	var send [][]byte
 	if t := g.targets[id]; t != nil && !t.gone && t.typ == "iframe" && !t.protected && g.o.Loaded(raw) {
@@ -1039,6 +1072,7 @@ func (g *guard) forgetChildFrameLocked(id string) {
 	delete(g.eventFrames, id)
 	g.frameEdit()
 	delete(g.childFrames, id)
+	delete(g.opaqueFrames, id)
 	g.frameEdit()
 	delete(g.failedFrameURLs, id)
 }
@@ -1052,7 +1086,8 @@ func (g *guard) redecideWorkersLocked(creator string) [][]byte {
 		if t == nil || t.gone || !workerTypes[t.typ] {
 			continue
 		}
-		if t.opener != creator && t.openerFrame != creator && t.parentFrame != creator {
+		direct := t.opener == creator || t.openerFrame == creator || t.parentFrame == creator
+		if !direct && (!g.workerOpaqueLocked(t) || !g.workerAncestryLocked(t, func(id string) bool { return id == creator })) {
 			continue
 		}
 		prev := t.protected
@@ -1122,7 +1157,7 @@ func (g *guard) creatorClassifiedLocked(id string) bool {
 		return true
 	}
 	raw := g.childFrames[id]
-	return g.stickyFrameLocked(id) || raw != "" && !protect.Inheriting(raw)
+	return g.stickyFrameLocked(id) || g.opaqueFrames[id] || raw != "" && !protect.Inheriting(raw)
 }
 
 func (g *guard) workerCreatorClassifiedLocked(t *target) bool {
@@ -1178,14 +1213,6 @@ func (g *guard) workerConcealedLocked(id string) bool {
 		return false
 	}
 	return g.workerHeldLocked(id) || g.workerUnresolvedLocked(t)
-}
-
-func (g *guard) workerCreatorUnprotectedLocked(t *target) bool {
-	if t.openerFrame != "" || t.parentFrame != "" {
-		return false
-	}
-	c := g.targets[t.opener]
-	return t.opener != "" && c != nil && !c.gone && !c.protected
 }
 
 func (g *guard) sessionOwnerLocked(id string) *target {

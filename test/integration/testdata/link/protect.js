@@ -1486,8 +1486,13 @@ export function protectTest(getLink, describe) {
         return {
           events: snapshot(c.events.slice(mark)),
           list: (await c.send('Target.getTargets')).targetInfos,
-          plainAttach: await outcome(c.send('Target.attachToTarget', { targetId: 'W-data-plain', flatten: true })),
-          sevenAttach: await outcome(c.send('Target.attachToTarget', { targetId: 'W-data-seven', flatten: true })),
+          attach: await (async () => {
+            const out = {};
+            for (const targetId of ['W-data-plain', 'W-data-seven', 'W-box', 'W-box-data', 'W-sealed', 'W-sealed-data', 'W-data-opaque']) {
+              out[targetId] = await outcome(c.send('Target.attachToTarget', { targetId, flatten: true }));
+            }
+            return out;
+          })(),
         };
       }),
     historyEligibleChild: (browser) => run(browser, async (c) => {
@@ -2283,7 +2288,6 @@ export function protectTest(getLink, describe) {
           framedAttach: await attach('W-framed'),
           sharedAttach: await attach('W-shared'),
           staleAttach: await attach('W-stale'),
-          opaqueAttach: await attach('W-opaque'),
           serviceAttach: await attach('W-service'),
           framedInfo: await info('W-framed'),
           ordinaryInfo: await info('W-ordinary'),
