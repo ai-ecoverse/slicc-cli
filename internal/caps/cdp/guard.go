@@ -1071,8 +1071,8 @@ func (g *guard) forgetChildFrameLocked(id string) {
 	}
 	delete(g.eventFrames, id)
 	g.frameEdit()
-	delete(g.childFrames, id)
 	delete(g.opaqueFrames, id)
+	delete(g.childFrames, id)
 	g.frameEdit()
 	delete(g.failedFrameURLs, id)
 }
