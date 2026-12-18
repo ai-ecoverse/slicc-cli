@@ -229,7 +229,7 @@ func TestFrameLatchMarkClearsOnTopLevelCommit(t *testing.T) {
 			if latch, _ := flLatch(g, 9); latch != "MCHILD" {
 				t.Fatalf("mark did not latch its frame: %q", latch)
 			}
-			for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree", "Page.getFrameTree"} {
+			for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree", "Page.getResourceTree"} {
 				if v := flAsk(t, g, int64(70+i), method); string(v.reply) != flRefusal(int64(70+i)) {
 					t.Fatalf("%s before the commit: want %s, got reply=%s forward=%s", method, flRefusal(int64(70+i)), v.reply, v.forward)
 				}
@@ -311,7 +311,7 @@ func TestFrameLatchOlderSurvivesTopLevelCommit(t *testing.T) {
 				if !flProtected(g) {
 					t.Fatal("page must stay protected")
 				}
-				for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Page.getFrameTree", "Input.dispatchMouseEvent"} {
+				for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Page.getResourceTree", "Input.dispatchMouseEvent"} {
 					if v := flAsk(t, g, int64(90+i), method); v.forward != nil || string(v.reply) != flRefusal(int64(90+i)) {
 						t.Fatalf("%s after the commit: want %s, got reply=%s forward=%s", method, flRefusal(int64(90+i)), v.reply, v.forward)
 					}
@@ -351,7 +351,7 @@ func TestFrameLatchMarkSurvivesSameDocumentCommit(t *testing.T) {
 			if latch, _ := flLatch(g, 9); latch != "MCHILD" {
 				t.Fatalf("mark latch must survive a commit of the same document: %q", latch)
 			}
-			for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree", "Page.getFrameTree", "Page.captureScreenshot", "Input.dispatchMouseEvent"} {
+			for i, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot", "Accessibility.getFullAXTree", "Page.getResourceTree", "Page.captureScreenshot", "Input.dispatchMouseEvent"} {
 				if v := flAsk(t, g, int64(100+i), method); v.forward != nil || string(v.reply) != flRefusal(int64(100+i)) {
 					t.Fatalf("%s after the commit: want %s, got reply=%s forward=%s", method, flRefusal(int64(100+i)), v.reply, v.forward)
 				}

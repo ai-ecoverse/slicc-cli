@@ -274,6 +274,7 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	g.iframeDiscoveryCommandLocked(c)
 	g.noteSealedAckLocked(k, c)
 	g.noteTreeCallLocked(k, c.method)
+	g.noteFramedTreeLocked(k, c)
 	g.noteSealedTreeLocked(k, c)
 	g.noteLockedTreeLocked(k, c)
 	if frameLockedDOMMethod(c.method) || kind == kindPaint || framePaintMethods[c.method] || kind == kindStreams && protect.ExtensionPresentMethod(c.method) {

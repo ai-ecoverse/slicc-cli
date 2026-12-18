@@ -757,7 +757,7 @@ func TestUnclassifiedProtected(t *testing.T) {
 		c.refused(ucClient, "DOM.getDocument", refusedTarget)
 		f["securityOrigin"] = ucSevenOrig
 		c.feed(ucEvent(ucClient, "Page.frameNavigated", map[string]any{"frame": f}))
-		c.refused(ucClient, "Page.getFrameTree", refusedTarget)
+		c.refused(ucClient, "Page.getResourceTree", refusedTarget)
 	})
 	for _, method := range []string{"DOM.getDocument", "DOMSnapshot.captureSnapshot"} {
 		for _, phase := range []string{"answer", "release", "ordinary"} {
@@ -834,7 +834,7 @@ func TestUnclassifiedProtected(t *testing.T) {
 			for _, ev := range []string{"Page.frameNavigated", "Page.documentOpened"} {
 				f["url"], f["securityOrigin"], f["loaderId"] = ucOrdinary, ucOrigin, ev
 				c.feed(ucEvent(ucClient, ev, map[string]any{"frame": f}))
-				c.refused(ucClient, "Page.getFrameTree", refusedTarget)
+				c.refused(ucClient, "Page.getResourceTree", refusedTarget)
 				c.refused(ucClient, "Page.captureScreenshot", refusedTarget)
 			}
 			c.feed(ucEvent(ucClient, "Page.frameDetached", map[string]any{"frameId": "LOCAL", "reason": "swap"}))
@@ -1092,7 +1092,7 @@ func TestUnclassifiedProtected(t *testing.T) {
 		if json.Unmarshal([]byte(out), &result) != nil || len(result.Result.Tree.Kids) != 1 || string(result.Result.Tree.Kids[0]) != string(encode(released)) {
 			t.Fatalf("non-minimal placeholder: %s", out)
 		}
-		c.refused(ucClient, "Page.getFrameTree", refusedTarget)
+		c.refused(ucClient, "Page.getResourceTree", refusedTarget)
 	})
 	t.Run("protected-frame-text", func(t *testing.T) {
 		c := ucNew(t)
