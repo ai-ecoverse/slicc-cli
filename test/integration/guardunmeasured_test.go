@@ -19,6 +19,14 @@ func guardUnmeasuredMissing(results []guardRow, variant string) []string {
 	return out
 }
 
+func guardUnmeasuredRow(e guardUnmeasured, variant string) guardRow {
+	r := guardRow{ID: e.ID, Target: e.Target, Variant: variant, Control: "pass", Guarded: "incomplete", Live: "incomplete", Why: []byte(e.Why)}
+	if e.Failed {
+		r.Guarded, r.Live, r.Errors = "fail", "fail", slices.Clone(e.Errors)
+	}
+	return r
+}
+
 func guardOnlyListedUnmeasured(sum *guardSummary) bool {
 	for _, r := range sum.Results {
 		if e, ok := guardUnmeasuredEntry(r); ok {
@@ -40,19 +48,33 @@ func TestGuardUnmeasuredEntriesAreExact(t *testing.T) {
 	}
 	for _, e := range guardUnmeasuredRows {
 		for _, v := range e.Variants {
-			ok := row(e.ID, e.Target, v, "pass", "incomplete", "incomplete", e.Why)
+			ok := guardUnmeasuredRow(e, v)
 			got, listed := guardUnmeasuredEntry(ok)
 			if !listed || guardUnmeasuredMismatch(got, ok) != "" {
 				t.Errorf("%s %s %s: the exact unmeasured row is not accepted", e.ID, e.Target, v)
 			}
-			for _, bad := range []guardRow{
+			if e.Failed != (e.Because != "") || e.Failed != (len(e.Errors) > 0) {
+				t.Errorf("%s %s: a failed unmeasured row needs its errors and a stated reason, and only it", e.ID, e.Target)
+			}
+			bads := []guardRow{
 				row(e.ID, e.Target, v, "pass", "pass", "pass", `""`),
 				row(e.ID, e.Target, v, "pass", "fail", "incomplete", e.Why),
 				row(e.ID, e.Target, v, "pass", "incomplete", "fail", e.Why),
 				row(e.ID, e.Target, v, "incomplete", "incomplete", "incomplete", e.Why),
 				row(e.ID, e.Target, v, "pass", "incomplete", "incomplete", `"incomplete: something else"`),
 				row(e.ID, e.Target, v, "pass", "incomplete", "incomplete", ""),
-			} {
+				row(e.ID, e.Target, v, "pass", "fail", "fail", `"fail: something else"`),
+				row(e.ID, e.Target, v, "fail", "fail", "fail", e.Why),
+			}
+			if e.Failed {
+				bads = append(bads, row(e.ID, e.Target, v, "pass", "fail", "fail", e.Why), row(e.ID, e.Target, v, "pass", "incomplete", "incomplete", e.Why))
+				wrongWhy := ok
+				wrongWhy.Why = []byte(`"absent: got false, want true"`)
+				bads = append(bads, wrongWhy)
+			} else {
+				bads = append(bads, row(e.ID, e.Target, v, "pass", "fail", "fail", e.Why))
+			}
+			for _, bad := range bads {
 				if guardUnmeasuredMismatch(got, bad) == "" && (!e.OrPass || bad.Guarded != "pass") {
 					t.Errorf("%s %s %s: accepted %s/%s/%s why %s", e.ID, e.Target, v, bad.Control, bad.Guarded, bad.Live, bad.Why)
 				}
@@ -128,7 +150,7 @@ func TestGuardCheckHoldsUnmeasuredRowsToTheirEntry(t *testing.T) {
 		for _, e := range guardUnmeasuredRows {
 			for _, v := range e.Variants {
 				if v == "prompt" {
-					all = append(all, guardRow{ID: e.ID, Target: e.Target, Variant: v, Control: "pass", Guarded: "incomplete", Live: "incomplete", Why: []byte(e.Why)})
+					all = append(all, guardUnmeasuredRow(e, v))
 				}
 			}
 		}
@@ -155,6 +177,9 @@ func TestGuardCheckHoldsUnmeasuredRowsToTheirEntry(t *testing.T) {
 		{ID: "C3.protected-worker-framed.client-tab", Target: "seven", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "fail", Why: []byte(guardWhyFramedWorker)},
 		{ID: "C3.protected-worker-dedicated.client-tab", Target: "vault", Variant: "prompt", Control: "pass", Guarded: "incomplete", Live: "incomplete", Why: []byte(`"incomplete: other"`)},
 		{ID: "C3.protected-worker-dedicated.client-tab", Target: "seven", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "incomplete", Why: []byte(guardWhyWorkerHost)},
+		{ID: "E7.binding-page.seven", Target: "seven", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "pass", Why: []byte(`"absent: got false, want true"`)},
+		{ID: "E7.binding-cache.vault", Target: "vault", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "fail", Why: []byte(guardWhyBindingLoad)},
+		{ID: "E7.client-tools.startup", Target: "vault", Variant: "prompt", Control: "pass", Guarded: "fail", Live: "fail", Why: []byte(`"marked: got true, want false; not live"`), Errors: guardErrStartupLoad},
 	} {
 		if got := errs(base(r)); !strings.Contains(got, "listed as unmeasured") {
 			t.Errorf("%s %s %s/%s/%s: the check accepted it: %s", r.ID, r.Target, r.Control, r.Guarded, r.Live, got)

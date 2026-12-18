@@ -239,12 +239,23 @@ type guardUnmeasured struct {
 	ID, Target, Why string
 	Variants        []string
 	OrPass          bool
+	Failed          bool
+	Errors          []string
+	Because         string
 }
 
 const (
 	guardWhyFramedWorker = `"incomplete: guarded worker fixture: worker frame document not witnessed"`
 	guardWhyWorkerHost   = `"incomplete: guarded worker fixture: worker host Document navigation returned net::ERR_BLOCKED_BY_CLIENT"`
 	guardWhyClientTab    = `"incomplete: guarded workerEvents: the stand-in never served the worker beat; guarded workerTraffic: the stand-in never served the worker beat; guarded worker fixture: worker host Document navigation returned net::ERR_BLOCKED_BY_CLIENT"`
+	guardWhyBindingLoad  = `"absent: got false, want true; nativeFetch: got false, want true; roundTrip: got false, want true; removed: got false, want true; not live"`
+	guardWhyStartupLoad  = `"ordinary: got false, want true; recovered: got false, want true; not live"`
+	guardTouchedTabLoad  = "the row needs a protected document to load in a tab the client has touched, and this guard never lets one load there"
+)
+
+var (
+	guardErrBindingLoad = []string{"clientTools: binding fixture document not committed"}
+	guardErrStartupLoad = []string{"clientTools: document not committed"}
 )
 
 var guardUnmeasuredRows = []guardUnmeasured{
@@ -256,6 +267,14 @@ var guardUnmeasuredRows = []guardUnmeasured{
 	{ID: "C3.protected-worker-dedicated.discovery-off.client-tab", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyClientTab},
 	{ID: "C3.protected-worker-dedicated.discovery-pages.client-tab", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyClientTab},
 	{ID: "C3.protected-worker-dedicated.discovery-pages.client-tab", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyClientTab},
+	{ID: "E7.binding-page.seven", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyBindingLoad, Failed: true, Errors: guardErrBindingLoad, Because: guardTouchedTabLoad},
+	{ID: "E7.binding-page.vault", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyBindingLoad, Failed: true, Errors: guardErrBindingLoad, Because: guardTouchedTabLoad},
+	{ID: "E7.binding-back.seven", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyBindingLoad, Failed: true, Errors: guardErrBindingLoad, Because: guardTouchedTabLoad},
+	{ID: "E7.binding-back.vault", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyBindingLoad, Failed: true, Errors: guardErrBindingLoad, Because: guardTouchedTabLoad},
+	{ID: "E7.binding-cache.seven", Target: "seven", Variants: []string{"prompt", "lagging"}, Why: guardWhyBindingLoad, Failed: true, Errors: guardErrBindingLoad, Because: guardTouchedTabLoad},
+	{ID: "E7.binding-cache.vault", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyBindingLoad, Failed: true, Errors: guardErrBindingLoad, Because: guardTouchedTabLoad},
+	{ID: "E7.client-tools.startup", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyStartupLoad, Failed: true, Errors: guardErrStartupLoad, Because: guardTouchedTabLoad},
+	{ID: "E7.client-tools.inherited", Target: "vault", Variants: []string{"prompt", "lagging"}, Why: guardWhyStartupLoad, Failed: true, Errors: guardErrStartupLoad, Because: guardTouchedTabLoad},
 }
 
 func guardUnmeasuredEntry(r guardRow) (guardUnmeasured, bool) {
@@ -268,6 +287,12 @@ func guardUnmeasuredEntry(r guardRow) (guardUnmeasured, bool) {
 }
 
 func guardUnmeasuredMismatch(e guardUnmeasured, r guardRow) string {
+	if e.Failed {
+		if r.Control == "pass" && r.Guarded == "fail" && r.Live == "fail" && strings.TrimSpace(string(r.Why)) == e.Why && slices.Equal(r.Errors, e.Errors) {
+			return ""
+		}
+		return fmt.Sprintf("listed as unmeasured (%s) with control pass, guarded and live fail, why %s and errors %v, but it reported control %s, guarded %s, live %s, why %s, errors %v", e.Because, e.Why, e.Errors, r.Control, r.Guarded, r.Live, r.Why, r.Errors)
+	}
 	if e.OrPass && r.Control == "pass" && r.Guarded == "pass" && r.Live == "pass" && len(r.Errors) == 0 {
 		return ""
 	}
