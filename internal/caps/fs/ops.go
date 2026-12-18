@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"os"
-	"path/filepath"
 	"syscall"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
@@ -26,7 +25,7 @@ type openFlags struct {
 
 type empty struct{}
 
-func pathOp(m *Mount, op string, a args, scope string) (any, error) {
+func pathOp(m *Mount, op string, a args, ss *session) (any, error) {
 	switch op {
 	case "stat", "mkdir", "rmdir", "unlink", "readlink", "setattr":
 		p, err := a.path()
@@ -42,7 +41,7 @@ func pathOp(m *Mount, op string, a args, scope string) (any, error) {
 				return nil, err
 			}
 		}
-		return onePath(op, t, a, scope)
+		return onePath(op, m, t, a, ss)
 	case "rename":
 		return rename(m, a)
 	case "symlink":
@@ -56,17 +55,19 @@ func pathOp(m *Mount, op string, a args, scope string) (any, error) {
 	return nil, fail("EINVAL", "unknown op")
 }
 
-func onePath(op string, t target, a args, scope string) (any, error) {
+func onePath(op string, m *Mount, t target, a args, ss *session) (any, error) {
 	switch op {
 	case "stat":
 		st, err := lstatInfo(t.path)
 		if err != nil {
 			return nil, err
 		}
-		return st.keyed(scope), nil
+		attr := st.attr()
+		attr.DirectoryKey = ss.key(m, t.path, st)
+		return attr, nil
 	case "mkdir":
 		if a.has("parent") {
-			return empty{}, checkedMkdir(t, a, scope)
+			return empty{}, checkedMkdir(m, t, a, ss)
 		}
 		return empty{}, makeDir(t.path)
 	case "rmdir":
@@ -100,8 +101,8 @@ func onePath(op string, t target, a args, scope string) (any, error) {
 
 const noCheckedMkdir = "this host can't bind a mkdir to its parent"
 
-func checkedMkdir(t target, a args, scope string) error {
-	if scope == "" {
+func checkedMkdir(m *Mount, t target, a args, ss *session) error {
+	if !checkedMkdirSupported || ss == nil {
 		return fail("ENOTSUP", noCheckedMkdir)
 	}
 	want, ok := a.str("parent")
@@ -111,7 +112,7 @@ func checkedMkdir(t target, a args, scope string) error {
 	if t.root {
 		return fail("EEXIST", systemMessages["EEXIST"])
 	}
-	return makeDirIn(filepath.Dir(t.path), filepath.Base(t.path), scope, want)
+	return ss.mkdirIn(m, t.path, want)
 }
 
 func rename(m *Mount, a args) (any, error) {

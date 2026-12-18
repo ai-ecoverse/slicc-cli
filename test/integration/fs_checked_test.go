@@ -99,6 +99,41 @@ func TestFSCheckedMkdir(t *testing.T) {
 		}
 	}
 
+	gone := filepath.Join(f.folder, "gone")
+	if err := os.Mkdir(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goneKey := c.ok(t, "stat", map[string]any{"path": "gone"}).str("directoryKey")
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.callOn(t, "project", "mkdir", map[string]any{"path": "gone/x", "parent": goneKey}); r.reset() != "ESTALE" && r.reset() != "ENOENT" {
+		t.Fatalf("mkdir under a deleted and recreated parent: %v", r)
+	}
+	if exists(filepath.Join(gone, "x")) {
+		t.Fatal("a mkdir under a deleted and recreated parent created the directory")
+	}
+
+	wx := filepath.Join(f.folder, "wx")
+	if err := os.Mkdir(wx, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(wx, 0o333); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(wx, 0o755) })
+	wxKey := c.ok(t, "stat", map[string]any{"path": "wx"}).str("directoryKey")
+	if wxKey == "" {
+		t.Fatal("a write-and-search-only directory has no key")
+	}
+	c.ok(t, "mkdir", map[string]any{"path": "wx/made", "parent": wxKey})
+	if !exists(filepath.Join(wx, "made")) {
+		t.Fatal("the checked mkdir under a 0333 parent created nothing")
+	}
+
 	if err := os.Rename(shared, shared+"-old"); err != nil {
 		t.Fatal(err)
 	}

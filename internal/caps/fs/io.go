@@ -179,7 +179,7 @@ type entry struct {
 	Attr Attr   `json:"attr"`
 }
 
-func listBatchOf(d *os.File, dir, scope string) ([]byte, bool, error) {
+func listBatchOf(d *os.File, dir string, ss *session, m *Mount) ([]byte, bool, error) {
 	names, err := d.Readdirnames(listBatch)
 	done := errors.Is(err, io.EOF) || len(names) == 0
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -189,23 +189,26 @@ func listBatchOf(d *os.File, dir, scope string) ([]byte, bool, error) {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	for _, name := range names {
-		in, err := lstatInfo(filepath.Join(dir, name))
+		p := filepath.Join(dir, name)
+		in, err := lstatInfo(p)
 		if err != nil {
 			continue
 		}
-		_ = enc.Encode(entry{Name: name, Attr: in.keyed(scope)})
+		attr := in.attr()
+		attr.DirectoryKey = ss.key(m, p, in)
+		_ = enc.Encode(entry{Name: name, Attr: attr})
 	}
 	return buf.Bytes(), done, nil
 }
 
 type listing struct {
-	d     *os.File
-	dir   string
-	lex   string
-	scope string
+	d   *os.File
+	dir string
+	lex string
+	ss  *session
 }
 
-func (s *Server) openListing(m *Mount, a args, scope string) (listing, []byte, bool, error) {
+func (s *Server) openListing(m *Mount, a args, ss *session) (listing, []byte, bool, error) {
 	p, err := a.path()
 	if err != nil {
 		return listing{}, nil, true, err
@@ -229,12 +232,12 @@ func (s *Server) openListing(m *Mount, a args, scope string) (listing, []byte, b
 	if err != nil {
 		return listing{}, nil, true, err
 	}
-	lines, done, err := listBatchOf(d, t.path, scope)
+	lines, done, err := listBatchOf(d, t.path, ss, m)
 	if err != nil {
 		_ = d.Close()
 		return listing{}, nil, true, err
 	}
-	return listing{d: d, dir: t.path, lex: t.lex, scope: scope}, lines, done, nil
+	return listing{d: d, dir: t.path, lex: t.lex, ss: ss}, lines, done, nil
 }
 
 func (s *Server) nextListing(m *Mount, ls listing) ([]byte, bool, error) {
@@ -257,15 +260,15 @@ func (s *Server) nextListing(m *Mount, ls listing) ([]byte, bool, error) {
 	if err1 != nil || err2 != nil || !os.SameFile(a, b) {
 		return nil, true, fail("ESTALE", "the directory moved during the list")
 	}
-	return listBatchOf(d, rp, ls.scope)
+	return listBatchOf(d, rp, ls.ss, m)
 }
 
 func (s *Server) list(st *link.Stream, m *Mount, a args) error {
-	scope, err := s.scope(st.Link(), m)
+	ss, err := s.session(st.Link())
 	if err != nil {
 		return err
 	}
-	ls, lines, done, err := s.openListing(m, a, scope)
+	ls, lines, done, err := s.openListing(m, a, ss)
 	if err != nil {
 		return err
 	}

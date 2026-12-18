@@ -120,22 +120,18 @@ func renamePath(from, to string) error { return unix.Rename(from, to) }
 
 func makeDir(p string) error { return unix.Mkdir(p, 0o777) }
 
-func makeDirIn(parent, name, scope, want string) error {
-	d, err := openDir(parent)
-	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
-		return fail("ESTALE", staleParent)
+func openSearch(p string) (*os.File, error) {
+	fd, err := unix.Open(p, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	for errors.Is(err, unix.EINTR) {
+		fd, err = unix.Open(p, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { _ = d.Close() }()
-	in, err := fstatInfo(d)
-	if err != nil {
-		return err
-	}
-	if in.kind != KindDirectory || in.key(scope) != want {
-		return fail("ESTALE", staleParent)
-	}
+	return os.NewFile(uintptr(fd), p), nil
+}
+
+func mkdirAt(d *os.File, name string) error {
 	rc, err := d.SyscallConn()
 	if err != nil {
 		return err
