@@ -37,6 +37,8 @@ func u32[T ~uint16 | ~uint32](v T) uint32 { return uint32(v) }
 
 func i64[T ~int32 | ~uint32 | ~int64](v T) int64 { return int64(v) }
 
+func u64[T ~int32 | ~uint32 | ~int64 | ~uint64](v T) uint64 { return uint64(v) }
+
 func infoOf(st *unix.Stat_t) info {
 	i := info{
 		size:    st.Size,
@@ -44,7 +46,7 @@ func infoOf(st *unix.Stat_t) info {
 		atimeNs: st.Atim.Nano(),
 		mode:    u32(st.Mode) & 0o7777,
 		ino:     st.Ino,
-		dev:     uint64(st.Dev),
+		dev:     u64(st.Dev),
 		kind:    KindFile,
 	}
 	switch u32(st.Mode) & unix.S_IFMT {
