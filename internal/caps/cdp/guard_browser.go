@@ -110,6 +110,7 @@ func (g *guard) fromBrowser(data []byte) (verdict browserVerdict) {
 		settled := g.settleHoldsLocked()
 		verdict.send = append(verdict.send, settled.send...)
 		verdict.page = append(verdict.page, settled.page...)
+		verdict.page = append(verdict.page, g.releaseArmRepliesLocked()...)
 		verdict.page = append(verdict.page, g.takeContextSettlePageLocked()...)
 		verdict.send = append(verdict.send, g.takeContextSettleSendLocked()...)
 		verdict.send = append(verdict.send, frameSend...)

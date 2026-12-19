@@ -22,23 +22,28 @@ func closeProtectedGuard(t *testing.T) *guard {
 }
 
 func closeDrain(g *guard, v browserVerdict) browserVerdict {
-	for _, raw := range v.send {
+	for i := 0; i < len(v.send); i++ {
 		var m struct {
 			ID        *int64 `json:"id"`
 			Method    string `json:"method"`
 			SessionID string `json:"sessionId"`
 		}
-		_ = json.Unmarshal(raw, &m)
-		if m.Method != "Target.getTargetInfo" || m.SessionID != "RELAY" || m.ID == nil {
+		_ = json.Unmarshal(v.send[i], &m)
+		if m.ID == nil {
 			continue
 		}
-		answer := encode(map[string]any{
-			"id":        *m.ID,
-			"sessionId": "RELAY",
-			"result": map[string]any{
-				"targetInfo": map[string]any{"targetId": "OPENER", "type": "page", "url": "https://ordinary.test/"},
-			},
-		})
+		var result map[string]any
+		switch {
+		case m.Method == "Target.getTargetInfo" && m.SessionID == "RELAY":
+			result = map[string]any{"targetInfo": map[string]any{"targetId": "OPENER", "type": "page", "url": "https://ordinary.test/"}}
+		case m.Method == "Target.attachToTarget" && m.SessionID == "RELAY":
+			result = map[string]any{"sessionId": fmt.Sprintf("NAV-%d", *m.ID)}
+		case m.Method == "Fetch.enable":
+			result = map[string]any{}
+		default:
+			continue
+		}
+		answer := encode(map[string]any{"id": *m.ID, "sessionId": m.SessionID, "result": result})
 		more := g.fromBrowser(answer)
 		v.send = append(v.send, more.send...)
 		v.page = append(v.page, more.page...)

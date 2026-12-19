@@ -390,6 +390,7 @@ type guard struct {
 	heldExtensionPaints   map[callKey]*heldExtensionPaint
 	pendingPage           [][]byte
 	answeredHeld          [][]byte
+	armReplies            []armReply
 	frameReplyMethods     map[callKey]string
 	extensionShownCleared bool
 	extensionProbeWorlds  map[string]bool

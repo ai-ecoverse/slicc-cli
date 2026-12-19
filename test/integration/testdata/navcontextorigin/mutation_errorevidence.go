@@ -149,6 +149,7 @@ func (nt *navTarget) settle(failed bool) {
 		return
 	}
 	nt.done, nt.failed = true, failed
+	placementNavMark(nt)
 	close(nt.ready)
 }
 
@@ -178,6 +179,7 @@ func (g *guard) touchLocked(targetID, typ string) [][]byte {
 		return nil
 	}
 	nt := &navTarget{target: targetID, ready: make(chan struct{}), start: time.Now(), worker: workerTypes[typ], shared: typ == "shared_worker", iframe: typ == "iframe"}
+	g.ownNav(nt)
 	if t := g.targets[targetID]; typ == "page" && (t == nil || docConfirmAnnounceBlank(docConfirmURLClass(t.url))) {
 		nt.blankAnnounced = true
 	}
@@ -186,6 +188,7 @@ func (g *guard) touchLocked(targetID, typ string) [][]byte {
 	}
 	nt.awayAt = g.reads.away(nt.start)
 	g.navTargets[targetID] = nt
+	g.invalidatePlacement()
 	sent := time.Now()
 	msg := g.callbackLocked(g.relaySession, "Target.attachToTarget", map[string]any{"targetId": targetID, "flatten": true}, func(m message) [][]byte {
 		if took := time.Since(sent); took > slowGuard {
@@ -207,8 +210,13 @@ func (g *guard) navAttachedLocked(nt *navTarget, m message) [][]byte {
 	}
 	g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[nt.target])...)
 	nt.session = res.SessionID
+	g.invalidatePlacement()
 	g.movedLocked(nt, time.Now())
 	g.navSessions[res.SessionID] = nt
+	g.invalidatePlacement()
+	if t := g.targets[nt.target]; t != nil {
+		g.openedReports[res.SessionID] = t.replaced
+	}
 	sent := time.Now()
 	step := func(method string) func(m message) [][]byte {
 		return func(m message) [][]byte {
@@ -257,6 +265,9 @@ func (nt *navTarget) stepLocked(g *guard, m message) [][]byte {
 	if nt.pending--; nt.pending == 0 {
 		if nt.worker || (g.targets[nt.target] != nil && g.targets[nt.target].typ == "iframe") {
 			nt.settle(false)
+			if nt.iframe && g.targets[nt.target].originWitness == nil && !protect.Inheriting(g.targets[nt.target].url) {
+				return g.sampleConsoleTreeLocked(nt)
+			}
 			return nil
 		}
 		return g.readFramesLocked(nt, func() [][]byte {
@@ -293,6 +304,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 		return g.navReleaseLocked(nt)
 	}
 	send := g.navWorldLocked(nt, m)
+	send = append(send, g.startupNavEventLocked(nt, m)...)
 	g.noteFulfilledCommitLocked(nt.target, m)
 	before := nt.commits
 	nt.commitLocked(m)
@@ -304,6 +316,7 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 	g.resetFailedLoadProofOnNavLocked(nt, m.Method)
 	if m.Method == "Page.frameStartedNavigating" || m.Method == "Page.frameNavigated" || m.Method == "Page.frameStoppedLoading" {
 		nt.revision++
+		g.invalidatePlacement()
 	}
 	g.confirmSetupCommitLocked(nt, m, before)
 	if nt.confirm != nil && !nt.confirm.done {
@@ -344,9 +357,10 @@ func (g *guard) navEventLocked(nt *navTarget, m *message) [][]byte {
 				nt.blockHistory(p.Request.URL)
 			}
 			send = append(send, g.blockChildLocked(nt.target, p.FrameID)...)
+			nt.noteBlockedLoader(p.FrameID, p.NetworkID)
 		}
 		g.logf("cdp: failed a protected document or client-issued request in a target this stream touched target=%s session=%s frame=%s", nt.target, nt.session, p.FrameID)
-		msg := g.failGuardedRequestLocked(nt, p.RequestID, p.Request.URL)
+		msg := g.failGuardedRequestLocked(nt, p.RequestID, p.Request.URL, p.NetworkID)
 		g.noteSetupProtectedNavLocked(nt, m)
 		return append(send, msg)
 	}
@@ -371,8 +385,11 @@ func (nt *navTarget) blockHistory(url string) {
 	}
 	nt.historyLocked = true
 }
-func (g *guard) failGuardedRequestLocked(nt *navTarget, id, url string) []byte {
+func (g *guard) failGuardedRequestLocked(nt *navTarget, id, url, loader string) []byte {
 	return g.callbackLocked(nt.session, "Fetch.failRequest", map[string]any{"requestId": id, "errorReason": "BlockedByClient"}, func(reply message) [][]byte {
+		if reply.Error != nil {
+			delete(nt.blockedLoaders, loader)
+		}
 		if nt.blockedHistoryURL == url {
 			nt.blockConfirmed = reply.Error == nil
 			if !nt.blockConfirmed {
@@ -390,13 +407,18 @@ func (g *guard) navDetachedLocked(sessionID string) {
 	}
 	g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[nt.target])...)
 	delete(g.navSessions, sessionID)
+	g.invalidatePlacement()
+	delete(g.openedReports, sessionID)
 	if !nt.done {
 		g.logf("cdp: lost the session guarding a target's navigations before it was ready")
 	}
 	nt.session = ""
+	g.invalidatePlacement()
 	nt.fetchArmed = false
+	nt.blockedLoaders = nil
 	nt.settle(true)
 	nt.failed = true
+	g.invalidatePlacement()
 	nt.openFramesGate()
 	if nt.confirm != nil {
 		nt.confirm.settle(true)
@@ -419,13 +441,18 @@ func (g *guard) navForgetLocked(targetID string) {
 	g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[targetID])...)
 	g.forgetClientTargetLocked(targetID)
 	delete(g.navTargets, targetID)
+	g.invalidatePlacement()
 	g.forgetFulfilledTargetLocked(targetID)
 	delete(g.keptURLLatch, targetID)
 	delete(g.tainted, targetID)
+	delete(g.sheetTainted, targetID)
 	delete(g.clean, targetID)
 	if nt.session != "" {
 		delete(g.navSessions, nt.session)
+		g.invalidatePlacement()
+		delete(g.openedReports, nt.session)
 	}
+	nt.window.endSettling()
 	nt.settle(true)
 	if nt.confirm != nil {
 		nt.confirm.settle(true)
@@ -530,6 +557,7 @@ func (nt *navTarget) commitStartedNavigatingLocked(p navCommitParams) {
 		return
 	}
 	nt.navGen++
+	placementNavMark(nt)
 	nt.navigationURL = p.URL
 	if nt.loading == nil {
 		nt.loading = map[string]int{}
@@ -560,9 +588,11 @@ func (nt *navTarget) commitFrameNavigatedLocked(p navCommitParams) {
 	sameError := chromeErrorDocument(nt.documentURL) && chromeErrorDocument(p.Frame.URL) && nt.navigationURL == "" && (nt.loaderID == "" || nt.loaderID == p.Frame.LoaderID)
 	if p.Frame.UnreachableURL != "" || !sameError {
 		nt.errorURL = p.Frame.UnreachableURL
+		placementNavMark(nt)
 	}
 	nt.documentURL = p.Frame.URL
 	nt.loaderID = p.Frame.LoaderID
+	placementNavMark(nt)
 	if p.Frame.SecurityOrigin != "" {
 		nt.securityOrigin = p.Frame.SecurityOrigin
 	}
