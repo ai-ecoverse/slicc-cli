@@ -829,7 +829,7 @@ var methodRules = map[string]func(g *guard, c *command) string{
 func (g *guard) cookieURLsRule(c *command) string {
 	list, _ := c.params["urls"].([]any)
 	for _, item := range list {
-		if u, ok := item.(string); ok && protect.Unparseable(u) {
+		if u, ok := item.(string); ok && protect.Unverified(u) {
 			return refusedParse
 		}
 	}

@@ -544,8 +544,16 @@ func Unparseable(raw string) bool {
 	return (*Origins)(nil).refuses(input{op: unparseableOp, raw: raw})
 }
 
+func Unverified(raw string) bool {
+	if Unparseable(raw) {
+		return true
+	}
+	zone, _ := (*Origins)(nil).decide(input{op: sheetOriginOp, raw: raw})
+	return zone && unwrap(parse(raw)) == nil
+}
+
 func Parses(raw string) bool {
-	return raw != "" && raw != "null" && raw != "://" && !Unparseable(raw)
+	return raw != "" && raw != "null" && raw != "://" && !Unverified(raw)
 }
 
 func Inheriting(raw string) bool {
