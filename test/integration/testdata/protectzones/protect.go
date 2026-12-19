@@ -271,19 +271,22 @@ func TestZoneDecisions(t *testing.T) {
 
 func TestZoneFailsClosed(t *testing.T) {
 	o := MustNew(nil)
-	for _, c := range []zoneVector{
-		{"ZeroWidthJoinerLabel", "https://xn--1ug.sliccy.ai/"},
-		{"ZeroWidthJoinerDeeper", "https://a.xn--1ug.sliccy.ai/"},
-		{"InvalidACELabel", "https://xn--a.sliccy.ai/"},
-		{"InvalidACEDeeper", "https://a.xn--a.sliccy.ai/"},
-		{"SpaceLabel", "http://exa mple.sliccy.ai/"},
-		{"SpaceDeeper", "http://a.exa mple.sliccy.ai/"},
-		{"ListedBadPort", "https://echo.sliccy.ai:99999/"},
-		{"ApexBadPort", "https://sliccy.ai:99999/"},
+	for _, c := range []struct {
+		name, in    string
+		unparseable bool
+	}{
+		{"ZeroWidthJoinerLabel", "https://xn--1ug.sliccy.ai/", false},
+		{"ZeroWidthJoinerDeeper", "https://a.xn--1ug.sliccy.ai/", true},
+		{"InvalidACELabel", "https://xn--a.sliccy.ai/", false},
+		{"InvalidACEDeeper", "https://a.xn--a.sliccy.ai/", true},
+		{"SpaceLabel", "http://exa mple.sliccy.ai/", true},
+		{"SpaceDeeper", "http://a.exa mple.sliccy.ai/", true},
+		{"ListedBadPort", "https://echo.sliccy.ai:99999/", true},
+		{"ApexBadPort", "https://sliccy.ai:99999/", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if !Unparseable(c.in) || !o.Loaded(c.in) || !o.Target(c.in, false, NoOpener) {
-				t.Errorf("%q: unparseable %v, Loaded %v, Target %v; want it refused as unparseable", c.in, Unparseable(c.in), o.Loaded(c.in), o.Target(c.in, false, NoOpener))
+			if Unparseable(c.in) != c.unparseable || !Unverified(c.in) || Parses(c.in) || !o.Loaded(c.in) || !o.Target(c.in, false, NoOpener) {
+				t.Errorf("%q: unparseable %v (want %v), unverified %v, parses %v, Loaded %v, Target %v; want it refused as a URL slicc can't parse", c.in, Unparseable(c.in), c.unparseable, Unverified(c.in), Parses(c.in), o.Loaded(c.in), o.Target(c.in, false, NoOpener))
 			}
 		})
 	}

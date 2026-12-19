@@ -146,12 +146,14 @@ func TestProtectRefusalAndRedaction(t *testing.T) {
 
 func TestProtectParserRefusals(t *testing.T) {
 	parsed := map[string]bool{
-		"https://seven.sliccy.ai!é/": false,
-		"https://é(.sliccy.ai/":      true,
-		"http://127.0.0.1(é:5710/":   false,
-		"http://Ã(/":                 false,
-		"https://xn--1ch.example/":   false,
-		"https://seven.sliccy.ai𞛀/":  false,
+		"https://seven.sliccy.ai!é/":       false,
+		"https://é(.sliccy.ai/":            true,
+		"http://127.0.0.1(é:5710/":         false,
+		"http://Ã(/":                       false,
+		"https://xn--1ch.example/":         false,
+		"https://seven.sliccy.ai𞛀/":        false,
+		"https://xn--seven-.sliccy.ai/os/": true,
+		"https://xn--1ug.sliccy.ai/":       true,
 	}
 	o := protect.MustNew([]string{"http://127.0.0.1:5710", "http://[::1]:9000"})
 	for _, raw := range []string{
