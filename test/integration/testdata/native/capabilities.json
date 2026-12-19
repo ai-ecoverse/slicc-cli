@@ -54,6 +54,9 @@
     "lease": {
       "json": "none"
     },
+    "ntfy": {
+      "json": "none"
+    },
     "open": {
       "json": "events",
       "vocabulary": "events"

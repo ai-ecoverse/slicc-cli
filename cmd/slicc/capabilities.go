@@ -65,6 +65,7 @@ var commandTable = map[string]commandInfo{
 	"decide":       {JSON: jsonEvents, Vocabulary: vocabularyEvents},
 	"cdp":          {JSON: jsonEvents, Vocabulary: vocabularyEvents},
 	"lease":        {JSON: jsonNone},
+	"ntfy":         {JSON: jsonNone},
 	"browsers":     {JSON: jsonDocument},
 	"launch":       {JSON: jsonEvents, Vocabulary: vocabularyEvents},
 	"update":       {JSON: jsonNone},

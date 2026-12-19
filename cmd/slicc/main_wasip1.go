@@ -27,11 +27,16 @@ usage:
   slicc tray url|rotate|unlink <device>|retry
                             print or rotate the join URL, drop a device,
                             reconnect (slicc tray --help)
+  slicc ntfy                ntfy's client config: host, token set or not
+  slicc ntfy setup|hook add <name>|hook list|hook rm <name>
+                            give ntfy a token for SLICC's gateway, make
+                            webhook URLs (slicc ntfy --help)
   slicc --version           print the version
   slicc --help              print this help
 
 slicc reaches the other SLICC instance through the local link facade
-(SLICC_LINK_URL). The tray command uses the same facade for local requests.
+(SLICC_LINK_URL). The tray and ntfy commands use the same facade for local
+requests.
 Other slicc commands aren't available inside SLICC.
 `
 
@@ -56,6 +61,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runWasiLease(args[1:], stdout, stderr)
 	case "tray":
 		return runTray(args[1:], stdout, stderr)
+	case "ntfy":
+		return runNtfy(args[1:], os.Stdin, stdout, stderr)
 	}
 	if isJoinRef(args[0]) {
 		join, err := readJoinRef(args[0], os.Stdin)

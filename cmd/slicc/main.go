@@ -51,12 +51,17 @@ usage:
   slicc --help              print this help
 ` + defaultHelp
 
+var beforeStartup = map[string]func([]string, io.Writer, io.Writer) int{
+	"lease": runLease,
+	"ntfy":  runNtfy,
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "capabilities" {
 		return runCapabilities(args[1:], stdout, stderr)
 	}
-	if len(args) > 0 && args[0] == "lease" {
-		return runLease(args[1:], stdout, stderr)
+	if len(args) > 0 && beforeStartup[args[0]] != nil {
+		return beforeStartup[args[0]](args[1:], stdout, stderr)
 	}
 	resumed = takeResume()
 	companionsOnPath()
