@@ -189,7 +189,7 @@ func TestWasiNtfySetupRefusals(t *testing.T) {
 		refuse("two", "default-host: https://ntfy.sh\n---\nsubscribe: []\n", "it holds more than one YAML document"),
 		refuse("list", "- default-host\n- default-token\n", "its top level isn't a list of key: value settings"),
 		refuse("flow", "{default-command: echo, subscribe: []}\n", "it is one {…} mapping, which slicc doesn't rewrite"),
-		refuse("twice", "default-token: tk_a\ndefault-token: tk_b\n", `it isn't valid YAML (yaml: unmarshal errors: line 2: mapping key "default-token" already defined at line 1)`),
+		refuse("twice", "default-token: tk_a\ndefault-token: tk_b\n", `it isn't valid YAML (yaml: construct errors: line 2: mapping key "default-token" already defined at line 1)`),
 		{Name: "an anchor slicc can't rewrite", Argv: []string{"slicc", "ntfy", "setup"}, Env: map[string]string{"HOME": home("anchor")},
 			Files: map[string]string{ntfyYAML(home("anchor")): anchored}, Scenario: []map[string]any{ntfyAccess(ntfyTok)}, Read: []string{ntfyYAML(home("anchor"))},
 			check: func(t *testing.T, r wasiResult) {
