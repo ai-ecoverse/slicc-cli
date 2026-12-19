@@ -382,7 +382,7 @@ function deepRewrite(value, from, to) {
 }
 
 function specializeTabIframeLeak(vector, frameKey, targets) {
-  const clone = deepRewrite(JSON.parse(JSON.stringify(vector)), '{seven}', `{${frameKey}}`);
+  const clone = deepRewrite(JSON.parse(JSON.stringify(vector)), '{protectedTarget}', `{${frameKey}}`);
   clone.targets = targets;
   const frameURL = `{${frameKey}}/doc?n=frame-`;
   clone.trigger = [
