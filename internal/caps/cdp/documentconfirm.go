@@ -362,7 +362,7 @@ func (g *guard) passDocConfirmLocked(dc *docConfirm) [][]byte {
 		if h.hasEvent && len(h.event) > 0 {
 			g.pendingPage = append(g.pendingPage, h.event)
 		}
-		if h.hasReply && len(h.reply) > 0 && !g.parkUntilArmedLocked(dc.target, sid, h) {
+		if h.hasReply && len(h.reply) > 0 && !g.parkUntilArmedLocked(dc.target, sid, h.replySid, h.replyID, h.reply) {
 			g.pendingPage = append(g.pendingPage, h.reply)
 		}
 	}

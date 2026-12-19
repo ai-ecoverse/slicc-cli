@@ -125,7 +125,6 @@ type navTarget struct {
 	documentsOnly      bool
 	documentsAsked     bool
 	fetchArmed         bool
-	armReplies         []armReply
 	framesGate         chan struct{}
 	framesReads        int
 	wake               *time.Timer
@@ -207,7 +206,6 @@ func (g *guard) navAttachedLocked(nt *navTarget, m message) [][]byte {
 	if m.Error != nil || json.Unmarshal(m.Result, &res) != nil || res.SessionID == "" {
 		g.logf("cdp: couldn't guard a target's navigations: %s", m.Error)
 		nt.settle(true)
-		g.releaseArmRepliesLocked(nt)
 		return nil
 	}
 	g.contextSettleSend = append(g.contextSettleSend, g.retireWorkerWitnessLocked(g.targets[nt.target])...)
@@ -425,34 +423,6 @@ func (g *guard) navDetachedLocked(sessionID string) {
 	if nt.confirm != nil {
 		nt.confirm.settle(true)
 	}
-	g.releaseArmRepliesLocked(nt)
-}
-
-type armReply struct {
-	session  string
-	id       int64
-	replySid string
-	reply    []byte
-}
-
-func (g *guard) parkUntilArmedLocked(target, session string, h *docHold) bool {
-	nt := g.navTargets[target]
-	if !attachReplyAfterNavFetch() || nt == nil || nt.worker || nt.done || nt.fetchArmed {
-		return false
-	}
-	nt.armReplies = append(nt.armReplies, armReply{session: session, id: h.replyID, replySid: h.replySid, reply: h.reply})
-	return true
-}
-
-func (g *guard) releaseArmRepliesLocked(nt *navTarget) {
-	for _, r := range nt.armReplies {
-		if s := g.sessions[r.session]; g.refused[r.session] || s != nil && s.refused {
-			g.answerHeldLocked(refusal(r.id, r.replySid, refusedTarget))
-			continue
-		}
-		g.answerHeldLocked(r.reply)
-	}
-	nt.armReplies = nil
 }
 
 func (g *guard) navReleaseLocked(nt *navTarget) [][]byte {
@@ -487,7 +457,6 @@ func (g *guard) navForgetLocked(targetID string) {
 	if nt.confirm != nil {
 		nt.confirm.settle(true)
 	}
-	g.releaseArmRepliesLocked(nt)
 }
 
 func (g *guard) frameProtected(url, origin, unreachable string) bool {

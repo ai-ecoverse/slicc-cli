@@ -239,7 +239,6 @@ func (g *guard) fetchStepLocked(nt *navTarget, session string, step func(m messa
 	return func(m message) [][]byte {
 		if m.Error == nil || !documentsOnlyRefusal(m.Error) {
 			nt.fetchArmed = m.Error == nil
-			g.releaseArmRepliesLocked(nt)
 			return step(m)
 		}
 		nt.fetchArmed = false
@@ -252,7 +251,6 @@ func (g *guard) fetchStepLocked(nt *navTarget, session string, step func(m messa
 			nt.documentsOnly = res.Error == nil
 			g.documentsOnly = g.documentsOnly || nt.documentsOnly
 			nt.fetchArmed = res.Error == nil
-			g.releaseArmRepliesLocked(nt)
 			return step(res)
 		})}
 	}

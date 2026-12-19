@@ -150,6 +150,14 @@ func TestNavArmAttachReply(t *testing.T) {
 		w.browser(map[string]any{"method": "Target.detachedFromTarget", "params": map[string]any{"sessionId": naNav, "targetId": naTarget}})
 		w.mustAnswered(`"sessionId":"` + naSession + `"`)
 	})
+	t.Run("refused-when-client-detached-before-armed", func(t *testing.T) {
+		w := naNew(t)
+		w.passConfirm()
+		w.answer(w.sent("RELAY", "Target.attachToTarget"), "RELAY", map[string]any{"sessionId": naNav})
+		w.browser(map[string]any{"method": "Target.detachedFromTarget", "params": map[string]any{"sessionId": naSession, "targetId": naTarget}})
+		w.answer(w.sent(naNav, "Fetch.enable"), naNav, map[string]any{})
+		w.mustAnswered("slicc: refused: ")
+	})
 	t.Run("refused-when-cut-before-armed", func(t *testing.T) {
 		w := naNew(t)
 		w.passConfirm()
