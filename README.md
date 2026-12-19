@@ -72,6 +72,7 @@ With no SLICC profile and no CDP endpoint, `slicc` links SLICC in your everyday 
 | `slicc browsers [--json]` | list running CDP endpoints and installed browsers, best match first |
 | `slicc launch [--browser <id>] [--profile <name>]` | launch a browser with CDP in a SLICC profile and print its CDP URL |
 | `slicc lease …` | give an agent read access to one task tab in your browser, with your approval (see [Signed leases](#signed-leases-one-task-tab)) |
+| `slicc ntfy setup`, `slicc ntfy hook add\|list\|rm` | inside SLICC: give ntfy a token for SLICC's gateway and make webhook URLs (see [Webhooks with ntfy](#webhooks-with-ntfy)) |
 | `slicc install jerk` | install [slicc-jerk](https://github.com/ai-ecoverse/slicc-jerk#readme), which gets tokens for SLICC's vault |
 | `slicc update [--check]` | update this binary |
 | `slicc capabilities [--json]` | what this `slicc` offers a program that drives it |
@@ -175,16 +176,34 @@ Review walks you through choosing a browser, pairing with the requester, and che
 
 ## Inside SLICC
 
-`@ai-ecoverse/wasi-slicc` is `slicc` built for [SLICC’s kernel](https://github.com/ai-ecoverse/slicc-kernel#readme). From one SLICC instance you can prompt, watch and abort an agent on another, list its approvals, and manage your local tray. In the SLICC terminal:
+`@ai-ecoverse/wasi-slicc` is `slicc` built for [SLICC’s kernel](https://github.com/ai-ecoverse/slicc-kernel#readme). From one SLICC instance you can prompt, watch and abort an agent on another, list its approvals, manage your local tray, and give ntfy a token and webhook URLs. In the SLICC terminal:
 
 ```
 slicc <join-url> prompt "…"     # also watch, wait, abort and approvals
 slicc tray                      # the local tray and linked devices
 slicc tray url | rotate | unlink <device> | retry
+slicc ntfy setup [--rotate]     # ntfy's token for SLICC's gateway
+slicc ntfy hook add <name> | hook list | hook rm <name>
 slicc lease start --allow https://example.com --for 2m
 ```
 
 SLICC's page holds the WebRTC link; the program reaches it through the kernel's link facade at `SLICC_LINK_URL` (`tcp://127.0.0.1:<port>`), with slicc-kernel 1.92.0 or later. Only root and `sudo` members (cones) may use it, with kernel users `enforce`. `decide`, `follow`, `attach`, `open`, `agents` and `update` aren't available there.
+
+### Webhooks with ntfy
+
+[`ntfy`](https://github.com/ai-ecoverse/homescoop/tree/main/packages/wasi-ntfy/package#readme) in SLICC talks to SLICC's ntfy gateway at `https://ntfy.sliccy.ai`. `slicc ntfy setup` gets the calling kernel user its own token from SLICC and writes `default-host` and `default-token` into `${XDG_CONFIG_HOME:-$HOME/.config}/ntfy/client.yml` with mode 0600. Every other setting in that file stays as it is, `subscribe:` entries included. It refuses a file it can't parse and says why, never prints the token, and leaves the file as it was when run again. `--rotate` makes a new token first: the old one stops working, hooks keep working. `slicc ntfy` shows what the file says (its host, whether a token is set) without asking SLICC.
+
+`slicc ntfy hook add <name> [--topic <topic>] [--secret <s> | --secret-file <file>|-]` makes a webhook URL and prints only that; the hook's messages arrive on the topic `<name>` (or `--topic`). With a secret, the gateway checks GitHub, Stripe, Standard Webhooks, Slack and GitLab signatures; `--secret-file -` reads it from stdin and keeps it out of `ps`. `slicc ntfy hook list [--json]` lists your hooks and `slicc ntfy hook rm <name>` deletes one. SLICC keeps the gateway's owner secret; `slicc` only asks the link facade.
+
+```sh
+slicc ntfy setup
+mkdir -p ~/.slicc/webhooks && echo '{"target":"cone","message":"GitHub event"}' > ~/.slicc/webhooks/github.json
+url=$(echo "$secret" | slicc ntfy hook add github --secret-file -)   # give $url to GitHub
+ntfy sub github 'agent send cone --lick=webhook --source github "$NTFY_RAW"'                    # a lick per event
+ntfy sub github 'agent --async --name gh-event --prompt "Handle this GitHub event: $NTFY_RAW"'  # a sub-agent per event
+```
+
+Anyone who can post to a hook URL chooses every `$NTFY_*` value the command gets: treat them as untrusted, quote them, and never `eval` them. In the kernel's crontab, `@reboot ntfy sub --from-config` keeps the `subscribe:` entries running across reloads.
 
 ## Web pages in sprinkles
 

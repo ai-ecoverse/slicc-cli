@@ -84,6 +84,25 @@ async function fakeFacade (kernel, client, c, n) {
   }
 }
 
+async function readBack (kernel, client, path) {
+  try {
+    const st = await within(`stating ${path}`, client.fs.lstat(path))
+    return { mode: st.mode & 0o7777, file: st.isFile, text: st.isFile ? decoder.decode(await within(`reading ${path}`, kernel.readFile(path))) : '' }
+  } catch (error) {
+    if (error instanceof Stuck) throw error
+    return null
+  }
+}
+
+async function listBack (client, path) {
+  try {
+    return (await within(`listing ${path}`, client.fs.readdir(path))).sort()
+  } catch (error) {
+    if (error instanceof Stuck) throw error
+    return null
+  }
+}
+
 function realFacade (page, c) {
   page.scenario = c.scenario ?? []
   page.log = []
@@ -105,6 +124,7 @@ async function runCase (kernel, client, c, n) {
   const hosts = c.hosts === undefined ? undefined : await within('reading /etc/hosts', kernel.readFile('/etc/hosts').catch(() => null))
   if (c.hosts !== undefined) await within('writing /etc/hosts', kernel.writeFile('/etc/hosts', c.hosts))
   for (const [path, content] of Object.entries(c.files ?? {})) await within(`writing ${path}`, kernel.writeFile(path, content))
+  for (const [path, mode] of Object.entries(c.modes ?? {})) await within(`chmod ${path}`, kernel.chmod(path, mode))
   let stdout = ''
   let stderr = ''
   const started = Date.now()
@@ -143,7 +163,11 @@ async function runCase (kernel, client, c, n) {
   if (hosts !== undefined) await within('restoring /etc/hosts', kernel.writeFile('/etc/hosts', hosts ?? ''))
   const log = await facade.log()
   await facade.stop()
-  return { name: c.name, status: ended ? ended.status : -1, interrupted, ms: Date.now() - started, stdout, stderr, log }
+  const files = {}
+  for (const path of c.read ?? []) files[path] = await readBack(kernel, client, path)
+  const dirs = {}
+  for (const path of c.list ?? []) dirs[path] = await listBack(client, path)
+  return { name: c.name, status: ended ? ended.status : -1, interrupted, ms: Date.now() - started, stdout, stderr, log, files, dirs }
 }
 
 step('starting the kernel')

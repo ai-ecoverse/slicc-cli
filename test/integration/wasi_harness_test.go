@@ -63,14 +63,22 @@ type wasiConn struct {
 	Text     string           `json:"text"`
 }
 
+type wasiFile struct {
+	Mode int    `json:"mode"`
+	File bool   `json:"file"`
+	Text string `json:"text"`
+}
+
 type wasiResult struct {
-	Name        string     `json:"name"`
-	Status      int        `json:"status"`
-	Interrupted bool       `json:"interrupted"`
-	Stdout      string     `json:"stdout"`
-	Stderr      string     `json:"stderr"`
-	Log         []wasiConn `json:"log"`
-	Error       string     `json:"error"`
+	Name        string               `json:"name"`
+	Status      int                  `json:"status"`
+	Interrupted bool                 `json:"interrupted"`
+	Stdout      string               `json:"stdout"`
+	Stderr      string               `json:"stderr"`
+	Log         []wasiConn           `json:"log"`
+	Files       map[string]*wasiFile `json:"files"`
+	Dirs        map[string][]string  `json:"dirs"`
+	Error       string               `json:"error"`
 }
 
 type wasiCase struct {
@@ -80,6 +88,9 @@ type wasiCase struct {
 	LinkHost       string            `json:"linkHost,omitempty"`
 	Hosts          string            `json:"hosts,omitempty"`
 	Files          map[string]string `json:"files,omitempty"`
+	Modes          map[string]int    `json:"modes,omitempty"`
+	Read           []string          `json:"read,omitempty"`
+	List           []string          `json:"list,omitempty"`
 	User           string            `json:"user,omitempty"`
 	Stdin          *string           `json:"stdin,omitempty"`
 	TTY            bool              `json:"tty,omitempty"`
