@@ -210,6 +210,7 @@ type ncoVector struct {
 	idx                        int
 	url                        string
 	origin                     string
+	projected                  string
 	opener                     string
 	previous                   bool
 	protected                  bool
@@ -249,6 +250,7 @@ func ncoVectors(t *testing.T) ([]string, []ncoVector) {
 			SecurityOrigin string `json:"securityOrigin"`
 			OriginRead     string `json:"originRead"`
 			Sealed         bool   `json:"sealed"`
+			Origin         string `json:"origin"`
 		}
 		b, _ := json.Marshal(row)
 		if err := json.Unmarshal(b, &c); err != nil {
@@ -256,7 +258,7 @@ func ncoVectors(t *testing.T) ([]string, []ncoVector) {
 		}
 		for k := range row {
 			switch k {
-			case "url", "contextOrigin", "opener", "previous", "protected", "type", "role", "securityOrigin", "originRead", "sealed":
+			case "url", "contextOrigin", "opener", "previous", "protected", "type", "role", "securityOrigin", "originRead", "sealed", "origin":
 			default:
 				t.Fatalf("vector %d has a field the guard row does not drive: %s", i, k)
 			}
@@ -264,10 +266,10 @@ func ncoVectors(t *testing.T) ([]string, []ncoVector) {
 		if c.Type == "" {
 			c.Type = "page"
 		}
-		if c.Sealed || c.OriginRead != "" && c.OriginRead != "ok" {
+		if c.Sealed || c.OriginRead != "" && c.OriginRead != "ok" || c.Origin != "" && (c.Type == "worker" || c.OriginRead != "") {
 			t.Fatalf("unsupported context witness: %s", b)
 		}
-		out = append(out, ncoVector{c.SecurityOrigin, c.OriginRead, c.Type, i, c.URL, c.ContextOrigin, c.Opener, c.Previous, c.Protected})
+		out = append(out, ncoVector{c.SecurityOrigin, c.OriginRead, c.Type, i, c.URL, c.ContextOrigin, c.Origin, c.Opener, c.Previous, c.Protected})
 	}
 	return npm.Origins, out
 }
@@ -346,6 +348,9 @@ func TestNavContextOriginVectors(t *testing.T) {
 			got := ncoState(g, "P", "SP")
 			if got.origin != v.origin {
 				t.Fatalf("vector %d: recorded default-context origin %q, want %q", v.idx, got.origin, v.origin)
+			}
+			if v.projected != "" && got.origin != v.projected {
+				t.Fatalf("vector %d: recorded default-context origin %q, want the projected origin %q", v.idx, got.origin, v.projected)
 			}
 			if got.protected != v.protected || got.refused != v.protected {
 				t.Fatalf("vector %+v: protected=%v client refused=%v, want %v", v, got.protected, got.refused, v.protected)

@@ -53,7 +53,7 @@ func approvedDeltas(t *testing.T) map[string]parserDelta {
 	t.Helper()
 	deltas := map[string]parserDelta{}
 	fixtureLines(t, "protectengine/parser-deltas.tsv", func(parts []string) {
-		if len(parts) != 4 || !slices.Contains([]string{"std3", "unicode15", "notequal", "ace"}, parts[0]) {
+		if len(parts) != 4 || !slices.Contains([]string{"std3", "unicode15", "notequal", "ace", "nonchar"}, parts[0]) {
 			t.Fatalf("bad parser delta %q", parts)
 		}
 		u := fixtureURL(t, parts)
