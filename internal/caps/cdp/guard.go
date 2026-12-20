@@ -178,6 +178,8 @@ type session struct {
 	waiting         bool
 	emptyAtAnnounce bool
 	bindingWorlds   map[bindingWorld]*bindingRequest
+	worldCalls      map[int64]bool
+	createdWorlds   map[string]bool
 	cookieLossFull  bool
 	eventLoader     string
 	eventUnique     string

@@ -260,6 +260,7 @@ func (g *guard) unshowLocked(target string, id int64) {
 	}
 	if u := s.contexts[id].unique; u != "" {
 		delete(g.shownUniques, u)
+		g.forgetCreatedWorldLocked(target, u)
 	}
 	delete(s.contexts, id)
 }
@@ -534,6 +535,9 @@ func (g *guard) contextsClearedLocked(target, session string) {
 		}
 	}
 	g.forgetExtensionProbeWorldSessionLocked(session)
+	if s := g.sessions[session]; s != nil {
+		s.worldCalls = nil
+	}
 	w := g.worlds[target]
 	if w == nil {
 		return

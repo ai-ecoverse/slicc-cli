@@ -380,7 +380,9 @@ type responseMeta struct {
 
 func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	k := callKey{m.SessionID, *m.ID}
-	if !g.ownsClientAnswerLocked(k) {
+	owned := g.ownsClientAnswerLocked(k)
+	g.noteWorldReplyLocked(m, owned)
+	if !owned {
 		g.dropChildDocMethodLocked(k)
 		return responseMeta{}, false
 	}

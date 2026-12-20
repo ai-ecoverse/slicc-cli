@@ -261,6 +261,7 @@ func (g *guard) admitLocked(c *command) pageVerdict {
 
 func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 	g.stripIsolatedWorldLocked(c)
+	g.noteWorldCallLocked(c)
 	if c.method == "Page.removeScriptToEvaluateOnNewDocument" {
 		if id, _ := c.params["identifier"].(string); id != "" {
 			delete(g.scripts, admittedScriptKey(c.session, id))
@@ -567,7 +568,7 @@ func (g *guard) bindingRuleLocked(c *command) string {
 		return refusedLaterDocuments
 	}
 	sc := s.contexts[id]
-	if sc == nil || sc.defaultWorld || !sc.isolated {
+	if sc == nil || !sc.defaultWorld && (!sc.isolated || sc.unique == "" || !g.sessions[c.session].createdWorlds[sc.unique]) {
 		return refusedLaterDocuments
 	}
 	return ""
