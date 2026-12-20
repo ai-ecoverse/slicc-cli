@@ -154,6 +154,8 @@ func TestProtectParserRefusals(t *testing.T) {
 		"https://seven.sliccy.ai𞛀/":        false,
 		"https://xn--seven-.sliccy.ai/os/": true,
 		"https://xn--1ug.sliccy.ai/":       true,
+		"https://seven\xff.sliccy.ai/":     true,
+		"https://xn--zca!.sliccy.ai/":      true,
 	}
 	o := protect.MustNew([]string{"http://127.0.0.1:5710", "http://[::1]:9000"})
 	for _, raw := range []string{
