@@ -259,7 +259,7 @@ func TestBindingInstallScope(t *testing.T) {
 }
 
 func TestBindingInstallReceipt(t *testing.T) {
-	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack", "main-id", "main-replaced", "main-pending", "main-sealed"} {
+	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack", "placed-after-churn", "main-id", "main-replaced", "main-pending", "main-sealed"} {
 		t.Run(mode, func(t *testing.T) {
 			c := biNew(t)
 			child := mode == "wrong-child"
@@ -275,10 +275,19 @@ func TestBindingInstallReceipt(t *testing.T) {
 			}
 			c.realm(rnClient, 61, "U", frame, world, main)
 			p := biNamed()
-			if mode == "placed-id" || main {
+			if mode == "placed-id" || mode == "placed-after-churn" || main {
 				p = map[string]any{"name": biName, "executionContextId": 61}
 			}
-			if mode == "placed-id" {
+			if mode == "placed-after-churn" {
+				for n := int64(1000); n < 1000+maxWorlds+1; n++ {
+					unique := fmt.Sprint("CHURN-", n)
+					c.realm(rnClient, n, unique, frame, biWorld, false)
+					c.place(n, frame)
+					c.feed(rnEvent(rnClient, "Runtime.executionContextDestroyed", map[string]any{"executionContextId": n, "executionContextUniqueId": unique}))
+				}
+				step = "current"
+			}
+			if mode == "placed-id" || mode == "placed-after-churn" {
 				c.place(61, frame)
 			}
 			v := c.register(p)
@@ -297,7 +306,7 @@ func TestBindingInstallReceipt(t *testing.T) {
 			if len(last.page) != 1 || last.forward != nil || len(last.send) != 0 {
 				t.Fatalf("unexpected terminal verdict: %+v", last)
 			}
-			ok := mode == "current" || mode == "placed-id" || mode == "main-id"
+			ok := mode == "current" || mode == "placed-id" || mode == "placed-after-churn" || mode == "main-id"
 			c.checkedReply(last.page[0], ok)
 			c.delivered(rnClient, 61, biName, ok)
 			c.delivered(rnClient, 61, "otherBinding", false)

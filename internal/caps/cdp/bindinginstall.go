@@ -448,7 +448,7 @@ func (g *guard) noteWorldCallLocked(c *command) {
 	s.worldCalls[c.id] = true
 }
 
-func (g *guard) noteWorldReplyLocked(m *message) {
+func (g *guard) noteWorldReplyLocked(m *message, owned bool) {
 	s := g.sessions[m.SessionID]
 	if s == nil || !s.worldCalls[*m.ID] {
 		return
@@ -457,7 +457,7 @@ func (g *guard) noteWorldReplyLocked(m *message) {
 	var out struct {
 		ExecutionContextID int64 `json:"executionContextId"`
 	}
-	if m.Error != nil || json.Unmarshal(m.Result, &out) != nil || len(s.createdWorlds) >= maxWorlds {
+	if !owned || m.Error != nil || json.Unmarshal(m.Result, &out) != nil || len(s.createdWorlds) >= maxWorlds {
 		return
 	}
 	shown := g.shown[s.target]
@@ -472,4 +472,15 @@ func (g *guard) noteWorldReplyLocked(m *message) {
 		s.createdWorlds = map[string]bool{}
 	}
 	s.createdWorlds[sc.unique] = true
+}
+
+func (g *guard) forgetCreatedWorldLocked(target, unique string) {
+	if unique == "" {
+		return
+	}
+	for _, s := range g.sessions {
+		if s.target == target {
+			delete(s.createdWorlds, unique)
+		}
+	}
 }
