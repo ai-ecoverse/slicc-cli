@@ -385,6 +385,7 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 		return responseMeta{}, false
 	}
 	meta := responseMeta{k: k}
+	g.noteWorldReplyLocked(m)
 	meta.ownerFrame, meta.ownerCall = g.extensionOwnerCalls[k]
 	delete(g.extensionOwnerCalls, k)
 	meta.versionCall = g.versionCalls[k]

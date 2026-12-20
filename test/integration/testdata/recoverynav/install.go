@@ -40,6 +40,17 @@ func (c *biWire) register(params map[string]any) pageVerdict {
 	return c.g.fromCommand(cmd, cmd.id, true)
 }
 func biNamed() map[string]any { return map[string]any{"name": biName, "executionContextName": biWorld} }
+func (c *biWire) place(id int64, frame string) {
+	c.t.Helper()
+	cmd := c.command("Page.createIsolatedWorld", map[string]any{"frameId": frame, "worldName": biWorld})
+	v := c.g.fromCommand(cmd, cmd.id, true)
+	if v.forward == nil || v.reply != nil {
+		c.t.Fatalf("createIsolatedWorld not forwarded: %s", v.reply)
+	}
+	if a := c.answer(v.forward, map[string]any{"executionContextId": id}); a.forward == nil {
+		c.t.Fatalf("createIsolatedWorld answer dropped: %+v", a)
+	}
+}
 func (c *biWire) answer(wire []byte, result map[string]any) browserVerdict {
 	id, _, sid := rnOutbound(wire)
 	return c.g.fromBrowser(encode(map[string]any{"id": id, "sessionId": sid, "result": result}))
@@ -186,7 +197,7 @@ func (c *biWire) checkedReply(reply []byte, ok bool) {
 }
 
 func TestBindingInstallScope(t *testing.T) {
-	for _, mode := range []string{"unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "unclassified-id", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
+	for _, mode := range []string{"unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "unclassified-id", "foreign-id", "foreign-replaced", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
 		t.Run(mode, func(t *testing.T) {
 			c := biNew(t)
 			params := map[string]any{"name": biName}
@@ -195,6 +206,13 @@ func TestBindingInstallScope(t *testing.T) {
 				params["executionContextName"] = ""
 			case "unclassified-id":
 				c.feed(rnEvent(rnClient, "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 61, "uniqueId": "UNTYPED", "name": biWorld, "auxData": map[string]any{"frameId": rnTarget}}}))
+				params["executionContextId"] = 61
+			case "foreign-id", "foreign-replaced":
+				c.realm(rnClient, 61, "U", rnTarget, biWorld, false)
+				if mode == "foreign-replaced" {
+					c.place(61, rnTarget)
+					c.realm(rnClient, 61, "FOREIGN", rnTarget, biWorld, false)
+				}
 				params["executionContextId"] = 61
 			case "main-replaced", "main-pending", "main-protected", "main-sealed":
 				c.realm(rnClient, 61, "MAIN", rnTarget, "", true)
@@ -259,6 +277,9 @@ func TestBindingInstallReceipt(t *testing.T) {
 			p := biNamed()
 			if mode == "placed-id" || main {
 				p = map[string]any{"name": biName, "executionContextId": 61}
+			}
+			if mode == "placed-id" {
+				c.place(61, frame)
 			}
 			v := c.register(p)
 			if v.reply != nil || v.forward != nil {

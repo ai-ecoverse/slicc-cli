@@ -436,3 +436,40 @@ func (g *guard) futureBindingsLocked(m *message) [][]byte {
 	}
 	return send
 }
+
+func (g *guard) noteWorldCallLocked(c *command) {
+	s := g.sessions[c.session]
+	if c.method != "Page.createIsolatedWorld" || s == nil || len(s.worldCalls) >= maxWorlds {
+		return
+	}
+	if s.worldCalls == nil {
+		s.worldCalls = map[int64]bool{}
+	}
+	s.worldCalls[c.id] = true
+}
+
+func (g *guard) noteWorldReplyLocked(m *message) {
+	s := g.sessions[m.SessionID]
+	if s == nil || !s.worldCalls[*m.ID] {
+		return
+	}
+	delete(s.worldCalls, *m.ID)
+	var out struct {
+		ExecutionContextID int64 `json:"executionContextId"`
+	}
+	if m.Error != nil || json.Unmarshal(m.Result, &out) != nil || len(s.createdWorlds) >= maxWorlds {
+		return
+	}
+	shown := g.shown[s.target]
+	if shown == nil {
+		return
+	}
+	sc := shown.contexts[out.ExecutionContextID]
+	if sc == nil || sc.defaultWorld || !sc.isolated || sc.unique == "" {
+		return
+	}
+	if s.createdWorlds == nil {
+		s.createdWorlds = map[string]bool{}
+	}
+	s.createdWorlds[sc.unique] = true
+}
