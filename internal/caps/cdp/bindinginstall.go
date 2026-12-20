@@ -105,7 +105,7 @@ func (g *guard) addBindingLocked(c *command) pageVerdict {
 func (r *bindingRequest) matches(cid int64, sc *worldCtx, id int64) bool {
 	switch {
 	case id != 0:
-		return cid == id && !sc.defaultWorld && sc.isolated
+		return cid == id && (sc.defaultWorld || sc.isolated)
 	case r.world.main:
 		return sc.defaultWorld
 	}

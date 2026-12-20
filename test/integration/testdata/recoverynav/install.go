@@ -28,7 +28,11 @@ func biNew(t *testing.T) *biWire {
 	return &biWire{rnChrome: c}
 }
 func (c *biWire) realm(sid string, id int64, unique, frame, world string, def bool) browserVerdict {
-	return c.g.fromBrowser(rnEvent(sid, "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": id, "uniqueId": unique, "origin": "https://ordinary.test", "name": world, "auxData": map[string]any{"type": "isolated", "frameId": frame, "isDefault": def}}}))
+	kind := "isolated"
+	if def && world == "" {
+		kind = "default"
+	}
+	return c.g.fromBrowser(rnEvent(sid, "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": id, "uniqueId": unique, "origin": "https://ordinary.test", "name": world, "auxData": map[string]any{"type": kind, "frameId": frame, "isDefault": def}}}))
 }
 func (c *biWire) register(params map[string]any) pageVerdict {
 	cmd := c.command("Runtime.addBinding", params)
@@ -131,6 +135,9 @@ func (c *biWire) finishInstall(send [][]byte, id int64, unique string, child boo
 	case "reuse":
 		c.realm(rnClient, id, "REPLACEMENT", rnTarget, "other", false)
 		return c.answer(bind, map[string]any{})
+	case "replaced":
+		c.ordinaryNext()
+		return c.answer(bind, map[string]any{})
 	case "same-loader-restore":
 		p := c.frameParams()
 		p["type"] = "BackForwardCacheRestore"
@@ -156,6 +163,13 @@ func (c *biWire) finishInstall(send [][]byte, id int64, unique string, child boo
 	}
 	return c.tree(tree, child)
 }
+func (c *biWire) ordinaryNext() {
+	c.started(rnAway+"/next", "L1")
+	c.commitDocument(rnAway+"/next", "https://ordinary.test", "L1")
+	c.guardCommit()
+	c.clientCommit()
+	c.stopped()
+}
 func (c *biWire) remove() {
 	cmd := c.command("Runtime.removeBinding", map[string]any{"name": biName})
 	v := c.g.fromCommand(cmd, cmd.id, true)
@@ -172,7 +186,7 @@ func (c *biWire) checkedReply(reply []byte, ok bool) {
 }
 
 func TestBindingInstallScope(t *testing.T) {
-	for _, mode := range []string{"unscoped", "empty", "main-id", "unclassified-id", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
+	for _, mode := range []string{"unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "unclassified-id", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
 		t.Run(mode, func(t *testing.T) {
 			c := biNew(t)
 			params := map[string]any{"name": biName}
@@ -182,9 +196,22 @@ func TestBindingInstallScope(t *testing.T) {
 			case "unclassified-id":
 				c.feed(rnEvent(rnClient, "Runtime.executionContextCreated", map[string]any{"context": map[string]any{"id": 61, "uniqueId": "UNTYPED", "name": biWorld, "auxData": map[string]any{"frameId": rnTarget}}}))
 				params["executionContextId"] = 61
-			case "main-id":
+			case "main-replaced", "main-pending", "main-protected", "main-sealed":
 				c.realm(rnClient, 61, "MAIN", rnTarget, "", true)
 				params["executionContextId"] = 61
+				switch mode {
+				case "main-replaced":
+					c.ordinaryNext()
+				case "main-pending":
+					c.started(rnProtected, "LP")
+				case "main-protected":
+					c.started(rnProtected, "LP")
+					c.commitDocument(rnProtected, "https://seven.sliccy.ai", "LP")
+					c.guardCommit()
+					c.clientCommit()
+				case "main-sealed":
+					c.failLoad(rnProtected)
+				}
 			case "both", "empty-and-id":
 				c.realm(rnClient, 61, "U", rnTarget, biWorld, false)
 				params = biNamed()
@@ -214,29 +241,42 @@ func TestBindingInstallScope(t *testing.T) {
 }
 
 func TestBindingInstallReceipt(t *testing.T) {
-	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack"} {
+	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack", "main-id", "main-replaced", "main-pending", "main-sealed"} {
 		t.Run(mode, func(t *testing.T) {
 			c := biNew(t)
 			child := mode == "wrong-child"
+			step, main := strings.CutPrefix(mode, "main-")
 			frame := rnTarget
 			if child {
 				frame = "LOCAL"
 				c.feed(rnEvent(rnNav, "Page.frameNavigated", map[string]any{"frame": confirmFrame{ID: frame, ParentID: rnTarget, LoaderID: "CL", URL: "https://ordinary.test/child", SecurityOrigin: "https://ordinary.test"}}))
 			}
-			c.realm(rnClient, 61, "U", frame, biWorld, false)
+			world := biWorld
+			if main {
+				world = ""
+			}
+			c.realm(rnClient, 61, "U", frame, world, main)
 			p := biNamed()
-			if mode == "placed-id" {
+			if mode == "placed-id" || main {
 				p = map[string]any{"name": biName, "executionContextId": 61}
 			}
 			v := c.register(p)
 			if v.reply != nil || v.forward != nil {
 				t.Fatalf("raw or early: %s %s", v.reply, v.forward)
 			}
-			last := c.finishInstall(v.send, 61, "U", child, mode)
+			switch step {
+			case "id":
+				step = "current"
+			case "pending":
+				step = "pending-before-install"
+			case "sealed":
+				step = "sealed-after-ack"
+			}
+			last := c.finishInstall(v.send, 61, "U", child, step)
 			if len(last.page) != 1 || last.forward != nil || len(last.send) != 0 {
 				t.Fatalf("unexpected terminal verdict: %+v", last)
 			}
-			ok := mode == "current" || mode == "placed-id"
+			ok := mode == "current" || mode == "placed-id" || mode == "main-id"
 			c.checkedReply(last.page[0], ok)
 			c.delivered(rnClient, 61, biName, ok)
 			c.delivered(rnClient, 61, "otherBinding", false)

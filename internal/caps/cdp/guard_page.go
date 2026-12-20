@@ -567,7 +567,7 @@ func (g *guard) bindingRuleLocked(c *command) string {
 		return refusedLaterDocuments
 	}
 	sc := s.contexts[id]
-	if sc == nil || sc.defaultWorld || !sc.isolated {
+	if sc == nil || !sc.defaultWorld && !sc.isolated {
 		return refusedLaterDocuments
 	}
 	return ""
