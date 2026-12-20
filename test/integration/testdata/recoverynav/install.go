@@ -181,6 +181,27 @@ func (c *biWire) ordinaryNext() {
 	c.clientCommit()
 	c.stopped()
 }
+func (c *biWire) populate(protected bool) {
+	c.t.Helper()
+	c.feed(rnEvent("RELAY", "Target.targetCreated", map[string]any{"targetInfo": map[string]any{"targetId": "MIDDLE", "type": "iframe", "url": "https://log.example.test/oopif-mid", "parentFrameId": rnTarget, "browserContextId": "CTX"}}))
+	for _, s := range []string{rnNav, rnClient} {
+		c.feed(rnEvent(s, "Page.frameAttached", map[string]any{"frameId": "MIDDLE", "parentFrameId": rnTarget}))
+	}
+	if protected {
+		c.g.rememberFrameLocked("MIDDLE", "PROTECTED")
+		c.g.childFrames["PROTECTED"] = rnProtected
+	}
+	if c.g.lockedContentEventsLocked(rnClient) != protected {
+		c.t.Fatalf("fixture: content lock with a protected child = %t, want %t", !protected, protected)
+	}
+}
+func (c *biWire) consoleWithheld() {
+	c.t.Helper()
+	e := rnEvent(rnClient, "Runtime.consoleAPICalled", map[string]any{"type": "log", "args": []any{}, "executionContextId": 61})
+	if v := c.g.fromBrowser(e); len(v.forward) != 0 || len(c.g.scrub(e)) != 0 {
+		c.t.Fatalf("root console published beside a protected child: %s", v.forward)
+	}
+}
 func (c *biWire) remove() {
 	cmd := c.command("Runtime.removeBinding", map[string]any{"name": biName})
 	v := c.g.fromCommand(cmd, cmd.id, true)
@@ -197,7 +218,7 @@ func (c *biWire) checkedReply(reply []byte, ok bool) {
 }
 
 func TestBindingInstallScope(t *testing.T) {
-	for _, mode := range []string{"unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "unclassified-id", "foreign-id", "foreign-replaced", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
+	for _, mode := range []string{"unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "populated-unscoped", "populated-named", "populated-isolated-id", "populated-child-id", "populated-protected-id", "populated-locked", "populated-unknown", "unclassified-id", "foreign-id", "foreign-replaced", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
 		t.Run(mode, func(t *testing.T) {
 			c := biNew(t)
 			params := map[string]any{"name": biName}
@@ -230,6 +251,32 @@ func TestBindingInstallScope(t *testing.T) {
 				case "main-sealed":
 					c.failLoad(rnProtected)
 				}
+			case "populated-unscoped", "populated-named", "populated-isolated-id", "populated-child-id", "populated-protected-id", "populated-locked", "populated-unknown":
+				params["executionContextId"] = 61
+				switch mode {
+				case "populated-unscoped":
+					delete(params, "executionContextId")
+				case "populated-named":
+					c.realm(rnClient, 61, "U", rnTarget, biWorld, false)
+					params = biNamed()
+				case "populated-isolated-id":
+					c.realm(rnClient, 61, "U", rnTarget, biWorld, false)
+					c.place(61, rnTarget)
+				case "populated-child-id":
+					c.feed(rnEvent(rnNav, "Page.frameNavigated", map[string]any{"frame": confirmFrame{ID: "LOCAL", ParentID: rnTarget, LoaderID: "CL", URL: "https://ordinary.test/child", SecurityOrigin: "https://ordinary.test"}}))
+					c.realm(rnClient, 61, "CHILD", "LOCAL", "", true)
+				case "populated-protected-id":
+					c.realm(rnClient, 61, "SEALED", "PROTECTED", "", true)
+				case "populated-locked":
+					c.realm(rnClient, 61, "MAIN", rnTarget, "", true)
+				}
+				if !c.g.bindingPublishableLocked(rnClient, 61) && (mode == "populated-isolated-id" || mode == "populated-child-id") {
+					t.Fatalf("fixture: %s is not publishable before the tab is populated", mode)
+				}
+				c.populate(true)
+				if mode == "populated-locked" {
+					c.g.navTargets[rnTarget].documentsOnly = true
+				}
 			case "both", "empty-and-id":
 				c.realm(rnClient, 61, "U", rnTarget, biWorld, false)
 				params = biNamed()
@@ -259,7 +306,7 @@ func TestBindingInstallScope(t *testing.T) {
 }
 
 func TestBindingInstallReceipt(t *testing.T) {
-	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack", "placed-after-churn", "main-id", "main-replaced", "main-pending", "main-sealed"} {
+	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack", "placed-after-churn", "main-id", "main-replaced", "main-pending", "main-sealed", "main-populated", "main-populated-replaced", "main-populated-sealed", "main-ordinary-middle"} {
 		t.Run(mode, func(t *testing.T) {
 			c := biNew(t)
 			child := mode == "wrong-child"
@@ -272,6 +319,18 @@ func TestBindingInstallReceipt(t *testing.T) {
 			world := biWorld
 			if main {
 				world = ""
+			}
+			populated := strings.HasPrefix(step, "populated")
+			switch {
+			case populated:
+				c.populate(true)
+				step = strings.TrimPrefix(strings.TrimPrefix(step, "populated"), "-")
+				if step == "" {
+					step = "id"
+				}
+			case step == "ordinary-middle":
+				c.populate(false)
+				step = "id"
 			}
 			c.realm(rnClient, 61, "U", frame, world, main)
 			p := biNamed()
@@ -306,10 +365,13 @@ func TestBindingInstallReceipt(t *testing.T) {
 			if len(last.page) != 1 || last.forward != nil || len(last.send) != 0 {
 				t.Fatalf("unexpected terminal verdict: %+v", last)
 			}
-			ok := mode == "current" || mode == "placed-id" || mode == "placed-after-churn" || mode == "main-id"
+			ok := mode == "current" || mode == "placed-id" || mode == "placed-after-churn" || mode == "main-id" || mode == "main-populated" || mode == "main-ordinary-middle"
 			c.checkedReply(last.page[0], ok)
 			c.delivered(rnClient, 61, biName, ok)
 			c.delivered(rnClient, 61, "otherBinding", false)
+			if populated && mode != "main-populated-sealed" {
+				c.consoleWithheld()
+			}
 			if ok {
 				c.remove()
 				c.delivered(rnClient, 61, biName, false)

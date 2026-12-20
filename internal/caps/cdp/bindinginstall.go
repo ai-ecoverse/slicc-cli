@@ -54,18 +54,25 @@ func mainBinding(c *command) bool {
 	return !numbered && (!named || c.str("executionContextName") == "")
 }
 
+func scopedBindingID(c *command, main bool) int64 {
+	if main || c.str("executionContextName") != "" {
+		return 0
+	}
+	n, _ := c.params["executionContextId"].(json.Number)
+	id, _ := n.Int64()
+	return id
+}
+
 func (g *guard) addBindingLocked(c *command) pageVerdict {
 	sid := c.session
 	t := g.sessionTargetLocked(sid)
 	main := mainBinding(c)
-	if len(g.bindingRequests) >= maxBindings || t == nil || !main && !g.bindingRootReadyLocked(t) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) {
+	id := scopedBindingID(c, main)
+	if len(g.bindingRequests) >= maxBindings || t == nil || !main && !g.bindingRootReadyLocked(t) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) && !g.rootBindingAdmittedLocked(sid, id) {
 		return pageVerdict{reply: refusal(c.id, sid, refusedBinding)}
 	}
 	r := &bindingRequest{key: callKey{sid, c.id}, session: g.sessions[sid], world: bindingWorld{world: c.str("executionContextName"), name: c.str("name"), main: main}}
-	var id int64
 	if r.world.world == "" && !main {
-		n, _ := c.params["executionContextId"].(json.Number)
-		id, _ = n.Int64()
 		if !g.bindingPublishableLocked(sid, id) {
 			return pageVerdict{reply: refusal(c.id, sid, refusedBinding)}
 		}

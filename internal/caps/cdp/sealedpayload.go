@@ -13,11 +13,16 @@ func sealedSetup(c *command) bool {
 
 func (g *guard) lockedContentEventsLocked(sid string) bool {
 	t := g.sessionTargetLocked(sid)
+	return g.lockedDocumentEventsLocked(sid) || t != nil && !t.gone && g.framesProtectedLocked(t.id)
+}
+
+func (g *guard) lockedDocumentEventsLocked(sid string) bool {
+	t := g.sessionTargetLocked(sid)
 	if t == nil || t.gone {
 		return false
 	}
 	nt := g.navTargets[t.id]
-	return nt != nil && (g.historyLockActive(nt) && !g.blockedRecoveryEventsLocked(t, nt) || nt.documentsOnly) || g.errorPageSessionLocked(sid) || g.framesProtectedLocked(t.id)
+	return nt != nil && (g.historyLockActive(nt) && !g.blockedRecoveryEventsLocked(t, nt) || nt.documentsOnly) || g.errorPageSessionLocked(sid)
 }
 
 func (g *guard) blockedRecoveryEventsLocked(t *target, nt *navTarget) bool {
@@ -199,7 +204,7 @@ func (g *guard) scrubSealedEvent(m map[string]any) (changed, drop bool) {
 		return false, false
 	}
 	sealed := g.errorPageSessionLocked(sid) || iframeOriginRestricted(g.sessionTargetLocked(sid))
-	locked := content && g.recoveryEventLocked(sid, method)
+	locked := content && g.recoveryEventLocked(sid, method) && method != "Runtime.bindingCalled"
 	rid, _ := p["requestId"].(string)
 	iid, _ := p["interceptionId"].(string)
 	retained := network && (g.sealedReceiptLocked(requestKey{sid, rid}) || g.sealedReceiptLocked(requestKey{sid, iid}))

@@ -161,6 +161,8 @@ func (g *guard) withholdContentEventLocked(m *message, data []byte) browserVerdi
 		}
 		v.forward = nil
 		return v
+	case "Runtime.bindingCalled":
+		return eventHandlers[m.Method](g, m, data)
 	case "DOM.documentUpdated":
 		g.holdRecoverySignalLocked(m, data)
 	case "CSS.styleSheetAdded", "Log.entryAdded", "Audits.issueAdded":
