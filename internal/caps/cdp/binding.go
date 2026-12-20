@@ -130,7 +130,7 @@ func (g *guard) noteBindingContextLocked(sc *worldCtx, target, sid string, c exe
 
 func (g *guard) bindingPublishableLocked(sid string, id int64) bool {
 	t := g.sessionTargetLocked(sid)
-	if id <= 0 || t == nil || g.lost || g.gone[sid] || g.sessionRefusedLocked(sid) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) {
+	if id <= 0 || t == nil || g.lost || g.gone[sid] || g.sessionRefusedLocked(sid) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) && !g.rootBindingAdmittedLocked(sid, id) {
 		return false
 	}
 	s := g.shown[t.id]
@@ -143,6 +143,19 @@ func (g *guard) bindingPublishableLocked(sid string, id int64) bool {
 	}
 	bound, ok := c.bindings[sid]
 	return ok && bound == g.bindingPlaceLocked(t, c.frame)
+}
+
+func (g *guard) rootBindingAdmittedLocked(sid string, id int64) bool {
+	t := g.sessionTargetLocked(sid)
+	if t == nil || t.typ != "page" || g.lockedDocumentEventsLocked(sid) {
+		return false
+	}
+	s := g.shown[t.id]
+	if s == nil {
+		return false
+	}
+	c := s.contexts[id]
+	return c != nil && c.defaultWorld && !c.isolated && c.frame == t.id
 }
 
 func (g *guard) carryBindingsLocked(t *target, from bindingDocument) {
