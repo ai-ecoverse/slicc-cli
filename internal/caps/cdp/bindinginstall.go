@@ -296,7 +296,7 @@ func (i *bindingInstall) readDocument(g *guard, next bindingStep) []byte {
 			return nil
 		}
 		root := out.FrameTree.Frame
-		if root.ID != i.session.target || root.ParentID != g.frameParentOfLocked(root.ID) || root.LoaderID != i.place.root.loader || root.URL != i.place.root.url || root.UnreachableURL != "" || !g.ordinaryOwnOrigin(root.SecurityOrigin) || root.SecurityOrigin != i.place.root.target.securityOrigin {
+		if root.ID != i.session.target || root.ParentID != g.frameParentOfLocked(root.ID) || root.LoaderID != i.place.root.loader || root.URL != i.place.root.url || root.UnreachableURL != "" || !g.ordinaryOwnOrigin(root.SecurityOrigin) || root.SecurityOrigin != i.place.root.securityOrigin() {
 			return nil
 		}
 		node := &out.FrameTree
