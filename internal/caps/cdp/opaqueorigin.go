@@ -127,6 +127,27 @@ func (g *guard) attachedDocumentLocked(nt *navTarget) [][]byte {
 		}
 		stamp.loader, stamp.url = f.LoaderID, f.URL
 		t.attachedRoot = attachedRoot{stamp, f.SecurityOrigin}
+		g.placeShownRootLocked(t)
 		return nil
 	})}
+}
+
+func (g *guard) placeShownRootLocked(t *target) {
+	shown := g.shown[t.id]
+	if shown == nil {
+		return
+	}
+	for id, sc := range shown.contexts {
+		if sc.frame != t.id {
+			continue
+		}
+		for sid := range sc.seen {
+			if _, placed := sc.bindings[sid]; placed || g.sessions[sid] == nil {
+				continue
+			}
+			c := execContext{ID: id, Origin: sc.origin, Name: sc.name, UniqueID: sc.unique}
+			c.AuxData.IsDefault, c.AuxData.FrameID = sc.defaultWorld, sc.frame
+			g.noteBindingContextLocked(sc, t.id, sid, c)
+		}
+	}
 }

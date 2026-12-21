@@ -14,7 +14,8 @@ const biWorld = "puppeteer:isolated_world:test"
 
 type biWire struct {
 	*rnChrome
-	replyID int64
+	replyID   int64
+	announced bool
 }
 
 func biNew(t *testing.T) *biWire {
@@ -37,11 +38,12 @@ func biLate(t *testing.T, mode string) *biWire {
 		t.Fatal("fixture: the root is ready before the attach-time read")
 	}
 	switch mode {
-	case "late-protected-origin":
+	case "late-protected-origin", "late-context-first-protected-origin":
 		c.origin = "https://seven.sliccy.ai"
 	case "late-unreachable":
 		c.unreachable = rnProtected
-	case "late-error", "late-raced":
+	}
+	if mode == "late-error" || mode == "late-raced" || strings.HasPrefix(mode, "late-context-first") {
 		c.hold = true
 	}
 	var info message
@@ -49,7 +51,16 @@ func biLate(t *testing.T, mode string) *biWire {
 		t.Fatal("fixture: target info")
 	}
 	c.outbound(c.g.initialTargetInfoLocked(nt, info, historyClean, false, nt.commits))
+	announced := false
 	switch mode {
+	case "late-context-first", "late-context-first-protected-origin":
+		(&biWire{rnChrome: c}).realm(rnClient, 61, "U", rnTarget, "", true)
+		if c.g.bindingRootReadyLocked(c.g.targets[rnTarget]) || c.g.bindingPublishableLocked(rnClient, 61) {
+			t.Fatal("fixture: the root context was placed before the attach-time read answered")
+		}
+		c.hold = false
+		c.answerHeld(false)
+		announced = true
 	case "late-error":
 		c.answerHeld(true)
 	case "late-raced":
@@ -61,12 +72,12 @@ func biLate(t *testing.T, mode string) *biWire {
 			c.feed(old.frameTreeAnswer(id, rnNav))
 		}
 	}
-	ready := mode == "late" || mode == "late-raced"
+	ready := mode == "late" || mode == "late-raced" || mode == "late-context-first"
 	committed := map[bool]string{true: c.loader}[mode == "late-raced"]
 	if nt.loaderID != committed || !nt.done || c.g.bindingRootReadyLocked(c.g.targets[rnTarget]) != ready || c.g.targets[rnTarget].ordinaryDocument.committed(nt) != (mode == "late-raced") {
 		t.Fatalf("fixture: %s left the root at loader %q, ready=%t", mode, nt.loaderID, !ready)
 	}
-	return &biWire{rnChrome: c}
+	return &biWire{rnChrome: c, announced: announced}
 }
 func (c *biWire) realm(sid string, id int64, unique, frame, world string, def bool) browserVerdict {
 	kind := "isolated"
@@ -259,7 +270,7 @@ func (c *biWire) checkedReply(reply []byte, ok bool) {
 }
 
 func TestBindingInstallScope(t *testing.T) {
-	for _, mode := range []string{"late-protected-origin", "late-unreachable", "late-error", "late-then-protected", "late-then-history", "late-then-navigating", "unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "populated-unscoped", "populated-named", "populated-isolated-id", "populated-child-id", "populated-protected-id", "populated-locked", "populated-unknown", "unclassified-id", "foreign-id", "foreign-replaced", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
+	for _, mode := range []string{"late-protected-origin", "late-unreachable", "late-error", "late-context-first-protected-origin", "late-then-protected", "late-then-history", "late-then-navigating", "unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "populated-unscoped", "populated-named", "populated-isolated-id", "populated-child-id", "populated-protected-id", "populated-locked", "populated-unknown", "unclassified-id", "foreign-id", "foreign-replaced", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
 		t.Run(mode, func(t *testing.T) {
 			var c *biWire
 			if then, ok := strings.CutPrefix(mode, "late-then-"); ok {
@@ -289,8 +300,10 @@ func TestBindingInstallScope(t *testing.T) {
 			}
 			params := map[string]any{"name": biName}
 			switch mode {
-			case "late-protected-origin", "late-unreachable", "late-error":
-				c.realm(rnClient, 61, "MAIN", rnTarget, "", true)
+			case "late-protected-origin", "late-unreachable", "late-error", "late-context-first-protected-origin":
+				if !c.announced {
+					c.realm(rnClient, 61, "MAIN", rnTarget, "", true)
+				}
 				params["executionContextId"] = 61
 				c.populate(true)
 			case "empty":
@@ -376,7 +389,7 @@ func TestBindingInstallScope(t *testing.T) {
 }
 
 func TestBindingInstallReceipt(t *testing.T) {
-	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack", "placed-after-churn", "main-id", "main-replaced", "main-pending", "main-sealed", "main-populated", "main-populated-replaced", "main-populated-sealed", "main-ordinary-middle", "main-late", "main-late-populated", "main-late-raced"} {
+	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack", "placed-after-churn", "main-id", "main-replaced", "main-pending", "main-sealed", "main-populated", "main-populated-replaced", "main-populated-sealed", "main-ordinary-middle", "main-late", "main-late-populated", "main-late-raced", "main-late-context-first"} {
 		t.Run(mode, func(t *testing.T) {
 			var c *biWire
 			if late, ok := strings.CutPrefix(mode, "main-late"); ok {
@@ -406,13 +419,15 @@ func TestBindingInstallReceipt(t *testing.T) {
 			case step == "ordinary-middle":
 				c.populate(false)
 				step = "id"
-			case step == "late" || step == "late-raced":
+			case step == "late" || step == "late-raced" || step == "late-context-first":
 				step = "id"
 			case step == "late-populated":
 				c.populate(true)
 				step = "id"
 			}
-			c.realm(rnClient, 61, "U", frame, world, main)
+			if !c.announced {
+				c.realm(rnClient, 61, "U", frame, world, main)
+			}
 			p := biNamed()
 			if mode == "placed-id" || mode == "placed-after-churn" || main {
 				p = map[string]any{"name": biName, "executionContextId": 61}
@@ -445,11 +460,11 @@ func TestBindingInstallReceipt(t *testing.T) {
 			if len(last.page) != 1 || last.forward != nil || len(last.send) != 0 {
 				t.Fatalf("unexpected terminal verdict: %+v", last)
 			}
-			ok := mode == "current" || mode == "placed-id" || mode == "placed-after-churn" || mode == "main-id" || mode == "main-populated" || mode == "main-ordinary-middle" || mode == "main-late" || mode == "main-late-populated" || mode == "main-late-raced"
+			ok := mode == "current" || mode == "placed-id" || mode == "placed-after-churn" || mode == "main-id" || mode == "main-populated" || mode == "main-ordinary-middle" || strings.HasPrefix(mode, "main-late")
 			c.checkedReply(last.page[0], ok)
 			c.delivered(rnClient, 61, biName, ok)
 			c.delivered(rnClient, 61, "otherBinding", false)
-			if populated && mode != "main-populated-sealed" || mode == "main-late-populated" {
+			if populated && mode != "main-populated-sealed" || strings.HasSuffix(mode, "late-populated") {
 				c.consoleWithheld()
 			}
 			if ok {
