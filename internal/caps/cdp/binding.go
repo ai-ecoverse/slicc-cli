@@ -119,10 +119,6 @@ func (g *guard) bindingCandidateLocked(t *target, frame, sid string) bindingPlac
 func (g *guard) noteBindingContextLocked(sc *worldCtx, target, sid string, c execContext) {
 	place := g.bindingCandidateLocked(g.targets[target], c.AuxData.FrameID, sid)
 	if c.UniqueID == "" || place.root.target == nil || (c.AuxData.IsDefault && !g.ordinaryOwnOrigin(c.Origin)) {
-		if c.AuxData.IsDefault && c.AuxData.FrameID == target && g.sessions[sid] != nil {
-			g.logf("cdp: bindingdiag note-empty unique=%t placeRoot=%t origin=%t", c.UniqueID != "", place.root.target != nil, g.ordinaryOwnOrigin(c.Origin))
-			g.bindingDiagLocked("note-empty", sid, c.ID)
-		}
 		delete(sc.bindings, sid)
 		return
 	}

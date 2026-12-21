@@ -95,3 +95,24 @@ func (g *guard) recordConfirmedOriginLocked(t *target, nt *navTarget, f confirmF
 	}
 	g.observeOwnOrigin(t, nt, ownOriginReport{f.ID, f.LoaderID, f.URL, origin})
 }
+
+func (g *guard) attachedDocumentLocked(nt *navTarget, url string) [][]byte {
+	if !g.ordinaryOwnOrigin(url) || g.o.Loaded(url) {
+		return nil
+	}
+	return [][]byte{g.callbackLocked(nt.session, "Page.getFrameTree", nil, func(m message) [][]byte {
+		var r struct{ FrameTree struct{ Frame confirmFrame } }
+		t := g.targets[nt.target]
+		if json.Unmarshal(m.Result, &r) != nil || t == nil || t.gone || t.protected || t.executingProtected || t.contextMark != nil || g.navTargets[nt.target] != nt || nt.failed || nt.historyLocked || nt.loaderID != "" || nt.navigationURL != "" || nt.unsure || len(nt.loading) != 0 {
+			return nil
+		}
+		f := r.FrameTree.Frame
+		if f.ID != nt.target || f.ParentID != "" || f.LoaderID == "" || f.UnreachableURL != "" || chromeErrorDocument(f.URL) || g.o.Loaded(f.URL) || !g.ordinaryOwnOrigin(f.SecurityOrigin) {
+			return nil
+		}
+		nt.documentURL, nt.loaderID, nt.securityOrigin = f.URL, f.LoaderID, f.SecurityOrigin
+		g.invalidatePlacement()
+		g.observeOwnOrigin(t, nt, ownOriginReport{f.ID, f.LoaderID, f.URL, &f.SecurityOrigin})
+		return nil
+	})}
+}

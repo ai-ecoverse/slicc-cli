@@ -27,6 +27,46 @@ func biNew(t *testing.T) *biWire {
 	t.Cleanup(c.g.releaseAllocations)
 	return &biWire{rnChrome: c}
 }
+func biLate(t *testing.T, mode string) *biWire {
+	c := rnNewChrome(t)
+	c.attach()
+	t.Cleanup(c.g.releaseAllocations)
+	nt := c.g.navTargets[rnTarget]
+	nt.done, nt.ready, nt.documentURL, nt.loaderID, nt.securityOrigin = false, make(chan struct{}), "", "", ""
+	if c.g.bindingRootReadyLocked(c.g.targets[rnTarget]) {
+		t.Fatal("fixture: the root is ready before the attach-time read")
+	}
+	switch mode {
+	case "late-protected-origin":
+		c.origin = "https://seven.sliccy.ai"
+	case "late-unreachable":
+		c.unreachable = rnProtected
+	case "late-error", "late-raced":
+		c.hold = true
+	}
+	var info message
+	if json.Unmarshal(encode(map[string]any{"id": 1, "result": c.targetInfo()}), &info) != nil {
+		t.Fatal("fixture: target info")
+	}
+	c.outbound(c.g.initialTargetInfoLocked(nt, info, historyClean, false, nt.commits))
+	switch mode {
+	case "late-error":
+		c.answerHeld(true)
+	case "late-raced":
+		held := c.held
+		c.held, c.hold = nil, false
+		old := *c
+		(&biWire{rnChrome: c}).ordinaryNext()
+		for _, id := range held {
+			c.feed(old.frameTreeAnswer(id, rnNav))
+		}
+	}
+	ready := mode == "late" || mode == "late-raced"
+	if want := map[bool]string{true: c.loader}[ready]; nt.loaderID != want || !nt.done || c.g.bindingRootReadyLocked(c.g.targets[rnTarget]) != ready {
+		t.Fatalf("fixture: %s left the root at loader %q, ready=%t", mode, nt.loaderID, !ready)
+	}
+	return &biWire{rnChrome: c}
+}
 func (c *biWire) realm(sid string, id int64, unique, frame, world string, def bool) browserVerdict {
 	kind := "isolated"
 	if def && world == "" {
@@ -218,11 +258,20 @@ func (c *biWire) checkedReply(reply []byte, ok bool) {
 }
 
 func TestBindingInstallScope(t *testing.T) {
-	for _, mode := range []string{"unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "populated-unscoped", "populated-named", "populated-isolated-id", "populated-child-id", "populated-protected-id", "populated-locked", "populated-unknown", "unclassified-id", "foreign-id", "foreign-replaced", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
+	for _, mode := range []string{"late-protected-origin", "late-unreachable", "late-error", "unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "populated-unscoped", "populated-named", "populated-isolated-id", "populated-child-id", "populated-protected-id", "populated-locked", "populated-unknown", "unclassified-id", "foreign-id", "foreign-replaced", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
 		t.Run(mode, func(t *testing.T) {
-			c := biNew(t)
+			var c *biWire
+			if strings.HasPrefix(mode, "late-") {
+				c = biLate(t, mode)
+			} else {
+				c = biNew(t)
+			}
 			params := map[string]any{"name": biName}
 			switch mode {
+			case "late-protected-origin", "late-unreachable", "late-error":
+				c.realm(rnClient, 61, "MAIN", rnTarget, "", true)
+				params["executionContextId"] = 61
+				c.populate(true)
 			case "empty":
 				params["executionContextName"] = ""
 			case "unclassified-id":
@@ -306,9 +355,14 @@ func TestBindingInstallScope(t *testing.T) {
 }
 
 func TestBindingInstallReceipt(t *testing.T) {
-	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack", "placed-after-churn", "main-id", "main-replaced", "main-pending", "main-sealed", "main-populated", "main-populated-replaced", "main-populated-sealed", "main-ordinary-middle"} {
+	for _, mode := range []string{"current", "placed-id", "wrong-pre-loader", "occupied", "pending-before-install", "removed-before-install", "error", "malformed-ack", "reuse", "same-loader-restore", "realm-missing", "wrong-post-loader", "wrong-post-origin", "wrong-child", "sealed-after-ack", "placed-after-churn", "main-id", "main-replaced", "main-pending", "main-sealed", "main-populated", "main-populated-replaced", "main-populated-sealed", "main-ordinary-middle", "main-late", "main-late-populated", "main-late-raced"} {
 		t.Run(mode, func(t *testing.T) {
-			c := biNew(t)
+			var c *biWire
+			if late, ok := strings.CutPrefix(mode, "main-late"); ok {
+				c = biLate(t, "late"+strings.TrimSuffix(late, "-populated"))
+			} else {
+				c = biNew(t)
+			}
 			child := mode == "wrong-child"
 			step, main := strings.CutPrefix(mode, "main-")
 			frame := rnTarget
@@ -330,6 +384,11 @@ func TestBindingInstallReceipt(t *testing.T) {
 				}
 			case step == "ordinary-middle":
 				c.populate(false)
+				step = "id"
+			case step == "late" || step == "late-raced":
+				step = "id"
+			case step == "late-populated":
+				c.populate(true)
 				step = "id"
 			}
 			c.realm(rnClient, 61, "U", frame, world, main)
@@ -365,11 +424,11 @@ func TestBindingInstallReceipt(t *testing.T) {
 			if len(last.page) != 1 || last.forward != nil || len(last.send) != 0 {
 				t.Fatalf("unexpected terminal verdict: %+v", last)
 			}
-			ok := mode == "current" || mode == "placed-id" || mode == "placed-after-churn" || mode == "main-id" || mode == "main-populated" || mode == "main-ordinary-middle"
+			ok := mode == "current" || mode == "placed-id" || mode == "placed-after-churn" || mode == "main-id" || mode == "main-populated" || mode == "main-ordinary-middle" || mode == "main-late" || mode == "main-late-populated" || mode == "main-late-raced"
 			c.checkedReply(last.page[0], ok)
 			c.delivered(rnClient, 61, biName, ok)
 			c.delivered(rnClient, 61, "otherBinding", false)
-			if populated && mode != "main-populated-sealed" {
+			if populated && mode != "main-populated-sealed" || mode == "main-late-populated" {
 				c.consoleWithheld()
 			}
 			if ok {

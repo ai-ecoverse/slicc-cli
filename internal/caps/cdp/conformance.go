@@ -444,7 +444,7 @@ func (g *guard) initialTargetInfoLocked(nt *navTarget, info message, state histo
 	}
 	if !nt.historyLocked && state == historyClean && url != "" && !nt.blankAnnounced {
 		nt.settle(false)
-		return g.sampleConsoleTreeLocked(nt)
+		return append(g.attachedDocumentLocked(nt, url), g.sampleConsoleTreeLocked(nt)...)
 	}
 	g.logf("cdp: confirming a target's initial frame while its setup evidence is incomplete")
 	issued := nt.commits

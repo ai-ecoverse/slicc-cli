@@ -2,7 +2,6 @@ package cdp
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 	"time"
 )
@@ -70,13 +69,11 @@ func (g *guard) addBindingLocked(c *command) pageVerdict {
 	main := mainBinding(c)
 	id := scopedBindingID(c, main)
 	if len(g.bindingRequests) >= maxBindings || t == nil || !main && !g.bindingRootReadyLocked(t) || g.sealedSessionLocked(sid) != nil || g.lockedContentEventsLocked(sid) && !g.rootBindingAdmittedLocked(sid, id) {
-		g.bindingDiagLocked("admit", sid, id)
 		return pageVerdict{reply: refusal(c.id, sid, refusedBinding)}
 	}
 	r := &bindingRequest{key: callKey{sid, c.id}, session: g.sessions[sid], world: bindingWorld{world: c.str("executionContextName"), name: c.str("name"), main: main}}
 	if r.world.world == "" && !main {
 		if !g.bindingPublishableLocked(sid, id) {
-			g.bindingDiagLocked("publishable", sid, id)
 			return pageVerdict{reply: refusal(c.id, sid, refusedBinding)}
 		}
 	} else {
@@ -103,7 +100,6 @@ func (g *guard) addBindingLocked(c *command) pageVerdict {
 		}
 	}
 	if r.waiting == 0 {
-		g.bindingDiagLocked(fmt.Sprintf("nowait failed=%t copies=%d", r.failed, len(r.copies)), sid, id)
 		return pageVerdict{reply: r.reply(g)}
 	}
 	if g.bindingRequests == nil {
@@ -132,7 +128,6 @@ func (r *bindingRequest) reply(g *guard) []byte {
 	}
 	r.copies = nil
 	if r.failed {
-		g.bindingDiagLocked(fmt.Sprintf("reply copies=%d", len(r.copies)), r.key.session, 0)
 		if r.session.bindingWorlds[r.world] == r {
 			delete(r.session.bindingWorlds, r.world)
 		}
@@ -227,9 +222,6 @@ func (i *bindingInstall) probe(g *guard, method string, params any, next binding
 				return [][]byte{out}
 			}
 		}
-		if !i.ack {
-			g.bindingDiagLocked(fmt.Sprintf("probe %s err=%s current=%t result=%.300s", method, m.Error, i.current(g), m.Result), i.owner.sid, i.id)
-		}
 		g.pendingPage = append(g.pendingPage, i.finish(g)...)
 		return g.startupReleasesLocked(i.target(), i.id)
 	})
@@ -304,7 +296,6 @@ func (i *bindingInstall) readDocument(g *guard, next bindingStep) []byte {
 			return nil
 		}
 		root := out.FrameTree.Frame
-		g.logf("cdp: bindingdiag tree id=%t parent=%t/%q loader=%t url=%t unreach=%t origin=%t originEq=%t children=%d", root.ID == i.session.target, root.ParentID == g.frameParentOfLocked(root.ID), g.frameParentOfLocked(root.ID), root.LoaderID == i.place.root.loader, root.URL == i.place.root.url, root.UnreachableURL != "", g.ordinaryOwnOrigin(root.SecurityOrigin), root.SecurityOrigin == i.place.root.target.securityOrigin, len(out.FrameTree.ChildFrames))
 		if root.ID != i.session.target || root.ParentID != g.frameParentOfLocked(root.ID) || root.LoaderID != i.place.root.loader || root.URL != i.place.root.url || root.UnreachableURL != "" || !g.ordinaryOwnOrigin(root.SecurityOrigin) || root.SecurityOrigin != i.place.root.target.securityOrigin {
 			return nil
 		}
