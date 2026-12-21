@@ -1695,3 +1695,41 @@ func TestRecoveryNavRouteWaitsOnlyForALaggingReport(t *testing.T) {
 		}
 	})
 }
+
+func TestRecoveryNavFetchEnableBeforeLaggingReport(t *testing.T) {
+	c := rnNewChrome(t)
+	c.attach()
+	c.failed = rnProtected
+	c.started(rnProtected, "L1")
+	c.paused(rnProtected, "L1")
+	c.loadingFailed("L1")
+	c.commitError(rnProtected, "L1")
+	c.guardCommit()
+	c.clientCommit()
+	enable := c.command("Fetch.enable", map[string]any{"patterns": []any{map[string]any{"urlPattern": "*"}}})
+	if w := c.g.commandWait(enable); w != nil {
+		t.Fatalf("the park check already waits after the client's commit")
+	}
+	c.hold = true
+	c.infoChanged(rnProtected, protect.Host(rnProtected))
+	v := c.g.fromCommand(enable, enable.id, true)
+	c.outbound(v.send)
+	for v.wait != nil {
+		c.answerHeld(false)
+		if !rnClosed(v.wait) {
+			t.Fatalf("Fetch.enable waits on nothing the browser will answer")
+		}
+		v = c.g.fromCommand(enable, enable.id, true)
+		c.outbound(v.send)
+	}
+	if v.forward == nil {
+		t.Fatalf("Fetch.enable on the sealed error page after the browser reported the failed URL: %s", rnClassify(v))
+	}
+	c.answerHeld(false)
+	if _, ok := c.g.recoveryRootLocked(rnClient); !ok {
+		t.Fatalf("the reported failed URL unsealed the error page")
+	}
+	if got := c.verdict(c.command("Runtime.evaluate", map[string]any{"expression": "location.href"})); got != "refused: "+refusedErrorPage {
+		t.Fatalf("content on the sealed error page: %s, want the error-page refusal", got)
+	}
+}
