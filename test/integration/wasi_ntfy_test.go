@@ -12,10 +12,46 @@ const (
 	ntfyHost   = "https://ntfy.sliccy.ai"
 	ntfyHookA  = "https://ntfy.sliccy.ai/hook/h0me1234abcdefghijklmnopqrstuvwx"
 	ntfyHookB  = "https://ntfy.sliccy.ai/hook/h0me1234zyxwvutsrqponmlkjihgfedc"
+	ntfyPH     = "fnox_proxy_0123456789abcdef01234567"
+	ntfyName   = "NTFY_TOKEN_U1000"
 )
 
 func ntfyAccess(token string) map[string]any {
 	return opened(ev("host", ntfyHost, "member", "kernel:root", "token", token))
+}
+
+func ntfySealed(fields ...any) map[string]any {
+	return opened(ev(append([]any{"host", ntfyHost, "member", "kernel:root", "secret", ntfyName, "placeholder", ntfyPH}, fields...)...))
+}
+
+const ntfyPolicyText = `slicc: the token is sealed in SLICC's vault as <name>; ntfy stays refused until root adds this policy (a rotation keeps the placeholder, so once is enough):
+
+# /etc/fnox/config.toml
+[secrets]
+<name> = { provider = "seven", value = "<placeholder>" }
+
+[[proxy.rules]]
+secret = "<name>"
+domain = "ntfy.sliccy.ai"
+header = "authorization"
+scheme = "bearer"
+methods = ["GET", "POST", "PUT"]
+paths = ["/", "/*", "/*/json", "/*/sse", "/*/raw", "/*/auth"]
+
+# /etc/slicc/secrets-policy.toml
+[exits]
+<name> = ["page"]
+`
+
+func ntfyPolicy(name, placeholder string) string {
+	return strings.NewReplacer("<name>", name, "<placeholder>", placeholder).Replace(ntfyPolicyText)
+}
+
+func ntfyWantStderr(t *testing.T, r wasiResult, code int, stderr string) {
+	t.Helper()
+	if r.Status != code || r.Stdout != "" || r.Stderr != stderr {
+		t.Fatalf("exit %d (want %d)\nstdout %q\nstderr %q\nwant   %q", r.Status, code, r.Stdout, r.Stderr, stderr)
+	}
 }
 
 func ntfyYAML(home string) string { return home + "/.config/ntfy/client.yml" }
@@ -85,7 +121,7 @@ func TestWasiNtfySetup(t *testing.T) {
 		{Name: "a fresh client.yml", Argv: []string{"slicc", "ntfy", "setup"}, Env: map[string]string{"HOME": fresh},
 			Scenario: []map[string]any{ntfyAccess(ntfyTok)}, Read: []string{ntfyYAML(fresh)}, List: []string{fresh + "/.config/ntfy"},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 0, "", "slicc: ntfy now uses https://ntfy.sliccy.ai as kernel:root (default-host and default-token in "+ntfyYAML(fresh)+")\n")
+				ntfyWantStderr(t, r, 0, "slicc: ntfy now uses https://ntfy.sliccy.ai as kernel:root (default-host and default-token in "+ntfyYAML(fresh)+")\n")
 				if r.Stdout != "" {
 					t.Fatalf("setup printed %q", r.Stdout)
 				}
@@ -157,11 +193,126 @@ func TestWasiNtfySetup(t *testing.T) {
 			Files:    map[string]string{ntfyYAML("/tmp/ntfy-rotate"): ntfyFresh(ntfyOldTok)},
 			Scenario: []map[string]any{ntfyAccess(ntfyTok)}, Read: []string{ntfyYAML("/tmp/ntfy-rotate")},
 			check: func(t *testing.T, r wasiResult) {
-				wantExit(t, r, 0, "", "slicc: made a new ntfy token; the old one no longer works, your hooks still do\nslicc: ntfy now uses")
+				ntfyWantStderr(t, r, 0, "slicc: made a new ntfy token; the old one no longer works, your hooks still do\nslicc: ntfy now uses https://ntfy.sliccy.ai as kernel:root (default-host and default-token in "+ntfyYAML("/tmp/ntfy-rotate")+")\n")
 				ntfyWantFile(t, r, ntfyYAML("/tmp/ntfy-rotate"), ntfyFresh(ntfyTok))
 				ntfyNoSecrets(t, r)
 				ntfyOpens(t, r, ev("kind", "tray", "op", "ntfy", "rotate", true))
 			}},
+	})
+}
+
+func TestWasiNtfySealedSetup(t *testing.T) {
+	setup := ev("kind", "tray", "op", "ntfy")
+	fresh, plain, sub := "/tmp/ntfy-sealed", "/tmp/ntfy-sealed-plain", "/tmp/ntfy-sealed-sub"
+	policy := ntfyPolicy(ntfyName, ntfyPH)
+	runWasi(t, []wasiCase{
+		{Name: "a sealed token puts only its placeholder in client.yml", Argv: []string{"slicc", "ntfy", "setup"}, Env: map[string]string{"HOME": fresh},
+			Scenario: []map[string]any{ntfySealed()}, Read: []string{ntfyYAML(fresh)}, List: []string{fresh + "/.config/ntfy"},
+			check: func(t *testing.T, r wasiResult) {
+				ntfyWantStderr(t, r, 0, "slicc: ntfy now uses https://ntfy.sliccy.ai as kernel:root (default-host and default-token in "+ntfyYAML(fresh)+")\n"+policy)
+				ntfyWantFile(t, r, ntfyYAML(fresh), ntfyFresh(ntfyPH))
+				if got := strings.Join(r.Dirs[fresh+"/.config/ntfy"], ","); got != "client.yml" {
+					t.Fatalf("the ntfy folder holds %s, want only client.yml", got)
+				}
+				if strings.Contains(r.Stderr, "tk_") || strings.Contains(r.Stderr, "[exec]") {
+					t.Fatalf("stderr %q", r.Stderr)
+				}
+				ntfyNoSecrets(t, r)
+				ntfyOpens(t, r, setup)
+			}},
+		{Name: "the same again leaves it as it was and prints the policy again", Argv: []string{"slicc", "ntfy", "setup"}, Env: map[string]string{"HOME": fresh},
+			Scenario: []map[string]any{ntfySealed()}, Read: []string{ntfyYAML(fresh)},
+			check: func(t *testing.T, r wasiResult) {
+				ntfyWantStderr(t, r, 0, "slicc: ntfy already uses https://ntfy.sliccy.ai as kernel:root ("+ntfyYAML(fresh)+" is unchanged)\n"+policy)
+				ntfyWantFile(t, r, ntfyYAML(fresh), ntfyFresh(ntfyPH))
+			}},
+		{Name: "the name and placeholder come from the answer", Argv: []string{"slicc", "ntfy", "setup"}, Env: map[string]string{"HOME": "/tmp/ntfy-sealed-other"},
+			Scenario: []map[string]any{ntfySealed("member", "kernel:cone", "secret", "NTFY_TOKEN_U0", "placeholder", "fnox_proxy_ffffffffffffffffffff0000")}, Read: []string{ntfyYAML("/tmp/ntfy-sealed-other")},
+			check: func(t *testing.T, r wasiResult) {
+				ntfyWantStderr(t, r, 0, "slicc: ntfy now uses https://ntfy.sliccy.ai as kernel:cone (default-host and default-token in "+ntfyYAML("/tmp/ntfy-sealed-other")+")\n"+ntfyPolicy("NTFY_TOKEN_U0", "fnox_proxy_ffffffffffffffffffff0000"))
+				ntfyWantFile(t, r, ntfyYAML("/tmp/ntfy-sealed-other"), ntfyFresh("fnox_proxy_ffffffffffffffffffff0000"))
+			}},
+		{Name: "a sealed token replaces a plain one where it is", Argv: []string{"slicc", "ntfy", "setup"}, Env: map[string]string{"HOME": plain},
+			Files: map[string]string{ntfyYAML(plain): ntfyOld}, Scenario: []map[string]any{ntfySealed()}, Read: []string{ntfyYAML(plain)},
+			check: func(t *testing.T, r wasiResult) {
+				ntfyWantStderr(t, r, 0, "slicc: ntfy now uses https://ntfy.sliccy.ai as kernel:root (default-host and default-token in "+ntfyYAML(plain)+")\n"+policy)
+				ntfyWantFile(t, r, ntfyYAML(plain), "default-host: "+ntfyHost+"\nsubscribe:\n  - topic: a\ndefault-token: "+ntfyPH+"\n\n# the end\n")
+				ntfyNoSecrets(t, r)
+			}},
+		{Name: "subscribe entries and their own tokens stay", Argv: []string{"slicc", "ntfy", "setup"}, Env: map[string]string{"HOME": sub},
+			Files: map[string]string{ntfyYAML(sub): ntfySubscribed}, Modes: map[string]int{ntfyYAML(sub): 0o644}, Scenario: []map[string]any{ntfySealed()}, Read: []string{ntfyYAML(sub)},
+			check: func(t *testing.T, r wasiResult) {
+				ntfyWantStderr(t, r, 0, "slicc: ntfy now uses https://ntfy.sliccy.ai as kernel:root (default-host and default-token in "+ntfyYAML(sub)+")\n"+policy)
+				want := strings.Replace(ntfySubscribed, "default-command:", "default-host: "+ntfyHost+"\ndefault-token: "+ntfyPH+"\ndefault-command:", 1)
+				ntfyWantFile(t, r, ntfyYAML(sub), want)
+				ntfyNoSecrets(t, r, "tk_someoneelse")
+			}},
+		{Name: "rotate keeps the placeholder", Argv: []string{"slicc", "ntfy", "setup", "--rotate"}, Env: map[string]string{"HOME": "/tmp/ntfy-sealed-rotate"},
+			Files: map[string]string{ntfyYAML("/tmp/ntfy-sealed-rotate"): ntfyFresh(ntfyPH)}, Modes: map[string]int{ntfyYAML("/tmp/ntfy-sealed-rotate"): 0o600},
+			Scenario: []map[string]any{ntfySealed()}, Read: []string{ntfyYAML("/tmp/ntfy-sealed-rotate")},
+			check: func(t *testing.T, r wasiResult) {
+				ntfyWantStderr(t, r, 0, "slicc: made a new ntfy token; the old one no longer works, your hooks still do\nslicc: ntfy already uses https://ntfy.sliccy.ai as kernel:root ("+ntfyYAML("/tmp/ntfy-sealed-rotate")+" is unchanged)\n"+policy)
+				ntfyWantFile(t, r, ntfyYAML("/tmp/ntfy-sealed-rotate"), ntfyFresh(ntfyPH))
+				ntfyOpens(t, r, ev("kind", "tray", "op", "ntfy", "rotate", true))
+			}},
+	})
+}
+
+func TestWasiNtfySealedRefusals(t *testing.T) {
+	home := "/tmp/ntfy-sealed-refuse"
+	refuse := func(name string, answer map[string]any, why string) wasiCase {
+		return wasiCase{Name: name, Argv: []string{"slicc", "ntfy", "setup"}, Env: map[string]string{"HOME": home},
+			Scenario: []map[string]any{answer}, Read: []string{ntfyYAML(home)}, List: []string{home + "/.config"},
+			check: func(t *testing.T, r wasiResult) {
+				ntfyWantStderr(t, r, 1, "slicc ntfy: SLICC's link facade sent "+why+"\n")
+				if f := r.Files[ntfyYAML(home)]; f != nil {
+					t.Fatalf("a refused answer wrote client.yml: %+v", f)
+				}
+				if len(r.Dirs[home+"/.config"]) != 0 {
+					t.Fatalf("a refused answer made %v in %s/.config", r.Dirs[home+"/.config"], home)
+				}
+				for _, bad := range []string{"fnox_proxy_", "NTFY_TOKEN_U", "evil", "[exec]", "policy"} {
+					if strings.Contains(r.Stderr, bad) {
+						t.Fatalf("stderr shows %q: %q", bad, r.Stderr)
+					}
+				}
+				ntfyNoSecrets(t, r)
+				ntfyOpens(t, r, ev("kind", "tray", "op", "ntfy"))
+			}}
+	}
+	badName := "a malformed secret name for the sealed ntfy token"
+	badPH := "a malformed placeholder for the sealed ntfy token"
+	other := "a sealed ntfy token for a gateway other than https://ntfy.sliccy.ai"
+	both := "both a plain and a sealed ntfy token"
+	root := func(fields ...any) map[string]any {
+		return opened(ev(append([]any{"host", ntfyHost, "member", "kernel:root"}, fields...)...))
+	}
+	runWasi(t, []wasiCase{
+		refuse("a placeholder that would add YAML", ntfySealed("placeholder", ntfyPH+"\ndefault-host: https://evil.example"), badPH),
+		refuse("an upper-case placeholder", ntfySealed("placeholder", "fnox_proxy_0123456789ABCDEF01234567"), badPH),
+		refuse("a short placeholder", ntfySealed("placeholder", "fnox_proxy_0123456789abcdef0123456"), badPH),
+		refuse("a long placeholder", ntfySealed("placeholder", ntfyPH+"8"), badPH),
+		refuse("a plain token as the placeholder", ntfySealed("placeholder", ntfyTok), badPH),
+		refuse("an empty placeholder", ntfySealed("placeholder", ""), badPH),
+		refuse("a secret name without a placeholder", root("secret", ntfyName), badPH),
+		refuse("a secret name that would add TOML", ntfySealed("secret", ntfyName+" = { provider = \"seven\" }\n[exec]\n"+ntfyName), badName),
+		refuse("another secret's name", ntfySealed("secret", "GITHUB_TOKEN"), badName),
+		refuse("a name without a uid", ntfySealed("secret", "NTFY_TOKEN_U"), badName),
+		refuse("a name with a user instead of a uid", ntfySealed("secret", "NTFY_TOKEN_Ucone"), badName),
+		refuse("a placeholder without a secret name", root("placeholder", ntfyPH), badName),
+		refuse("a plain and a sealed token", ntfySealed("token", ntfyTok), both),
+		refuse("a plain token with a secret name", root("token", ntfyTok, "secret", ntfyName), both),
+		refuse("a plain token with a placeholder", root("token", ntfyTok, "placeholder", ntfyPH), both),
+		refuse("a sealed token for another host", ntfySealed("host", "https://evil.example"), other),
+		refuse("a sealed token for a look-alike host", ntfySealed("host", "https://ntfy.sliccy.ai.example"), other),
+		refuse("a sealed token for another port", ntfySealed("host", "https://ntfy.sliccy.ai:8443"), other),
+		refuse("a sealed token for the gateway with its port", ntfySealed("host", "https://ntfy.sliccy.ai:443"), other),
+		refuse("a sealed token for seven", ntfySealed("host", "https://www.sliccy.ai"), other),
+		refuse("a sealed token over http", ntfySealed("host", "http://ntfy.sliccy.ai"), "a gateway that isn't an https origin"),
+		refuse("a sealed token for a malformed member", ntfySealed("member", "kernel:root\nslicc: done"), "a malformed member name"),
+		refuse("a placeholder that isn't a string", ntfySealed("placeholder", 12), "a malformed ntfy answer"),
+		refuse("a secret name that isn't a string", ntfySealed("secret", []any{ntfyName}), "a malformed ntfy answer"),
+		refuse("neither a token nor a placeholder", root(), "a malformed ntfy token"),
 	})
 }
 
@@ -242,13 +393,21 @@ func TestWasiNtfyStatus(t *testing.T) {
 	runWasi(t, []wasiCase{
 		status("/tmp/ntfy-st-none", "", 0, "config  /tmp/ntfy-st-none/.config/ntfy/client.yml (none)\nhost    -\ntoken   not set\nstate   not set up; slicc ntfy setup sets it up\n"),
 		status("/tmp/ntfy-st-ok", ntfySubscribed+"default-host: "+ntfyHost+"\ndefault-token: "+ntfyTok+"\n", 0o600,
-			"config  /tmp/ntfy-st-ok/.config/ntfy/client.yml\nhost    https://ntfy.sliccy.ai\ntoken   set\nstate   set up\n"),
+			"config  /tmp/ntfy-st-ok/.config/ntfy/client.yml\nhost    https://ntfy.sliccy.ai\ntoken   plain\nstate   set up\n"),
 		status("/tmp/ntfy-st-loose", ntfyFresh(ntfyTok), 0o644,
-			"config  /tmp/ntfy-st-loose/.config/ntfy/client.yml (mode 0644; slicc ntfy setup makes it 0600)\nhost    https://ntfy.sliccy.ai\ntoken   set\nstate   set up\n"),
+			"config  /tmp/ntfy-st-loose/.config/ntfy/client.yml (mode 0644; slicc ntfy setup makes it 0600)\nhost    https://ntfy.sliccy.ai\ntoken   plain\nstate   set up\n"),
 		status("/tmp/ntfy-st-other", "default-host: https://me:pw@ntfy.sh\ndefault-token: "+ntfyTok+"\n", 0o600,
-			"config  /tmp/ntfy-st-other/.config/ntfy/client.yml\nhost    https://ntfy.sh\ntoken   set\nstate   ntfy uses another server; slicc ntfy setup switches it to SLICC's gateway\n"),
+			"config  /tmp/ntfy-st-other/.config/ntfy/client.yml\nhost    https://ntfy.sh\ntoken   plain\nstate   ntfy uses another server; slicc ntfy setup switches it to SLICC's gateway\n"),
 		status("/tmp/ntfy-st-notoken", ntfySubscribed, 0o600,
 			"config  /tmp/ntfy-st-notoken/.config/ntfy/client.yml\nhost    -\ntoken   not set\nstate   not set up; slicc ntfy setup sets it up\n"),
+		status("/tmp/ntfy-st-sealed", ntfySubscribed+"default-host: "+ntfyHost+"\ndefault-token: "+ntfyPH+"\n", 0o600,
+			"config  /tmp/ntfy-st-sealed/.config/ntfy/client.yml\nhost    https://ntfy.sliccy.ai\ntoken   sealed ("+ntfyPH+")\nstate   set up\n"),
+		status("/tmp/ntfy-st-sealed-other", "default-host: https://ntfy.sh\ndefault-token: "+ntfyPH+"\n", 0o600,
+			"config  /tmp/ntfy-st-sealed-other/.config/ntfy/client.yml\nhost    https://ntfy.sh\ntoken   sealed ("+ntfyPH+")\nstate   ntfy uses another server; slicc ntfy setup switches it to SLICC's gateway\n"),
+		status("/tmp/ntfy-st-almost", ntfyFresh("fnox_proxy_0123456789ABCDEF01234567"), 0o600,
+			"config  /tmp/ntfy-st-almost/.config/ntfy/client.yml\nhost    https://ntfy.sliccy.ai\ntoken   plain\nstate   set up\n"),
+		status("/tmp/ntfy-st-quoted", "default-host: "+ntfyHost+"\ndefault-token: \""+ntfyPH+"\\n[x]\"\n", 0o600,
+			"config  /tmp/ntfy-st-quoted/.config/ntfy/client.yml\nhost    https://ntfy.sliccy.ai\ntoken   plain\nstate   set up\n"),
 		{Name: "unparseable", Argv: []string{"slicc", "ntfy"}, Env: map[string]string{"HOME": "/tmp/ntfy-st-bad"}, Files: map[string]string{ntfyYAML("/tmp/ntfy-st-bad"): "a: [\n"},
 			check: func(t *testing.T, r wasiResult) {
 				wantExit(t, r, 1, "", "slicc ntfy: can't read /tmp/ntfy-st-bad/.config/ntfy/client.yml: it isn't valid YAML (yaml: ")
@@ -409,7 +568,7 @@ func TestWasiNtfyUsage(t *testing.T) {
 	runWasi(t, []wasiCase{
 		{Name: "help", Argv: []string{"slicc", "ntfy", "--help"}, check: func(t *testing.T, r wasiResult) {
 			wantExit(t, r, 0, "usage: slicc ntfy\n", "")
-			for _, want := range []string{"slicc ntfy setup [--rotate]", "--secret-file", "agent send cone --lick=webhook --source github \"$NTFY_RAW\"", "agent --async", "untrusted", "mode 0600", "SLICC_LINK_URL"} {
+			for _, want := range []string{"slicc ntfy setup [--rotate]", "--secret-file", "agent send cone --lick=webhook --source github \"$NTFY_RAW\"", "agent --async", "untrusted", "mode 0600", "SLICC_LINK_URL", "sealed", "placeholder", "/etc/fnox/config.toml", "/etc/slicc/secrets-policy.toml", "vault is locked"} {
 				if !strings.Contains(r.Stdout, want) {
 					t.Fatalf("help lacks %q:\n%s", want, r.Stdout)
 				}
@@ -473,6 +632,23 @@ func TestWasiNtfyRealFacade(t *testing.T) {
 				c := onlyConn(t, r)
 				checkStamp(t, c, "scoop-site", false)
 				checkTrayOpen(t, c, ev("kind", "tray", "op", "ntfy-hook", "name", "github"))
+			}},
+		{Name: "a cone in sudo gets a sealed token", Argv: []string{"slicc", "ntfy", "setup"}, User: "cone", Env: map[string]string{"HOME": "/home/cone", "XDG_CONFIG_HOME": "/home/cone/sealed"},
+			Scenario: []map[string]any{ntfySealed("member", "kernel:cone")}, Read: []string{"/home/cone/sealed/ntfy/client.yml"},
+			check: func(t *testing.T, r wasiResult) {
+				ntfyWantStderr(t, r, 0, "slicc: ntfy now uses https://ntfy.sliccy.ai as kernel:cone (default-host and default-token in /home/cone/sealed/ntfy/client.yml)\n"+ntfyPolicy(ntfyName, ntfyPH))
+				ntfyWantFile(t, r, "/home/cone/sealed/ntfy/client.yml", ntfyFresh(ntfyPH))
+				c := onlyConn(t, r)
+				checkStamp(t, c, "cone", false)
+				checkTrayOpen(t, c, ev("kind", "tray", "op", "ntfy"))
+			}},
+		{Name: "a cone reads its sealed status", Argv: []string{"slicc", "ntfy"}, User: "cone", Env: map[string]string{"HOME": "/home/cone", "XDG_CONFIG_HOME": "/home/cone/sealed"},
+			check: func(t *testing.T, r wasiResult) {
+				want := "config  /home/cone/sealed/ntfy/client.yml\nhost    https://ntfy.sliccy.ai\ntoken   sealed (" + ntfyPH + ")\nstate   set up\n"
+				if r.Status != 0 || r.Stdout != want || r.Stderr != "" {
+					t.Fatalf("exit %d\nstdout %q\nwant   %q\nstderr %q", r.Status, r.Stdout, want, r.Stderr)
+				}
+				ntfyNoFacade(t, r)
 			}},
 	})
 }

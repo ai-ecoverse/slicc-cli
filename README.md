@@ -191,7 +191,29 @@ SLICC's page holds the WebRTC link; the program reaches it through the kernel's 
 
 ### Webhooks with ntfy
 
-[`ntfy`](https://github.com/ai-ecoverse/homescoop/tree/main/packages/wasi-ntfy/package#readme) in SLICC talks to SLICC's ntfy gateway at `https://ntfy.sliccy.ai`. `slicc ntfy setup` gets the calling kernel user its own token from SLICC and writes `default-host` and `default-token` into `${XDG_CONFIG_HOME:-$HOME/.config}/ntfy/client.yml` with mode 0600. Every other setting in that file stays as it is, `subscribe:` entries included. It refuses a file it can't parse and says why, never prints the token, and leaves the file as it was when run again. `--rotate` makes a new token first: the old one stops working, hooks keep working. `slicc ntfy` shows what the file says (its host, whether a token is set) without asking SLICC.
+[`ntfy`](https://github.com/ai-ecoverse/homescoop/tree/main/packages/wasi-ntfy/package#readme) in SLICC talks to SLICC's ntfy gateway at `https://ntfy.sliccy.ai`. `slicc ntfy setup` gets the calling kernel user its own token from SLICC and writes `default-host` and `default-token` into `${XDG_CONFIG_HOME:-$HOME/.config}/ntfy/client.yml` with mode 0600. Every other setting in that file stays as it is, `subscribe:` entries included. It refuses a file it can't parse and says why, never prints the token, and leaves the file as it was when run again. `--rotate` makes a new token first: the old one stops working, hooks keep working. `slicc ntfy` shows what the file says (its host, and whether the token is `sealed` or `plain`) without asking SLICC.
+
+When SLICC seals the token in its vault, no program sees it, ntfy included (older SLICC releases hand out the token itself, and `slicc` still takes that): `client.yml` gets only its placeholder (`fnox_proxy_…`), and the vault puts the token into the `Authorization` header of ntfy's requests to the gateway. That needs root's policy for the user's secret, `NTFY_TOKEN_U<uid>`; `slicc ntfy setup` prints it on stderr with the name and placeholder filled in, and root adds it once, since a rotation keeps the placeholder:
+
+```toml
+# /etc/fnox/config.toml
+[secrets]
+NTFY_TOKEN_U1000 = { provider = "seven", value = "fnox_proxy_…" }
+
+[[proxy.rules]]
+secret = "NTFY_TOKEN_U1000"
+domain = "ntfy.sliccy.ai"
+header = "authorization"
+scheme = "bearer"
+methods = ["GET", "POST", "PUT"]
+paths = ["/", "/*", "/*/json", "/*/sse", "/*/raw", "/*/auth"]
+
+# /etc/slicc/secrets-policy.toml
+[exits]
+NTFY_TOKEN_U1000 = ["page"]
+```
+
+There is no `[exec]` line for it, so `fnox exec` never hands the token to a program. Until root adds the policy, and while the vault is locked, ntfy's requests are refused (`ntfy sub` keeps retrying). `slicc` takes a sealed token only for `https://ntfy.sliccy.ai`, and a secret name only of the form `NTFY_TOKEN_U<uid>`.
 
 `slicc ntfy hook add <name> [--topic <topic>] [--secret <s> | --secret-file <file>|-]` makes a webhook URL and prints only that; the hook's messages arrive on the topic `<name>` (or `--topic`). With a secret, the gateway checks GitHub, Stripe, Standard Webhooks, Slack and GitLab signatures; `--secret-file -` reads it from stdin and keeps it out of `ps`. `slicc ntfy hook list [--json]` lists your hooks and `slicc ntfy hook rm <name>` deletes one. SLICC keeps the gateway's owner secret; `slicc` only asks the link facade.
 

@@ -31,12 +31,16 @@ SLICC's ntfy gateway, https://ntfy.sliccy.ai: a token for ntfy, and webhook
 URLs whose messages arrive on an ntfy topic. Each kernel user has its own.
 
   slicc ntfy          what ntfy's client config says: its path, the host and
-                      whether a token is set. It asks SLICC nothing
+                      whether the token is sealed (the file holds only a
+                      placeholder for it) or plain. It asks SLICC nothing
   slicc ntfy setup    put default-host and default-token into
                       ${XDG_CONFIG_HOME:-$HOME/.config}/ntfy/client.yml with
                       mode 0600, keeping its other settings. It never prints
-                      the token. --rotate first makes a new token: the old
-                      one stops working, your hooks keep working
+                      the token. When SLICC seals the token in its vault,
+                      the file gets its placeholder, and setup prints the
+                      secret's name and the policy root adds for it.
+                      --rotate first makes a new token: the old one stops
+                      working, your hooks keep working
   slicc ntfy hook add <name>
                       make a webhook URL and print only that. Its messages go
                       to the topic <name>, or --topic. With a secret
@@ -59,6 +63,12 @@ The first makes each message a lick for the cone, the second starts a
 sub-agent per message. Anyone who can post to a hook URL chooses every
 $NTFY_* value: treat them as untrusted, quote them, and never eval them.
 
+A sealed token never reaches a program: SLICC's vault puts it into the
+Authorization header of ntfy's requests to the gateway, and only once root
+has added that policy to /etc/fnox/config.toml and
+/etc/slicc/secrets-policy.toml. Until then, and while the vault is locked,
+ntfy's requests are refused.
+
 slicc asks the local link facade (SLICC_LINK_URL), which only root and
 members of sudo may use. SLICC keeps the gateway's owner secret.
 
@@ -73,14 +83,16 @@ const (
 )
 
 var (
-	ntfyTokens    = regexp.MustCompile(`tk_[A-Za-z0-9]+`)
-	ntfyTokenRe   = regexp.MustCompile(`^tk_[A-Za-z0-9]{1,256}$`)
-	ntfyHostRe    = regexp.MustCompile(`^https://[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?$`)
-	ntfyMemberRe  = regexp.MustCompile(`^[a-z]{1,16}(:[A-Za-z0-9._-]{1,128})?$`)
-	ntfyHookName  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	ntfyTopicRe   = regexp.MustCompile(`^[-_A-Za-z0-9]{1,64}$`)
-	ntfyReserved  = map[string]bool{"api": true, "file": true, "hook": true, "v1": true}
-	ntfyValueFlag = map[string]bool{"--topic": true, "--secret": true, "--secret-file": true}
+	ntfyTokens      = regexp.MustCompile(`tk_[A-Za-z0-9]+`)
+	ntfyTokenRe     = regexp.MustCompile(`^tk_[A-Za-z0-9]{1,256}$`)
+	ntfyPlaceholder = regexp.MustCompile(`^fnox_proxy_[0-9a-f]{24}$`)
+	ntfySecretRe    = regexp.MustCompile(`^NTFY_TOKEN_U[0-9]+$`)
+	ntfyHostRe      = regexp.MustCompile(`^https://[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?$`)
+	ntfyMemberRe    = regexp.MustCompile(`^[a-z]{1,16}(:[A-Za-z0-9._-]{1,128})?$`)
+	ntfyHookName    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	ntfyTopicRe     = regexp.MustCompile(`^[-_A-Za-z0-9]{1,64}$`)
+	ntfyReserved    = map[string]bool{"api": true, "file": true, "hook": true, "v1": true}
+	ntfyValueFlag   = map[string]bool{"--topic": true, "--secret": true, "--secret-file": true}
 )
 
 type ntfyOpen struct {
@@ -357,8 +369,18 @@ func ntfyStatus(stdout, stderr io.Writer) int {
 	case host != "" && token != "":
 		state = "set up"
 	}
-	fmt.Fprintf(stdout, "config  %s\nhost    %s\ntoken   %s\nstate   %s\n", config, dash(shownHost(host)), map[bool]string{true: "set", false: "not set"}[token != ""], state)
+	fmt.Fprintf(stdout, "config  %s\nhost    %s\ntoken   %s\nstate   %s\n", config, dash(shownHost(host)), shownToken(token), state)
 	return 0
+}
+
+func shownToken(token string) string {
+	switch {
+	case ntfyPlaceholder.MatchString(token):
+		return "sealed (" + token + ")"
+	case token != "":
+		return "plain"
+	}
+	return "not set"
 }
 
 func shownHost(host string) string {
@@ -370,9 +392,63 @@ func shownHost(host string) string {
 }
 
 type ntfyAccess struct {
-	Host   string `json:"host"`
-	Member string `json:"member"`
-	Token  string `json:"token"`
+	Host        string  `json:"host"`
+	Member      string  `json:"member"`
+	Token       *string `json:"token"`
+	Secret      *string `json:"secret"`
+	Placeholder *string `json:"placeholder"`
+}
+
+func (acc ntfyAccess) sealed() bool { return acc.Secret != nil || acc.Placeholder != nil }
+
+func (acc ntfyAccess) check() error {
+	switch {
+	case !ntfyHostRe.MatchString(acc.Host):
+		return errors.New("SLICC's link facade sent a gateway that isn't an https origin")
+	case acc.Token != nil && acc.sealed():
+		return errors.New("SLICC's link facade sent both a plain and a sealed ntfy token")
+	case !acc.sealed() && !ntfyTokenRe.MatchString(deref(acc.Token)):
+		return errors.New("SLICC's link facade sent a malformed ntfy token")
+	case acc.sealed() && !ntfySecretRe.MatchString(deref(acc.Secret)):
+		return errors.New("SLICC's link facade sent a malformed secret name for the sealed ntfy token")
+	case acc.sealed() && !ntfyPlaceholder.MatchString(deref(acc.Placeholder)):
+		return errors.New("SLICC's link facade sent a malformed placeholder for the sealed ntfy token")
+	case acc.sealed() && acc.Host != ntfyGateway:
+		return errors.New("SLICC's link facade sent a sealed ntfy token for a gateway other than " + ntfyGateway)
+	case !ntfyMemberRe.MatchString(acc.Member):
+		return errors.New("SLICC's link facade sent a malformed member name")
+	}
+	return nil
+}
+
+func (acc ntfyAccess) value() string {
+	if acc.sealed() {
+		return *acc.Placeholder
+	}
+	return *acc.Token
+}
+
+const ntfyPolicy = `
+# /etc/fnox/config.toml
+[secrets]
+%[1]s = { provider = "seven", value = "%[2]s" }
+
+[[proxy.rules]]
+secret = "%[1]s"
+domain = "%[3]s"
+header = "authorization"
+scheme = "bearer"
+methods = ["GET", "POST", "PUT"]
+paths = ["/", "/*", "/*/json", "/*/sse", "/*/raw", "/*/auth"]
+
+# /etc/slicc/secrets-policy.toml
+[exits]
+%[1]s = ["page"]
+`
+
+func ntfySealedPolicy(stderr io.Writer, acc ntfyAccess) {
+	fmt.Fprintf(stderr, "slicc: the token is sealed in SLICC's vault as %s; ntfy stays refused until root adds this policy (a rotation keeps the placeholder, so once is enough):\n", *acc.Secret)
+	fmt.Fprintf(stderr, ntfyPolicy, *acc.Secret, *acc.Placeholder, strings.TrimPrefix(ntfyGateway, "https://"))
 }
 
 func ntfySetup(rotate bool, stderr io.Writer) int {
@@ -388,15 +464,10 @@ func ntfySetup(rotate bool, stderr io.Writer) int {
 		return ntfyFail(stderr, err, "")
 	}
 	var acc ntfyAccess
-	switch {
-	case json.Unmarshal(raw, &acc) != nil:
+	if json.Unmarshal(raw, &acc) != nil {
 		err = errors.New("SLICC's link facade sent a malformed ntfy answer")
-	case !ntfyHostRe.MatchString(acc.Host):
-		err = errors.New("SLICC's link facade sent a gateway that isn't an https origin")
-	case !ntfyTokenRe.MatchString(acc.Token):
-		err = errors.New("SLICC's link facade sent a malformed ntfy token")
-	case !ntfyMemberRe.MatchString(acc.Member):
-		err = errors.New("SLICC's link facade sent a malformed member name")
+	} else {
+		err = acc.check()
 	}
 	if err != nil {
 		return ntfyFail(stderr, err, "")
@@ -404,7 +475,7 @@ func ntfySetup(rotate bool, stderr io.Writer) int {
 	if rotate {
 		fmt.Fprintln(stderr, "slicc: made a new ntfy token; the old one no longer works, your hooks still do")
 	}
-	changed, err := saveNtfyFile(path, acc.Host, acc.Token)
+	changed, err := saveNtfyFile(path, acc.Host, acc.value())
 	if err != nil {
 		code := ntfyRefuse(stderr, path, err)
 		if rotate {
@@ -416,6 +487,9 @@ func ntfySetup(rotate bool, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "slicc: ntfy now uses %s as %s (default-host and default-token in %s)\n", acc.Host, acc.Member, ntfyScrub(path))
 	} else {
 		fmt.Fprintf(stderr, "slicc: ntfy already uses %s as %s (%s is unchanged)\n", acc.Host, acc.Member, ntfyScrub(path))
+	}
+	if acc.sealed() {
+		ntfySealedPolicy(stderr, acc)
 	}
 	return 0
 }
@@ -498,11 +572,12 @@ func ntfyHookList(asJSON bool, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func deref(h *[]ntfyHook) []ntfyHook {
-	if h == nil {
-		return nil
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
 	}
-	return *h
+	return *p
 }
 
 func ntfyCleanJSON(v any) any {
