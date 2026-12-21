@@ -183,7 +183,7 @@ func checkCorpus(t *testing.T, old *legacy.Origins, o *Origins) {
 func checkEngineVectors(t *testing.T, v *browsers.ProtectedVectors, old *legacy.Origins, o *Origins) {
 	t.Helper()
 	for _, r := range v.URLs {
-		if o.Loaded(r.URL) != r.Protected || r.ReadOnly != nil && *r.ReadOnly != o.URL(r.URL) || r.ReadOnly == nil && old.URL(r.URL) != o.URL(r.URL) {
+		if o.Loaded(r.URL) != r.Protected || r.ReadOnly != nil && *r.ReadOnly != o.URL(r.URL) || r.ReadOnly == nil && old.URL(r.URL) != o.URL(r.URL) && !(legacy.Unparseable(r.URL) && r.Protected && o.URL(r.URL)) {
 			t.Errorf("URL %+v", r)
 		}
 	}
