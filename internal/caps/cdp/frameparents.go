@@ -182,7 +182,7 @@ func (g *guard) documentFrameEventLocked(m *message, owner string, f confirmFram
 	}
 	delete(g.frames, owner)
 	g.invalidatePlacement()
-	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
+	t.ordinaryDocument, t.opaqueDocument, t.attachedRoot = documentStamp{}, documentStamp{}, attachedRoot{}
 	send = append(send, g.probeInheritedFrameLocked(t)...)
 	if t.typ != "iframe" && g.mainFrameLoaded(f.URL, f.SecurityOrigin) {
 		if nt := g.navTargets[t.id]; nt != nil {

@@ -6,13 +6,17 @@ type bindingDocument struct {
 	target     *navTarget
 	loader     string
 	url        string
+	origin     string
 	navGen     int
 	generation uint64
 }
 
 func (t *target) bindingDocument() bindingDocument {
-	d := t.ordinaryDocument
-	return bindingDocument{d.target, d.loader, d.url, d.navGen, t.bindingGeneration}
+	d, origin := t.ordinaryDocument, ""
+	if d.target == nil && t.attachedRoot.target != nil {
+		d, origin = t.attachedRoot.documentStamp, t.attachedRoot.origin
+	}
+	return bindingDocument{d.target, d.loader, d.url, origin, d.navGen, t.bindingGeneration}
 }
 
 func (t *target) noteBindingCommit(m *message, f confirmFrame) {
@@ -89,7 +93,7 @@ func (g *guard) bindingRootReadyLocked(t *target) bool {
 	if nt == nil || !nt.done || nt.failed || g.targetUnconfirmedLocked(t.id) {
 		return false
 	}
-	return t.ordinaryDocument.current(nt) && g.verifiedOwnOrdinaryLocked(t)
+	return t.ordinaryDocument.current(nt) && g.verifiedOwnOrdinaryLocked(t) || g.attachedRootLocked(t)
 }
 
 func (g *guard) bindingCandidateLocked(t *target, frame, sid string) bindingPlace {
@@ -177,4 +181,11 @@ func (g *guard) carryBindingsLocked(t *target, from bindingDocument) {
 			}
 		}
 	}
+}
+
+func (d bindingDocument) securityOrigin() string {
+	if d.origin != "" {
+		return d.origin
+	}
+	return d.target.securityOrigin
 }

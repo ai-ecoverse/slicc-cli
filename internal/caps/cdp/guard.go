@@ -98,6 +98,7 @@ type target struct {
 	opaqueDocument     documentStamp
 	cacheLayout        uint64
 	ordinaryDocument   documentStamp
+	attachedRoot       attachedRoot
 	bindingChildren    map[string]*bindingChild
 	bindingGeneration  uint64
 	console            consoleFrames
@@ -1548,7 +1549,7 @@ func (g *guard) destroyedLocked(id string) (page, send [][]byte) {
 	g.retireFrameOwnerLocked(t)
 	t.workerWitness = nil
 	g.invalidatePlacement()
-	t.ordinaryDocument, t.opaqueDocument = documentStamp{}, documentStamp{}
+	t.ordinaryDocument, t.opaqueDocument, t.attachedRoot = documentStamp{}, documentStamp{}, attachedRoot{}
 	t.ownMarkedContext = nil
 	t.executingProtected = false
 	t.sealedURL = ""

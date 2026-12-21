@@ -62,7 +62,8 @@ func biLate(t *testing.T, mode string) *biWire {
 		}
 	}
 	ready := mode == "late" || mode == "late-raced"
-	if want := map[bool]string{true: c.loader}[ready]; nt.loaderID != want || !nt.done || c.g.bindingRootReadyLocked(c.g.targets[rnTarget]) != ready {
+	committed := map[bool]string{true: c.loader}[mode == "late-raced"]
+	if nt.loaderID != committed || !nt.done || c.g.bindingRootReadyLocked(c.g.targets[rnTarget]) != ready || c.g.targets[rnTarget].ordinaryDocument.committed(nt) != (mode == "late-raced") {
 		t.Fatalf("fixture: %s left the root at loader %q, ready=%t", mode, nt.loaderID, !ready)
 	}
 	return &biWire{rnChrome: c}
@@ -258,9 +259,29 @@ func (c *biWire) checkedReply(reply []byte, ok bool) {
 }
 
 func TestBindingInstallScope(t *testing.T) {
-	for _, mode := range []string{"late-protected-origin", "late-unreachable", "late-error", "unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "populated-unscoped", "populated-named", "populated-isolated-id", "populated-child-id", "populated-protected-id", "populated-locked", "populated-unknown", "unclassified-id", "foreign-id", "foreign-replaced", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
+	for _, mode := range []string{"late-protected-origin", "late-unreachable", "late-error", "late-then-protected", "late-then-history", "late-then-navigating", "unscoped", "empty", "main-replaced", "main-pending", "main-protected", "main-sealed", "populated-unscoped", "populated-named", "populated-isolated-id", "populated-child-id", "populated-protected-id", "populated-locked", "populated-unknown", "unclassified-id", "foreign-id", "foreign-replaced", "both", "empty-and-id", "reserved", "unknown", "private-only", "pending"} {
 		t.Run(mode, func(t *testing.T) {
 			var c *biWire
+			if then, ok := strings.CutPrefix(mode, "late-then-"); ok {
+				c = biLate(t, "late")
+				c.realm(rnClient, 61, "MAIN", rnTarget, "", true)
+				nt := c.g.navTargets[rnTarget]
+				switch then {
+				case "protected":
+					c.g.targets[rnTarget].protected = true
+				case "history":
+					nt.historyLocked = true
+				case "navigating":
+					c.started(rnAway+"/next", "L1")
+				}
+				params := map[string]any{"name": biName, "executionContextId": 61}
+				v := c.register(params)
+				if v.forward != nil || len(v.send) != 0 {
+					t.Fatalf("reached wire: %s %s", v.forward, v.send)
+				}
+				c.checkedReply(v.reply, false)
+				return
+			}
 			if strings.HasPrefix(mode, "late-") {
 				c = biLate(t, mode)
 			} else {
@@ -510,6 +531,66 @@ func TestBindingInstallFuture(t *testing.T) {
 			c.delivered(rnClient, 62, biName, true)
 			if again := c.realm(sid, 62, "NEW", frame, world, false); len(again.send) != 0 {
 				t.Fatalf("duplicate install: %s", again.send)
+			}
+		})
+	}
+}
+
+type biAfter struct {
+	held, client, commits             int
+	setup, locked, protected, ready   bool
+	loader, url, origin, documentLoad string
+	contentLock, documentLock         bool
+}
+
+func (c *biWire) after() biAfter {
+	nt := c.g.navTargets[rnTarget]
+	t := c.g.targets[rnTarget]
+	return biAfter{len(c.held), len(c.client), nt.commits, nt.setupProtectedSeen, nt.historyLocked, t.protected, c.g.bindingRootReadyLocked(t), nt.loaderID, nt.documentURL, nt.securityOrigin, t.ordinaryDocument.loader, c.g.lockedContentEventsLocked(rnClient), c.g.lockedDocumentEventsLocked(rnClient)}
+}
+
+func TestBindingInstallLateAttachKeepsOtherReads(t *testing.T) {
+	for _, mode := range []string{"setup-recovery", "blank-page", "protected-commit"} {
+		t.Run(mode, func(t *testing.T) {
+			var got [2]biAfter
+			for i, late := range []string{"late", "late-error"} {
+				c := biLate(t, late)
+				c.hold = true
+				nt := c.g.navTargets[rnTarget]
+				switch mode {
+				case "setup-recovery":
+					nt.historyLocked = true
+					c.paused(rnProtected, "R1")
+					if !nt.setupProtectedSeen {
+						t.Fatal("fixture: the blocked start did not latch setup")
+					}
+					c.commitDocument(rnAway+"/next", "https://ordinary.test", "L1")
+					c.guardCommit()
+				case "blank-page":
+					c.started("about:blank", "LB")
+					c.commitDocument("about:blank", "https://ordinary.test", "LB")
+					c.guardCommit()
+					c.clientCommit()
+					c.stopped()
+				case "protected-commit":
+					c.started(rnProtected, "LP")
+					c.commitDocument(rnProtected, "https://seven.sliccy.ai", "LP")
+					c.guardCommit()
+					c.clientCommit()
+				}
+				got[i] = c.after()
+			}
+			if got[0] != got[1] {
+				t.Fatalf("the attach-time root read changed what the guard does next:\nread   %+v\nunread %+v", got[0], got[1])
+			}
+			if mode == "setup-recovery" && (got[0].held == 0 || !got[0].setup) {
+				t.Fatalf("the ordinary commit did not wait for a fresh setup read: %+v", got[0])
+			}
+			if mode == "blank-page" && got[0].held == 0 {
+				t.Fatalf("the blank page took no frame read: %+v", got[0])
+			}
+			if got[0].ready && mode == "protected-commit" {
+				t.Fatalf("the root stayed ready after a protected commit: %+v", got[0])
 			}
 		})
 	}

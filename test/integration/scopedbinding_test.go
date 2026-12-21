@@ -197,13 +197,9 @@ func TestCDPScopedRootBindingBesideAProtectedChild(t *testing.T) {
 					Origin  string `json:"origin"`
 				} `json:"context"`
 				Steps map[string]struct {
-					OK     bool   `json:"ok"`
-					Error  string `json:"error"`
-					Result struct {
-						Result struct {
-							Value any `json:"value"`
-						} `json:"result"`
-					} `json:"result"`
+					OK     bool            `json:"ok"`
+					Error  string          `json:"error"`
+					Result json.RawMessage `json:"result"`
 				} `json:"steps"`
 			}
 			if err := json.Unmarshal(raw, &got); err != nil {
@@ -212,7 +208,12 @@ func TestCDPScopedRootBindingBesideAProtectedChild(t *testing.T) {
 			if got.Bound == nil || len(got.Bound) != 0 || got.Context.FrameID != reader.target || got.Context.Origin != ordinary {
 				t.Fatalf("the scoped root binding wasn't acknowledged: %s\nguard:\n%s", raw, guardLines(env.a))
 			}
-			if v := got.Steps["present"].Result.Result.Value; v != "function" || !got.Steps["called"].OK {
+			var present struct {
+				Result struct {
+					Value any `json:"value"`
+				} `json:"result"`
+			}
+			if json.Unmarshal(got.Steps["present"].Result, &present) != nil || present.Result.Value != "function" || !got.Steps["called"].OK {
 				t.Fatalf("the acknowledged binding isn't live in the root: %s", raw)
 			}
 			for _, realm := range []string{"middle", "child"} {
