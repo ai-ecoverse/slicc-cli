@@ -15,6 +15,9 @@ type sealedURLKey struct {
 }
 
 func (g *guard) sealedURLHoldLocked(c *command, reason string) (pageVerdict, bool) {
+	if !c.sealedHeld && (c.method == "Fetch.enable" || networkSettingMethods[c.method]) && g.errorPageNavLocked(c.session) != nil && g.navWaitLocked(c.session) != nil {
+		c.sealedHeld = true
+	}
 	if !c.sealedHeld && (reason != refusedErrorPage || c.method != "Fetch.enable" && !networkSettingMethods[c.method]) {
 		return pageVerdict{}, false
 	}
