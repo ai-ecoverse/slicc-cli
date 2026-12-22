@@ -54,7 +54,7 @@ jobs:
         esac
         echo "Integration tests run $version at $chrome"
         SLICC_TEST_CHROME=$chrome npm test
-      shards: 14
+      shards: 17
       flaky-retry: 0
       timeout-minutes: 45
       release-timeout-minutes: 135
