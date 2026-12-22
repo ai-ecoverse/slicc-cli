@@ -98,6 +98,18 @@ func Clean(s string) string {
 	}, s)
 }
 
+func Reveal(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\u2800' || unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+			fmt.Fprintf(&b, "<%U>", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func OneLine(s string) string {
 	s = strings.Join(strings.Fields(Clean(s)), " ")
 	r := []rune(s)

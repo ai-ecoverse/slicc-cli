@@ -87,16 +87,19 @@ func runDecide(ctx context.Context, f agentFlags, aio agentIO) int {
 		if f.json {
 			decideLine(aio, decideError{eventSchema, "error", msg, "EACCES", false})
 		}
-		fmt.Fprintf(aio.stderr, "slicc decide: %s\n", msg)
+		fmt.Fprintf(aio.stderr, "slicc decide: %s\n", agentctl.Reveal(agentctl.OneLineFull(msg)))
 		return exitNoControl
 	case errors.As(err, &refusal):
 		msg := agentctl.OneLineFull(refusal.Message)
 		if f.json {
 			decideLine(aio, decideError{eventSchema, "error", msg, refusal.Code, false})
 		}
-		fmt.Fprintln(aio.stderr, msg)
+		fmt.Fprintln(aio.stderr, agentctl.Reveal(msg))
 		return 1
 	case err != nil:
+		if msg, ok := unavailableMessage(err); ok {
+			err = errors.New(agentctl.Reveal(agentctl.OneLineFull(msg)))
+		}
 		return setupFailed(ctx, aio, "decide", err)
 	}
 	if f.json {

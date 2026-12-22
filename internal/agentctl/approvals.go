@@ -14,6 +14,8 @@ import (
 const (
 	EventApprovals = "approvals"
 	DecidedEvent   = "decided"
+
+	neverExpires = 8.64e15
 )
 
 var (
@@ -212,6 +214,9 @@ func approvalVerdict(a ApprovalItem) string {
 }
 
 func approvalLeft(a ApprovalItem, now time.Time) string {
+	if a.ExpiresAt >= neverExpires {
+		return "no limit"
+	}
 	left := time.UnixMilli(a.ExpiresAt).Sub(now)
 	if a.ExpiresAt == 0 || left <= 0 {
 		return "expired"
@@ -229,7 +234,7 @@ func or(s, fallback string) string {
 func RenderApprovals(w io.Writer, a Approvals, now time.Time) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, it := range a.Approvals {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", or(OneLineFull(it.ID), "-"), or(OneLineFull(it.Kind), "-"), approvalAgent(it), approvalVerdict(it), approvalLeft(it, now), or(OneLine(approvalDetail(it)), "-"))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", or(Reveal(OneLineFull(it.ID)), "-"), or(Reveal(OneLineFull(it.Kind)), "-"), Reveal(approvalAgent(it)), approvalVerdict(it), approvalLeft(it, now), or(Reveal(OneLine(approvalDetail(it))), "-"))
 	}
 	_ = tw.Flush()
 }
