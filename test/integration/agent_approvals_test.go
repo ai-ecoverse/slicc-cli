@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +67,38 @@ func TestApprovalsPrintsOneLinePerItem(t *testing.T) {
 	empty := s.run(t, nil, "approvals")
 	if code := empty.wait(t, 60*time.Second); code != 0 || empty.stdout.String() != "" || !strings.Contains(empty.stderr.String(), "slicc: nothing waits for an answer") {
 		t.Fatalf("empty: exit %d, stdout %q, stderr %q", code, empty.stdout.String(), empty.stderr.String())
+	}
+}
+
+func TestApprovalsPrintsNoLimitAndHiddenCharacters(t *testing.T) {
+	s := newLocalSeven(t)
+	s.p.agentDo(`approvals([
+		{id: 'apr-forever', kind: 'sudo', agentName: 'cone', detail: {command: 'uptime'}, expiresAt: 8.64e15},
+		{id: 'apr-hidden', kind: 'sudo', agentName: 're\u202e\u200b\u{E0041}search', detail: {command: 'cat \u202e\u200b\u{E0041}notes'}, expiresAt: 8.64e15}
+	])`)
+	pr := s.run(t, nil, "approvals")
+	if code := pr.wait(t, 60*time.Second); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, pr.stderr.String())
+	}
+	var got [][]string
+	for _, line := range strings.Split(strings.TrimSpace(pr.stdout.String()), "\n") {
+		got = append(got, strings.Fields(line))
+	}
+	want := [][]string{
+		{"apr-forever", "sudo", "cone", "-", "no", "limit", "uptime"},
+		{"apr-hidden", "sudo", "re<U+202E><U+200B><U+E0041>search", "-", "no", "limit", "cat", "<U+202E><U+200B><U+E0041>notes"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("stdout:\n%s", pr.stdout.String())
+	}
+	js := s.run(t, nil, "approvals", "--json")
+	if code := js.wait(t, 60*time.Second); code != 0 {
+		t.Fatalf("--json: exit %d, stderr %q", code, js.stderr.String())
+	}
+	for _, raw := range []string{"\"re\u202e\u200b\U000E0041search\"", "\"cat \u202e\u200b\U000E0041notes\""} {
+		if !strings.Contains(js.stdout.String(), raw) {
+			t.Fatalf("no %q in %q", raw, js.stdout.String())
+		}
 	}
 }
 
@@ -141,8 +174,11 @@ func TestDecideAnswersAndRefusals(t *testing.T) {
 		{"", []string{approvalTool, "deny"}, 0, "", "slicc: denied it\n"},
 		{"", []string{approvalCapture, "stop"}, 1, "", "Only a person can stop a turn.\n"},
 		{"", []string{approvalCapture, "stop", "--json"}, 1, `{"schema":1,"event":"error","message":"Only a person can stop a turn.","code":"EINVAL","retryable":false}` + "\n", "Only a person can stop a turn.\n"},
+		{"refuse('" + approvalCapture + "', 'Only a \\u202eperson can.')", []string{approvalCapture, "stop", "--json"}, 1, `{"schema":1,"event":"error","message":"Only a ` + "\u202e" + `person can.","code":"EINVAL","retryable":false}` + "\n", "Only a <U+202E>person can.\n"},
 		{"", []string{"apr-gone", "once"}, 1, "", "SLICC has no approval with that id\n"},
 		{"decideWith('EACCES: an agent in this seven can\\'t answer its approvals')", []string{approvalSudo, "always"}, 3, "", "slicc decide: an agent in this seven can't answer its approvals\n"},
+		{"decideWith('EACCES: not \\u202efrom here')", []string{approvalSudo, "always"}, 3, "", "slicc decide: not <U+202E>from here\n"},
+		{"decideWith('EOPNOTSUPP: the agent \\u202eis not running')", []string{approvalSudo, "always"}, 1, "", "slicc decide: the agent <U+202E>is not running\n"},
 		{"decideWith('EOPNOTSUPP: this agent has no approvals')", []string{approvalSudo, "always"}, 1, "", "slicc decide: this SLICC instance doesn't take answers to its approvals; update it\n"},
 		{"decideWith('EOPNOTSUPP: the agent is not running')", []string{approvalSudo, "always"}, 1, "", "slicc decide: the agent is not running\n"},
 		{"decideWith(null); approvals(null)", []string{approvalSudo, "always"}, 1, "", "slicc decide: this SLICC instance doesn't take answers to its approvals; update it\n"},

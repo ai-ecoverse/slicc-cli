@@ -117,7 +117,7 @@ Prompt text and event contents never go to logs or telemetry.
 
 ## Approvals: `slicc approvals` and `slicc decide`
 
-SLICC files what its agents want a person to allow (a guest's tool call, `sudo`, a capture) as approvals. `slicc approvals [--watch]` lists them with the judge's verdict and time left; `slicc decide <id> once|always|deny|stop [--reason <text>]` answers one, so a policy or another app can answer for you. Both need the remote-control permission. Inside SLICC, `decide` doesn't exist: an agent there can never answer its own approvals.
+SLICC files what its agents want a person to allow (a guest's tool call, `sudo`, a capture) as approvals. `slicc approvals [--watch]` lists them with the judge's verdict and time left (`no limit` when an approval never expires), and shows characters that hide or reorder text by their code, such as `<U+202E>`; `slicc decide <id> once|always|deny|stop [--reason <text>]` answers one, so a policy or another app can answer for you. Both need the remote-control permission. Inside SLICC, `decide` doesn't exist: an agent there can never answer its own approvals.
 
 ## Agent inventory: `slicc agents`
 
