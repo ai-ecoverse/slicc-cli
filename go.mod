@@ -11,7 +11,7 @@ require (
 	github.com/ai-ecoverse/mcpcat v0.40.1
 	github.com/ai-ecoverse/slicc-browsers v1.85.0
 	github.com/andybalholm/brotli v1.3.0
-	github.com/charmbracelet/x/ansi v0.12.0
+	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/charmbracelet/x/conpty v0.2.0
 	github.com/coder/websocket v1.8.16
 	github.com/creack/pty v1.1.24
