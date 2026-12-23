@@ -67,6 +67,7 @@ const (
 	kindCacheNames
 	kindScriptSource
 	kindPauseSetting
+	kindNavigate
 )
 
 type relayCall struct {

@@ -301,6 +301,7 @@ func (g *guard) admitBrowserCommandLocked(c *command) pageVerdict {
 		g.explicit[t]++
 		g.noteWireTouchLocked(k, t)
 	}
+	g.bindDefaultContextLocked(c)
 	v := pageVerdict{forward: c.bytes(), cmd: c}
 	v.send = append(v.send, g.releaseOnAutoAttachStopLocked(c)...)
 	if c.method == "DOM.getFrameOwner" {
@@ -445,6 +446,8 @@ func resultKind(method string) callKind {
 		return kindScriptSource
 	case "Debugger.setSkipAllPauses", "Debugger.setBreakpointsActive":
 		return kindPauseSetting
+	case "Page.navigate":
+		return kindNavigate
 	case protect.CacheNamesMethod:
 		return kindCacheNames
 	}

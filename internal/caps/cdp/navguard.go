@@ -88,6 +88,7 @@ type navTarget struct {
 	defaultContext     int64
 	defaultUnique      string
 	defaultLoader      string
+	arriving           string
 	navigationURL      string
 	securityOrigin     string
 	keptOrigin         string

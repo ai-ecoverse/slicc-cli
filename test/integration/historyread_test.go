@@ -24,6 +24,17 @@ func TestCDPHistoryReadWaitsForTheDefaultContextInTheGuard(t *testing.T) {
 	}
 }
 
+func TestCDPContextlessEvaluationIsBoundInTheGuard(t *testing.T) {
+	out, err := protectOverlay(t, protectOverlayRun{
+		pkg: "./internal/caps/cdp", file: "internal/caps/cdp/context_bind_test.go", regress: "test/integration/testdata/recoverynav/contextbind.go",
+		extra: map[string]string{"internal/caps/cdp/recovery_nav_edges_test.go": "test/integration/testdata/recoverynav/regression.go"},
+		run:   "^TestContextlessEvaluationIsBoundToItsDocument$", race: true,
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("context-less evaluation: %v\n%s", err, out)
+	}
+}
+
 type contextLag struct {
 	mu       sync.Mutex
 	origin   string

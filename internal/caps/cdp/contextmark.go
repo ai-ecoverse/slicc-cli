@@ -105,6 +105,32 @@ func defaultOriginNavLocked(nt *navTarget, t *target, m *message) (string, bool)
 	return "", false
 }
 
+func (g *guard) noteNavigateReplyLocked(m *message) {
+	var r struct{ FrameID, LoaderID, ErrorText string }
+	s := g.sessions[m.SessionID]
+	if s == nil || json.Unmarshal(m.Result, &r) != nil || r.FrameID != s.target || r.ErrorText != "" {
+		return
+	}
+	if nt := g.navTargets[s.target]; nt != nil {
+		nt.arriving = r.LoaderID
+	}
+}
+
+func (g *guard) bindDefaultContextLocked(c *command) {
+	s := g.sessions[c.session]
+	if c.method != "Runtime.evaluate" || c.params == nil || !contextFreeRead(c) || s == nil || s.typ != "page" {
+		return
+	}
+	nt, t := g.navTargets[s.target], g.targets[s.target]
+	if nt == nil || t == nil || nt.defaultLoader != nt.loaderID || nt.loaderID == "" && t.attachedRoot.target != nt {
+		return
+	}
+	if _, arriving := nt.loading[nt.arriving]; arriving || g.shownUniques[nt.defaultUnique] != nt.target {
+		return
+	}
+	c.params["uniqueContextId"] = nt.defaultUnique
+}
+
 func (g *guard) contextMarkNavLocked(nt *navTarget, m *message) [][]byte {
 	t := g.targets[nt.target]
 	if t == nil || nt.session == "" || m.SessionID != nt.session {

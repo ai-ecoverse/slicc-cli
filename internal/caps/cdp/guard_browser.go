@@ -398,6 +398,10 @@ func (g *guard) takeResponseMetaLocked(m *message) (responseMeta, bool) {
 	meta.netReply, meta.netCheck = g.recoveryReplies[k]
 	delete(g.recoveryReplies, k)
 	meta.kind = g.pending[k]
+	if meta.kind == kindNavigate {
+		meta.kind = kindPlain
+		g.noteNavigateReplyLocked(m)
+	}
 	g.startupAnsweredLocked(k, m)
 	meta.cacheNames = g.cacheNamesCalls[k]
 	if meta.cacheNames != nil {
