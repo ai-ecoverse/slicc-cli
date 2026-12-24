@@ -52,6 +52,7 @@ type FSCapabilities struct {
 	Normalization   string `json:"normalization"`
 	Ranges          bool   `json:"ranges"`
 	CheckedMkdir    bool   `json:"checkedMkdir,omitempty"`
+	CheckedCreate   bool   `json:"checkedCreate,omitempty"`
 }
 
 type Mount struct {

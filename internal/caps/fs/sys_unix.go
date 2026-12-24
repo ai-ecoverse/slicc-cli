@@ -18,7 +18,8 @@ const (
 	symlinksSupported = true
 	chmodSupported    = true
 
-	checkedMkdirSupported = true
+	checkedMkdirSupported  = true
+	checkedCreateSupported = true
 )
 
 func realpath(p string) (string, error) {
@@ -88,6 +89,10 @@ func fstatInfo(f *os.File) (info, error) {
 }
 
 func openNoFollow(p string, fl openFlags, mode uint32) (*os.File, error) {
+	return openAt(unix.AT_FDCWD, p, fl, mode)
+}
+
+func openAt(dir int, p string, fl openFlags, mode uint32) (*os.File, error) {
 	flags := unix.O_RDONLY
 	if fl.write {
 		flags = unix.O_RDWR
@@ -101,9 +106,9 @@ func openNoFollow(p string, fl openFlags, mode uint32) (*os.File, error) {
 	if fl.truncate {
 		flags |= unix.O_TRUNC
 	}
-	fd, err := unix.Open(p, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, mode)
+	fd, err := unix.Openat(dir, p, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, mode)
 	for errors.Is(err, unix.EINTR) {
-		fd, err = unix.Open(p, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, mode)
+		fd, err = unix.Openat(dir, p, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, mode)
 	}
 	if err != nil {
 		return nil, err
@@ -120,22 +125,41 @@ func renamePath(from, to string) error { return unix.Rename(from, to) }
 
 func makeDir(p string) error { return unix.Mkdir(p, 0o777) }
 
-func makeDirIn(parent, name, scope, want string) error {
-	d, err := openSearch(parent)
-	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
-		return fail("ESTALE", staleParent)
+func openParent(p, scope, want string) (*os.File, error) {
+	d, err := openSearch(p)
+	if err != nil {
+		return nil, moved(err)
 	}
+	in, err := fstatInfo(d)
+	if err == nil && (in.kind != KindDirectory || in.key(scope, fileBirth(d)) != want) {
+		err = fail("ESTALE", staleParent)
+	}
+	if err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+func openIn(d *os.File, name string, fl openFlags, mode uint32) (*os.File, error) {
+	rc, err := d.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var f *os.File
+	var oerr error
+	if err := rc.Control(func(fd uintptr) { f, oerr = openAt(int(fd), name, fl, mode) }); err != nil {
+		return nil, err
+	}
+	return f, oerr
+}
+
+func makeDirIn(parent, name, scope, want string) error {
+	d, err := openParent(parent, scope, want)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = d.Close() }()
-	in, err := fstatInfo(d)
-	if err != nil {
-		return err
-	}
-	if in.kind != KindDirectory || in.key(scope, fileBirth(d)) != want {
-		return fail("ESTALE", staleParent)
-	}
 	rc, err := d.SyscallConn()
 	if err != nil {
 		return err

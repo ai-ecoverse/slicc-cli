@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/ai-ecoverse/slicc-cli/internal/link"
@@ -112,6 +113,51 @@ func checkedMkdir(t target, a args, scope string) error {
 		return fail("EEXIST", systemMessages["EEXIST"])
 	}
 	return makeDirIn(filepath.Dir(t.path), filepath.Base(t.path), scope, want)
+}
+
+const noCheckedCreate = "this host can't bind a create to its parent"
+
+func checkedCreate(m *Mount, rel string, a args, scope string, fl openFlags, mode uint32) (*os.File, info, target, error) {
+	if scope == "" {
+		return nil, info{}, target{}, fail("ENOTSUP", noCheckedCreate)
+	}
+	if !fl.exclusive {
+		return nil, info{}, target{}, fail("EINVAL", "only an exclusive create takes a parent")
+	}
+	want, ok := a.str("parent")
+	if !ok {
+		return nil, info{}, target{}, fail("ESTALE", staleParent)
+	}
+	parts, err := segments(rel)
+	if err != nil {
+		return nil, info{}, target{}, err
+	}
+	if len(parts) == 0 {
+		return nil, info{}, target{}, fail("EEXIST", systemMessages["EEXIST"])
+	}
+	up, err := m.resolve(strings.Join(parts[:len(parts)-1], "/"))
+	if err != nil {
+		return nil, info{}, target{}, moved(err)
+	}
+	d, err := openParent(up.path, scope, want)
+	if err != nil {
+		return nil, info{}, target{}, err
+	}
+	defer func() { _ = d.Close() }()
+	t, err := m.resolve(rel)
+	if err != nil {
+		return nil, info{}, target{}, moved(err)
+	}
+	f, err := openIn(d, filepath.Base(t.path), fl, mode)
+	if err != nil {
+		return nil, info{}, target{}, err
+	}
+	st, err := fstatInfo(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, info{}, target{}, err
+	}
+	return f, st, t, nil
 }
 
 func rename(m *Mount, a args) (any, error) {
@@ -275,8 +321,9 @@ func openTarget(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info
 }
 
 type opened struct {
-	FH   uint64 `json:"fh"`
-	Attr Attr   `json:"attr"`
+	FH      uint64 `json:"fh"`
+	Attr    Attr   `json:"attr"`
+	Created bool   `json:"created,omitempty"`
 }
 
 func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error) {
@@ -302,7 +349,17 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	}
 	gate.RLock()
 	defer gate.RUnlock()
-	f, st, t, err := openTarget(m, p, fl, mode)
+	var f *os.File
+	var st info
+	var t target
+	if a.has("parent") {
+		var scope string
+		if scope, err = s.scope(l, m); err == nil {
+			f, st, t, err = checkedCreate(m, p, a, scope, fl, mode)
+		}
+	} else {
+		f, st, t, err = openTarget(m, p, fl, mode)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +382,7 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	if writing {
 		s.logf("fs open %s/%s", m.Name, p)
 	}
-	return opened{FH: fh, Attr: st.attr()}, nil
+	return opened{FH: fh, Attr: st.attr(), Created: fl.exclusive}, nil
 }
 
 func (s *Server) forget(st *link.Stream, a args) error {
