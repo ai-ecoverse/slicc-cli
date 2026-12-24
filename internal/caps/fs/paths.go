@@ -60,6 +60,14 @@ func (i info) keyed(scope, p string) Attr {
 
 const staleParent = "the parent directory changed since it was looked up"
 
+func moved(err error) error {
+	switch code, _ := Errno(err); code {
+	case "ENOENT", "ENOTDIR", "ELOOP":
+		return fail("ESTALE", staleParent)
+	}
+	return err
+}
+
 type target struct {
 	path string
 	lex  string

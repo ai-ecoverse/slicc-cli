@@ -126,6 +126,7 @@ func newMount(name, root string, readonly bool) Mount {
 			Normalization:   normalization(),
 			Ranges:          true,
 			CheckedMkdir:    checkedMkdirSupported,
+			CheckedCreate:   checkedCreateSupported,
 		},
 	}
 }

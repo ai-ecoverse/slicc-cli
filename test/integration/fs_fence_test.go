@@ -154,6 +154,9 @@ func (e *fenceEnv) testFencePaths(t *testing.T) {
 		mustSymlink(t, filepath.Join(e.home, ".config", "fnox"), filepath.Join(e.home, "fnox-link"))
 		e.rw.errno(t, "stat", map[string]any{"path": "fnox-link/config.toml"}, "EACCES")
 		e.rw.errno(t, "open", map[string]any{"path": "fnox-link/config.toml"}, "EACCES")
+		key := keyOf(t, e.rw, path.Dir(e.jerk))
+		e.rw.errno(t, "open", checkedCreateArgs(e.jerk, key), "EACCES")
+		e.rw.errno(t, "open", checkedCreateArgs(e.jerk+"/new.toml", key), "EACCES")
 	}
 	e.out.ok(t, "stat", map[string]any{"path": "ok.txt"})
 	if runtime.GOOS != "windows" {
