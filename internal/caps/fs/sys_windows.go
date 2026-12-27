@@ -312,7 +312,7 @@ func renamePath(from, to string) error {
 	return windows.MoveFileEx(f16, t16, windows.MOVEFILE_REPLACE_EXISTING)
 }
 
-func makeDir(p string) error { return os.Mkdir(p, 0o777) }
+func makeDir(p string, _ uint32) error { return os.Mkdir(p, 0o777) }
 
 func makeSymlink(string, string) error {
 	return fail("EPERM", "symlinks are not supported on this host")
@@ -362,8 +362,8 @@ func statfsOf(root string) (Statfs, error) {
 
 func normalization() string { return "none" }
 
-func makeDirIn(string, string, string, string) error {
-	return fail("ENOTSUP", noCheckedMkdir)
+func makeDirIn(string, string, string, string, uint32) (info, error) {
+	return info{}, fail("ENOTSUP", noCheckedMkdir)
 }
 
 func openParent(string, string, string) (*os.File, error) {

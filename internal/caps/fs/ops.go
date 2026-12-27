@@ -27,6 +27,10 @@ type openFlags struct {
 
 type empty struct{}
 
+type attrOnly struct {
+	Attr Attr `json:"attr"`
+}
+
 func pathOp(m *Mount, op string, a args, scope string) (any, error) {
 	switch op {
 	case "stat", "mkdir", "rmdir", "unlink", "readlink", "setattr":
@@ -66,10 +70,7 @@ func onePath(op string, t target, a args, scope string) (any, error) {
 		}
 		return st.keyed(scope, t.path), nil
 	case "mkdir":
-		if a.has("parent") {
-			return empty{}, checkedMkdir(t, a, scope)
-		}
-		return empty{}, makeDir(t.path)
+		return mkdir(t, a, scope)
 	case "rmdir":
 		if t.root {
 			return nil, fail("EBUSY")
@@ -101,18 +102,41 @@ func onePath(op string, t target, a args, scope string) (any, error) {
 
 const noCheckedMkdir = "this host can't bind a mkdir to its parent"
 
-func checkedMkdir(t target, a args, scope string) error {
+func mkdir(t target, a args, scope string) (any, error) {
+	mode, hasMode, err := a.mode("mode")
+	if err != nil {
+		return nil, err
+	}
+	if !hasMode {
+		mode = 0o777
+	}
+	var st info
+	if a.has("parent") {
+		st, err = checkedMkdir(t, a, scope, mode)
+	} else if err = makeDir(t.path, mode); err == nil {
+		st, _ = lstatInfo(t.path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if st.kind != KindDirectory {
+		return empty{}, nil
+	}
+	return attrOnly{st.attr()}, nil
+}
+
+func checkedMkdir(t target, a args, scope string, mode uint32) (info, error) {
 	if scope == "" {
-		return fail("ENOTSUP", noCheckedMkdir)
+		return info{}, fail("ENOTSUP", noCheckedMkdir)
 	}
 	want, ok := a.str("parent")
 	if !ok {
-		return fail("ESTALE", staleParent)
+		return info{}, fail("ESTALE", staleParent)
 	}
 	if t.root {
-		return fail("EEXIST", systemMessages["EEXIST"])
+		return info{}, fail("EEXIST", systemMessages["EEXIST"])
 	}
-	return makeDirIn(filepath.Dir(t.path), filepath.Base(t.path), scope, want)
+	return makeDirIn(filepath.Dir(t.path), filepath.Base(t.path), scope, want, mode)
 }
 
 const noCheckedCreate = "this host can't bind a create to its parent"
@@ -416,7 +440,5 @@ func (s *Server) release(l *link.Link, m *Mount, a args) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return struct {
-		Attr Attr `json:"attr"`
-	}{st.attr()}, nil
+	return attrOnly{st.attr()}, nil
 }

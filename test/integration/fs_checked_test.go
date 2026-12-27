@@ -1,9 +1,12 @@
 package integration
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,6 +167,93 @@ func TestFSCheckedMkdir(t *testing.T) {
 		t.Fatal("a mkdir with the fresh key created nothing")
 	}
 	c.errno(t, "mkdir", map[string]any{"path": "x", "parent": root}, "EROFS", map[string]any{"readonly": true})
+}
+
+func attrFields(attr fsRes) string {
+	return strings.Join(slices.Sorted(maps.Keys(attr)), ",")
+}
+
+func TestFSMkdirMode(t *testing.T) {
+	f := newFSFixture(t)
+	env := setupInProcess(t, policy.Local(), func(n *node.Node) {
+		srv := fs.Register(n, fs.Load([]string{f.folder}, nil))
+		t.Cleanup(func() { _ = srv.Close() })
+	})
+	c := &fsClient{p: env.p, mount: "project", secret: fsSecret}
+	native := runtime.GOOS != "windows"
+	fh, file := c.open(t, map[string]any{"path": "hello.txt"})
+	c.ok(t, "release", map[string]any{"fh": fh})
+	reference := func(mode os.FileMode) int {
+		p := filepath.Join(f.base, "reference")
+		if err := os.Mkdir(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Remove(p) }()
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return int(fi.Mode().Perm())
+	}
+	usual := reference(0o777)
+	for _, parent := range []string{"", "checked"} {
+		if parent != "" && !native {
+			continue
+		}
+		t.Run("parent "+parent, func(t *testing.T) {
+			dir := filepath.Join(f.folder, "in"+parent)
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			mkdirArgs := func(name string, mode any) map[string]any {
+				args := map[string]any{"path": "in" + parent + "/" + name}
+				if parent != "" {
+					args["parent"] = keyOf(t, c, "in"+parent)
+				}
+				if mode != nil {
+					args["mode"] = mode
+				}
+				return args
+			}
+			for _, row := range []struct {
+				name string
+				mode any
+				want int
+			}{
+				{"private", 0o700, 0o700},
+				{"readable", 0o750, reference(0o750)},
+				{"masked", 0o777, usual},
+				{"usual", nil, usual},
+			} {
+				attr := c.ok(t, "mkdir", mkdirArgs(row.name, row.mode)).obj("attr")
+				if attrFields(attr) != attrFields(file) || attr.str("kind") != "directory" {
+					t.Fatalf("mkdir %s answers %v, open answers %v", row.name, attr, file)
+				}
+				st := c.ok(t, "stat", map[string]any{"path": "in" + parent + "/" + row.name})
+				for k := range attr {
+					if attr[k] != st[k] {
+						t.Fatalf("mkdir %s answers %s %v, stat %v", row.name, k, attr[k], st[k])
+					}
+				}
+				if !native {
+					continue
+				}
+				fi, err := os.Stat(filepath.Join(dir, row.name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if int(fi.Mode().Perm()) != row.want || int(attr.num("mode")) != row.want {
+					t.Fatalf("mkdir %s made %v and answered %o, want %o", row.name, fi.Mode(), int(attr.num("mode")), row.want)
+				}
+			}
+			for _, mode := range []any{-1, 0o10000, 1.5, "0700", true} {
+				c.errno(t, "mkdir", mkdirArgs("refused", mode), "EINVAL")
+				if exists(filepath.Join(dir, "refused")) {
+					t.Fatalf("a mkdir with mode %v created the directory", mode)
+				}
+			}
+		})
+	}
 }
 
 func checkedCreateArgs(path string, parent any) map[string]any {
