@@ -123,7 +123,7 @@ func removeDir(p string) error { return unix.Rmdir(p) }
 
 func renamePath(from, to string) error { return unix.Rename(from, to) }
 
-func makeDir(p string) error { return unix.Mkdir(p, 0o777) }
+func makeDir(p string, mode uint32) error { return unix.Mkdir(p, mode) }
 
 func openParent(p, scope, want string) (*os.File, error) {
 	d, err := openSearch(p)
@@ -154,21 +154,30 @@ func openIn(d *os.File, name string, fl openFlags, mode uint32) (*os.File, error
 	return f, oerr
 }
 
-func makeDirIn(parent, name, scope, want string) error {
+func makeDirIn(parent, name, scope, want string, mode uint32) (info, error) {
 	d, err := openParent(parent, scope, want)
 	if err != nil {
-		return err
+		return info{}, err
 	}
 	defer func() { _ = d.Close() }()
 	rc, err := d.SyscallConn()
 	if err != nil {
-		return err
+		return info{}, err
 	}
+	var in info
 	var merr error
-	if err := rc.Control(func(fd uintptr) { merr = unix.Mkdirat(int(fd), name, 0o777) }); err != nil {
-		return err
+	if err := rc.Control(func(fd uintptr) {
+		if merr = unix.Mkdirat(int(fd), name, mode); merr != nil {
+			return
+		}
+		var st unix.Stat_t
+		if unix.Fstatat(int(fd), name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
+			in = infoOf(&st)
+		}
+	}); err != nil {
+		return info{}, err
 	}
-	return merr
+	return in, merr
 }
 
 func openSearch(p string) (*os.File, error) {
