@@ -46,7 +46,7 @@
     "@ai-ecoverse/slicc-kernel": "1.227.7",
     "@ai-ecoverse/slicc-shared-web": "3.17.6",
     "@ai-ecoverse/wasm-tls-engine": "4.3.0-5",
-    "@semantic-release/exec": "8.0.0",
+    "@semantic-release/exec": "8.0.1",
     "lefthook": "2.3.3",
     "playwright-core": "1.66.1",
     "puppeteer-core": "26.3.0",
