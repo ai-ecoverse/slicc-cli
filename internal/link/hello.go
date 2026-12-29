@@ -53,6 +53,8 @@ type FSCapabilities struct {
 	Ranges          bool   `json:"ranges"`
 	CheckedMkdir    bool   `json:"checkedMkdir,omitempty"`
 	CheckedCreate   bool   `json:"checkedCreate,omitempty"`
+	CheckedChmod    bool   `json:"checkedChmod,omitempty"`
+	NoFollow        bool   `json:"nofollow,omitempty"`
 }
 
 type Mount struct {

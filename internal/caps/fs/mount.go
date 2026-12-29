@@ -22,6 +22,8 @@ type Mount struct {
 	Root         string
 	ReadOnly     bool
 	Capabilities link.FSCapabilities
+
+	volume volume
 }
 
 var validName = regexp.MustCompile(`^[^/\\\x00]+$`)
@@ -114,6 +116,7 @@ func PrepareFolder(path, name string, readonly bool) (Mount, string) {
 }
 
 func newMount(name, root string, readonly bool) Mount {
+	v := declaredVolume(root)
 	return Mount{
 		Name:     name,
 		Root:     root,
@@ -127,7 +130,10 @@ func newMount(name, root string, readonly bool) Mount {
 			Ranges:          true,
 			CheckedMkdir:    checkedMkdirSupported,
 			CheckedCreate:   checkedCreateSupported,
+			CheckedChmod:    v.id != "",
+			NoFollow:        nofollowSupported,
 		},
+		volume: v,
 	}
 }
 

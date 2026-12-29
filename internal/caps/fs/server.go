@@ -197,14 +197,14 @@ func (s *Server) call(l *link.Link, m *Mount, op string, a args, readonly bool) 
 	}
 	gate.RLock()
 	defer gate.RUnlock()
-	var scope string
-	if op == "stat" || op == "mkdir" {
+	var k keys
+	if op == "stat" || op == "mkdir" || a.has("directory") {
 		var err error
-		if scope, err = s.scope(l, m); err != nil {
+		if k, err = s.keys(l, m); err != nil {
 			return nil, err
 		}
 	}
-	return pathOp(m, op, a, scope)
+	return pathOp(m, op, a, k)
 }
 
 type session struct {
@@ -217,13 +217,14 @@ type session struct {
 }
 
 type handle struct {
-	m       *Mount
-	path    string
-	full    string
-	lex     string
-	long    string
-	file    *os.File
-	closing sync.Once
+	m        *Mount
+	path     string
+	full     string
+	lex      string
+	long     string
+	nofollow bool
+	file     *os.File
+	closing  sync.Once
 }
 
 func (s *Server) session(l *link.Link) (*session, error) {
@@ -249,6 +250,14 @@ func (s *Server) session(l *link.Link) (*session, error) {
 		}()
 	}
 	return ss, nil
+}
+
+func (s *Server) keys(l *link.Link, m *Mount) (keys, error) {
+	scope, err := s.scope(l, m)
+	if err != nil {
+		return keys{}, err
+	}
+	return keys{scope: scope, volume: m.currentVolume()}, nil
 }
 
 func (s *Server) scope(l *link.Link, m *Mount) (string, error) {

@@ -48,7 +48,7 @@ func (s *Server) pinned(m *Mount, h *handle) (pin, error) {
 	}
 	p := pin{f: h.file}
 	if h.file == nil {
-		f, _, t, err := openTarget(m, h.path, openFlags{}, 0)
+		f, _, t, err := openTarget(m, h.path, openFlags{}, 0, h.nofollow)
 		if err != nil {
 			return pin{}, err
 		}
@@ -179,8 +179,9 @@ type entry struct {
 	Attr Attr   `json:"attr"`
 }
 
-func listBatchOf(d *os.File, dir, scope string) ([]byte, bool, error) {
-	names, err := d.Readdirnames(listBatch)
+func (ls listing) batch(dir string) ([]byte, bool, error) {
+	at("entries", dir)
+	names, err := ls.d.Readdirnames(listBatch)
 	done := errors.Is(err, io.EOF) || len(names) == 0
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, true, err
@@ -189,24 +190,28 @@ func listBatchOf(d *os.File, dir, scope string) ([]byte, bool, error) {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	for _, name := range names {
-		p := filepath.Join(dir, name)
-		in, err := lstatInfo(p)
+		t := target{path: filepath.Join(dir, name)}
+		if ls.nofollow {
+			t.dir = ls.d
+		}
+		in, err := lstatInfo(t)
 		if err != nil {
 			continue
 		}
-		_ = enc.Encode(entry{Name: name, Attr: in.keyed(scope, p)})
+		_ = enc.Encode(entry{Name: name, Attr: t.keyed(ls.keys, in)})
 	}
 	return buf.Bytes(), done, nil
 }
 
 type listing struct {
-	d     *os.File
-	dir   string
-	lex   string
-	scope string
+	d        *os.File
+	dir      string
+	lex      string
+	keys     keys
+	nofollow bool
 }
 
-func (s *Server) openListing(m *Mount, a args, scope string) (listing, []byte, bool, error) {
+func (s *Server) openListing(m *Mount, a args, k keys) (listing, []byte, bool, error) {
 	p, err := a.path()
 	if err != nil {
 		return listing{}, nil, true, err
@@ -215,27 +220,33 @@ func (s *Server) openListing(m *Mount, a args, scope string) (listing, []byte, b
 	defer s.ns.RUnlock()
 	gate.RLock()
 	defer gate.RUnlock()
-	t, err := m.resolve(p)
+	t, err := m.locate(p, a.truthy("nofollow"))
 	if err != nil {
 		return listing{}, nil, true, err
 	}
-	own, err := lstatInfo(t.path)
+	defer t.close()
+	own, err := lstatInfo(t)
 	if err != nil {
 		return listing{}, nil, true, err
+	}
+	if t.nofollow && own.kind == KindSymlink {
+		return listing{}, nil, true, fail("ELOOP", isSymlink)
 	}
 	if own.kind != KindDirectory {
 		return listing{}, nil, true, fail("ENOTDIR")
 	}
-	d, err := openDir(t.path)
+	at("leaf", t.path)
+	d, err := openDir(t)
 	if err != nil {
 		return listing{}, nil, true, err
 	}
-	lines, done, err := listBatchOf(d, t.path, scope)
+	ls := listing{d: d, dir: t.path, lex: t.lex, keys: k, nofollow: t.nofollow}
+	lines, done, err := ls.batch(t.path)
 	if err != nil {
 		_ = d.Close()
 		return listing{}, nil, true, err
 	}
-	return listing{d: d, dir: t.path, lex: t.lex, scope: scope}, lines, done, nil
+	return ls, lines, done, nil
 }
 
 func (s *Server) nextListing(m *Mount, ls listing) ([]byte, bool, error) {
@@ -258,15 +269,15 @@ func (s *Server) nextListing(m *Mount, ls listing) ([]byte, bool, error) {
 	if err1 != nil || err2 != nil || !os.SameFile(a, b) {
 		return nil, true, fail("ESTALE", "the directory moved during the list")
 	}
-	return listBatchOf(d, rp, ls.scope)
+	return ls.batch(rp)
 }
 
 func (s *Server) list(st *link.Stream, m *Mount, a args) error {
-	scope, err := s.scope(st.Link(), m)
+	k, err := s.keys(st.Link(), m)
 	if err != nil {
 		return err
 	}
-	ls, lines, done, err := s.openListing(m, a, scope)
+	ls, lines, done, err := s.openListing(m, a, k)
 	if err != nil {
 		return err
 	}
