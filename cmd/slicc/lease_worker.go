@@ -259,7 +259,7 @@ func serveWorkerJob(parent context.Context, u *url.URL, cert tls.Certificate, br
 func liveWorkerGrant(out io.Writer, b *lease.Broker, p lease.Pending, origin string, ended <-chan struct{}) error {
 	holder := ctl.NewHolder("lease-worker", version)
 	holder.Update(func(st *ctl.Status) { st.Offers = []string{lease.Cap}; st.Origin = origin })
-	leaseControl(holder, b)
+	leaseControl(holder, b, false)
 	srv, e := ctl.Serve(holder)
 	if e != nil {
 		return e

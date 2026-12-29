@@ -35,6 +35,7 @@ const (
 	OpReviewAnswer = "lease-listener-answer"
 	OpLeaseList    = "cdp-lease-list"
 	OpLeaseApprove = "cdp-lease-approve"
+	OpLeaseForm    = "cdp-lease-approve-form"
 	OpLeaseDeny    = "cdp-lease-deny"
 	OpLeaseRevoke  = "cdp-lease-revoke"
 	OpStatus       = "status"
@@ -47,7 +48,7 @@ const (
 	OpSealOn       = "seal-on"
 )
 
-var Ops = []string{OpStatus, OpDetach, OpStop, OpRevoke, OpLeases, OpUnseal, OpSealOff, OpSealOn, OpLeaseList, OpLeaseApprove, OpLeaseDeny, OpLeaseRevoke, OpReviewShow, OpReviewAnswer}
+var Ops = []string{OpStatus, OpDetach, OpStop, OpRevoke, OpLeases, OpUnseal, OpSealOff, OpSealOn, OpLeaseList, OpLeaseApprove, OpLeaseDeny, OpLeaseRevoke, OpReviewShow, OpReviewAnswer, OpLeaseForm}
 
 const (
 	StateWaiting      = "waiting"
@@ -203,6 +204,7 @@ func (h *Holder) handler(op string) func() {
 }
 
 type Request struct {
+	Form        string `json:"ordinaryForm,omitempty"`
 	Decision    string `json:"decision,omitempty"`
 	Request     string `json:"request,omitempty"`
 	Lease       string `json:"lease,omitempty"`

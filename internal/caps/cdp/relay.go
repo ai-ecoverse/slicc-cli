@@ -592,6 +592,12 @@ func (rl *relay) forward(id int64, out []byte) error {
 		if !live || v.(context.Context).Err() != nil {
 			return nil
 		}
+		if d, ok := v.(context.Context).Value(formDispatchKey{}).(formDispatch); ok && !rl.g.formPlaced(d, out) {
+			if !rl.deliverBrowser(context.Background(), refusal(id, d.session, "the form page's placement is unconfirmed")) {
+				return errLocal
+			}
+			return nil
+		}
 	}
 	return rl.conn.Write(context.Background(), websocket.MessageText, out)
 }

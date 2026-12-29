@@ -9,7 +9,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/ai-ecoverse/slicc-cli/internal/ctl"
 	"github.com/ai-ecoverse/slicc-cli/internal/flock"
-	"github.com/ai-ecoverse/slicc-cli/internal/lease"
 	"github.com/ai-ecoverse/slicc-cli/internal/signal/tray"
 )
 
@@ -131,7 +129,7 @@ func leaseSlotFree(pin string, self int) error {
 		if pid == self {
 			return nil
 		}
-		if st.Device == pin || slices.Equal(st.Offers, []string{lease.Cap}) {
+		if st.Device == pin || leaseOnlyLink(st) {
 			return errLeaseClaimHeld
 		}
 		return nil

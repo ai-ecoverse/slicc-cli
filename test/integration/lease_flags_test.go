@@ -28,13 +28,27 @@ func TestSignedLeaseLeadingDashIDIsData(t *testing.T) {
 }
 
 func TestSignedLeaseRejectsMixedOrUnsafeFollow(t *testing.T) {
-	for _, extra := range [][]string{{"--exit"}, {"--mount", "private"}, {"--cdp", "http://127.0.0.1:1"}, {"--native-screen"}, {"--runner", "not-a-real-program"}, {"--signal-only"}, {"--lease-browser", "https://untrusted.invalid"}, {"--lease-browser", "http://127.0.0.1:9/secret"}, {"--lease-browser", ""}, {"--name", "bad label"}} {
+	for _, extra := range [][]string{{"--exit"}, {"--mount", "private"}, {"--cdp", "http://127.0.0.1:1"}, {"--native-screen"}, {"--runner", "not-a-real-program"}, {"--signal-only"}, {"--lease-browser", "https://untrusted.invalid"}, {"--lease-browser", "http://127.0.0.1:9/secret"}, {"--lease-browser", ""}, {"--name", "bad label"}, {"--lease-ordinary-forms", "--exit"}} {
 		args := append([]string{"-", "follow", "--lease-browser", "http://127.0.0.1:9", "--name", "fixture"}, extra...)
 		cmd := exec.Command(binary, args...)
 		cmd.Stdin = strings.NewReader("https://fixture.invalid/join/fixture.test\n")
 		out, e := cmd.CombinedOutput()
 		if e == nil || !strings.Contains(string(out), "lease-only follow requires") {
 			t.Fatalf("%v: %s %v", extra, out, e)
+		}
+	}
+}
+
+func TestSignedLeaseOrdinaryFormFlags(t *testing.T) {
+	cmd := exec.Command(binary, "-", "follow", "--name", "fixture", "--lease-ordinary-forms")
+	cmd.Stdin = strings.NewReader("https://fixture.invalid/join/fixture.test\n")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "--lease-ordinary-forms needs --lease-browser") {
+		t.Fatalf("a form broker without a browser: %s %v", out, err)
+	}
+	grant := []string{"lease", "grant", "--no-input", "--link", "fixture", "--browser", "http://127.0.0.1:9", "--to", "jkt:" + strings.Repeat("A", 43), "--allow", "https://billing.example", "--for", "5m", "--ordinary-form"}
+	for _, form := range []string{"http://billing.example/notes", "https://billing.example", "https://billing.example/notes?to=1", "https://billing.example/notes#a", "https://billing.example/*", "https://receipt.example/notes", "https://billing.example/a/../notes"} {
+		if _, errOut, code := slicc(t, append(grant, form)...); code != 1 || !strings.Contains(errOut, "--ordinary-form needs the exact HTTPS address") {
+			t.Errorf("%s: %d %s", form, code, errOut)
 		}
 	}
 }

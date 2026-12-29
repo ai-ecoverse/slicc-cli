@@ -170,6 +170,14 @@ slicc lease review --to jkt:<thumbprint> --allow https://billing.example --for 1
 
 Review walks you through choosing a browser, pairing with the requester, and checking the exact sites and duration before you press Allow. A lease grants navigation and top-document snapshots (`read`) on the allowed sites only; `interact`, `eval` and `storage` must be asked for and granted separately. An allowed site still runs its own scripts with your session. `slicc lease status` lists grants and `slicc lease revoke <lease>` ends one at once. Any process of your OS user can approve through the broker's control socket, so run untrusted local agents as another user or in a sandbox. `slicc lease job` and `slicc lease listen` are the requester and waiting-terminal sides; see their `--help`.
 
+**Letting it submit one form.** To also let the requester leave a note, add the exact address the form posts to:
+
+```
+slicc lease review --to jkt:<thumbprint> --allow https://billing.example --ordinary-form https://billing.example/notes --for 1h
+```
+
+It can then fill one Note or Comment field and submit that form once; everything else stays read-only. The form must have only that field and its button, and the browser window has to be in front while the form is used. Approve it only on a site you trust: the site's own scripts can send the text elsewhere, even before the submit. If a submit ends with `E_OUTCOME_UNKNOWN`, look at the page before you allow another one.
+
 ## Driving slicc from a program: `slicc capabilities`
 
 `slicc capabilities --json` is the handshake for a program that drives `slicc`, such as a native app: one JSON document listing its commands, their `--json` output and the agent and control-socket operations. With `--json`, the linking commands, `launch` and `cdp` print NDJSON lifecycle events (`linked`, `link-lost`, `reconnecting`, `error`, `closed`, …), and `browsers`, `unpair` and `capabilities` print one document. Fields may be added; existing ones keep their meaning. [`test/integration/testdata/native/`](test/integration/testdata/native/) has a checked fixture for each format. Join URLs, tokens and `--cdp` paths never appear in this output.

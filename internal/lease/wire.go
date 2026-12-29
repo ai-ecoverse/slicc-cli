@@ -59,6 +59,8 @@ func failure(err error, id int) map[string]any {
 		m["message"] = "Unknown or detached element ref. Take a new snapshot and use its refs."
 	case errors.Is(err, refusal("E_NOT_ACTIONABLE")):
 		m["message"] = "The element is hidden, covered, disabled or of the wrong kind for this action."
+	case errors.Is(err, unknown):
+		m["message"] = "The form may already have been changed or sent. Take a snapshot or look at the tab; do not repeat the action automatically."
 	case errors.Is(err, tooLarge):
 		m["message"] = "The result is too large for the lease channel; narrow the request."
 	}

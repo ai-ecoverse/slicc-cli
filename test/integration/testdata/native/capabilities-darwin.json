@@ -202,7 +202,8 @@
       "cdp-lease-deny",
       "cdp-lease-revoke",
       "lease-listener-review",
-      "lease-listener-answer"
+      "lease-listener-answer",
+      "cdp-lease-approve-form"
     ]
   }
 }

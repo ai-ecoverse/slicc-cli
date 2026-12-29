@@ -26,6 +26,7 @@ type leaseSite struct {
 	OwnerStart       string
 	BillingDocReset  func()
 	BillingDocStatus func() (status int, site, referer string)
+	submitted        chan string
 }
 
 func signedSite(t *testing.T) leaseSite {
@@ -51,13 +52,22 @@ func signedSite(t *testing.T) leaseSite {
 	lastSite.Store("")
 	lastReferer.Store("")
 	var recordedDoc atomic.Bool
+	site.submitted = make(chan string, 4)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
 		case "/r/1042":
 			fmt.Fprint(w, "<p>Receipt 1042</p>")
 		case "/widget":
-			fmt.Fprint(w, "<p>PRIVATE WIDGET</p>")
+			fmt.Fprint(w, `<p>PRIVATE WIDGET</p><form method="post" action="/submit"><label>Note<input name="note"></label><button>Save</button></form>`)
+		case "/submit":
+			body, err := io.ReadAll(io.LimitReader(r.Body, 1024))
+			if err != nil || r.Method != http.MethodPost {
+				http.Error(w, "not a form post", http.StatusBadRequest)
+				return
+			}
+			site.submitted <- string(body)
+			fmt.Fprint(w, "<p>Fixture note saved</p>")
 		case "/favicon.ico":
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -83,7 +93,7 @@ func signedSite(t *testing.T) leaseSite {
 				fmt.Fprint(w, "unauthorized")
 				return
 			}
-			fmt.Fprint(w, `<h1>Invoice 1042 · paid</h1><iframe src="/widget"></iframe>`)
+			fmt.Fprint(w, `<h1>Invoice 1042 · paid</h1><a href="/r/1042">Receipt</a><form method="post" action="/submit"><label>Note<input name="note"></label><button>Save</button></form><iframe src="/widget"></iframe>`)
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -108,15 +118,23 @@ func TestSignedLeaseVectors(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	ov := hrOverlay(t, t.TempDir(), map[string]string{filepath.Join(root, "internal/lease/fixture_test.go"): filepath.Join(root, "test/integration/testdata/lease/vectors.go")})
-	c := exec.CommandContext(t.Context(), "go", "test", "-overlay", ov, "-count=1", "./internal/lease")
+	ov := hrOverlay(t, t.TempDir(), map[string]string{
+		filepath.Join(root, "internal/lease/fixture_test.go"):       filepath.Join(root, "test/integration/testdata/lease/vectors.go"),
+		filepath.Join(root, "internal/lease/form_test.go"):          filepath.Join(root, "test/integration/testdata/lease/form.go"),
+		filepath.Join(root, "internal/caps/cdp/form_guard_test.go"): filepath.Join(root, "test/integration/testdata/lease/form_guard.go"),
+	})
+	c := exec.CommandContext(t.Context(), "go", "test", "-overlay", ov, "-count=1", "./internal/lease", "./internal/caps/cdp")
 	c.Dir = root
 	if out, e := c.CombinedOutput(); e != nil {
 		t.Fatalf("%v: %s", e, out)
 	}
 }
 
-func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
+func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) { runSignedLease(t, false) }
+func TestSignedLeaseOrdinaryForm(t *testing.T)           { runSignedLease(t, true) }
+
+func runSignedLease(t *testing.T, forms bool) {
+	t.Helper()
 	site := signedSite(t)
 	owner := launchBrowserOn(t, 0, append(site.ChromiumArgs, "--no-proxy-server")...)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -202,7 +220,11 @@ func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
 	if strings.Contains(badlog.String(), "linked to ") {
 		t.Fatal("accepted wrong peer")
 	}
-	cmd := exec.Command(binary, "-", "follow", "--json", "--lease-browser", owner.endpoint, "--name", "fixture")
+	followArgs := []string{"-", "follow", "--json", "--lease-browser", owner.endpoint, "--name", "fixture"}
+	if forms {
+		followArgs = append(followArgs, "--lease-ordinary-forms")
+	}
+	cmd := exec.Command(binary, followArgs...)
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(h.joinURL(tr) + "\n")
 	log := &syncBuffer{}
@@ -242,6 +264,17 @@ func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
 	}
 	request("origin", site.Sites.Billing, map[string]int{"ttlSeconds": 300})
 	approve := []string{"--to", "jkt:" + jkt, "--allow", site.Sites.Billing, "--for", "5m"}
+	grant := func(form string) []string {
+		return append([]string{"grant", "--no-input", "--browser", owner.endpoint, "--link", "fixture", "--ordinary-form", form}, approve...)
+	}
+	if out := cli(false, grant(site.Sites.Receipt+"/submit")...); !strings.Contains(out, "inside --allow") {
+		t.Fatalf("a form outside the approved site: %s", out)
+	}
+	if forms {
+		approve = append(approve, "--ordinary-form", site.Sites.Billing+"/submit")
+	} else if out := cli(false, grant(site.Sites.Billing+"/submit")...); !strings.Contains(out, "takes no forms") {
+		t.Fatalf("a form on a broker without --lease-ordinary-forms: %s", out)
+	}
 	cli(false, append([]string{"review"}, approve...)...)
 	initial := cli(true, "status")
 	if !strings.Contains(initial, req.Request) || !strings.Contains(initial, `"active":[]`) {
@@ -264,7 +297,14 @@ func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
 			_, _ = io.WriteString(tty, input+"\n")
 			b, _ := io.ReadAll(tty)
 			e = c.Wait()
-			if (e == nil) != ok || !strings.Contains(string(b), "Type APPROVE") {
+			prompt := "Type APPROVE to issue"
+			if forms {
+				prompt = "Type APPROVE FORM to issue"
+				if !strings.Contains(string(b), "form: "+site.Sites.Billing+"/submit") || !strings.Contains(string(b), "submit this form once") {
+					t.Fatalf("the review does not name the form: %s", b)
+				}
+			}
+			if (e == nil) != ok || !strings.Contains(string(b), prompt) {
 				t.Fatalf("interactive review %v: %s", e, b)
 			}
 		}
@@ -272,7 +312,12 @@ func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
 		if !strings.Contains(cli(true, "status"), req.Request) {
 			t.Fatal("Enter consumed request")
 		}
-		review("APPROVE", true)
+		if forms {
+			review("APPROVE", false)
+			review("APPROVE FORM", true)
+		} else {
+			review("APPROVE", true)
+		}
 	}
 	var l1, l2, ready string
 	p.eval("leaseTest.grant()", &l1)
@@ -317,8 +362,22 @@ func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
 	if v := action("goto", map[string]string{"url": url}); v["reason"] != "E_SCOPE" {
 		t.Fatal(v)
 	}
-	if v := action("click", map[string]string{"ref": "e1"}); v["reason"] != "E_UNSUPPORTED" {
-		t.Fatal(v)
+	readOnly := func(when string) {
+		t.Helper()
+		if v := action("click", map[string]string{"ref": "e1"}); v["reason"] != "E_UNSUPPORTED" {
+			t.Fatal(when, v)
+		}
+		if v := action("fill", map[string]string{"ref": "e1", "text": "note"}); v["reason"] != "E_UNSUPPORTED" {
+			t.Fatal(when, v)
+		}
+	}
+	if forms {
+		if !strings.Contains(cli(true, "status"), `"ordinaryForm":"`+site.Sites.Billing+`/submit"`) {
+			t.Fatal("status does not name the approved form")
+		}
+		exerciseLeaseForm(t, owner, own.TargetID, site, action)
+	} else {
+		readOnly("a lease without a form")
 	}
 	request("exact", url, map[string]string{"parent": l1})
 	cli(true, "deny", req.Request)
@@ -327,6 +386,7 @@ func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
 		t.Fatal(ready)
 	}
 	request("exact", url, map[string]string{"parent": l1})
+	cli(false, "grant", req.Request, "--add", url, "--keep-expiry", "--ordinary-form", site.Sites.Billing+"/submit")
 	cli(true, "grant", req.Request, "--add", url, "--keep-expiry")
 	p.eval("leaseTest.grant()", &l2)
 	if l1 == l2 {
@@ -340,6 +400,7 @@ func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
 	if ready != "ready" {
 		t.Fatal(ready)
 	}
+	readOnly("an expanded lease")
 	if v := action("goto", map[string]string{"url": url}); v["type"] != "result" {
 		t.Fatal(v)
 	}
@@ -393,6 +454,7 @@ func TestSignedLeaseOwnerAndGuardedBrowser(t *testing.T) {
 	if ready != "ready" {
 		t.Fatal(ready)
 	}
+	readOnly("a lease approved without the form")
 	p.evalWithin("leaseTest.closed()", nil, 5*time.Second)
 	p.eval("leaseTest.connect()", &ready)
 	if ready != "E_EXPIRED" {

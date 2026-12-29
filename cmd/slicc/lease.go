@@ -30,9 +30,10 @@ import (
 	"golang.org/x/term"
 )
 
-const leaseUsage = `The lease broker in this release carries out goto and scoped top-document snapshots; it refuses clicks, fills and form submissions.
-usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <duration> [--plain] [--pair-fd <pipe fd>]
-       slicc lease grant --no-input --link <label> --browser <loopback HTTP origin> --to jkt:<thumbprint> --allow <rule> --for <duration>
+const leaseUsage = `A signed lease lets a requester open pages and read their text in one task tab. With --ordinary-form
+<exact HTTPS address the form posts to>, it can also fill one Note or Comment field and submit that form once.
+usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <duration> [--ordinary-form <HTTPS URL>] [--plain] [--pair-fd <pipe fd>]
+       slicc lease grant --no-input --link <label> --browser <loopback HTTP origin> --to jkt:<thumbprint> --allow <rule> --for <duration> [--ordinary-form <HTTPS URL>]
        slicc lease grant <request> --add <rule> --keep-expiry
        slicc lease status | deny <request> | revoke <lease>
        slicc lease pair --link <label> --peer <requester's verified SHA-256 fingerprint>
@@ -43,6 +44,8 @@ usage: slicc lease review --to jkt:<thumbprint> --allow <HTTPS rule> --for <dura
        slicc lease trust list | forget <origin> <thread-id>
        slicc lease worker --endpoint <https://worker/path> --to jkt:<holder> [--browser <loopback-http-origin>]
 `
+
+const formConsent = "The requester may also fill one Note or Comment field and submit this form once. The site's own scripts run as usual: they can send the text elsewhere, even before the submit."
 
 type leaseRoute struct {
 	path   string
@@ -59,7 +62,7 @@ func leaseRoutes() ([]leaseRoute, error) {
 	out := []leaseRoute{}
 	for _, ent := range entries {
 		st := ent.Status
-		if st == nil || !slices.Equal(st.Offers, []string{lease.Cap}) {
+		if st == nil || !leaseOnlyLink(st) {
 			continue
 		}
 		required := []string{ctl.OpLeaseList, ctl.OpLeaseApprove, ctl.OpLeaseDeny, ctl.OpLeaseRevoke}
@@ -158,13 +161,22 @@ type selection struct {
 	path string
 	p    lease.Pending
 	pid  int
+	form string
 }
+
+func (c selection) approval() ctl.Request {
+	if c.form != "" {
+		return ctl.Request{Op: ctl.OpLeaseForm, Request: c.p.Request, Form: c.form}
+	}
+	return ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request}
+}
+
 type ownerFlags struct {
-	op, target, label, endpoint, to, peer string
-	ttl                                   time.Duration
-	keep, noInput, plain                  bool
-	replyFD                               int
-	scope, delta                          stringList
+	op, target, label, endpoint, to, peer, form string
+	ttl                                         time.Duration
+	keep, noInput, plain                        bool
+	replyFD                                     int
+	scope, delta                                stringList
 }
 
 var errLeaseUsage = errors.New(strings.TrimSpace(leaseUsage))
@@ -188,6 +200,7 @@ func parseOwner(args []string) (ownerFlags, error) {
 	fs.StringVar(&f.endpoint, "browser", "", "")
 	fs.StringVar(&f.to, "to", "", "")
 	fs.StringVar(&f.peer, "peer", "", "")
+	fs.StringVar(&f.form, "ordinary-form", "", "")
 	fs.DurationVar(&f.ttl, "for", 0, "")
 	fs.BoolVar(&f.keep, "keep-expiry", false, "")
 	fs.BoolVar(&f.noInput, "no-input", false, "")
@@ -241,7 +254,13 @@ func (f ownerFlags) rules() ([]lease.Rule, error) {
 		}
 		rules = append(rules, r)
 	}
-	return rules, nil
+	return rules, f.formInside(rules)
+}
+func (f ownerFlags) formInside(rules []lease.Rule) error {
+	if f.form == "" || f.target == "" && lease.FormEndpoint(f.form, rules, nil) {
+		return nil
+	}
+	return errors.New("--ordinary-form needs the exact HTTPS address the form posts to, inside --allow and without ? or #; it works on a first request only")
 }
 func (f ownerFlags) matches(p lease.Pending, rules []lease.Rule) bool {
 	if f.label != "" && p.Link != f.label || f.endpoint != "" && p.Browser != f.endpoint || !slices.Equal(rules, p.Allow) {
@@ -315,7 +334,13 @@ func ownerLease(args []string, out, errOut io.Writer) error {
 			return f.replaceIdleRoute(routes[0], rules, errOut)
 		}
 	}
-	_, e = f.decide(choices, rd, errOut)
+	return f.decideWarm(choices, routes, rd, errOut)
+}
+func (f ownerFlags) decideWarm(choices []selection, routes []leaseRoute, rd *bufio.Reader, errOut io.Writer) error {
+	if len(routes) > 0 && f.form != "" && !slices.ContainsFunc(routes, func(r leaseRoute) bool { return takesForms(r.status) }) {
+		return errors.New("the running lease-only link takes no forms; stop it (slicc tray lists it by PID) and review again, or start it with --lease-ordinary-forms; nothing issued")
+	}
+	_, e := f.decide(choices, rd, errOut)
 	if len(choices) == 0 && f.op == "review" {
 		return fmt.Errorf("%w. A first pair starts only while no lease-only link is running, and one is; slicc tray lists it by PID with offers cdp-lease-v1. Review on that link, or stop that process first", e)
 	}
@@ -324,12 +349,12 @@ func ownerLease(args []string, out, errOut io.Writer) error {
 func (f ownerFlags) pendingChoices(routes []leaseRoute, rules []lease.Rule) []selection {
 	var choices []selection
 	for _, r := range routes {
-		if r.status.State != ctl.StateConnected {
+		if r.status.State != ctl.StateConnected || f.form != "" && !takesForms(r.status) {
 			continue
 		}
 		for _, p := range r.Pending {
 			if f.matches(p, rules) {
-				choices = append(choices, selection{path: r.path, p: p})
+				choices = append(choices, selection{path: r.path, p: p, form: f.form})
 			}
 		}
 	}
@@ -357,8 +382,13 @@ func (f ownerFlags) decide(choices []selection, rd *bufio.Reader, errOut io.Writ
 			fmt.Fprintf(errOut, "%s: %s\n", r.Kind, r.URL)
 		}
 		fmt.Fprintf(errOut, "For %s from approval. Operates as you in the selected profile. This broker can navigate and read the top document; other tabs stay private.\n", (time.Duration(c.p.TTL) * time.Second).String())
-		switch word := line(rd, errOut, "Type APPROVE to issue, DENY to reject, or Enter to cancel: "); word {
-		case "APPROVE":
+		approve := "APPROVE"
+		if c.form != "" {
+			approve = "APPROVE FORM"
+			fmt.Fprintf(errOut, "form: %s\n%s\n", c.form, formConsent)
+		}
+		switch word := line(rd, errOut, "Type "+approve+" to issue, DENY to reject, or Enter to cancel: "); word {
+		case approve:
 		case "DENY":
 			if c.pid != 0 {
 				return word, nil
@@ -374,7 +404,7 @@ func (f ownerFlags) decide(choices []selection, rd *bufio.Reader, errOut io.Writ
 	if c.pid != 0 {
 		return "APPROVE", nil
 	}
-	return "APPROVE", c.call(ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request})
+	return "APPROVE", c.call(c.approval())
 }
 func (cp *coldPair) childCall(c selection, q ctl.Request) error {
 	cp.mu.Lock()
@@ -429,7 +459,7 @@ func (cp *coldPair) approve(c selection) error {
 	if !cp.beginApprove() {
 		return errInterrupted
 	}
-	reply, callErr := ctl.CallPID(context.Background(), c.path, c.pid, ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request})
+	reply, callErr := ctl.CallPID(context.Background(), c.path, c.pid, c.approval())
 	e := ownerResult(reply, callErr)
 	if e == nil {
 		cp.issued = reply.Lease
@@ -508,6 +538,7 @@ type coldPair struct {
 	secret         func(func()) ([]byte, error)
 	mu             sync.Mutex
 	child          *leaseChild
+	forms          bool
 	kept           bool
 	approveUnknown bool
 	approving      bool
@@ -526,6 +557,7 @@ func (f ownerFlags) coldReview(rules []lease.Rule, rd *bufio.Reader, out io.Writ
 	cp.secret = func(show func()) ([]byte, error) { return readHidden(os.Stdin, show, cp) }
 	done := cp.watchSignals()
 	defer done()
+	cp.forms = f.form != ""
 	return cp.deferToInterrupt(cp.review(f, rules))
 }
 
@@ -802,7 +834,11 @@ func (cp *coldPair) start(endpoint, label, pin string, secret []byte) (*leaseChi
 	if e != nil {
 		return nil, e
 	}
-	cmd := exec.Command(exe, "-", "follow", "--lease-browser", endpoint, "--name", label)
+	args := []string{"-", "follow", "--lease-browser", endpoint, "--name", label}
+	if cp.forms {
+		args = append(args, "--lease-ordinary-forms")
+	}
+	cmd := exec.Command(exe, args...)
 	cmd.Env = append(os.Environ(), "SLICC_LEASE_DEVICE="+pin)
 	cmd.Stdin = bytes.NewReader(append(slices.Clone(secret), '\n'))
 	detachLease(cmd)
@@ -937,7 +973,7 @@ func (c *leaseChild) await() error {
 		if errors.Is(e, ctl.ErrPeer) {
 			return errors.New("another process answers the started broker's control socket; it was not trusted")
 		}
-		if e == nil && slices.Equal(st.Offers, []string{lease.Cap}) && c.alive() {
+		if e == nil && leaseOnlyLink(st) && c.alive() {
 			c.trust(path)
 			if st.Device != c.pin {
 				return errLeaseDeviceMismatch
@@ -1037,7 +1073,7 @@ func (c *leaseChild) matching(parent context.Context, f ownerFlags, rules []leas
 	var out []selection
 	for _, p := range pending {
 		if f.matches(p, rules) {
-			out = append(out, selection{path: path, p: p, pid: pid})
+			out = append(out, selection{path: path, p: p, pid: pid, form: f.form})
 		}
 	}
 	if len(out) == 0 && len(pending) > 0 {
