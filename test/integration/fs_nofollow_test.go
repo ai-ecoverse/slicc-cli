@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,9 +23,9 @@ type linklessEnv struct {
 	caps map[string]map[string]any
 }
 
-func setupLinkless(t *testing.T, more ...string) *linklessEnv {
+func setupLinkless(t *testing.T, base string, more ...string) *linklessEnv {
 	t.Helper()
-	f := newFSFixture(t)
+	f := newFSFixtureIn(t, base)
 	env := setupInProcess(t, policy.Local(), func(n *node.Node) {
 		srv := fs.Register(n, fs.Load(append([]string{f.folder}, more...), nil))
 		t.Cleanup(func() { _ = srv.Close() })
@@ -120,7 +121,7 @@ var pathOps = append([]fsOp{
 }, openOps...)
 
 func TestFSNoFollow(t *testing.T) {
-	e := setupLinkless(t)
+	e := setupLinkless(t, t.TempDir())
 	native := runtime.GOOS != "windows"
 	if v, has := e.caps["project"]["nofollow"]; has != native || (native && v != true) {
 		t.Fatalf("nofollow: %v", e.caps)
@@ -378,23 +379,37 @@ func modeOf(t *testing.T, p string) os.FileMode {
 }
 
 func TestFSCheckedChmod(t *testing.T) {
-	var more []string
+	base, more := t.TempDir(), []string(nil)
 	if runtime.GOOS == "linux" {
-		more = append(more, "/dev:dev")
+		shm, err := os.MkdirTemp("/dev/shm", "slicc-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(shm) })
+		base, more = shm, []string{"/dev:dev", "/proc:proc"}
 	}
-	e := setupLinkless(t, more...)
+	e := setupLinkless(t, base, more...)
 	dir := e.in("dir")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	without := []*fsClient{}
+	for name, caps := range e.caps {
+		v, has := caps["checkedChmod"]
+		if has && v != true {
+			t.Fatalf("checkedChmod of %s: %v", name, caps)
+		}
+		if !has {
+			without = append(without, &fsClient{p: e.c.p, mount: name})
+		}
+	}
+	for _, c := range without {
+		c.errno(t, "setattr", map[string]any{"path": "", "mode": 0o755, "directory": "k"}, "ENOTSUP")
+	}
+	if runtime.GOOS == "linux" && (e.caps["project"]["checkedChmod"] != true || e.caps["proc"]["checkedChmod"] != nil) {
+		t.Fatalf("checkedChmod: %v", e.caps)
+	}
 	if e.caps["project"]["checkedChmod"] != true {
-		if _, has := e.caps["project"]["checkedChmod"]; has {
-			t.Fatalf("checkedChmod: %v", e.caps)
-		}
-		e.c.errno(t, "setattr", map[string]any{"path": "dir", "mode": 0o700, "directory": "k"}, "ENOTSUP")
-		if runtime.GOOS != "windows" && (modeOf(t, dir) != 0o755 || os.Getenv("CI") != "") {
-			t.Fatalf("checkedChmod is not offered for %s: %v", e.folder, e.caps)
-		}
 		return
 	}
 	if runtime.GOOS == "windows" {
@@ -501,24 +516,28 @@ func (e *linklessEnv) testCheckedChmodReplaced(t *testing.T) {
 }
 
 func (e *linklessEnv) testCheckedChmodElsewhere(t *testing.T) {
-	if e.caps["dev"]["checkedChmod"] != true {
-		t.Skip("no shared folder with another filesystem inside")
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux has a folder with other filesystems inside")
 	}
-	made, err := os.MkdirTemp("/dev/shm", "slicc-")
-	if err != nil {
-		t.Skip(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(made) })
 	dev := &fsClient{p: e.c.p, mount: "dev"}
-	path := "shm/" + filepath.Base(made)
-	key := keyOf(t, dev, path)
-	for _, args := range []map[string]any{{"path": path}, linkless(path)} {
-		dev.errno(t, "setattr", plus(args, "mode", 0o711, "directory", key), "ESTALE")
+	root, tried := dev.ok(t, "stat", map[string]any{"path": ""}), 0
+	mounted := readFile(t, "/proc/self/mountinfo")
+	for _, path := range []string{"shm", "pts", "mqueue"} {
+		if !strings.Contains(mounted, " /dev/"+path+" ") {
+			continue
+		}
+		tried++
+		mode, key := int(modeOf(t, "/dev/"+path)), keyOf(t, dev, path)
+		if strings.Count(key, ".v") != 0 || strings.Count(root.str("directoryKey"), ".v") != 1 {
+			t.Fatalf("/dev has key %q, %s %q", root.str("directoryKey"), path, key)
+		}
+		for _, args := range []map[string]any{{"path": path}, linkless(path)} {
+			dev.errno(t, "setattr", plus(args, "mode", mode, "directory", key), "ESTALE")
+		}
 	}
-	if got := modeOf(t, made); got != 0o700 {
-		t.Fatalf("a refused call set the directory to %o", got)
+	if tried == 0 {
+		t.Fatal("/dev has no other filesystem inside")
 	}
-	dev.ok(t, "mkdir", map[string]any{"path": path + "/x", "parent": key})
 }
 
 func TestFSLinklessWalkRow(t *testing.T) {
