@@ -315,47 +315,107 @@ func checkedChmod(t target, a args, k keys, mode uint32) error {
 	return changeDirMode(t, k, want, mode)
 }
 
-func setattr(t target, a args, k keys) error {
-	mode, hasMode, err := a.mode("mode")
+type change struct {
+	mode    uint32
+	size    int64
+	mtimeNs int64
+}
+
+func (a args) change() (change, error) {
+	mode, _, err := a.mode("mode")
 	if err != nil {
-		return err
+		return change{}, err
 	}
 	mtime, mtimeOK := a.number("mtime")
 	if a.has("mtime") && (!mtimeOK || math.IsInf(mtime, 0) || math.Abs(mtime) > 8.64e15) {
-		return fail("EINVAL")
+		return change{}, fail("EINVAL")
 	}
-	var size int64
+	c := change{mode: mode, mtimeNs: mtimeNs(mtime)}
 	if a.has("size") {
-		if size, err = a.offset("size"); err != nil {
-			return err
+		c.size, err = a.offset("size")
+	}
+	return c, err
+}
+
+const noSetattrByHandle = "this folder has no setattrByHandle"
+
+func (s *Server) setattrOpened(l *link.Link, m *Mount, a args) (any, error) {
+	if !m.Capabilities.SetattrByHandle {
+		return nil, fail("ENOTSUP", noSetattrByHandle)
+	}
+	if a.has("path") || a.has("parent") || a.has("directory") {
+		return nil, fail("EINVAL", "an fh goes without path, parent and directory")
+	}
+	c, err := a.change()
+	if err != nil {
+		return nil, err
+	}
+	h, err := s.handleOf(l, m, a, false)
+	if err != nil {
+		return nil, err
+	}
+	if h.file == nil {
+		return nil, fail("EBADF")
+	}
+	s.logf("fs setattr %s/%s", m.Name, h.path)
+	gate.RLock()
+	defer gate.RUnlock()
+	if err := h.refused(); err != nil {
+		return nil, err
+	}
+	if a.has("size") {
+		if err := h.file.Truncate(c.size); err != nil {
+			return nil, err
 		}
 	}
+	if a.has("mode") {
+		if err := changeOpenedMode(h.file, c.mode); err != nil {
+			return nil, err
+		}
+	}
+	if a.has("mtime") {
+		if err := setOpenedMtime(h.file, c.mtimeNs); err != nil {
+			return nil, err
+		}
+	}
+	st, err := fstatInfo(h.file)
+	if err != nil {
+		return nil, err
+	}
+	return attrOnly{st.attr()}, nil
+}
+
+func setattr(t target, a args, k keys) error {
+	c, err := a.change()
+	if err != nil {
+		return err
+	}
 	if a.has("directory") {
-		return checkedChmod(t, a, k, mode)
+		return checkedChmod(t, a, k, c.mode)
 	}
 	st, err := lstatInfo(t)
 	if err != nil {
 		return err
 	}
-	if t.nofollow && st.kind == KindSymlink && (hasMode || a.has("size")) {
+	if t.nofollow && st.kind == KindSymlink && (a.has("mode") || a.has("size")) {
 		return fail("ELOOP", isSymlink)
 	}
 	at("leaf", t.path)
 	if a.has("size") {
-		if err := resize(t, st, size); err != nil {
+		if err := resize(t, st, c.size); err != nil {
 			return err
 		}
 	}
-	if hasMode {
+	if a.has("mode") {
 		if st.kind == KindSymlink {
 			return fail("EINVAL", "cannot chmod a symlink")
 		}
-		if err := changeMode(t, mode); err != nil {
+		if err := changeMode(t, c.mode); err != nil {
 			return err
 		}
 	}
 	if a.has("mtime") {
-		return setMtime(t, st, mtimeNs(mtime))
+		return setMtime(t, st, c.mtimeNs)
 	}
 	return nil
 }

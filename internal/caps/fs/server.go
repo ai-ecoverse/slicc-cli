@@ -182,6 +182,10 @@ func (s *Server) call(l *link.Link, m *Mount, op string, a args, readonly bool) 
 		return s.open(l, m, a, writes)
 	case "release":
 		return s.release(l, m, a)
+	case "setattr":
+		if a.has("fh") {
+			return s.setattrOpened(l, m, a)
+		}
 	}
 	if writes {
 		s.ns.Lock()

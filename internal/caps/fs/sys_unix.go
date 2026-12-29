@@ -22,6 +22,8 @@ const (
 	checkedMkdirSupported  = true
 	checkedCreateSupported = true
 	nofollowSupported      = true
+
+	setattrByHandleSupported = true
 )
 
 func realpath(p string) (string, error) {
@@ -346,6 +348,19 @@ func setMtime(t target, st info, mtimeNs int64) error {
 	return t.at(func(dir int, name string) error {
 		return unix.UtimesNanoAt(dir, name, ts, unix.AT_SYMLINK_NOFOLLOW)
 	})
+}
+
+func changeOpenedMode(f *os.File, mode uint32) error {
+	return control(f, func(fd int) error { return unix.Fchmod(fd, mode) })
+}
+
+func setOpenedMtime(f *os.File, mtimeNs int64) error {
+	st, err := fstatInfo(f)
+	if err != nil {
+		return err
+	}
+	ts := [2]unix.Timespec{unix.NsecToTimespec(st.atimeNs), unix.NsecToTimespec(mtimeNs)}
+	return control(f, func(fd int) error { return futimens(fd, &ts) })
 }
 
 func statfsOf(root string) (Statfs, error) {
