@@ -115,7 +115,7 @@ func (bs *browserSession) formAction(ctx context.Context, a *active, c claims, o
 	if now, e := bs.stamp(ctx, t); e != nil || now != st || !bs.sameWorld(t, world) {
 		return nil, stamp{}, unknown
 	}
-	f.filled = world
+	f.filled = world + " " + k.Ref
 	return map[string]any{}, st, nil
 }
 
@@ -143,7 +143,7 @@ func (bs *browserSession) formSnapshot(ctx context.Context, a *active, c claims,
 				if validRef(m.Field) && validRef(m.Button) {
 					refs[m.Field] = "fill"
 					next := "fill " + m.Field + ", then take a new snapshot to submit it."
-					if f.filled == world {
+					if f.filled == world+" "+m.Field {
 						refs[m.Button] = "click"
 						next = "click " + m.Button + " to submit it once, or fill " + m.Field + " again."
 					}

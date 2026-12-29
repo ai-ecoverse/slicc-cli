@@ -170,6 +170,21 @@ func exerciseLeaseForm(t *testing.T, owner *chromeProc, preexisting string, site
 	eval(`document.querySelector('input').addEventListener('input',()=>history.replaceState(null,'','#input-handler-ran'),{once:true})`, nil)
 	refused("E_OUTCOME_UNKNOWN", "an input handler that changes the address", fill(f, "fixture first edit"))
 	refused("E_STALE", "a repeated fill", fill(f, "no replay"))
+	eval(`document.querySelector('form').after(document.querySelector('form').cloneNode(true))`, nil)
+	both := formFill.FindAllStringSubmatch(snapshot(), -1)
+	if len(both) != 2 {
+		t.Fatalf("two forms with the approved address: %v", both)
+	}
+	if reply := fill(both[0][1], "first form"); reply["type"] != "result" {
+		t.Fatal("fill the first of two forms", reply)
+	}
+	s := snapshot()
+	offered, buttons := formClick.FindAllStringSubmatch(s, -1), shownSave.FindAllStringSubmatch(s, -1)
+	if len(offered) != 1 || len(buttons) != 2 || offered[0][1] != buttons[0][1] {
+		t.Fatalf("only the filled form can be submitted: %q", s)
+	}
+	refused("E_SCOPE", "the form that was not filled", click(buttons[1][1]))
+	eval(`document.forms[1].remove()`, nil)
 	if reply := fill(ref(formFill), "fixture note"); reply["type"] != "result" {
 		t.Fatal("fill", reply)
 	}
