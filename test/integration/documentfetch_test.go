@@ -532,8 +532,7 @@ func TestTheGuardFallsBackToDocumentsOnlyWhenTheBrowserSaysSo(t *testing.T) {
 			unseen: []string{"Runtime.evaluate"},
 		},
 		{
-			name: "a child's commit rereads the frames", signal: true, attest: true, enables: 2,
-			trees:  []treeReply{{raw: dirtyTree, delay: 200 * time.Millisecond}},
+			name: "a child's commit rereads the frames", signal: true, attest: true, enables: 2, delay: 200 * time.Millisecond, nextTree: dirtyTree,
 			steps:  []documentStep{{Method: "Page.stopLoading"}, evaluate},
 			want:   []documentResult{{Value: "sent"}, {Error: locksTab}},
 			unseen: []string{"Runtime.evaluate"},
