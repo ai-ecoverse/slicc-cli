@@ -28,7 +28,7 @@ import (
 	"golang.org/x/term"
 )
 
-const leaseJobNotice = "This is a cooperative tool, not an OS sandbox: the job socket answers any process of this OS user, and a process of the owner's OS user can reach the owner's lease sockets. It asks only for goto and snapshot."
+const leaseJobNotice = "This is a cooperative tool, not an OS sandbox: the job socket answers any process of this OS user, and a process of the owner's OS user can reach the owner's lease sockets. It asks only to open and read pages; it can fill and submit one form only if the owner adds --ordinary-form to the review line."
 
 func runLeaseJob(args []string, stdin io.Reader, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("lease job", flag.ContinueOnError)

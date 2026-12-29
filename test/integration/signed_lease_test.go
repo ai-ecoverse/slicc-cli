@@ -121,6 +121,7 @@ func TestSignedLeaseVectors(t *testing.T) {
 	ov := hrOverlay(t, t.TempDir(), map[string]string{
 		filepath.Join(root, "internal/lease/fixture_test.go"):       filepath.Join(root, "test/integration/testdata/lease/vectors.go"),
 		filepath.Join(root, "internal/lease/form_test.go"):          filepath.Join(root, "test/integration/testdata/lease/form.go"),
+		filepath.Join(root, "internal/lease/form_job_test.go"):      filepath.Join(root, "test/integration/testdata/lease/form_job.go"),
 		filepath.Join(root, "internal/caps/cdp/form_guard_test.go"): filepath.Join(root, "test/integration/testdata/lease/form_guard.go"),
 	})
 	c := exec.CommandContext(t.Context(), "go", "test", "-overlay", ov, "-count=1", "./internal/lease", "./internal/caps/cdp")

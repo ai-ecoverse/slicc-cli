@@ -260,6 +260,8 @@ func leaseJobJourney(t *testing.T, bin, client string) {
 		}
 	}
 	refused("E_SCOPE", "--lease", "L1", "goto", "https://other.example.test/invoice")
+	refused("E_UNSUPPORTED", "--lease", "L1", "fill", "e1", "note")
+	refused("E_UNSUPPORTED", "--lease", "L1", "click", "e1")
 	if foreign.Load() != 0 {
 		t.Fatal("an out-of-scope goto reached the site")
 	}

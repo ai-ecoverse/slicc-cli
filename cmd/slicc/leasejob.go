@@ -34,12 +34,19 @@ to the job named by SLICC_LEASE_JOB:
 
   SLICC_LEASE_JOB=<socket> slicc lease exec -- playwright-cli --lease L1 goto <url>
   SLICC_LEASE_JOB=<socket> slicc lease exec -- playwright-cli --lease L1 snapshot
+  SLICC_LEASE_JOB=<socket> slicc lease exec -- playwright-cli --lease L1 fill <ref> <text>
+  SLICC_LEASE_JOB=<socket> slicc lease exec -- playwright-cli --lease L1 click <ref>
 
 The hub defaults to https://www.sliccy.ai. Set SLICC_LEASE_HUB on both sides
-for a test hub. Only goto and snapshot are relayed; goto outside the --allow rules is
-refused (E_SCOPE) before anything reaches the broker. The broker decides
-everything else: before approval calls get E_PENDING, after
+for a test hub. Only goto, snapshot, fill and click are relayed; goto outside
+the --allow rules is refused (E_SCOPE) before anything reaches the broker. The
+broker decides everything else: before approval calls get E_PENDING, after
 slicc lease revoke they get E_REVOKED.
+
+fill and click get E_UNSUPPORTED unless the owner adds
+--ordinary-form <exact HTTPS address the form posts to> to the review line.
+Then the snapshot names the refs of that one Note or Comment form. After each
+fill or click, take a new snapshot. The form can be submitted once.
 
 This is a cooperative tool, not an OS sandbox. The job socket sits in a
 private directory, but any process of this OS user can use it, and a
