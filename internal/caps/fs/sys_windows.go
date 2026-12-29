@@ -387,8 +387,8 @@ func openParent(string, keys, string) (*os.File, error) {
 	return nil, fail("ENOTSUP", noCheckedCreate)
 }
 
-func checkParent(*os.File, keys, string) error {
-	return fail("ENOTSUP", noCheckedCreate)
+func checkDir(*os.File, keys, string, string) error {
+	return fail("ENOTSUP", noCheckedPaths)
 }
 
 func changeDirMode(target, keys, string, uint32) error {

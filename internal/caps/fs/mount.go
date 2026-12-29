@@ -132,6 +132,7 @@ func newMount(name, root string, readonly bool) Mount {
 			CheckedCreate:   checkedCreateSupported,
 			CheckedChmod:    v.id != "",
 			NoFollow:        nofollowSupported,
+			CheckedPaths:    v.id != "",
 		},
 		volume: v,
 	}

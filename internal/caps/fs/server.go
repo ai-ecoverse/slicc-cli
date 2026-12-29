@@ -198,7 +198,7 @@ func (s *Server) call(l *link.Link, m *Mount, op string, a args, readonly bool) 
 	gate.RLock()
 	defer gate.RUnlock()
 	var k keys
-	if op == "stat" || op == "mkdir" || a.has("directory") {
+	if op == "stat" || op == "mkdir" || a.has("directory") || a.has("parent") || a.has("fromParent") || a.has("toParent") {
 		var err error
 		if k, err = s.keys(l, m); err != nil {
 			return nil, err

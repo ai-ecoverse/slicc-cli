@@ -248,14 +248,14 @@ func (m *Mount) currentVolume() volume {
 	return m.volume
 }
 
-func checkDir(d *os.File, k keys, want string) error {
+func checkDir(d *os.File, k keys, want, stale string) error {
 	in, err := fstatInfo(d)
 	if err != nil {
 		return err
 	}
 	return control(d, func(fd int) error {
 		if in.kind != KindDirectory || keyAt(fd, "", k, in) != want {
-			return unix.ESTALE
+			return fail("ESTALE", stale)
 		}
 		return nil
 	})
@@ -266,19 +266,11 @@ func openParent(p string, k keys, want string) (*os.File, error) {
 	if err != nil {
 		return nil, moved(err)
 	}
-	if err := checkParent(d, k, want); err != nil {
+	if err := checkDir(d, k, want, staleParent); err != nil {
 		_ = d.Close()
 		return nil, err
 	}
 	return d, nil
-}
-
-func checkParent(d *os.File, k keys, want string) error {
-	err := checkDir(d, k, want)
-	if errors.Is(err, unix.ESTALE) {
-		return fail("ESTALE", staleParent)
-	}
-	return err
 }
 
 func changeDirMode(t target, k keys, want string, mode uint32) error {
@@ -293,9 +285,7 @@ func changeDirMode(t target, k keys, want string, mode uint32) error {
 	if k.id == "" {
 		return fail("ESTALE", staleDirectory)
 	}
-	if err := checkDir(d, k, want); errors.Is(err, unix.ESTALE) {
-		return fail("ESTALE", staleDirectory)
-	} else if err != nil {
+	if err := checkDir(d, k, want, staleDirectory); err != nil {
 		return err
 	}
 	at("chmod", t.path)

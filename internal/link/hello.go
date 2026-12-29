@@ -55,6 +55,7 @@ type FSCapabilities struct {
 	CheckedCreate   bool   `json:"checkedCreate,omitempty"`
 	CheckedChmod    bool   `json:"checkedChmod,omitempty"`
 	NoFollow        bool   `json:"nofollow,omitempty"`
+	CheckedPaths    bool   `json:"checkedPaths,omitempty"`
 }
 
 type Mount struct {
