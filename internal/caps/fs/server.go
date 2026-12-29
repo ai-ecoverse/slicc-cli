@@ -227,6 +227,7 @@ type handle struct {
 	lex      string
 	long     string
 	nofollow bool
+	identity string
 	file     *os.File
 	closing  sync.Once
 }

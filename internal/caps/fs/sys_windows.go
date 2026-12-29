@@ -381,6 +381,8 @@ func (m *Mount) currentVolume() volume { return m.volume }
 
 func keyOf(target, keys, info) string { return "" }
 
+func identityOf(*os.File, info) string { return "" }
+
 func openBelow(string, []string) (*os.File, error) {
 	return nil, fail("ENOTSUP", noNoFollow)
 }

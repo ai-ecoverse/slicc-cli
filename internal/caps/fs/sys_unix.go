@@ -201,6 +201,20 @@ func keyAt(dir int, name string, k keys, in info) string {
 	return in.key(k.scope, fixedBirthOf(dir, name))
 }
 
+func identityOf(f *os.File, in info) string {
+	var id string
+	_ = control(f, func(fd int) error {
+		if volumeID(fd) == "" {
+			return nil
+		}
+		if id = lastingID(fd, "", in); id != "" {
+			id += "." + strconv.FormatInt(birthOf(fd, ""), 16)
+		}
+		return nil
+	})
+	return id
+}
+
 func volumeOf(d *os.File) volume {
 	var v volume
 	_ = control(d, func(fd int) error {

@@ -69,6 +69,11 @@ func (s *Server) pinned(m *Mount, h *handle) (pin, error) {
 	return p, nil
 }
 
+func (h *handle) matches(p pin, a args) bool {
+	want, ok := a.str("ifMatch")
+	return ok && want == p.in.etag() && identityOf(p.f, p.in) == h.identity
+}
+
 func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 	offset, err := a.offset("offset")
 	if err != nil {
@@ -91,10 +96,8 @@ func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 	}
 	f, in := p.f, p.in
 	etag := in.etag()
-	if h.file == nil && a.has("ifMatch") {
-		if v, ok := a.str("ifMatch"); !ok || v != etag {
-			return fail("ESTALE")
-		}
+	if h.file == nil && a.has("ifMatch") && !h.matches(p, a) {
+		return fail("ESTALE")
 	}
 	end := min(offset+size, in.size)
 	length := max(0, end-offset)

@@ -520,7 +520,9 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	identity := ""
 	if !writing {
+		identity = identityOf(f, st)
 		_ = f.Close()
 		f = nil
 	}
@@ -528,7 +530,7 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	ss, err := s.session(l)
 	var fh uint64
 	if err == nil {
-		fh, err = ss.add(&handle{m: m, path: p, full: t.path, lex: t.lex, long: longLeaf(t.path), nofollow: nofollow, file: f})
+		fh, err = ss.add(&handle{m: m, path: p, full: t.path, lex: t.lex, long: longLeaf(t.path), nofollow: nofollow, identity: identity, file: f})
 	}
 	if err != nil {
 		if f != nil {
