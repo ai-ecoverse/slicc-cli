@@ -157,7 +157,7 @@ func (f ownerFlags) wizardCold(rules []lease.Rule, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	cp := &coldPair{out: io.Discard}
+	cp := &coldPair{out: io.Discard, forms: f.form != ""}
 	defer cp.abandon()
 	fmt.Fprintln(out, "Pairing verified · waiting for the matching request…")
 	var child *leaseChild
@@ -380,8 +380,14 @@ func wizardConsent(c selection, profile string, out io.Writer) (string, error) {
 	for _, r := range c.p.Allow {
 		fields = append(fields, tui.LeaseField{Label: r.Kind, Value: r.URL})
 	}
-	fields = append(fields, tui.LeaseField{Label: "access", Value: "Navigate and read visible page text, including names if present."}, tui.LeaseField{Label: "duration", Value: humanTTL(c.p.TTL) + " from approval. No clicks, typing or unrelated tabs."})
-	panel := tui.LeasePanel{Step: 3, Title: "Allow this requester to read the page?", Fields: fields, Buttons: []tui.LeaseButton{button("allow", "a", "Allow for "+humanTTL(c.p.TTL)), button("deny", "d", "Deny request")}, Poll: func() (bool, error) {
+	fields = append(fields, tui.LeaseField{Label: "access", Value: "Navigate and read visible page text, including names if present."})
+	title, limits := "Allow this requester to read the page?", " from approval. No clicks, typing or unrelated tabs."
+	if c.form != "" {
+		title, limits = "Allow this requester to read the page and submit one form?", " from approval. No other clicks or typing, no unrelated tabs."
+		fields = append(fields, tui.LeaseField{Label: "form", Value: c.form}, tui.LeaseField{Label: "changes", Value: formConsent})
+	}
+	fields = append(fields, tui.LeaseField{Label: "duration", Value: humanTTL(c.p.TTL) + limits})
+	panel := tui.LeasePanel{Step: 3, Title: title, Fields: fields, Buttons: []tui.LeaseButton{button("allow", "a", "Allow for "+humanTTL(c.p.TTL)), button("deny", "d", "Deny request")}, Poll: func() (bool, error) {
 		s, e := wizardSnapshot(c)
 		return !slices.ContainsFunc(s.Pending, func(p lease.Pending) bool { return p.Request == c.p.Request }), e
 	}}
@@ -413,7 +419,11 @@ func wizardLive(c selection, id, profile string, out io.Writer) error {
 		wizardReceipt(out, "ended", "No further reads on this lease.", "")
 		return nil
 	}
-	a, _, err := leasePanel(out, tui.LeasePanel{Step: 4, Title: "Lease active", Fields: []tui.LeaseField{{Label: "browser", Value: profile}, {Label: "scope", Value: "The approved page is readable"}}, Deadline: time.Unix(active.Exp, 0), Poll: func() (bool, error) { _, ok, e := lookup(); return !ok, e }, Buttons: []tui.LeaseButton{button("revoke", "r", "Revoke access now"), button("leave", "q", "Leave running and return to shell")}})
+	fields := []tui.LeaseField{{Label: "browser", Value: profile}, {Label: "scope", Value: "The approved page is readable"}}
+	if c.form != "" {
+		fields = append(fields, tui.LeaseField{Label: "form", Value: "One submit to " + c.form})
+	}
+	a, _, err := leasePanel(out, tui.LeasePanel{Step: 4, Title: "Lease active", Fields: fields, Deadline: time.Unix(active.Exp, 0), Poll: func() (bool, error) { _, ok, e := lookup(); return !ok, e }, Buttons: []tui.LeaseButton{button("revoke", "r", "Revoke access now"), button("leave", "q", "Leave running and return to shell")}})
 	if err != nil {
 		return err
 	}
@@ -452,7 +462,7 @@ func (f ownerFlags) replaceIdleRoute(r leaseRoute, rules []lease.Rule, out io.Wr
 	if err != nil {
 		return err
 	}
-	if !disconnectedLeaseState(st.State) || !slices.Equal(st.Offers, []string{lease.Cap}) {
+	if !disconnectedLeaseState(st.State) || !leaseOnlyLink(st) {
 		return errors.New("previous pairing changed; not stopped")
 	}
 	s, err := wizardSnapshot(selection{path: r.path, pid: r.status.PID})
@@ -490,7 +500,7 @@ func (f ownerFlags) wizardWarm(choices []selection, routes []leaseRoute, out io.
 		wizardReceipt(out, "closed", "No browser access granted.", "")
 		return nil
 	}
-	r, e := ctl.CallPID(context.Background(), c.path, c.pid, ctl.Request{Op: ctl.OpLeaseApprove, Request: c.p.Request})
+	r, e := ctl.CallPID(context.Background(), c.path, c.pid, c.approval())
 	if e != nil {
 		return errors.New("approval result unknown; check slicc lease status")
 	}

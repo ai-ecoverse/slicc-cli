@@ -302,7 +302,9 @@ func (h *Holder) act(ctx context.Context, op string, args json.RawMessage) (json
 		return m.Result, ""
 	case "error":
 		switch m.Reason {
-		case "E_SCOPE", "E_UNSUPPORTED", "E_EXPIRED", "E_REVOKED":
+		case "E_INVALID":
+			return nil, "E_UNSUPPORTED"
+		case "E_SCOPE", "E_STALE", "E_UNSUPPORTED", "E_EXPIRED", "E_REVOKED":
 			if m.Reason == "E_EXPIRED" || m.Reason == "E_REVOKED" {
 				h.setState(m.Reason)
 			}
@@ -331,6 +333,24 @@ func jobResult(v any) []byte {
 		return jobError("E_OUTCOME_UNKNOWN")
 	}
 	return b
+}
+
+func brokerArgs(op string, raw json.RawMessage) (json.RawMessage, bool) {
+	var click struct {
+		Ref string `json:"ref"`
+	}
+	if op == "click" {
+		return raw, strict(raw, &click)
+	}
+	var fill struct {
+		Ref   string `json:"ref"`
+		Value string `json:"value"`
+	}
+	if !strict(raw, &fill) {
+		return nil, false
+	}
+	out, e := json.Marshal(map[string]string{"ref": fill.Ref, "text": fill.Value})
+	return out, e == nil
 }
 
 func (h *Holder) Answer(ctx context.Context, record []byte) []byte {
@@ -372,6 +392,11 @@ func (h *Holder) Answer(ctx context.Context, record []byte) []byte {
 				return jobError("E_SCOPE")
 			}
 		case "snapshot":
+		case "click", "fill":
+			var ok bool
+			if p.Args, ok = brokerArgs(p.Op, p.Args); !ok {
+				return jobError("E_UNSUPPORTED")
+			}
 		default:
 			return jobError("E_UNSUPPORTED")
 		}

@@ -57,6 +57,27 @@ func OpenLocal(ctx context.Context, base string, origins []string, observe func(
 	return nil, errLocal
 }
 
+type formDispatchKey struct{}
+type formDispatch struct{ target, session, world, loader string }
+
+func FormDispatch(ctx context.Context, target, session, world, loader string) context.Context {
+	return context.WithValue(ctx, formDispatchKey{}, formDispatch{target, session, world, loader})
+}
+
+func (g *guard) formPlaced(d formDispatch, raw []byte) bool {
+	c, _, ok := parseCommand(raw)
+	if !ok || c.session != d.session || c.method != "Runtime.evaluate" || d.world == "" || c.str("uniqueContextId") != d.world {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t, nt := g.sessionTargetLocked(d.session), g.navTargets[d.target]
+	if t == nil || nt == nil || t.id != d.target || t.typ != "page" || t.gone || t.protected || g.sessionRefusedLocked(d.session) {
+		return false
+	}
+	return nt.fetchArmed && !nt.failed && !nt.historyLocked && !nt.documentsOnly && d.loader != "" && (nt.loaderID == "" || nt.loaderID == d.loader) && !g.extensionFramesPresentLocked(d.target)
+}
+
 type localStream struct {
 	net.Conn
 	ready, done chan struct{}

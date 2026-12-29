@@ -548,7 +548,7 @@ func (c *leaseConsole) grant(ctx context.Context, ended <-chan struct{}, b *leas
 	}
 	holder := ctl.NewHolder("lease-worker", version)
 	holder.Update(func(st *ctl.Status) { st.Offers = []string{lease.Cap}; st.Origin = c.base.Origin })
-	leaseControl(holder, b)
+	leaseControl(holder, b, false)
 	if srv, e := ctl.Serve(holder); e == nil {
 		defer srv.Close()
 	}

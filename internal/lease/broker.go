@@ -26,6 +26,7 @@ type Pending struct {
 	ReviewBy int64    `json:"reviewBy,omitempty"`
 }
 type Active struct {
+	Form    string   `json:"ordinaryForm,omitempty"`
 	Lease   string   `json:"lease"`
 	JKT     string   `json:"jkt"`
 	Browser string   `json:"browser"`
@@ -53,6 +54,7 @@ type pending struct {
 }
 type active struct {
 	claims
+	form    formGrant
 	tab     *tab
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -207,7 +209,7 @@ func (b *Broker) List() Snapshot {
 	}
 	for _, a := range b.active {
 		if time.Now().Unix() < a.Exp {
-			s.Active = append(s.Active, Active{Lease: a.ID, JKT: a.CNF.JKT, Browser: b.browser, Link: b.link, Allow: slices.Clone(a.Allow), Can: slices.Clone(a.Can), Exp: a.Exp, Granted: a.granted, Asks: slices.Clone(a.asks), Live: a.live})
+			s.Active = append(s.Active, Active{Form: a.form.end, Lease: a.ID, JKT: a.CNF.JKT, Browser: b.browser, Link: b.link, Allow: slices.Clone(a.Allow), Can: slices.Clone(a.Can), Exp: a.Exp, Granted: a.granted, Asks: slices.Clone(a.asks), Live: a.live})
 		}
 	}
 	sort.Slice(s.Pending, func(i, j int) bool { return s.Pending[i].Request < s.Pending[j].Request })
@@ -240,17 +242,35 @@ func (b *Broker) ApproveID(id_ string) (string, error) {
 	return b.ApproveScope(id_, nil, nil)
 }
 func (b *Broker) ApproveScope(id_ string, allow []Rule, can []string) (string, error) {
+	return b.approve(id_, allow, can, "")
+}
+func (b *Broker) ApproveForm(id_, end string) (string, error) {
+	if end == "" {
+		return "", invalid
+	}
+	return b.approve(id_, nil, nil, end)
+}
+func (b *Broker) approvable(p *pending, allow []Rule, can []string, form string) error {
+	if allow != nil && (p.Parent != "" || len(allow) == 0 || !subset(allow, p.Allow) || !ValidRules(allow, b.origins)) {
+		return invalid
+	}
+	if can != nil && (p.Parent != "" || !ValidCan(can) || !subset(can, effective(p.Can))) {
+		return invalid
+	}
+	if form != "" && (p.Parent != "" || !slices.Equal(effective(p.Can), []string{CanRead}) || !FormEndpoint(form, p.Allow, b.origins)) {
+		return denied
+	}
+	return nil
+}
+func (b *Broker) approve(id_ string, allow []Rule, can []string, form string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.pending[id_]
 	if b.closed || p == nil || p.stale() {
 		return "", retired
 	}
-	if allow != nil && (p.Parent != "" || len(allow) == 0 || !subset(allow, p.Allow) || !ValidRules(allow, b.origins)) {
-		return "", invalid
-	}
-	if can != nil && (p.Parent != "" || !ValidCan(can) || !subset(can, effective(p.Can))) {
-		return "", invalid
+	if e := b.approvable(p, allow, can, form); e != nil {
+		return "", e
 	}
 	if len(b.active) >= 4 && p.Parent == "" {
 		return "", busy
@@ -288,7 +308,7 @@ func (b *Broker) ApproveScope(id_ string, allow []Rule, can []string) (string, e
 		b.retire(p.Parent, true)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &active{claims: c, ctx: ctx, cancel: cancel, tab: t, granted: time.Now().Unix()}
+	a := &active{claims: c, ctx: ctx, cancel: cancel, tab: t, granted: time.Now().Unix(), form: formGrant{end: form, tag: id()}}
 	a.timer = time.AfterFunc(time.Until(time.Unix(end, 0)), func() { b.expire(a) })
 	b.active[c.ID] = a
 	p.deliver <- Decision{jwt: jwt}
@@ -323,7 +343,7 @@ func (b *Broker) permits(a *active, then claims, op, doc string) error {
 	if e != nil {
 		return e
 	}
-	if !slices.Contains(effective(cur.Can), opCan[op]) || !subset(then.Allow, cur.Allow) {
+	if !a.formOp(op) && !slices.Contains(effective(cur.Can), opCan[op]) || !subset(then.Allow, cur.Allow) {
 		return denied
 	}
 	if doc != "" && doc != "about:blank" && !matches(cur.Allow, doc, b.origins) {
@@ -497,11 +517,13 @@ func (b *Broker) action(parent context.Context, a *active, op string, args json.
 	if e != nil {
 		return e
 	}
-	if now.Can == nil && op != "goto" && op != "snapshot" {
-		return unsupported
-	}
-	if !slices.Contains(effective(now.Can), opCan[op]) {
-		return denied
+	if !a.formOp(op) {
+		if now.Can == nil && op != "goto" && op != "snapshot" {
+			return unsupported
+		}
+		if !slices.Contains(effective(now.Can), opCan[op]) {
+			return denied
+		}
 	}
 	if op == "goto" && !matches(now.Allow, c.URL, b.origins) {
 		return denied
@@ -517,8 +539,14 @@ func (b *Broker) action(parent context.Context, a *active, op string, args json.
 		defer b.mu.Unlock()
 		return b.permits(a, now, op, "") == nil
 	}
-	result, st, e := b.bs.action(ctx, a.tab, now, b.origins, op, c, live)
+	result, st, e := b.dispatch(ctx, a, now, op, c, live)
 	if e != nil {
+		return e
+	}
+	withheld := func(e error) error {
+		if a.formOp(op) {
+			return unknown
+		}
 		return e
 	}
 	b.bs.mu.Lock()
@@ -526,10 +554,10 @@ func (b *Broker) action(parent context.Context, a *active, op string, args json.
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if e := b.permits(a, now, op, st.f.URL); e != nil {
-		return e
+		return withheld(e)
 	}
 	if a.tab.generation != st.gen {
-		return denied
+		return withheld(denied)
 	}
 	if _, thrown := result["exception"]; thrown {
 		outcome = "exception"
@@ -538,7 +566,17 @@ func (b *Broker) action(parent context.Context, a *active, op string, args json.
 		size = len(raw)
 	}
 	if !send(result) {
-		return busy
+		return withheld(busy)
 	}
 	return nil
+}
+func (b *Broker) dispatch(ctx context.Context, a *active, c claims, op string, k call, live func() bool) (map[string]any, stamp, error) {
+	switch {
+	case a.formOp(op):
+		return b.bs.formAction(ctx, a, c, b.origins, op, k, live)
+	case a.form.end != "" && op == "snapshot":
+		return b.bs.formSnapshot(ctx, a, c, b.origins, k, live)
+	}
+	a.form.forget()
+	return b.bs.action(ctx, a.tab, c, b.origins, op, k, live)
 }
