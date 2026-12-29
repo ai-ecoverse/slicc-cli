@@ -22,5 +22,6 @@ export function leaseFixture(link) {
  async connect(old=false){try{data=await open({mode:'data',jwt:old?prior:jwt});sequence=0;return (await read(data)).type;}catch(e){return e.code;}},
  async action(op,args){await data.write(record({type:'action',id:++sequence,op,args}));return read(data);},
  async closed(){await data.done;return true;},
+ drop(){data.reset('ECANCELED');return true;},
  };
 }
