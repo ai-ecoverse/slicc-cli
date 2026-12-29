@@ -44,7 +44,7 @@
     "@ai-ecoverse/slicc-browsers": "1.85.2",
     "@ai-ecoverse/slicc-cdp": "2.17.7",
     "@ai-ecoverse/slicc-kernel": "1.227.24",
-    "@ai-ecoverse/slicc-shared-web": "3.18.0",
+    "@ai-ecoverse/slicc-shared-web": "3.19.0",
     "@ai-ecoverse/wasm-tls-engine": "4.3.0-5",
     "@semantic-release/exec": "8.0.1",
     "lefthook": "2.3.3",
