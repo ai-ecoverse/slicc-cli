@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -50,15 +51,30 @@ func (i info) key(scope string, birth int64) string {
 	return k
 }
 
-func (i info) keyed(scope, p string) Attr {
+type volume struct {
+	id  string
+	dev uint64
+}
+
+type keys struct {
+	scope string
+	volume
+}
+
+func (k keys) lasting(i info) bool { return k.id != "" && i.dev == k.dev }
+
+func (t target) keyed(k keys, i info) Attr {
 	a := i.attr()
-	if scope != "" && i.kind == KindDirectory {
-		a.DirectoryKey = i.key(scope, birthOf(p))
+	if k.scope != "" && i.kind == KindDirectory {
+		a.DirectoryKey = keyOf(t, k, i)
 	}
 	return a
 }
 
-const staleParent = "the parent directory changed since it was looked up"
+const (
+	staleParent    = "the parent directory changed since it was looked up"
+	staleDirectory = "the directory changed since it was looked up"
+)
 
 func moved(err error) error {
 	switch code, _ := Errno(err); code {
@@ -69,9 +85,17 @@ func moved(err error) error {
 }
 
 type target struct {
-	path string
-	lex  string
-	root bool
+	path     string
+	lex      string
+	root     bool
+	nofollow bool
+	dir      *os.File
+}
+
+func (t target) close() {
+	if t.dir != nil {
+		_ = t.dir.Close()
+	}
 }
 
 func segments(rel string) ([]string, error) {
@@ -136,6 +160,38 @@ func (m *Mount) resolve(rel string) (target, error) {
 	if f := current(); f.covers(t.path) || f.covers(longLeaf(t.path)) {
 		return target{}, fail("EACCES", fencedMessage)
 	}
+	return t, nil
+}
+
+const noNoFollow = "this folder has no nofollow"
+
+func (m *Mount) locate(rel string, nofollow bool) (target, error) {
+	if !nofollow {
+		return m.resolve(rel)
+	}
+	if !m.Capabilities.NoFollow {
+		return target{}, fail("ENOTSUP", noNoFollow)
+	}
+	parts, err := segments(rel)
+	if err != nil {
+		return target{}, err
+	}
+	var dir *os.File
+	if len(parts) > 0 {
+		if current().covers(filepath.Join(append([]string{m.Root}, parts...)...)) {
+			return target{}, fail("EACCES", fencedMessage)
+		}
+		if dir, err = openBelow(m.Root, parts[:len(parts)-1]); err != nil {
+			return target{}, err
+		}
+	}
+	t, err := m.resolve(rel)
+	t.nofollow, t.dir = true, dir
+	if err != nil {
+		t.close()
+		return target{}, err
+	}
+	at("locate", t.path)
 	return t, nil
 }
 

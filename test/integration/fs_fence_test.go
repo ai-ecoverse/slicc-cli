@@ -157,6 +157,14 @@ func (e *fenceEnv) testFencePaths(t *testing.T) {
 		key := keyOf(t, e.rw, path.Dir(e.jerk))
 		e.rw.errno(t, "open", checkedCreateArgs(e.jerk, key), "EACCES")
 		e.rw.errno(t, "open", checkedCreateArgs(e.jerk+"/new.toml", key), "EACCES")
+		for _, p := range []string{e.fnox, e.fnox + "/config.toml", e.slicc + "/missing/x"} {
+			e.rw.errno(t, "stat", linkless(p), "EACCES")
+			e.rw.errno(t, "open", linkless(p, "write", true, "create", true), "EACCES")
+			e.rw.errno(t, "unlink", linkless(p), "EACCES")
+			if r := e.rw.listWith(t, p, map[string]any{"nofollow": true}); r.reset() != "EACCES" {
+				t.Fatalf("list %s: %v", p, r)
+			}
+		}
 	}
 	e.out.ok(t, "stat", map[string]any{"path": "ok.txt"})
 	if runtime.GOOS != "windows" {

@@ -28,7 +28,7 @@ export class FsClient {
   }
 
   async list(mount, path, options = {}) {
-    const stream = await this.#open(mount, 'list', { path }, options);
+    const stream = await this.#open(mount, 'list', { path, ...options.args }, options);
     const bytes = await stream.readAll();
     stream.end();
     await stream.done;

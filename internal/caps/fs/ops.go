@@ -31,23 +31,27 @@ type attrOnly struct {
 	Attr Attr `json:"attr"`
 }
 
-func pathOp(m *Mount, op string, a args, scope string) (any, error) {
+func pathOp(m *Mount, op string, a args, k keys) (any, error) {
 	switch op {
 	case "stat", "mkdir", "rmdir", "unlink", "readlink", "setattr":
+		if op == "setattr" && a.has("directory") && !m.Capabilities.CheckedChmod {
+			return nil, fail("ENOTSUP", "this folder has no checkedChmod")
+		}
 		p, err := a.path()
 		if err != nil {
 			return nil, err
 		}
-		t, err := m.resolve(p)
+		t, err := m.locate(p, a.truthy("nofollow"))
 		if err != nil {
 			return nil, err
 		}
+		defer t.close()
 		if op == "rmdir" || op == "unlink" {
 			if err := guard(t); err != nil {
 				return nil, err
 			}
 		}
-		return onePath(op, t, a, scope)
+		return onePath(op, t, a, k)
 	case "rename":
 		return rename(m, a)
 	case "symlink":
@@ -61,35 +65,35 @@ func pathOp(m *Mount, op string, a args, scope string) (any, error) {
 	return nil, fail("EINVAL", "unknown op")
 }
 
-func onePath(op string, t target, a args, scope string) (any, error) {
+func onePath(op string, t target, a args, k keys) (any, error) {
 	switch op {
 	case "stat":
-		st, err := lstatInfo(t.path)
+		st, err := lstatInfo(t)
 		if err != nil {
 			return nil, err
 		}
-		return st.keyed(scope, t.path), nil
+		return t.keyed(k, st), nil
 	case "mkdir":
-		return mkdir(t, a, scope)
+		return mkdir(t, a, k)
 	case "rmdir":
 		if t.root {
 			return nil, fail("EBUSY")
 		}
-		return empty{}, removeDir(t.path)
+		return empty{}, removeDir(t)
 	case "unlink":
 		if t.root {
 			return nil, fail("EBUSY")
 		}
-		st, err := lstatInfo(t.path)
+		st, err := lstatInfo(t)
 		if err != nil {
 			return nil, err
 		}
 		if st.kind == KindDirectory {
 			return nil, fail("EISDIR")
 		}
-		return empty{}, removeFile(t.path, st)
+		return empty{}, removeFile(t, st)
 	case "readlink":
-		target, err := os.Readlink(t.path)
+		target, err := readLink(t)
 		if err != nil {
 			return nil, err
 		}
@@ -97,12 +101,12 @@ func onePath(op string, t target, a args, scope string) (any, error) {
 			Target string `json:"target"`
 		}{target}, nil
 	}
-	return empty{}, setattr(t.path, a)
+	return empty{}, setattr(t, a, k)
 }
 
 const noCheckedMkdir = "this host can't bind a mkdir to its parent"
 
-func mkdir(t target, a args, scope string) (any, error) {
+func mkdir(t target, a args, k keys) (any, error) {
 	mode, hasMode, err := a.mode("mode")
 	if err != nil {
 		return nil, err
@@ -110,39 +114,47 @@ func mkdir(t target, a args, scope string) (any, error) {
 	if !hasMode {
 		mode = 0o777
 	}
-	var st info
 	if a.has("parent") {
-		st, err = checkedMkdir(t, a, scope, mode)
-	} else if err = makeDir(t.path, mode); err == nil {
-		st, _ = lstatInfo(t.path)
+		parent, err := checkedParent(t, a, k)
+		if err != nil {
+			return nil, err
+		}
+		if t.dir == nil {
+			t.dir = parent
+			defer t.close()
+		}
 	}
-	if err != nil {
+	if err := makeDir(t, mode); err != nil {
 		return nil, err
 	}
+	st, _ := lstatInfo(t)
 	if st.kind != KindDirectory {
 		return empty{}, nil
 	}
 	return attrOnly{st.attr()}, nil
 }
 
-func checkedMkdir(t target, a args, scope string, mode uint32) (info, error) {
-	if scope == "" {
-		return info{}, fail("ENOTSUP", noCheckedMkdir)
+func checkedParent(t target, a args, k keys) (*os.File, error) {
+	if k.scope == "" {
+		return nil, fail("ENOTSUP", noCheckedMkdir)
 	}
 	want, ok := a.str("parent")
 	if !ok {
-		return info{}, fail("ESTALE", staleParent)
+		return nil, fail("ESTALE", staleParent)
 	}
 	if t.root {
-		return info{}, fail("EEXIST", systemMessages["EEXIST"])
+		return nil, fail("EEXIST", systemMessages["EEXIST"])
 	}
-	return makeDirIn(filepath.Dir(t.path), filepath.Base(t.path), scope, want, mode)
+	if t.dir != nil {
+		return t.dir, checkParent(t.dir, k, want)
+	}
+	return openParent(filepath.Dir(t.path), k, want)
 }
 
 const noCheckedCreate = "this host can't bind a create to its parent"
 
-func checkedCreate(m *Mount, rel string, a args, scope string, fl openFlags, mode uint32) (*os.File, info, target, error) {
-	if scope == "" {
+func checkedCreate(m *Mount, rel string, a args, k keys, fl openFlags, mode uint32) (*os.File, info, target, error) {
+	if k.scope == "" {
 		return nil, info{}, target{}, fail("ENOTSUP", noCheckedCreate)
 	}
 	if !fl.exclusive {
@@ -159,20 +171,17 @@ func checkedCreate(m *Mount, rel string, a args, scope string, fl openFlags, mod
 	if len(parts) == 0 {
 		return nil, info{}, target{}, fail("EEXIST", systemMessages["EEXIST"])
 	}
-	up, err := m.resolve(strings.Join(parts[:len(parts)-1], "/"))
-	if err != nil {
-		return nil, info{}, target{}, moved(err)
-	}
-	d, err := openParent(up.path, scope, want)
+	t, err := locateIn(m, parts, k, want, a.truthy("nofollow"))
 	if err != nil {
 		return nil, info{}, target{}, err
 	}
-	defer func() { _ = d.Close() }()
-	t, err := m.resolve(rel)
-	if err != nil {
-		return nil, info{}, target{}, moved(err)
+	defer t.close()
+	if t.nofollow {
+		if leaf, err := lstatInfo(t); err == nil && leaf.kind == KindSymlink {
+			return nil, info{}, target{}, fail("ELOOP", isSymlink)
+		}
 	}
-	f, err := openIn(d, filepath.Base(t.path), fl, mode)
+	f, err := openNoFollow(t, fl, mode)
 	if err != nil {
 		return nil, info{}, target{}, err
 	}
@@ -184,23 +193,58 @@ func checkedCreate(m *Mount, rel string, a args, scope string, fl openFlags, mod
 	return f, st, t, nil
 }
 
+func locateIn(m *Mount, parts []string, k keys, want string, nofollow bool) (target, error) {
+	rel := strings.Join(parts, "/")
+	if nofollow {
+		t, err := m.locate(rel, true)
+		if err != nil {
+			if code, _ := Errno(err); code == "ELOOP" {
+				return target{}, err
+			}
+			return target{}, moved(err)
+		}
+		if err := checkParent(t.dir, k, want); err != nil {
+			t.close()
+			return target{}, err
+		}
+		return t, nil
+	}
+	up, err := m.resolve(strings.Join(parts[:len(parts)-1], "/"))
+	if err != nil {
+		return target{}, moved(err)
+	}
+	d, err := openParent(up.path, k, want)
+	if err != nil {
+		return target{}, err
+	}
+	t, err := m.resolve(rel)
+	if err != nil {
+		_ = d.Close()
+		return target{}, moved(err)
+	}
+	t.dir = d
+	return t, nil
+}
+
 func rename(m *Mount, a args) (any, error) {
 	fromRel, err := a.required("from")
 	if err != nil {
 		return nil, err
 	}
-	from, err := m.resolve(fromRel)
+	from, err := m.locate(fromRel, a.truthy("nofollow"))
 	if err != nil {
 		return nil, err
 	}
+	defer from.close()
 	toRel, err := a.required("to")
 	if err != nil {
 		return nil, err
 	}
-	to, err := m.resolve(toRel)
+	to, err := m.locate(toRel, a.truthy("nofollow"))
 	if err != nil {
 		return nil, err
 	}
+	defer to.close()
 	if from.root || to.root {
 		return nil, fail("EBUSY")
 	}
@@ -211,7 +255,7 @@ func rename(m *Mount, a args) (any, error) {
 		return nil, err
 	}
 	at("rename", from.path)
-	if err := renamePath(from.path, to.path); err != nil {
+	if err := renamePath(from, to); err != nil {
 		if errors.Is(err, syscall.EEXIST) || errors.Is(err, os.ErrExist) {
 			return nil, fail("ENOTEMPTY")
 		}
@@ -229,14 +273,15 @@ func symlink(m *Mount, a args) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	t, err := m.resolve(p)
+	t, err := m.locate(p, a.truthy("nofollow"))
 	if err != nil {
 		return nil, err
 	}
+	defer t.close()
 	if err := guard(t); err != nil {
 		return nil, err
 	}
-	return empty{}, makeSymlink(target, t.path)
+	return empty{}, makeSymlink(target, t)
 }
 
 func containsNUL(s string) bool {
@@ -253,7 +298,18 @@ func mtimeNs(ms float64) int64 {
 	return int64(sec)*1e9 + int64(math.Round((ms-sec*1000)*1e6))
 }
 
-func setattr(p string, a args) error {
+func checkedChmod(t target, a args, k keys, mode uint32) error {
+	if !a.has("mode") || a.has("size") || a.has("mtime") {
+		return fail("EINVAL", "only a mode takes a directory")
+	}
+	want, ok := a.str("directory")
+	if !ok {
+		return fail("ESTALE", staleDirectory)
+	}
+	return changeDirMode(t, k, want, mode)
+}
+
+func setattr(t target, a args, k keys) error {
 	mode, hasMode, err := a.mode("mode")
 	if err != nil {
 		return err
@@ -268,12 +324,19 @@ func setattr(p string, a args) error {
 			return err
 		}
 	}
-	st, err := lstatInfo(p)
+	if a.has("directory") {
+		return checkedChmod(t, a, k, mode)
+	}
+	st, err := lstatInfo(t)
 	if err != nil {
 		return err
 	}
+	if t.nofollow && st.kind == KindSymlink && (hasMode || a.has("size")) {
+		return fail("ELOOP", isSymlink)
+	}
+	at("leaf", t.path)
 	if a.has("size") {
-		if err := resize(p, st, size); err != nil {
+		if err := resize(t, st, size); err != nil {
 			return err
 		}
 	}
@@ -281,24 +344,24 @@ func setattr(p string, a args) error {
 		if st.kind == KindSymlink {
 			return fail("EINVAL", "cannot chmod a symlink")
 		}
-		if err := changeMode(p, mode); err != nil {
+		if err := changeMode(t, mode); err != nil {
 			return err
 		}
 	}
 	if a.has("mtime") {
-		return setMtime(p, st, mtimeNs(mtime))
+		return setMtime(t, st, mtimeNs(mtime))
 	}
 	return nil
 }
 
-func resize(p string, st info, size int64) error {
+func resize(t target, st info, size int64) error {
 	if st.kind == KindDirectory {
 		return fail("EISDIR")
 	}
 	if !st.regular {
 		return fail("EINVAL", "not a regular file")
 	}
-	f, err := openNoFollow(p, openFlags{write: true}, 0)
+	f, err := openNoFollow(t, openFlags{write: true}, 0)
 	if err != nil {
 		return err
 	}
@@ -309,15 +372,18 @@ func resize(p string, st info, size int64) error {
 	return err
 }
 
-func openTarget(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info, target, error) {
-	t, err := m.resolve(rel)
+const isSymlink = "is a symlink"
+
+func openTarget(m *Mount, rel string, fl openFlags, mode uint32, nofollow bool) (*os.File, info, target, error) {
+	t, err := m.locate(rel, nofollow)
 	if err != nil {
 		return nil, info{}, target{}, err
 	}
-	if leaf, err := lstatInfo(t.path); err == nil {
+	defer t.close()
+	if leaf, err := lstatInfo(t); err == nil {
 		switch leaf.kind {
 		case KindSymlink:
-			return nil, info{}, target{}, fail("ELOOP", "is a symlink")
+			return nil, info{}, target{}, fail("ELOOP", isSymlink)
 		case KindDirectory:
 			if fl.create && fl.exclusive {
 				return nil, info{}, target{}, fail("EEXIST", systemMessages["EEXIST"])
@@ -325,7 +391,8 @@ func openTarget(m *Mount, rel string, fl openFlags, mode uint32) (*os.File, info
 			return nil, info{}, target{}, fail("EISDIR")
 		}
 	}
-	f, err := openNoFollow(t.path, fl, mode)
+	at("leaf", t.path)
+	f, err := openNoFollow(t, fl, mode)
 	if err != nil {
 		return nil, info{}, target{}, err
 	}
@@ -376,13 +443,14 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	var f *os.File
 	var st info
 	var t target
+	nofollow := a.truthy("nofollow")
 	if a.has("parent") {
-		var scope string
-		if scope, err = s.scope(l, m); err == nil {
-			f, st, t, err = checkedCreate(m, p, a, scope, fl, mode)
+		var k keys
+		if k, err = s.keys(l, m); err == nil {
+			f, st, t, err = checkedCreate(m, p, a, k, fl, mode)
 		}
 	} else {
-		f, st, t, err = openTarget(m, p, fl, mode)
+		f, st, t, err = openTarget(m, p, fl, mode, nofollow)
 	}
 	if err != nil {
 		return nil, err
@@ -395,7 +463,7 @@ func (s *Server) open(l *link.Link, m *Mount, a args, writing bool) (any, error)
 	ss, err := s.session(l)
 	var fh uint64
 	if err == nil {
-		fh, err = ss.add(&handle{m: m, path: p, full: t.path, lex: t.lex, long: longLeaf(t.path), file: f})
+		fh, err = ss.add(&handle{m: m, path: p, full: t.path, lex: t.lex, long: longLeaf(t.path), nofollow: nofollow, file: f})
 	}
 	if err != nil {
 		if f != nil {

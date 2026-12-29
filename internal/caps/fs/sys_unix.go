@@ -20,6 +20,7 @@ const (
 
 	checkedMkdirSupported  = true
 	checkedCreateSupported = true
+	nofollowSupported      = true
 )
 
 func realpath(p string) (string, error) {
@@ -61,38 +62,66 @@ func infoOf(st *unix.Stat_t) info {
 	return i
 }
 
-func lstatInfo(p string) (info, error) {
+func control(f *os.File, do func(fd int) error) error {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var derr error
+	if err := rc.Control(func(fd uintptr) { derr = do(int(fd)) }); err != nil {
+		return err
+	}
+	return derr
+}
+
+func (t target) at(do func(dir int, name string) error) error {
+	if t.dir == nil {
+		return do(unix.AT_FDCWD, t.path)
+	}
+	return control(t.dir, func(fd int) error { return do(fd, filepath.Base(t.path)) })
+}
+
+func lstatInfo(t target) (info, error) {
 	var st unix.Stat_t
-	if err := unix.Lstat(p, &st); err != nil {
+	if err := t.at(func(dir int, name string) error {
+		return unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	}); err != nil {
 		return info{}, err
 	}
 	return infoOf(&st), nil
 }
 
 func fstatInfo(f *os.File) (info, error) {
-	rc, err := f.SyscallConn()
-	if err != nil {
-		return info{}, err
-	}
 	var st unix.Stat_t
-	var serr error
-	if err := rc.Control(func(fd uintptr) {
+	if err := control(f, func(fd int) error {
 		at("stat", f.Name())
-		serr = unix.Fstat(int(fd), &st)
+		return unix.Fstat(fd, &st)
 	}); err != nil {
 		return info{}, err
-	}
-	if serr != nil {
-		return info{}, serr
 	}
 	return infoOf(&st), nil
 }
 
-func openNoFollow(p string, fl openFlags, mode uint32) (*os.File, error) {
-	return openAt(unix.AT_FDCWD, p, fl, mode)
+func openAt(dir int, name string, flags int, mode uint32) (int, error) {
+	fd, err := unix.Openat(dir, name, flags|unix.O_CLOEXEC, mode)
+	for errors.Is(err, unix.EINTR) {
+		fd, err = unix.Openat(dir, name, flags|unix.O_CLOEXEC, mode)
+	}
+	return fd, err
 }
 
-func openAt(dir int, p string, fl openFlags, mode uint32) (*os.File, error) {
+func openDirAt(dir int, name string, flags int) (int, error) {
+	fd, err := openAt(dir, name, flags|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if errors.Is(err, unix.ENOTDIR) {
+		var st unix.Stat_t
+		if unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && infoOf(&st).kind == KindSymlink {
+			err = unix.ELOOP
+		}
+	}
+	return fd, err
+}
+
+func openNoFollow(t target, fl openFlags, mode uint32) (*os.File, error) {
 	flags := unix.O_RDONLY
 	if fl.write {
 		flags = unix.O_RDWR
@@ -106,98 +135,209 @@ func openAt(dir int, p string, fl openFlags, mode uint32) (*os.File, error) {
 	if fl.truncate {
 		flags |= unix.O_TRUNC
 	}
-	fd, err := unix.Openat(dir, p, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, mode)
-	for errors.Is(err, unix.EINTR) {
-		fd, err = unix.Openat(dir, p, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, mode)
-	}
-	if err != nil {
+	fd := -1
+	if err := t.at(func(dir int, name string) (err error) {
+		fd, err = openAt(dir, name, flags|unix.O_NONBLOCK|unix.O_NOFOLLOW, mode)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	_ = unix.SetNonblock(fd, false)
-	return os.NewFile(uintptr(fd), p), nil
+	return os.NewFile(uintptr(fd), t.path), nil
 }
 
-func removeFile(p string, _ info) error { return unix.Unlink(p) }
+func (t target) openDir(flags int) (*os.File, error) {
+	fd := -1
+	if err := t.at(func(dir int, name string) (err error) {
+		fd, err = openDirAt(dir, name, flags)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), t.path), nil
+}
 
-func removeDir(p string) error { return unix.Rmdir(p) }
+func openDir(t target) (*os.File, error) { return t.openDir(unix.O_RDONLY) }
 
-func renamePath(from, to string) error { return unix.Rename(from, to) }
+func openSearch(p string) (*os.File, error) { return target{path: p}.openDir(searchOnly) }
 
-func makeDir(p string, mode uint32) error { return unix.Mkdir(p, mode) }
+func openBelow(root string, parts []string) (*os.File, error) {
+	r, err := openSearch(root)
+	if err != nil || len(parts) == 0 {
+		return r, err
+	}
+	defer func() { _ = r.Close() }()
+	fd := -1
+	if err := control(r, func(dir int) (err error) {
+		fd, err = openLinkless(dir, parts)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), filepath.Join(append([]string{root}, parts...)...)), nil
+}
 
-func openParent(p, scope, want string) (*os.File, error) {
+func keyOf(t target, k keys, in info) string {
+	var key string
+	_ = t.at(func(dir int, name string) error {
+		key = keyAt(dir, name, k, in)
+		return nil
+	})
+	return key
+}
+
+func keyAt(dir int, name string, k keys, in info) string {
+	if k.lasting(in) {
+		if id := lastingID(dir, name, in); id != "" {
+			return k.scope + ".v" + k.id + "." + id
+		}
+	}
+	return in.key(k.scope, birthOf(dir, name))
+}
+
+func declaredVolume(root string) volume {
+	d, err := openSearch(root)
+	if err != nil {
+		return volume{}
+	}
+	defer func() { _ = d.Close() }()
+	if err := control(d, func(fd int) error {
+		if lastingID(fd, "", info{}) == "" {
+			return unix.ENOTSUP
+		}
+		return nil
+	}); err != nil {
+		return volume{}
+	}
+	return volumeOf(d)
+}
+
+func (m *Mount) currentVolume() volume {
+	if !m.Capabilities.CheckedChmod {
+		return volume{}
+	}
+	d, err := openSearch(m.Root)
+	if errors.Is(err, unix.EACCES) {
+		return m.volume
+	}
+	if err != nil {
+		return volume{}
+	}
+	defer func() { _ = d.Close() }()
+	if volumeOf(d) != m.volume {
+		return volume{}
+	}
+	return m.volume
+}
+
+func checkDir(d *os.File, k keys, want string) error {
+	in, err := fstatInfo(d)
+	if err != nil {
+		return err
+	}
+	return control(d, func(fd int) error {
+		if in.kind != KindDirectory || keyAt(fd, "", k, in) != want {
+			return unix.ESTALE
+		}
+		return nil
+	})
+}
+
+func openParent(p string, k keys, want string) (*os.File, error) {
 	d, err := openSearch(p)
 	if err != nil {
 		return nil, moved(err)
 	}
-	in, err := fstatInfo(d)
-	if err == nil && (in.kind != KindDirectory || in.key(scope, fileBirth(d)) != want) {
-		err = fail("ESTALE", staleParent)
-	}
-	if err != nil {
+	if err := checkParent(d, k, want); err != nil {
 		_ = d.Close()
 		return nil, err
 	}
 	return d, nil
 }
 
-func openIn(d *os.File, name string, fl openFlags, mode uint32) (*os.File, error) {
-	rc, err := d.SyscallConn()
-	if err != nil {
-		return nil, err
+func checkParent(d *os.File, k keys, want string) error {
+	err := checkDir(d, k, want)
+	if errors.Is(err, unix.ESTALE) {
+		return fail("ESTALE", staleParent)
 	}
-	var f *os.File
-	var oerr error
-	if err := rc.Control(func(fd uintptr) { f, oerr = openAt(int(fd), name, fl, mode) }); err != nil {
-		return nil, err
-	}
-	return f, oerr
+	return err
 }
 
-func makeDirIn(parent, name, scope, want string, mode uint32) (info, error) {
-	d, err := openParent(parent, scope, want)
+func changeDirMode(t target, k keys, want string, mode uint32) error {
+	d, err := openToChange(t)
+	if errors.Is(err, unix.ENOTDIR) || (errors.Is(err, unix.ELOOP) && !t.nofollow) {
+		return fail("ESTALE", staleDirectory)
+	}
 	if err != nil {
-		return info{}, err
+		return err
 	}
 	defer func() { _ = d.Close() }()
-	rc, err := d.SyscallConn()
-	if err != nil {
-		return info{}, err
+	if k.id == "" || volumeOf(d) != k.volume {
+		return fail("ESTALE", staleDirectory)
 	}
-	var in info
-	var merr error
-	if err := rc.Control(func(fd uintptr) {
-		if merr = unix.Mkdirat(int(fd), name, mode); merr != nil {
-			return
-		}
-		var st unix.Stat_t
-		if unix.Fstatat(int(fd), name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
-			in = infoOf(&st)
-		}
-	}); err != nil {
-		return info{}, err
+	if err := checkDir(d, k, want); errors.Is(err, unix.ESTALE) {
+		return fail("ESTALE", staleDirectory)
+	} else if err != nil {
+		return err
 	}
-	return in, merr
+	at("chmod", t.path)
+	return control(d, func(fd int) error { return changeOpened(fd, mode) })
 }
 
-func openSearch(p string) (*os.File, error) {
-	fd, err := unix.Open(p, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	for errors.Is(err, unix.EINTR) {
-		fd, err = unix.Open(p, searchOnly|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), p), nil
+func removeFile(t target, _ info) error {
+	return t.at(func(dir int, name string) error { return unix.Unlinkat(dir, name, 0) })
 }
 
-func makeSymlink(target, p string) error { return unix.Symlink(target, p) }
+func removeDir(t target) error {
+	return t.at(func(dir int, name string) error { return unix.Unlinkat(dir, name, unix.AT_REMOVEDIR) })
+}
 
-func changeMode(p string, mode uint32) error { return unix.Chmod(p, mode) }
+func renamePath(from, to target) error {
+	return from.at(func(fromDir int, fromName string) error {
+		return to.at(func(toDir int, toName string) error { return unix.Renameat(fromDir, fromName, toDir, toName) })
+	})
+}
 
-func setMtime(p string, st info, mtimeNs int64) error {
+func makeDir(t target, mode uint32) error {
+	return t.at(func(dir int, name string) error { return unix.Mkdirat(dir, name, mode) })
+}
+
+func makeSymlink(to string, t target) error {
+	return t.at(func(dir int, name string) error { return unix.Symlinkat(to, dir, name) })
+}
+
+func readLink(t target) (string, error) {
+	var to string
+	err := t.at(func(dir int, name string) error {
+		for size := 256; ; size *= 2 {
+			buf := make([]byte, size)
+			n, err := unix.Readlinkat(dir, name, buf)
+			if err != nil {
+				return err
+			}
+			if n < size {
+				to = string(buf[:n])
+				return nil
+			}
+		}
+	})
+	return to, err
+}
+
+func changeMode(t target, mode uint32) error {
+	return t.at(func(dir int, name string) error {
+		if t.nofollow {
+			return changeModeAt(dir, name, mode)
+		}
+		return unix.Fchmodat(dir, name, mode, 0)
+	})
+}
+
+func setMtime(t target, st info, mtimeNs int64) error {
 	ts := []unix.Timespec{unix.NsecToTimespec(st.atimeNs), unix.NsecToTimespec(mtimeNs)}
-	return unix.UtimesNanoAt(unix.AT_FDCWD, p, ts, unix.AT_SYMLINK_NOFOLLOW)
+	return t.at(func(dir int, name string) error {
+		return unix.UtimesNanoAt(dir, name, ts, unix.AT_SYMLINK_NOFOLLOW)
+	})
 }
 
 func statfsOf(root string) (Statfs, error) {
@@ -213,12 +353,4 @@ func normalization() string {
 		return "nfd-insensitive"
 	}
 	return "none"
-}
-
-func openDir(p string) (*os.File, error) {
-	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), p), nil
 }

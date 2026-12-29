@@ -20,6 +20,7 @@ const (
 
 	checkedMkdirSupported  = false
 	checkedCreateSupported = false
+	nofollowSupported      = false
 	shareAll               = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 )
 
@@ -129,7 +130,9 @@ func handleInfo(h windows.Handle) (info, error) {
 	}, nil
 }
 
-func lstatInfo(p string) (info, error) {
+func lstatInfo(t target) (info, error) { return lstatPath(t.path) }
+
+func lstatPath(p string) (info, error) {
 	h, err := createFile(p, windows.FILE_READ_ATTRIBUTES, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT)
 	if err == nil {
 		defer func() { _ = windows.CloseHandle(h) }()
@@ -177,7 +180,8 @@ func fstatInfo(f *os.File) (info, error) {
 	return in, serr
 }
 
-func openNoFollow(p string, fl openFlags, mode uint32) (*os.File, error) {
+func openNoFollow(t target, fl openFlags, mode uint32) (*os.File, error) {
+	p := t.path
 	access := uint32(windows.GENERIC_READ)
 	if fl.write {
 		access |= windows.GENERIC_WRITE
@@ -215,9 +219,10 @@ func openNoFollow(p string, fl openFlags, mode uint32) (*os.File, error) {
 	return f, nil
 }
 
-func openDir(p string) (*os.File, error) { return os.Open(p) }
+func openDir(t target) (*os.File, error) { return os.Open(t.path) }
 
-func removeFile(p string, st info) error {
+func removeFile(t target, st info) error {
+	p := t.path
 	p16, err := windows.UTF16PtrFromString(p)
 	if err != nil {
 		return fail("EINVAL")
@@ -244,8 +249,10 @@ func removeFile(p string, st info) error {
 	return err
 }
 
-func removeDir(p string) error {
-	st, err := lstatInfo(p)
+func removeDir(t target) error { return removeDirPath(t.path) }
+
+func removeDirPath(p string) error {
+	st, err := lstatPath(p)
 	if err != nil {
 		return err
 	}
@@ -275,12 +282,14 @@ func emptyDir(p string) (bool, error) {
 	return true, nil
 }
 
-func renamePath(from, to string) error {
-	src, err := lstatInfo(from)
+func renamePath(src, dst target) error { return movePath(src.path, dst.path) }
+
+func movePath(from, to string) error {
+	src, err := lstatPath(from)
 	if err != nil {
 		return err
 	}
-	dst, err := lstatInfo(to)
+	dst, err := lstatPath(to)
 	if err == nil && dst.ino != src.ino {
 		srcDir, dstDir := src.kind == KindDirectory, dst.kind == KindDirectory
 		switch {
@@ -296,7 +305,7 @@ func renamePath(from, to string) error {
 			if !empty {
 				return fail("ENOTEMPTY")
 			}
-			if err := removeDir(to); err != nil {
+			if err := removeDirPath(to); err != nil {
 				return err
 			}
 		}
@@ -312,16 +321,18 @@ func renamePath(from, to string) error {
 	return windows.MoveFileEx(f16, t16, windows.MOVEFILE_REPLACE_EXISTING)
 }
 
-func makeDir(p string, _ uint32) error { return os.Mkdir(p, 0o777) }
+func makeDir(t target, _ uint32) error { return os.Mkdir(t.path, 0o777) }
 
-func makeSymlink(string, string) error {
+func readLink(t target) (string, error) { return os.Readlink(t.path) }
+
+func makeSymlink(string, target) error {
 	return fail("EPERM", "symlinks are not supported on this host")
 }
 
-func changeMode(p string, mode uint32) error { return os.Chmod(p, os.FileMode(mode)) }
+func changeMode(t target, mode uint32) error { return os.Chmod(t.path, os.FileMode(mode)) }
 
-func setMtime(p string, _ info, mtimeNs int64) error {
-	h, err := createFile(p, windows.FILE_WRITE_ATTRIBUTES, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT)
+func setMtime(t target, _ info, mtimeNs int64) error {
+	h, err := createFile(t.path, windows.FILE_WRITE_ATTRIBUTES, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT)
 	if err != nil {
 		return err
 	}
@@ -362,14 +373,24 @@ func statfsOf(root string) (Statfs, error) {
 
 func normalization() string { return "none" }
 
-func makeDirIn(string, string, string, string, uint32) (info, error) {
-	return info{}, fail("ENOTSUP", noCheckedMkdir)
+func declaredVolume(string) volume { return volume{} }
+
+func (m *Mount) currentVolume() volume { return m.volume }
+
+func keyOf(target, keys, info) string { return "" }
+
+func openBelow(string, []string) (*os.File, error) {
+	return nil, fail("ENOTSUP", noNoFollow)
 }
 
-func openParent(string, string, string) (*os.File, error) {
+func openParent(string, keys, string) (*os.File, error) {
 	return nil, fail("ENOTSUP", noCheckedCreate)
 }
 
-func openIn(*os.File, string, openFlags, uint32) (*os.File, error) {
-	return nil, fail("ENOTSUP", noCheckedCreate)
+func checkParent(*os.File, keys, string) error {
+	return fail("ENOTSUP", noCheckedCreate)
+}
+
+func changeDirMode(target, keys, string, uint32) error {
+	return fail("ESTALE", staleDirectory)
 }

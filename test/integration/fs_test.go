@@ -177,7 +177,12 @@ const fsSecret = "slicc-fs-host-dir"
 
 func newFSFixture(t *testing.T) *fsFixture {
 	t.Helper()
-	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	return newFSFixtureIn(t, t.TempDir())
+}
+
+func newFSFixtureIn(t *testing.T, dir string) *fsFixture {
+	t.Helper()
+	tmp, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
