@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -343,15 +344,15 @@ func (e *linklessEnv) testNoFollowLists(t *testing.T) {
 		_ = os.Remove(many)
 		_ = os.Rename(many+"-kept", many)
 	}
-	entries, batches := 0, 0
+	var entries, batches atomic.Int32
 	fs.SetInterleave(func(point, _ string) {
 		switch point {
 		case "entries":
-			if entries++; entries == 2 {
+			if entries.Add(1) == 2 {
 				turn()
 			}
 		case "batch":
-			if batches++; batches == 2 {
+			if batches.Add(1) == 2 {
 				back()
 			}
 		}
@@ -359,8 +360,8 @@ func (e *linklessEnv) testNoFollowLists(t *testing.T) {
 	defer fs.SetInterleave(nil)
 	r := e.c.listWith(t, "lists/many", map[string]any{"nofollow": true})
 	list, _ := r["entries"].([]any)
-	if r.reset() != "" || len(list) != files || entries < 3 {
-		t.Fatalf("list: %d entries in %d batches, %q", len(list), entries, r.reset())
+	if r.reset() != "" || len(list) != files || entries.Load() < 3 {
+		t.Fatalf("list: %d entries in %d batches, %q", len(list), entries.Load(), r.reset())
 	}
 	for _, x := range list {
 		if entry := fsRes(x.(map[string]any)); entry.obj("attr").num("size") != 2 {
