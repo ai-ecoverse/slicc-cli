@@ -15,3 +15,5 @@ func birthOf(dir int, name string) int64 {
 	}
 	return st.Btim.Nano()
 }
+
+func fixedBirthOf(int, string) int64 { return 0 }

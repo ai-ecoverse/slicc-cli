@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -187,12 +188,29 @@ func keyOf(t target, k keys, in info) string {
 }
 
 func keyAt(dir int, name string, k keys, in info) string {
-	if k.lasting(in) {
+	if k.id == "" {
+		return in.key(k.scope, birthOf(dir, name))
+	}
+	if v := k.volumeAt(dir, name, in.dev); v != "" {
 		if id := lastingID(dir, name, in); id != "" {
-			return k.scope + ".v" + k.id + "." + id
+			return k.scope + ".v" + v + "." + strconv.FormatUint(in.dev, 16) + "." + id
 		}
 	}
-	return in.key(k.scope, birthOf(dir, name))
+	return in.key(k.scope, fixedBirthOf(dir, name))
+}
+
+func volumeOf(d *os.File) volume {
+	var v volume
+	_ = control(d, func(fd int) error {
+		var st unix.Stat_t
+		if unix.Fstat(fd, &st) == nil {
+			if id := volumeID(fd); id != "" {
+				v = volume{id: id, dev: u64(st.Dev)}
+			}
+		}
+		return nil
+	})
+	return v
 }
 
 func declaredVolume(root string) volume {
@@ -272,7 +290,7 @@ func changeDirMode(t target, k keys, want string, mode uint32) error {
 		return err
 	}
 	defer func() { _ = d.Close() }()
-	if k.id == "" || volumeOf(d) != k.volume {
+	if k.id == "" {
 		return fail("ESTALE", staleDirectory)
 	}
 	if err := checkDir(d, k, want); errors.Is(err, unix.ESTALE) {
