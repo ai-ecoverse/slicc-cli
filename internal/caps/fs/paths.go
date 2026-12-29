@@ -194,6 +194,40 @@ func (m *Mount) locate(rel string, nofollow bool) (target, error) {
 	return t, nil
 }
 
+const noCheckedPaths = "this folder has no checkedPaths"
+
+func (m *Mount) wanted(a args, field, stale string, k keys) (string, error) {
+	if !m.Capabilities.CheckedPaths {
+		return "", fail("ENOTSUP", noCheckedPaths)
+	}
+	if !a.truthy("nofollow") {
+		return "", fail("EINVAL", field+" goes with nofollow")
+	}
+	want, ok := a.str(field)
+	if !ok || k.id == "" {
+		return "", fail("ESTALE", stale)
+	}
+	return want, nil
+}
+
+func (m *Mount) locateIn(rel string, a args, field string, k keys) (target, error) {
+	if !a.has(field) {
+		return m.locate(rel, a.truthy("nofollow"))
+	}
+	want, err := m.wanted(a, field, staleParent, k)
+	if err != nil {
+		return target{}, err
+	}
+	parts, err := segments(rel)
+	if err != nil {
+		return target{}, err
+	}
+	if len(parts) == 0 {
+		return target{}, fail("EINVAL", "the shared folder has no parent")
+	}
+	return m.locateUnder(parts, k, want, true)
+}
+
 func guard(t target) error {
 	if f := current(); f.guards(t.path) || f.guards(longLeaf(t.path)) {
 		return fail("EACCES", fencedMessage)

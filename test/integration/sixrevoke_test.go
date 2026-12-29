@@ -208,6 +208,9 @@ func TestSixLinkRevokesOpenHandles(t *testing.T) {
 	if code := s.write(w, ""); code != "EACCES" {
 		t.Fatalf("an empty write on a handle opened before the fence: %q", code)
 	}
+	if runtime.GOOS != "windows" {
+		s.want("EACCES", map[string]any{"mount": "share", "op": "setattr", "fh": w, "size": 0})
+	}
 	s.released(w, "share")
 	s.want("EBADF", map[string]any{"mount": "share", "op": "release", "fh": w})
 	if got := readFile(t, notes); got != "before" {

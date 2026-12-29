@@ -48,7 +48,11 @@ func (s *Server) pinned(m *Mount, h *handle) (pin, error) {
 	}
 	p := pin{f: h.file}
 	if h.file == nil {
-		f, _, t, err := openTarget(m, h.path, openFlags{}, 0, h.nofollow)
+		t, err := m.locate(h.path, h.nofollow)
+		if err != nil {
+			return pin{}, err
+		}
+		f, _, err := openTarget(t, openFlags{}, 0)
 		if err != nil {
 			return pin{}, err
 		}
@@ -63,6 +67,11 @@ func (s *Server) pinned(m *Mount, h *handle) (pin, error) {
 	}
 	p.in = in
 	return p, nil
+}
+
+func (h *handle) matches(p pin, a args) bool {
+	want, ok := a.str("ifMatch")
+	return ok && want == p.in.etag() && identityOf(p.f, p.in) == h.identity
 }
 
 func (s *Server) read(st *link.Stream, m *Mount, a args) error {
@@ -87,10 +96,8 @@ func (s *Server) read(st *link.Stream, m *Mount, a args) error {
 	}
 	f, in := p.f, p.in
 	etag := in.etag()
-	if h.file == nil && a.has("ifMatch") {
-		if v, ok := a.str("ifMatch"); !ok || v != etag {
-			return fail("ESTALE")
-		}
+	if h.file == nil && a.has("ifMatch") && !h.matches(p, a) {
+		return fail("ESTALE")
 	}
 	end := min(offset+size, in.size)
 	length := max(0, end-offset)
@@ -211,6 +218,46 @@ type listing struct {
 	nofollow bool
 }
 
+func openListed(m *Mount, rel string, nofollow bool) (*os.File, target, error) {
+	t, err := m.locate(rel, nofollow)
+	if err != nil {
+		return nil, target{}, err
+	}
+	defer t.close()
+	own, err := lstatInfo(t)
+	if err != nil {
+		return nil, target{}, err
+	}
+	if t.nofollow && own.kind == KindSymlink {
+		return nil, target{}, fail("ELOOP", isSymlink)
+	}
+	if own.kind != KindDirectory {
+		return nil, target{}, fail("ENOTDIR")
+	}
+	at("leaf", t.path)
+	d, err := openDir(t)
+	return d, t, err
+}
+
+func checkedListed(m *Mount, rel string, a args, k keys) (*os.File, target, error) {
+	want, err := m.wanted(a, "directory", staleDirectory, k)
+	if err != nil {
+		return nil, target{}, err
+	}
+	d, t, err := openListed(m, rel, true)
+	if err != nil {
+		if code, _ := Errno(err); code == "ENOENT" || code == "ENOTDIR" {
+			err = fail("ESTALE", staleDirectory)
+		}
+		return nil, target{}, err
+	}
+	if err := checkDir(d, k, want, staleDirectory); err != nil {
+		_ = d.Close()
+		return nil, target{}, err
+	}
+	return d, t, nil
+}
+
 func (s *Server) openListing(m *Mount, a args, k keys) (listing, []byte, bool, error) {
 	p, err := a.path()
 	if err != nil {
@@ -220,23 +267,13 @@ func (s *Server) openListing(m *Mount, a args, k keys) (listing, []byte, bool, e
 	defer s.ns.RUnlock()
 	gate.RLock()
 	defer gate.RUnlock()
-	t, err := m.locate(p, a.truthy("nofollow"))
-	if err != nil {
-		return listing{}, nil, true, err
+	var d *os.File
+	var t target
+	if a.has("directory") {
+		d, t, err = checkedListed(m, p, a, k)
+	} else {
+		d, t, err = openListed(m, p, a.truthy("nofollow"))
 	}
-	defer t.close()
-	own, err := lstatInfo(t)
-	if err != nil {
-		return listing{}, nil, true, err
-	}
-	if t.nofollow && own.kind == KindSymlink {
-		return listing{}, nil, true, fail("ELOOP", isSymlink)
-	}
-	if own.kind != KindDirectory {
-		return listing{}, nil, true, fail("ENOTDIR")
-	}
-	at("leaf", t.path)
-	d, err := openDir(t)
 	if err != nil {
 		return listing{}, nil, true, err
 	}

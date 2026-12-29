@@ -182,6 +182,10 @@ func (s *Server) call(l *link.Link, m *Mount, op string, a args, readonly bool) 
 		return s.open(l, m, a, writes)
 	case "release":
 		return s.release(l, m, a)
+	case "setattr":
+		if a.has("fh") {
+			return s.setattrOpened(l, m, a)
+		}
 	}
 	if writes {
 		s.ns.Lock()
@@ -198,7 +202,7 @@ func (s *Server) call(l *link.Link, m *Mount, op string, a args, readonly bool) 
 	gate.RLock()
 	defer gate.RUnlock()
 	var k keys
-	if op == "stat" || op == "mkdir" || a.has("directory") {
+	if op == "stat" || op == "mkdir" || a.has("directory") || a.has("parent") || a.has("fromParent") || a.has("toParent") {
 		var err error
 		if k, err = s.keys(l, m); err != nil {
 			return nil, err
@@ -223,6 +227,7 @@ type handle struct {
 	lex      string
 	long     string
 	nofollow bool
+	identity string
 	file     *os.File
 	closing  sync.Once
 }

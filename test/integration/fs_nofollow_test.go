@@ -379,17 +379,22 @@ func modeOf(t *testing.T, p string) os.FileMode {
 	return fi.Mode().Perm()
 }
 
-func TestFSCheckedChmod(t *testing.T) {
-	base, more := t.TempDir(), []string(nil)
+func setupLasting(t *testing.T, more ...string) *linklessEnv {
+	t.Helper()
+	base := t.TempDir()
 	if runtime.GOOS == "linux" {
 		shm, err := os.MkdirTemp("/dev/shm", "slicc-")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(shm) })
-		base, more = shm, []string{"/dev:dev", "/proc:proc"}
+		base, more = shm, append(more, "/dev:dev", "/proc:proc")
 	}
-	e := setupLinkless(t, base, more...)
+	return setupLinkless(t, base, more...)
+}
+
+func TestFSCheckedChmod(t *testing.T) {
+	e := setupLasting(t)
 	dir := e.in("dir")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)

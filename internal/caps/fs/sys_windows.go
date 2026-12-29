@@ -22,6 +22,8 @@ const (
 	checkedCreateSupported = false
 	nofollowSupported      = false
 	shareAll               = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
+
+	setattrByHandleSupported = false
 )
 
 func createFile(p string, access, disposition, flags uint32) (windows.Handle, error) {
@@ -379,6 +381,8 @@ func (m *Mount) currentVolume() volume { return m.volume }
 
 func keyOf(target, keys, info) string { return "" }
 
+func identityOf(*os.File, info) string { return "" }
+
 func openBelow(string, []string) (*os.File, error) {
 	return nil, fail("ENOTSUP", noNoFollow)
 }
@@ -387,8 +391,16 @@ func openParent(string, keys, string) (*os.File, error) {
 	return nil, fail("ENOTSUP", noCheckedCreate)
 }
 
-func checkParent(*os.File, keys, string) error {
-	return fail("ENOTSUP", noCheckedCreate)
+func checkDir(*os.File, keys, string, string) error {
+	return fail("ENOTSUP", noCheckedPaths)
+}
+
+func changeOpenedMode(*os.File, uint32) error {
+	return fail("ENOTSUP", noSetattrByHandle)
+}
+
+func setOpenedMtime(*os.File, int64) error {
+	return fail("ENOTSUP", noSetattrByHandle)
 }
 
 func changeDirMode(target, keys, string, uint32) error {

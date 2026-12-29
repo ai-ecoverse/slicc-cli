@@ -22,6 +22,8 @@ const (
 	checkedMkdirSupported  = true
 	checkedCreateSupported = true
 	nofollowSupported      = true
+
+	setattrByHandleSupported = true
 )
 
 func realpath(p string) (string, error) {
@@ -199,6 +201,20 @@ func keyAt(dir int, name string, k keys, in info) string {
 	return in.key(k.scope, fixedBirthOf(dir, name))
 }
 
+func identityOf(f *os.File, in info) string {
+	var id string
+	_ = control(f, func(fd int) error {
+		if volumeID(fd) == "" {
+			return nil
+		}
+		if id = lastingID(fd, "", in); id != "" {
+			id += "." + strconv.FormatInt(birthOf(fd, ""), 16)
+		}
+		return nil
+	})
+	return id
+}
+
 func volumeOf(d *os.File) volume {
 	var v volume
 	_ = control(d, func(fd int) error {
@@ -248,14 +264,14 @@ func (m *Mount) currentVolume() volume {
 	return m.volume
 }
 
-func checkDir(d *os.File, k keys, want string) error {
+func checkDir(d *os.File, k keys, want, stale string) error {
 	in, err := fstatInfo(d)
 	if err != nil {
 		return err
 	}
 	return control(d, func(fd int) error {
 		if in.kind != KindDirectory || keyAt(fd, "", k, in) != want {
-			return unix.ESTALE
+			return fail("ESTALE", stale)
 		}
 		return nil
 	})
@@ -266,19 +282,11 @@ func openParent(p string, k keys, want string) (*os.File, error) {
 	if err != nil {
 		return nil, moved(err)
 	}
-	if err := checkParent(d, k, want); err != nil {
+	if err := checkDir(d, k, want, staleParent); err != nil {
 		_ = d.Close()
 		return nil, err
 	}
 	return d, nil
-}
-
-func checkParent(d *os.File, k keys, want string) error {
-	err := checkDir(d, k, want)
-	if errors.Is(err, unix.ESTALE) {
-		return fail("ESTALE", staleParent)
-	}
-	return err
 }
 
 func changeDirMode(t target, k keys, want string, mode uint32) error {
@@ -293,9 +301,7 @@ func changeDirMode(t target, k keys, want string, mode uint32) error {
 	if k.id == "" {
 		return fail("ESTALE", staleDirectory)
 	}
-	if err := checkDir(d, k, want); errors.Is(err, unix.ESTALE) {
-		return fail("ESTALE", staleDirectory)
-	} else if err != nil {
+	if err := checkDir(d, k, want, staleDirectory); err != nil {
 		return err
 	}
 	at("chmod", t.path)
@@ -356,6 +362,19 @@ func setMtime(t target, st info, mtimeNs int64) error {
 	return t.at(func(dir int, name string) error {
 		return unix.UtimesNanoAt(dir, name, ts, unix.AT_SYMLINK_NOFOLLOW)
 	})
+}
+
+func changeOpenedMode(f *os.File, mode uint32) error {
+	return control(f, func(fd int) error { return unix.Fchmod(fd, mode) })
+}
+
+func setOpenedMtime(f *os.File, mtimeNs int64) error {
+	st, err := fstatInfo(f)
+	if err != nil {
+		return err
+	}
+	ts := [2]unix.Timespec{unix.NsecToTimespec(st.atimeNs), unix.NsecToTimespec(mtimeNs)}
+	return control(f, func(fd int) error { return futimens(fd, &ts) })
 }
 
 func statfsOf(root string) (Statfs, error) {
