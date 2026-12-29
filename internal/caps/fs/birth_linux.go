@@ -9,3 +9,5 @@ func birthOf(dir int, name string) int64 {
 	}
 	return stx.Btime.Sec*1e9 + int64(stx.Btime.Nsec)
 }
+
+func fixedBirthOf(dir int, name string) int64 { return birthOf(dir, name) }

@@ -257,7 +257,8 @@ func (s *Server) keys(l *link.Link, m *Mount) (keys, error) {
 	if err != nil {
 		return keys{}, err
 	}
-	return keys{scope: scope, volume: m.currentVolume()}, nil
+	v := m.currentVolume()
+	return keys{scope: scope, volume: v, listed: map[uint64]bool{v.dev: true}}, nil
 }
 
 func (s *Server) scope(l *link.Link, m *Mount) (string, error) {

@@ -59,9 +59,8 @@ type volume struct {
 type keys struct {
 	scope string
 	volume
+	listed map[uint64]bool
 }
-
-func (k keys) lasting(i info) bool { return k.id != "" && i.dev == k.dev }
 
 func (t target) keyed(k keys, i info) Attr {
 	a := i.attr()

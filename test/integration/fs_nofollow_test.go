@@ -520,23 +520,89 @@ func (e *linklessEnv) testCheckedChmodElsewhere(t *testing.T) {
 		t.Skip("only Linux has a folder with other filesystems inside")
 	}
 	dev := &fsClient{p: e.c.p, mount: "dev"}
-	root, tried := dev.ok(t, "stat", map[string]any{"path": ""}), 0
-	mounted := readFile(t, "/proc/self/mountinfo")
-	for _, path := range []string{"shm", "pts", "mqueue"} {
+	t.Run("with lasting keys", func(t *testing.T) { e.testElsewhereLasting(t, dev) })
+	t.Run("without lasting keys", func(t *testing.T) { testElsewhereWeaker(t, dev) })
+}
+
+func (e *linklessEnv) testElsewhereLasting(t *testing.T, dev *fsClient) {
+	host, err := os.MkdirTemp("/dev/shm", "slicc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(host) })
+	up := "shm/" + filepath.Base(host)
+	dir, path := filepath.Join(host, "dir"), up+"/dir"
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := keyOf(t, dev, path)
+	if strings.Count(key, ".v") != 1 {
+		t.Fatalf("%s has key %q", path, key)
+	}
+	for at, listed := range map[string]string{path: dev.list(t, up)["dir"].str("directoryKey"), "shm": dev.list(t, "")["shm"].str("directoryKey")} {
+		if k := keyOf(t, dev, at); k != listed {
+			t.Fatalf("list has key %q for %s, stat %q", listed, at, k)
+		}
+	}
+	for i, args := range []map[string]any{{"path": path}, linkless(path)} {
+		mode := 0o750 + i
+		dev.ok(t, "setattr", plus(args, "mode", mode, "directory", key))
+		if got := modeOf(t, dir); got != os.FileMode(mode) {
+			t.Fatalf("mode %o, want %o", got, mode)
+		}
+		for _, other := range []string{"forged", keyOf(t, dev, up), keyOf(t, dev, ""), keyOf(t, e.c, "dir")} {
+			dev.errno(t, "setattr", plus(args, "mode", 0o711, "directory", other), "ESTALE")
+		}
+	}
+	old := time.Unix(1000, 0)
+	if err := os.Chtimes(dir, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if k := keyOf(t, dev, path); k != key {
+		t.Fatalf("the key was %q and is %q", key, k)
+	}
+	dev.ok(t, "mkdir", map[string]any{"path": path + "/made", "parent": key})
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dev.errno(t, "setattr", map[string]any{"path": path, "mode": 0o711, "directory": key}, "ESTALE")
+	if got := modeOf(t, dir); got != 0o755 {
+		t.Fatalf("a refused call set the mode to %o", got)
+	}
+}
+
+func testElsewhereWeaker(t *testing.T, dev *fsClient) {
+	mounted, tried := readFile(t, "/proc/self/mountinfo"), 0
+	for _, path := range []string{"pts", "mqueue"} {
 		if !strings.Contains(mounted, " /dev/"+path+" ") {
 			continue
 		}
 		tried++
-		mode, key := int(modeOf(t, "/dev/"+path)), keyOf(t, dev, path)
-		if strings.Count(key, ".v") != 0 || strings.Count(root.str("directoryKey"), ".v") != 1 {
-			t.Fatalf("/dev has key %q, %s %q", root.str("directoryKey"), path, key)
+		fi, err := os.Stat("/dev/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mode, key := int(fi.Mode().Perm()), keyOf(t, dev, path)
+		if fi.Mode()&os.ModeSticky != 0 {
+			mode |= 0o1000
+		}
+		if k := dev.list(t, "")[path].str("directoryKey"); k != key || strings.Contains(key, ".v") {
+			t.Fatalf("%s has key %q in a list, %q in stat", path, k, key)
 		}
 		for _, args := range []map[string]any{{"path": path}, linkless(path)} {
-			dev.errno(t, "setattr", plus(args, "mode", mode, "directory", key), "ESTALE")
+			dev.errno(t, "setattr", plus(args, "mode", mode, "directory", key+"0"), "ESTALE")
+			if os.Geteuid() == 0 {
+				dev.ok(t, "setattr", plus(args, "mode", mode, "directory", key))
+			} else {
+				dev.errno(t, "setattr", plus(args, "mode", mode, "directory", key), "EPERM")
+			}
 		}
 	}
 	if tried == 0 {
-		t.Fatal("/dev has no other filesystem inside")
+		t.Fatal("/dev has no filesystem without lasting keys inside")
 	}
 }
 
