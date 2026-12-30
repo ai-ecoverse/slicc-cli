@@ -1,5 +1,7 @@
 # slicc-cli
 
+![A waffle pocket knife with a network plug, a key, a browser window, a folder and a blade folded out](https://raw.githubusercontent.com/ai-ecoverse/slicc-cli/main/docs/hero.webp)
+
 `slicc` is the command line of SLICC, the agent that runs in a browser tab on `*.sliccy.ai`. It is one small binary for macOS, Windows and Linux, plus a WASI build that runs inside SLICC itself. It launches and links browsers, and lends a machine's network, compute, browsers and folders to a running SLICC instance. `npx sliccy@latest` and Sliccstart.app run this binary. It replaces slicc-node and slicc-swift.
 
 ## Why it exists
