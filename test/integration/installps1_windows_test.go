@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -476,6 +477,37 @@ func TestWindowsInstaller(t *testing.T) {
 			res := ps1Run(t, sh.path, ps1Env(t, r.base, "VERSION=v1.0.0", "INSTALL_DIR="+dir), "-Command", ps1Piped(r.base))
 			if res.code != 0 || !strings.Contains(res.stdout, "/download/v1.0.0") || !strings.Contains(res.stdout, "installed slicc 1.0.0 at "+filepath.Join(dir, "slicc.exe")) {
 				t.Fatalf("%s: %+v", sh.name, res)
+			}
+			ps1OnlySlicc(t, dir)
+		}
+	})
+
+	t.Run("a fresh install waits out a short lock on the new file", func(t *testing.T) {
+		for _, sh := range shells {
+			var held atomic.Int32
+			holder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				path, err := windows.UTF16PtrFromString(req.URL.Query().Get("path"))
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				h, err := windows.CreateFile(path, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				held.Add(1)
+				time.AfterFunc(1500*time.Millisecond, func() { _ = windows.CloseHandle(h) })
+			}))
+			dir := filepath.Join(t.TempDir(), "fresh")
+			bin := filepath.Join(dir, "slicc.exe")
+			res := ps1Run(t, sh.path, ps1Env(t, r.base+"/echo", "PS1_HOLD="+holder.URL), "-Command", ps1Block(r.base, "-Dir", dir))
+			holder.Close()
+			if n := held.Load(); n != 1 || res.code != 0 || !strings.Contains(res.stdout, "installed slicc 1.1.0 at "+bin) {
+				t.Fatalf("%s, held %d times: %+v", sh.name, n, res)
+			}
+			if got := versionOf(t, bin); got != "slicc 1.1.0" {
+				t.Fatalf("%s: %s says %q", sh.name, bin, got)
 			}
 			ps1OnlySlicc(t, dir)
 		}
