@@ -191,7 +191,17 @@ A join URL goes to slicc on stdin (as -), out of slicc's argv.
         Fail "couldn't replace $target ($why); it is unchanged and nothing was installed"
       }
     } else {
-      try { [IO.File]::Move($stage, $target) } catch { Fail "couldn't move slicc into place as $target ($($_.Exception.Message)); nothing was installed" }
+      $tries = 0
+      while ($true) {
+        try {
+          [IO.File]::Move($stage, $target)
+          break
+        } catch {
+          $tries++
+          if ($tries -ge 10 -or (Test-Path -LiteralPath $target) -or -not (Test-Path -LiteralPath $stage -PathType Leaf)) { Fail "couldn't move slicc into place as $target ($($_.Exception.Message)); nothing was installed" }
+          Start-Sleep -Milliseconds 500
+        }
+      }
     }
     $state.part = $null
     if ($state.testKey -and $env:SLICC_INSTALL_TEST_TAMPER -eq '1') { [IO.File]::AppendAllText($target, 'tampered') }
