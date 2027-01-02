@@ -27,7 +27,7 @@ require (
 	github.com/pion/stun/v4 v4.0.1
 	github.com/pion/transport/v5 v5.1.7
 	github.com/pion/turn/v5 v5.1.5
-	github.com/pion/webrtc/v4 v4.2.30
+	github.com/pion/webrtc/v4 v4.2.31
 	github.com/pkg/sftp v1.13.13
 	github.com/tetratelabs/wazero v1.12.0
 	go.yaml.in/yaml/v4 v4.0.0

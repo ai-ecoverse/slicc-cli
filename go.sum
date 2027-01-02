@@ -98,8 +98,8 @@ github.com/pion/transport/v5 v5.1.7 h1:cE0CkAEx6jEco/XExkh5Ghv6y0YPoGIKlORQrpktk
 github.com/pion/transport/v5 v5.1.7/go.mod h1:Qxw6fCEjFWQkRDZOhS4Vf+neJBcihauvA3uyEa1J1F0=
 github.com/pion/turn/v5 v5.1.5 h1:Ux4t9heYBvjbMlEtBEpSxnjNedLqKHDSK23R/My/aH8=
 github.com/pion/turn/v5 v5.1.5/go.mod h1:WWrBGLJZX0b24yPOpHwvJc8eBFFXMhf75XgiBtlMHxs=
-github.com/pion/webrtc/v4 v4.2.30 h1:qQPRWJRy2H7YBrV8x8UdVmW8jmITvUrgIrjknKfUG1M=
-github.com/pion/webrtc/v4 v4.2.30/go.mod h1:HTJGRvhPPfQTSeDQ6sDepMBrouATgNNbX9GG27NmTm8=
+github.com/pion/webrtc/v4 v4.2.31 h1:Nc5hBX4JtBUr7k7D79Z27wJsa3laz9sqVjWSrCsxf/o=
+github.com/pion/webrtc/v4 v4.2.31/go.mod h1:jejJsqzZ1tZ96/ck0kEr8pYuzI70FxJbyv+OuolSJLM=
 github.com/pkg/sftp v1.13.13 h1:lfbNTnT3zEilT8XxmwBBb5sdqJJBTunll5OVNCZPwrs=
 github.com/pkg/sftp v1.13.13/go.mod h1:uNkH9roSXglNJqM+glJJi+TQXQUm0fXFWqCFmT8hsN0=
 github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 h1:e3d0GqpC//2tTV8c43tVSNmUS/NaR0JUXyqigUuc6Co=
