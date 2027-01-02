@@ -21,13 +21,13 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/muesli/cancelreader v0.2.2
 	github.com/nationallibraryofnorway/whatwg-url v0.9.2
-	github.com/pion/ice/v4 v4.4.10
+	github.com/pion/ice/v4 v4.4.11
 	github.com/pion/logging v0.2.4
 	github.com/pion/sdp/v3 v3.0.20
 	github.com/pion/stun/v4 v4.0.1
 	github.com/pion/transport/v5 v5.1.7
 	github.com/pion/turn/v5 v5.1.5
-	github.com/pion/webrtc/v4 v4.2.30
+	github.com/pion/webrtc/v4 v4.2.31
 	github.com/pkg/sftp v1.13.13
 	github.com/tetratelabs/wazero v1.12.0
 	go.yaml.in/yaml/v4 v4.0.0
